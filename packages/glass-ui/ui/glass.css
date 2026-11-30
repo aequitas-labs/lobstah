@@ -3079,7 +3079,8 @@ a.lob {
 .rv-section .stackmembers {
   gap: var(--space-4);
 }
-.rv-card {
+.rv-card,
+.rv-section .stackcard {
   gap: var(--space-3);
   padding: var(--space-4);
 }
