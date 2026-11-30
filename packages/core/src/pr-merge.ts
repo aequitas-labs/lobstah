@@ -4,6 +4,11 @@ import type { PrRecord } from './prs.js';
 export type PrMergeMethod = 'merge' | 'squash' | 'rebase';
 export const PR_MERGE_METHODS: readonly PrMergeMethod[] = ['merge', 'squash', 'rebase'];
 
+/** GitHub's specific refusal of a legacy merge endpoint for a native stack. */
+export function requiresStackedMergeEndpoint(message: string): boolean {
+  return /\b403\b/.test(message) && /Merging stacked PRs via this endpoint is not supported/i.test(message);
+}
+
 /**
  * "Merge when green", as the glass asked for it on one PR. It stands until
  * the PR merges, closes, or the person cancels it.
@@ -21,6 +26,8 @@ export interface PrMergeRequest {
   hold?: string;
   /** Last attempt, retained across daemon restarts and observations. */
   status?: 'waiting' | 'failed' | 'conflict' | 'merging' | 'merged';
+  /** An accepted async merge, retained until the PR watch confirms MERGED or GitHub reports failure. */
+  asyncMerge?: { id?: string; expectedHeadSha: string };
   /** GitHub's merge commit, retained after completion. */
   mergeSha?: string;
   /** When GitHub confirmed the merge. */

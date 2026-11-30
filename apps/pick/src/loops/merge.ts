@@ -247,7 +247,17 @@ export async function mergeLoop(
         default: {
           const child = stack.children.get(pr.number);
           if (child) state.setStackAdvance(`${ms.name}#${child.number}`, { parent: pr.number, from: pr.headRef });
-          await ms.merge(pr.number, policy.method, pr.headSha);
+          const result = await ms.merge(pr.number, policy.method, pr.headSha);
+          if (result) {
+            state.setStackMerge(`${ms.name}:stack:pr:${pr.number}`, { number: pr.number, members: [pr.number],
+              ...(result.details.uuid ? { uuid: result.details.uuid } : {}),
+              ...(result.status === 'enqueued' ? { enqueued: true } : {}),
+            });
+            state.consumeApproval(dedupKey);
+            observe(pr, 'stack-merge-pending');
+            log(`${prKey}: merge queued (${policy.method}) on approval by ${approval.author}; waiting for GitHub's result`);
+            break;
+          }
           state.clearStackAdvance(prKey);
           state.consumeApproval(dedupKey);
           log(`${prKey}: merged (${policy.method}) on approval by ${approval.author}`);

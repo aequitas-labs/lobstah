@@ -1,4 +1,4 @@
-import { dispatchPrLines, parsePrRef, routePrQuestionReply, syncDispatchPrQuestions, laneOf } from '@lobstah/core';
+import { dispatchPrLines, parsePrRef, routePrQuestionReply, syncDispatchPrQuestions, laneOf, requiresStackedMergeEndpoint } from '@lobstah/core';
 import type { PrQuestionReply, PrQuestionTransport, PrRef } from '@lobstah/core';
 import type { Evidence, Verb } from '@lobstah/core';
 import { loadConfig, markRepliesRule, withBriefHooks } from '@lobstah/core';
@@ -502,8 +502,21 @@ export class GithubSource implements Source, MergeSource {
     await this.api('POST', `/repos/${this.cfg.repo}/pulls/${n}/requested_reviewers`, { reviewers: requested });
   }
 
-  async merge(n: number, method: string, expectedHead?: string): Promise<void> {
-    const result = await this.api<{ merged?: boolean; message?: string }>('PUT', `/repos/${this.cfg.repo}/pulls/${n}/merge`, { merge_method: method, ...(expectedHead ? { sha: expectedHead } : {}) });
+  /** Fall back when GitHub discovers stack membership after pickup's last observation. */
+  async merge(n: number, method: string, expectedHeadSha?: string): Promise<void | AsyncMergeResult> {
+    let result: { merged?: boolean; message?: string };
+    try {
+      result = await this.api('PUT', `/repos/${this.cfg.repo}/pulls/${n}/merge`, { merge_method: method, ...(expectedHeadSha ? { sha: expectedHeadSha } : {}) });
+    } catch (error) {
+      if (!(error instanceof Error) || !requiresStackedMergeEndpoint(error.message)) throw error;
+      if (!expectedHeadSha) throw new Error('Cannot merge a stack without the checked head.');
+      const queued = await this.mergeLinked(n, method, expectedHeadSha);
+      if (queued.status === 'failed') throw new Error(queued.details.message ?? 'GitHub refused the stack merge.');
+      if (!['pending', 'enqueued', 'merged'].includes(queued.status) || (queued.status === 'pending' && !queued.details.uuid)) {
+        throw new Error('GitHub did not return an accepted merge request.');
+      }
+      return queued;
+    }
     if (result.merged !== true) throw new Error(result.message ?? 'GitHub did not merge the PR.');
   }
 

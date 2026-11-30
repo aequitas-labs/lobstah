@@ -103,6 +103,30 @@ it('pins ordinary merges and rejects a successful HTTP response that did not mer
   expect(calls[0]).toMatchObject({ url: '/repos/o/r/pulls/2/merge', body: { sha: 'sha2', merge_method: 'squash' } });
 });
 
+it('uses the ordinary endpoint for a plain PR', async () => {
+  const calls = stub(() => ({ body: { merged: true } }));
+  expect(await source().merge(2, 'merge', 'sha2')).toBeUndefined();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ method: 'PUT', url: '/repos/o/r/pulls/2/merge', body: { sha: 'sha2', merge_method: 'merge' } });
+});
+
+it('falls back only on the stack endpoint refusal and returns a queued merge', async () => {
+  const calls = stub((call) => call.url.endsWith('/merge') ? {
+    status: 403, body: { message: 'Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint instead.' },
+  } : { body: { status: 'pending', details: { uuid: 'request' } } });
+  expect(await source().merge(2, 'rebase', 'sha2')).toEqual({ status: 'pending', details: { uuid: 'request' } });
+  expect(calls.map(({ url, body }) => ({ url, body }))).toEqual([
+    { url: '/repos/o/r/pulls/2/merge', body: { sha: 'sha2', merge_method: 'rebase' } },
+    { url: '/repos/o/r/pulls/2/merge-async', body: { sha: 'sha2', merge_method: 'rebase', merge_action: 'default' } },
+  ]);
+});
+
+it('does not retry an unrelated 403 through merge-async', async () => {
+  const calls = stub(() => ({ status: 403, body: { message: 'Forbidden' } }));
+  await expect(source().merge(2, 'squash', 'sha2')).rejects.toThrow('403');
+  expect(calls).toHaveLength(1);
+});
+
 it.each([
   ['SUCCESS', 'green'],
   ['PENDING', 'pending'],

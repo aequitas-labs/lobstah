@@ -10,6 +10,7 @@ import {
   readPr,
   readPrs,
   readWatch,
+  requiresStackedMergeEndpoint,
   withPrLock,
   writePr,
   type Config,
@@ -151,15 +152,39 @@ export function openPrBelow(pr: PrRecord, records: readonly PrRecord[]): boolean
 /** Test seams for the merge pass. */
 export interface PrMergeDeps {
   api?: GithubApi;
-  merge?: (pr: PrRecord, method: PrMergeMethod) => { ok: true; sha?: string } | { ok: false; why: string };
+  merge?: (pr: PrRecord, method: PrMergeMethod) => PullRequestMergeResult;
   retarget?: (pr: PrRecord, base: string) => { ok: boolean; why?: string };
   now?: number;
 }
 
-/** REST merges exactly the checked head; it cannot enable auto-merge or bypass protection. */
-function ghMerge(pr: PrRecord, method: PrMergeMethod, api: GithubApi = ghApi): { ok: true; sha?: string } | { ok: false; why: string } {
-  const result = api('PUT', `repos/${pr.repo}/pulls/${pr.number}/merge`, { sha: pr.headSha, merge_method: method });
+/** A synchronous merge confirmation, an accepted async request, or GitHub's refusal. */
+export type PullRequestMergeResult =
+  | { ok: true; sha?: string; queued?: false }
+  | { ok: true; queued: true; id?: string }
+  | { ok: false; why: string };
+
+/** Merge a native stack through this PR, pinned to the head that passed the merge gate. */
+function mergeStackedPullRequest(pr: PrRecord, method: PrMergeMethod, api: GithubApi): PullRequestMergeResult {
+  const expectedHeadSha = pr.headSha;
+  const result = api('PUT', `repos/${pr.repo}/pulls/${pr.number}/merge-async`, {
+    sha: expectedHeadSha, merge_method: method, merge_action: 'default',
+  });
   if (!result.ok) return result;
+  const details = result.json.details as { uuid?: string; message?: string } | undefined;
+  if (result.json.status === 'pending' && !details?.uuid) {
+    return { ok: false, why: 'GitHub accepted the merge without a request id.' };
+  }
+  if (['pending', 'enqueued', 'merged'].includes(String(result.json.status))) {
+    // Even an already-merged async response is confirmed by the PR watch.
+    return { ok: true, queued: true, id: details?.uuid };
+  }
+  return { ok: false, why: details?.message ?? 'GitHub did not accept the merge.' };
+}
+
+/** Merge the checked head normally, falling back only on GitHub's native-stack endpoint refusal. */
+function ghMerge(pr: PrRecord, method: PrMergeMethod, api: GithubApi = ghApi): PullRequestMergeResult {
+  const result = api('PUT', `repos/${pr.repo}/pulls/${pr.number}/merge`, { sha: pr.headSha, merge_method: method });
+  if (!result.ok) return requiresStackedMergeEndpoint(result.why) ? mergeStackedPullRequest(pr, method, api) : result;
   if (result.json.merged !== true || typeof result.json.sha !== 'string') {
     return { ok: false, why: String(result.json.message ?? 'GitHub did not confirm the merge.') };
   }
@@ -191,6 +216,20 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
       if (!pr || !request) return;
       // A batch fetched before our successful merge can still report OPEN.
       if (request.status === 'merged' && pr.state === 'OPEN') return;
+      if (request.asyncMerge && pr.state === 'OPEN') {
+        // Accepted means queued. A changed head or new check state cannot resubmit it.
+        if (!request.asyncMerge.id) return;
+        const result = (deps.api ?? ghApi)('GET', `repos/${pr.repo}/pulls/${pr.number}/merge-async/${encodeURIComponent(request.asyncMerge.id)}`);
+        if (!result.ok) return log(`could not read the merge for ${pr.key}, will try again: ${result.why}`);
+        if (result.json.status === 'failed') {
+          const details = result.json.details as { message?: string } | undefined;
+          const why = details?.message ?? 'GitHub refused the merge.';
+          writePr({ ...pr, mergeRequest: { ...request, asyncMerge: undefined, status: 'failed', error: why } });
+          postNotice({ kind: 'stack-stopped', text: `Could not merge ${pr.key}: ${why}`, refId: pr.key,
+            dedupeKey: `merge-refused-${pr.key}-${request.asyncMerge.expectedHeadSha}-${why}` });
+        }
+        return;
+      }
       const failure = pr.mergeStateStatus === 'DIRTY' ? 'conflict' : (pr.checks?.failed ?? 0) > 0 ? 'checks' : undefined;
       if (failure) {
         postNotice({ kind: 'stack-stopped', text: `${pr.key}: merge when green is waiting on ${failure}.`, refId: pr.key,
@@ -218,7 +257,7 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
       if (step.kind === 'done') {
         if (pr.state === 'MERGED') {
           const complete = request.retargetPending ? retargetChildren() : true;
-          writePr({ ...pr, mergeRequest: { ...request, status: 'merged', retargetPending: !complete } });
+          writePr({ ...pr, mergeRequest: { ...request, status: 'merged', asyncMerge: undefined, mergedAt: pr.mergedAt ?? request.mergedAt, retargetPending: !complete } });
         } else {
           const { mergeRequest: _done, ...rest } = pr;
           writePr(rest);
@@ -228,6 +267,12 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
       if (step.kind === 'merge') {
         writePr({ ...pr, mergeRequest: { ...request, status: 'merging', error: undefined } });
         const result = (deps.merge ?? ((pr, method) => ghMerge(pr, method, deps.api)))(pr, request.method);
+        if (result.ok && result.queued) {
+          writePr({ ...pr, mergeRequest: { ...request, status: 'merging', error: undefined,
+            asyncMerge: { id: result.id, expectedHeadSha: pr.headSha } } });
+          log(`queued ${pr.key} (${request.method}), as authorized by ${request.by}; waiting for GitHub to confirm the merge`);
+          return;
+        }
         if (result.ok) {
           log(`merged ${pr.key} (${request.method}), as authorized by ${request.by}`);
           const mergedAt = new Date(deps.now ?? Date.now()).toISOString();
