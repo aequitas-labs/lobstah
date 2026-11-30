@@ -509,6 +509,11 @@ lobstah), then pickup's method, then squash. An explicit CLI authorization
 can name any open PR. The glass's Merge when green button accepts your own
 PRs and PRs opened by a dispatch.
 
+For a GitHub stack, Merge when green queues the merge through the selected
+PR, including PRs below it. It pins the head that passed checks and shows
+Merging until the PR watch confirms the merge. The recorded authorization,
+including a `decision:<key>`, stays on the PR.
+
 `man tend`, PR cards, PR details, and matching Reviews rows show who gave
 permission, when, the note, any hold, and the current status. Cancel merge
 withdraws permission. A hold is a non-CI precondition; checks passing does

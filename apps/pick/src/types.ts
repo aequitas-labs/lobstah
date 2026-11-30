@@ -108,7 +108,8 @@ export interface MergeSource {
   updateBranch(number: number): Promise<void>;
   /** Ask previous approvers to review the current head again. */
   requestReview(number: number, reviewers: string[]): Promise<void>;
-  merge(number: number, method: string, expectedHead?: string): Promise<void>;
+  /** An async result is accepted, but disposition must still confirm the merge. */
+  merge(number: number, method: string, expectedHeadSha?: string): Promise<void | AsyncMergeResult>;
   /** Retarget without rewriting commits. */
   retarget?(number: number, branch: string): Promise<void>;
   /** Refresh the current head's checks; absent checks wait after a stack update. */
