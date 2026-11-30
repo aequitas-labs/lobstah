@@ -504,18 +504,20 @@ export class RunRegistry {
         } catch (error) {
           console.error(`Run ${meta.key}: descendants could not be inspected`, error);
         }
-        for (const proc of [...descendants.values()].reverse()) {
-          if (!harnessProcessAlive(proc)) continue;
-          try {
-            process.kill(proc.pid, signal);
-          } catch {
-            /* Already gone. */
-          }
-        }
+        // Signal the run's groups before single descendants. A shell whose child dies first prints "Terminated" into the
+        // output; one signal to the whole group stops the shell with its child.
         for (const pid of roots) {
           if (!pid || !Number.isSafeInteger(pid) || pid < 2) continue;
           try {
             process.kill(-pid, signal);
+          } catch {
+            /* Already gone. */
+          }
+        }
+        for (const proc of [...descendants.values()].reverse()) {
+          if (!harnessProcessAlive(proc)) continue;
+          try {
+            process.kill(proc.pid, signal);
           } catch {
             /* Already gone. */
           }
