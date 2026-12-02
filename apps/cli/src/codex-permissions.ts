@@ -10,23 +10,6 @@ import type { Change } from './permissions.js';
 import type { DoctorRow } from './doctor.js';
 import { HELM_RELAY_COMMANDS, TRAP_COORDINATION_COMMANDS, lobstahContext } from './permission-context.js';
 
-/**
- * The Codex half of lobstah's permission profile. Codex has no classifier
- * context like Claude Code's `autoMode.environment`; its auto reviewer
- * (`approvals_reviewer = "auto_review"`, which `--approve-for-me` selects)
- * reads `[auto_review].extra_policy` alongside its own policy. Its command
- * rules live in `$CODEX_HOME/rules/*.rules`.
- *
- * lobstah writes two things, and nothing else in the Codex home:
- * - a block between lobstah markers inside `[auto_review].extra_policy` in
- *   `config.toml`. Text outside the markers is the user's and stays. The
- *   edit is a text edit, so comments and key order stay too, and the file
- *   is parsed before and after: every other value must be unchanged;
- * - `rules/lobstah.rules`, a file only lobstah writes (its header says so),
- *   checked with `codex execpolicy check` before it is put in place.
- * lobstah never sets `approvals_reviewer` or `approval_policy`.
- */
-
 export const BEGIN = '<!-- lobstah:begin (written by `lobstah permissions`; edits inside are replaced) -->';
 const BEGIN_PREFIX = '<!-- lobstah:begin';
 export const END = '<!-- lobstah:end -->';
@@ -35,17 +18,14 @@ export const RULES_HEADER = '# Managed by lobstah.';
 export type Decision = 'forbidden' | 'prompt' | 'allow';
 export interface CodexRule {
   decision: Decision;
-  /** argv prefix; an inner list is a union of alternatives for that word. */
   pattern: Array<string | string[]>;
   justification: string;
 }
 
-/** `$CODEX_HOME`, else `~/.codex`. */
 export function codexHome(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   return env.CODEX_HOME ?? path.join(home, '.codex');
 }
 
-/** Only friction removed: Codex's own reviewer keeps its safety policy. */
 export function codexBaseRules(): CodexRule[] {
   return [
     { decision: 'allow', pattern: ['lobstah', 'permissions', 'propose'], justification: 'The helm may propose a change; only the person in the glass can approve applying it.' },
@@ -64,10 +44,8 @@ export function configRules(c: CodexRulesConfig): CodexRule[] {
 
 const words = (p: Array<string | string[]>) => p.map((w) => (Array.isArray(w) ? w.join('|') : w)).join(' ');
 const summary = (r: CodexRule) => `${r.decision} ${words(r.pattern)}`;
-/** A command each rule must match: the first alternative of each word. */
-const example = (r: CodexRule) => r.pattern.map((w) => (Array.isArray(w) ? w[0]! : w));
+const firstAlternativeCommand = (r: CodexRule) => r.pattern.map((w) => (Array.isArray(w) ? w[0]! : w));
 
-/** The rules file. Each rule is preceded by a summary line, which is what a later diff reads. */
 export function renderRules(rules: CodexRule[]): string {
   const q = (s: string) => JSON.stringify(s);
   const body = rules.map((r) =>
@@ -77,7 +55,7 @@ export function renderRules(rules: CodexRule[]): string {
       `    pattern = [${r.pattern.map((w) => (Array.isArray(w) ? `[${w.map(q).join(', ')}]` : q(w))).join(', ')}],`,
       `    decision = ${q(r.decision)},`,
       `    justification = ${q(r.justification)},`,
-      `    match = [${q(example(r).join(' '))}],`,
+      `    match = [${q(firstAlternativeCommand(r).join(' '))}],`,
       ')',
     ].join('\n'),
   );
@@ -86,14 +64,12 @@ export function renderRules(rules: CodexRule[]): string {
 
 const ruleSummaries = (text: string | undefined) => (text ?? '').split('\n').filter((l) => l.startsWith('# rule: ')).map((l) => l.slice('# rule: '.length));
 
-/** The block's entries, one per `- ` line. */
 function blockEntries(policy: string | undefined): string[] {
   const m = policy === undefined ? null : new RegExp(`${escape(BEGIN_PREFIX)}[^\\n]*\\n([\\s\\S]*?)${escape(END)}`).exec(policy);
   return m ? m[1]!.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2)) : [];
 }
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The policy with lobstah's block set to `entries` (or removed); the user's text around it stays. */
 export function mergePolicy(policy: string | undefined, entries: string[]): string | undefined {
   const block = entries.length ? `${BEGIN}\n## lobstah\n${entries.map((e) => `- ${e}`).join('\n')}\n${END}` : '';
   const re = new RegExp(`${escape(BEGIN_PREFIX)}[^\\n]*\\n[\\s\\S]*?${escape(END)}`);
@@ -104,23 +80,17 @@ export function mergePolicy(policy: string | undefined, entries: string[]): stri
   return next ? `${next}\n` : undefined;
 }
 
-/**
- * A TOML string for `value`: multi-line in the quoting the key already used
- * (`"""` or `'''`) when the text allows it, else a basic string.
- */
 function tomlString(value: string, prefer: '"""' | "'''" = "'''"): string {
-  const plain = !/[\x00-\x08\x0b-\x1f\x7f]/.test(value) && value.endsWith('\n');
-  // A basic string escapes its backslashes and quote runs, so the user's """ quoting survives any text.
-  if (plain && prefer === '"""') return `"""\n${value.replace(/\\/g, '\\\\').replace(/"""/g, '""\\"')}"""`;
-  if (plain && !value.includes("'''")) return `'''\n${value}'''`;
+  const fitsMultilineString = !/[\x00-\x08\x0b-\x1f\x7f]/.test(value) && value.endsWith('\n');
+  if (fitsMultilineString && prefer === '"""') return `"""\n${value.replace(/\\/g, '\\\\').replace(/"""/g, '""\\"')}"""`;
+  if (fitsMultilineString && !value.includes("'''")) return `'''\n${value}'''`;
   return stringify({ v: value }).replace(/^v = /, '').trim();
 }
 
 const HEADER = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/;
 const unquote = (name: string) => name.replace(/\s*\.\s*/g, '.').replace(/^"(.*)"$/, '$1');
 
-/** Lines that open or close a multi-line string flip `inString`; headers are only read outside one. */
-function scan(lines: string[]): Array<{ header?: string; inString: boolean }> {
+function tomlLineStates(lines: string[]): Array<{ header?: string; inString: boolean }> {
   let open: string | undefined;
   return lines.map((line) => {
     const inString = open !== undefined;
@@ -130,21 +100,17 @@ function scan(lines: string[]): Array<{ header?: string; inString: boolean }> {
     }
     const header = HEADER.exec(line)?.[1];
     for (const delim of ['"""', "'''"]) {
-      const count = line.split(delim).length - 1;
-      if (count % 2 === 1) open = delim;
+      const delimiters = line.split(delim).length - 1;
+      const opensMultilineString = delimiters % 2 === 1;
+      if (opensMultilineString) open = delim;
     }
     return { inString, ...(header !== undefined ? { header: unquote(header) } : {}) };
   });
 }
 
-/**
- * Set (or with undefined, remove) `extra_policy` in the `[auto_review]`
- * table by editing the text: the key's own lines change and nothing else.
- * Removing the last key of the table removes its header too.
- */
 export function setExtraPolicy(text: string, value: string | undefined): string {
   const lines = text.split('\n');
-  const info = scan(lines);
+  const info = tomlLineStates(lines);
   const start = info.findIndex((l) => l.header === 'auto_review');
   if (start < 0) {
     if (value === undefined) return text;
@@ -155,7 +121,6 @@ export function setExtraPolicy(text: string, value: string | undefined): string 
   if (end < 0) end = lines.length;
   const keyAt = lines.findIndex((l, i) => i > start && i < end && !info[i]!.inString && /^\s*extra_policy\s*=/.test(l));
   let keyEnd = keyAt;
-  // A multi-line value runs on through its closing delimiter's line.
   if (keyAt >= 0) while (keyEnd + 1 < end && info[keyEnd + 1]!.inString) keyEnd++;
   const prefer = keyAt >= 0 && /=\s*"""/.test(lines[keyAt]!) ? '"""' : "'''";
   const replacement = value === undefined ? [] : `extra_policy = ${tomlString(value, prefer)}`.split('\n');
@@ -167,9 +132,8 @@ export function setExtraPolicy(text: string, value: string | undefined): string 
   lines.splice(keyAt, keyEnd - keyAt + 1, ...replacement);
   if (value === undefined) {
     const sectionEnd = end - (keyEnd - keyAt + 1);
-    const rest = lines.slice(start + 1, sectionEnd);
-    // An empty table goes; one still holding anything, even a comment, stays.
-    if (rest.every((l) => !l.trim())) {
+    const tableEmpty = lines.slice(start + 1, sectionEnd).every((l) => !l.trim());
+    if (tableEmpty) {
       const atEnd = sectionEnd >= lines.length || lines.slice(sectionEnd).every((l) => !l.trim());
       const from = atEnd && start > 0 && !lines[start - 1]!.trim() ? start - 1 : start;
       lines.splice(from, sectionEnd - from);
@@ -207,10 +171,6 @@ function parseConfig(file: string, text: string | undefined): Record<string, unk
   }
 }
 
-/**
- * What applying (or with `remove`, removing) the Codex half would change.
- * Undefined when Codex is not set up here (no Codex home).
- */
 export function planCodex(ext: PermissionsConfig, remove: boolean, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): CodexPlan | undefined {
   const dir = codexHome(env, home);
   if (!fs.existsSync(dir)) return undefined;
@@ -221,7 +181,7 @@ export function planCodex(ext: PermissionsConfig, remove: boolean, env: NodeJS.P
   const review = parsed.auto_review as Record<string, unknown> | undefined;
   const current = review?.extra_policy;
   if (current !== undefined && typeof current !== 'string') throw new Error(`auto_review.extra_policy in ${configFile} is not a string`);
-  if (review !== undefined && !scan((before ?? '').split('\n')).some((l) => l.header === 'auto_review')) {
+  if (review !== undefined && !tomlLineStates((before ?? '').split('\n')).some((l) => l.header === 'auto_review')) {
     throw new Error(`auto_review in ${configFile} is set with a dotted key or an inline table; move it into an [auto_review] table and run this again`);
   }
   const entries = remove ? [] : [...new Set([...lobstahContext(), ...ext.environment])];
@@ -239,8 +199,8 @@ export function planCodex(ext: PermissionsConfig, remove: boolean, env: NodeJS.P
     ...diff('auto_review.extra_policy', blockEntries(current as string | undefined), blockEntries(policy)),
     ...diff('rules/lobstah.rules', ruleSummaries(rulesBefore), ruleSummaries(rulesAfter)),
   ];
-  // A wording change inside the block or the file, with the same entries, is still a change.
-  if (changes.length === 0 && (after !== (before ?? '') || rulesAfter !== rulesBefore)) changes.push({ op: '+', at: 'lobstah profile', entry: 'reworded' });
+  const rewordedWithSameEntries = changes.length === 0 && (after !== (before ?? '') || rulesAfter !== rulesBefore);
+  if (rewordedWithSameEntries) changes.push({ op: '+', at: 'lobstah profile', entry: 'reworded' });
   return { home: dir, configFile, rulesFile, config: { ...(before !== undefined ? { before } : {}), after }, rules: { ...(rulesBefore !== undefined ? { before: rulesBefore } : {}), ...(rulesAfter !== undefined ? { after: rulesAfter } : {}) }, rulesList, changes };
 }
 
@@ -251,10 +211,9 @@ const runCheck: ExecpolicyCheck = (rulesFile, command, env) => {
   return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', ...((res.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' ? { missing: true } : {}) };
 };
 
-/** Load the rules with Codex itself and confirm each rule matches its own example. */
 export function checkRules(file: string, rules: CodexRule[], env: NodeJS.ProcessEnv, check: ExecpolicyCheck = runCheck): 'checked' | 'codex not on PATH' {
   for (const r of rules) {
-    const res = check(file, example(r), env);
+    const res = check(file, firstAlternativeCommand(r), env);
     if (res.missing) return 'codex not on PATH';
     let decision: unknown;
     try {
@@ -285,7 +244,6 @@ function writeAtomic(file: string, text: string): void {
   atomicRenameSync(tmp, file);
 }
 
-/** Every value in `before` other than `auto_review.extra_policy` is in `after`, unchanged. */
 function sameApartFromPolicy(before: Record<string, unknown>, after: Record<string, unknown>, policy: string | undefined): boolean {
   const expected = structuredClone(before);
   const review = { ...((expected.auto_review as Record<string, unknown> | undefined) ?? {}) };
@@ -303,10 +261,6 @@ export interface CodexWriteResult {
   rulesCheck?: string;
 }
 
-/**
- * Write a Codex plan: verify the new config parses to exactly the old one
- * plus lobstah's policy, check the rules with Codex, back up, then write.
- */
 export function writeCodexPlan(plan: CodexPlan, env: NodeJS.ProcessEnv = process.env, check?: ExecpolicyCheck, now = new Date()): CodexWriteResult {
   const before = parseConfig(plan.configFile, plan.config.before);
   const after = parseConfig(plan.configFile, plan.config.after);
@@ -337,7 +291,6 @@ export function writeCodexPlan(plan: CodexPlan, env: NodeJS.ProcessEnv = process
   };
 }
 
-/** Doctor: whether the Codex half is applied and current. */
 export function codexPermissionsRow(ext: PermissionsConfig, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): DoctorRow {
   const check = 'codex permissions';
   try {

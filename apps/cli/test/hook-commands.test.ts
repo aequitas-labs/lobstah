@@ -26,17 +26,11 @@ import {
 import { attentionNow } from '@lobstah/supervisor';
 import { DEFAULT_WAIT, IdleWait } from '@lobstah/core';
 
-/**
- * `lobstah hook <event>` runs what the older hook command runs, for a helm, a
- * trap, and a session with neither role; the older commands stay as aliases.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const HELM = 'helm-session';
 const NOBODY = 'no-role-session';
 let home: string;
 
-/** The CLI as a hook runs it: hook JSON on stdin, no harness session env. */
 const hook = (args: string[], input: Record<string, unknown>) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX')));
   return spawnSync(process.execPath, [cli, ...args], {
@@ -48,7 +42,6 @@ const hook = (args: string[], input: Record<string, unknown>) => {
   });
 };
 
-/** A signed-on trap for `session`; `harness` picks its park mode (codex parks in the hook). */
 function trap(session: string, harness: 'claude' | 'codex' = 'codex'): string {
   const worktree = path.join(home, `wt-${session}`);
   fs.mkdirSync(worktree, { recursive: true });
@@ -88,7 +81,6 @@ describe('lobstah hook session-start (alias: man brief)', () => {
       };
       expect(brief(HELM)).toContain('you hold the helm for grounds "home"');
       expect(brief('trap-session')).toContain('this session mans trap');
-      // A session with no role still learns its id: Codex has no other source.
       expect(brief(NOBODY)).toContain(`lobstah: session id ${NOBODY}.`);
     });
   }
@@ -111,11 +103,9 @@ describe('lobstah hook user-prompt-submit', () => {
     expect(fs.readdirSync(path.join(home, 'wait-backoff')).sort()).toEqual(before);
   });
   for (const role of ['helm', 'trap'] as const) {
-    // Seven CLI runs: more than vitest's default 5s on a slow CI runner.
     it(`a finished background task keeps the ${role}'s backoff; quiet cycles double; a person's prompt resets`, () => {
       takeHelm({ sessionId: HELM, grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000 });
       trap('quiet-trap');
-      // The turn Claude Code injects when a backgrounded `man wait` (or `soak --wait`) times out.
       const notice = (id: string) =>
         `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>toolu_01</tool-use-id>\n<output-file>/tmp/tasks/${id}.output</output-file>\n` +
         `<status>failed</status>\n<summary>Background command "Re-arm the watcher" failed with exit code 3</summary>\n</task-notification>`;
@@ -128,7 +118,6 @@ describe('lobstah hook user-prompt-submit', () => {
         expect(hook(['hook', 'user-prompt-submit'], { session_id: session, hook_event_name: 'UserPromptSubmit', prompt: notice(`b${i}`) }).status).toBe(0);
       }
       expect(timeouts).toEqual([900, 900, 900, 1800, 3600]);
-      // Wrapped in system-reminder text, still the harness's.
       const wrapped = `<system-reminder>\nAn automated background-task event.\n</system-reminder>\n${notice('w')}`;
       expect(hook(['hook', 'user-prompt-submit'], { session_id: session, prompt: wrapped }).status).toBe(0);
       expect(new IdleWait(session, DEFAULT_WAIT).timeoutSecs).toBe(7200);
@@ -218,13 +207,10 @@ describe('lobstah hook user-prompt-submit', () => {
     expect(CARD_RULE).toBe('Every question, choice or action for the human (answer, approve, review, run a command, click, sign in, test) goes on a card, with exact steps and any command in the card. Saying it in chat too is fine; chat alone is not. When a card is answered, act on it in the same turn or put the follow-up on a todo.');
     expect(HELM_REMINDER).toContain(CARD_RULE);
     expect(HELM_REMINDER).toContain(RUN_CARD_RULE);
-    // A run card is a kind of card: the Stop reminder stays the plain card rule.
     expect(HELM_STOP_REMINDER).toBe('If this reply requires human action, put it on a card.');
-    // The review-draft rule is said once, at sign-on: no per-turn reminder carries it.
     expect(HELM_REMINDER).not.toContain(REVIEW_DRAFT_RULE);
     expect(HELM_STOP_REMINDER).not.toContain(REVIEW_DRAFT_RULE);
     expect(charter({ name: 'fleet', repos: ['web'] }).split(REVIEW_DRAFT_RULE)).toHaveLength(2);
-    // So is the document-review rule.
     expect(HELM_REMINDER).not.toContain(DOCUMENT_REVIEW_RULE);
     expect(charter({ name: 'fleet', repos: ['web'] }).split(DOCUMENT_REVIEW_RULE)).toHaveLength(2);
     expect(charter({ name: 'fleet', repos: ['web'] }).split(CARD_RULE)).toHaveLength(2);
@@ -356,7 +342,6 @@ it('Stop lists overdue queues and stalls beside send expectations even after the
   enqueue({ id: queued, repo: 'web', brief: 'b', for: 'wt:absent', queuedAt: new Date(Date.now() - 200_000).toISOString() });
   const silent = '88888888-8888-4888-8888-888888888888';
   enqueue({ id: silent, repo: 'web', brief: 'b' });
-  // The addressed queue remains sticky; claim this fixture explicitly.
   expect(claimNext('work', (d) => d.id !== silent)).toBe(silent);
   fs.writeFileSync(statusPath(silent, 'work'), JSON.stringify({ at: new Date(Date.now() - 1300_000).toISOString(), verb: 'working', note: 'old note' }) + '\n');
   expectReply({ dispatchId: queued, lane: 'work', from: HELM, text: 'do it' });
@@ -368,7 +353,6 @@ it('Stop lists overdue queues and stalls beside send expectations even after the
   expect(stopped.stdout).toContain('stalled');
   expect(stopped.stdout).toContain('old note');
   expect(stopped.stdout).toContain('sent ·');
-  // Grounds scoping: neither unrelated queued work nor its reason leaks.
   fs.rmSync(path.join(laneDirs('work').queue, `${queued}.json`));
   appendStatus(silent, 'work', 'paused', 'wait');
   enqueue({ id: 'foreign', repo: 'other', brief: 'b', queuedAt: new Date(Date.now() - 200_000).toISOString() });
@@ -458,7 +442,6 @@ describe('lobstah hook', () => {
         PreToolUse: 'lobstah hook pre-tool-use',
         Stop: 'lobstah hook stop',
         SessionEnd: 'lobstah hook session-end',
-        // Claude Code alone reports an auto-mode refusal.
         ...(plugin === 'claude-code' ? {
           PermissionDenied: 'lobstah hook permission-denied',
           PostToolUseFailure: 'lobstah hook post-tool-use',

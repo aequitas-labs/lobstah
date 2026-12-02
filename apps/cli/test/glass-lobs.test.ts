@@ -13,7 +13,6 @@ const att = [
 ];
 
 describe('lobItems (the crawling lobs on the spyglass page)', () => {
-  // The glass server reads fleet state: keep it in a temporary home, never ~/.lobstah.
   let home: string;
   beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-glass-lobs-'));
@@ -83,7 +82,6 @@ describe('lobItems (the crawling lobs on the spyglass page)', () => {
     const items = lobItems(many, { lobs: true, preview: false,  });
     expect(items).toHaveLength(4);
     expect(items[3]?.text).toBe('…and 2 more — see attention');
-    // A click acknowledges what its lob walked; the last stands for several, so it acknowledges none.
     expect(items.map((i) => i.hideKey)).toEqual(['work:id0', 'work:id1', 'work:id2', undefined]);
   });
 
@@ -93,7 +91,6 @@ describe('lobItems (the crawling lobs on the spyglass page)', () => {
     const port = (server.address() as AddressInfo).port;
     const post = await fetch(`http://127.0.0.1:${port}/settings`, { method: 'POST', body: '{}' });
     const other = await fetch(`http://127.0.0.1:${port}/no-such-path`);
-    // Read both pages before closing the server: closing it mid-body cuts a large page off.
     const [a, b] = [await post.text(), await other.text()];
     server.close();
     expect(post.status).toBe(200);

@@ -20,7 +20,6 @@ afterEach(() => {
   removeTempDir(dir);
 });
 
-/** gh-stack's state file in the checkout's git dir. */
 function ghStack(stacks: number[][]): void {
   const state = {
     schemaVersion: 1,
@@ -47,7 +46,6 @@ describe('the PRs a report --pr records', () => {
   });
 
   it("a base chain of the dispatch's branches adds the PRs linked to the reported one", () => {
-    // b1 on main, b2 on b1, b3 on b2; b9 is another PR on main.
     const views: Record<string, { url: string; headRefName: string; baseRefName: string }> = {
       b1: { url: pr(1), headRefName: 'b1', baseRefName: 'main' },
       b2: { url: pr(2), headRefName: 'b2', baseRefName: 'b1' },
@@ -63,7 +61,6 @@ describe('the PRs a report --pr records', () => {
     };
     expect(stackPrUrls([pr(2)], { cwd: dir, branches: ['b3', 'b1', 'b2', 'b9', 'gone'], run })).toEqual([pr(2), pr(1), pr(3), pr(9)]);
     expect(asked).toEqual(['b3', 'b1', 'b2', 'b9', 'gone']);
-    // One branch: no chain, and no gh.
     asked.length = 0;
     expect(stackPrUrls([pr(2)], { cwd: dir, branches: ['b2'], run })).toEqual([pr(2)]);
     expect(asked).toEqual([]);

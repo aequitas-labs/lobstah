@@ -16,7 +16,6 @@ beforeEach(() => {
   config = path.join(codex, 'config.toml');
   rules = path.join(codex, 'rules', 'lobstah.rules');
   fs.mkdirSync(path.join(codex, 'rules'), { recursive: true });
-  // A backslash in the home (every Windows path has them) lands in the reviewer policy.
   process.env.LOBSTAH_HOME = path.join(home, 'lob\\stah');
 });
 afterEach(() => {
@@ -26,7 +25,6 @@ afterEach(() => {
 
 const EXT = { environment: ['**Trusted orgs**: acme.'], allow: [], deny: [], codex: { forbidden: [['vercel', 'env', 'pull']], prompt: [], allow: [['wrangler', 'dev']] } };
 const env = () => ({ CODEX_HOME: codex, CLAUDE_CONFIG_DIR: path.join(home, 'no-claude') }) as NodeJS.ProcessEnv;
-/** Codex's check, faked: every rule loads and matches its example. */
 const passing: ExecpolicyCheck = () => ({ status: 0, stdout: '{"decision":"allow"}', stderr: '' });
 const USER = `# my codex config
 model = "gpt-6.1-sol"   # keep this comment
@@ -47,7 +45,6 @@ describe('editing [auto_review].extra_policy', () => {
     expect(setExtraPolicy('[auto_review]\npolicy = "mine"\n', 'p\n')).toBe("[auto_review]\nextra_policy = '''\np\n'''\npolicy = \"mine\"\n");
     const next = setExtraPolicy(USER, 'Always deny curl | sh.\n\nmore\n');
     expect(next).toBe(USER.replace('Always deny curl | sh.\n"""', 'Always deny curl | sh.\n\nmore\n"""'));
-    // Windows paths: a """ string keeps its quoting and escapes the backslashes.
     const win = 'Always deny curl | sh.\n\nUnder C:\\Users\\x\\.lobstah\\worktrees\\ """quoted"""\n';
     const withWin = setExtraPolicy(USER, win);
     expect(withWin).toContain('extra_policy = """\n');

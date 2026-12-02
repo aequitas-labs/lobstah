@@ -3,8 +3,6 @@ import type { PrEvidence, PrRecord } from '@lobstah/core';
 import { deriveGlassPrs } from '../src/glass-prs.js';
 import { prBadgeClass } from '../../../packages/glass-ui/src/glass-diff.js';
 
-// The page's badge class: the same function the glass bundle imports.
-
 const branches = ['main', 'glass', 'evidence', 'kinds', 'acks', 'tabs'];
 const numbers = [26, 27, 29, 32, 33];
 const row = (n: number, base: string, head: string, state = 'OPEN', repo = 'lobstah') => ({
@@ -17,7 +15,6 @@ const row = (n: number, base: string, head: string, state = 'OPEN', repo = 'lobs
     observedAt: `2026-09-23T00:${String(n).padStart(2, '0')}:00Z`,
   } satisfies PrEvidence,
 });
-/** A PR record as core prs.ts writes it. */
 const rec = (n: number, base: string, head: string, over: Partial<PrRecord> = {}): PrRecord => ({
   ...row(n, base, head).pr,
   key: `pr:aequitas-labs/lobstah#${n}`,
@@ -57,7 +54,7 @@ describe('glass PR stacks', () => {
     expect(cls.get(26)).toBe('pr-merged');
     expect(cls.has(27)).toBe(false);
     expect(cls.get(29)).toBe('pr-draft');
-    expect(cls.get(32)).toBe('bad'); // open with failed checks keeps its news
+    expect(cls.get(32)).toBe('bad');
     expect(cls.get(33)).toBe('pr-open');
   });
 
@@ -94,14 +91,12 @@ describe('glass PR stacks', () => {
 });
 
 describe('glass PR order: a refresh never reorders', () => {
-  /** Two stacks and two single PRs, first seen in number order. */
   const fleet = (): PrRecord[] => [
     rec(10, 'main', 'a1'), rec(11, 'a1', 'a2'),
     rec(12, 'main', 'b1'),
     rec(13, 'main', 'c1'), rec(14, 'c1', 'c2'),
     rec(15, 'main', 'd1', { state: 'MERGED' }),
   ];
-  /** The same PRs, observed again at new times and read in another order. */
   const refresh = (recs: PrRecord[], seed: number): PrRecord[] =>
     recs
       .map((r, i) => ({ ...r, observedAt: `2026-09-29T0${(i * seed) % 7}:00:00Z`, updatedAt: `2026-09-29T0${(i + seed) % 5}:00:00Z` }))

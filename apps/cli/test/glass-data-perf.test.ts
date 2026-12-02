@@ -11,13 +11,6 @@ import { buildGlassSnapshot } from '../src/glass.js';
 import { clearGitCache, livenessView } from '../src/liveness-view.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * /data stays cheap. The snapshot asked git three times per dispatch with a
- * worktree, twice per snapshot, on every poll: most of /data's time on a real
- * home. The answers are now kept until the worktree's reflog moves, and the
- * built server answers /data from a thread of its own.
- */
-
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-glass-perf-'));
@@ -34,7 +27,6 @@ afterEach(() => {
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
 
-/** A done dispatch whose evidence names a worktree. */
 function doneDispatch(id: string, worktree: string): void {
   enqueue({ id, repo: 'web', brief: 'b' });
   const done = path.join(laneDirs('work').done, id);
@@ -45,7 +37,6 @@ function doneDispatch(id: string, worktree: string): void {
 }
 
 describe('the snapshot asks git once per worktree', () => {
-  // A `#!/bin/sh` git on PATH that logs each call: POSIX only.
   it.skipIf(process.platform === 'win32')('two snapshots of 20 worktrees spawn git at most 3 times per worktree in all', () => {
     fs.writeFileSync(path.join(home, 'config.toml'), `[repos.web]\npath = '${home}'\ntrunk = "main"\n`);
     const bin = path.join(home, 'bin');
@@ -67,7 +58,6 @@ describe('the snapshot asks git once per worktree', () => {
       const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').length : 0);
       const afterFirst = calls();
       expect(first.dispatches.filter((d) => d.branch === 'main')).toHaveLength(20);
-      // Branch, last commit, and commits ahead: once each, though the rows and tend both ask.
       expect(afterFirst).toBeLessThanOrEqual(20 * 3);
       buildGlassSnapshot();
       expect(calls()).toBe(afterFirst);
@@ -103,7 +93,6 @@ describe('the built glass answers /data from its snapshot thread', () => {
   });
 
   it('serves the snapshot with the page token; concurrent requests share one build; GET / answers', async () => {
-    // The built module finds its worker file beside it; the source under test does not.
     const built = fileURLToPath(new URL('../dist/glass.js', import.meta.url));
     const { serveGlass } = (await import(built)) as typeof import('../src/glass.js');
     enqueue({ id: '22222222-0000-4000-8000-000000000002', repo: 'web', brief: 'b' });

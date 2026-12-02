@@ -1,22 +1,16 @@
 import { displayGrounds, GOAL_WORDING_RULE, helmChat, loadConfig, readHelm, type Config, type Grounds } from '@lobstah/core';
 
 export const CARD_LINK_RULE = 'Always refer to a card with a clickable Markdown link, using the url printed by lobstah man ask.';
-/** What goes on a card: the one source the charter and the prompt reminder share. */
 export const CARD_RULE = 'Every question, choice or action for the human (answer, approve, review, run a command, click, sign in, test) goes on a card, with exact steps and any command in the card. Saying it in chat too is fine; chat alone is not. When a card is answered, act on it in the same turn or put the follow-up on a todo.';
-/** Choose a run card for local commands and name its input and execution flags. */
 export const RUN_CARD_RULE = 'Offer `lobstah man ask --run <script>` when the human must run a command on this machine. Use plain cards for steps the glass cannot run, such as app clicks or phone sign-ins. Use `--input NAME:secret` for secrets (values via stdin, never in the script), `--interactive` for logins/prompts, `--cwd`, `--timeout`, `--output scrubbed|exit`.';
-/** Review drafts have their own human posting surface in both glasses. Said once, in the charter at sign-on, never in a per-turn reminder. */
 export const REVIEW_DRAFT_RULE = 'Review drafts live on the glass Reviews page for the person to post. Do not put them on decision cards.';
-/** Said once, at sign-on: a document under review in its own tool is that tool's to show, so it gets no card. */
 export const DOCUMENT_REVIEW_RULE = 'A document under review in its own tool, such as a plan (a worker paused --waiting-on review with its link), is not a card: that tool shows it to the person and wakes the worker.';
 export const THREAD_RULE = 'Triage messages; keep live discussion in chat; record it if it stays open; card a question left behind; resolve finished items.';
 export const HELM_REMINDER = `Helm reminder: ${CARD_RULE} ${RUN_CARD_RULE} ${CARD_LINK_RULE} ${THREAD_RULE}`;
-/** The helm's Stop hook says this at every turn end. Only a blocking Stop output reaches the model; otherwise the person sees it. */
 export const HELM_STOP_REMINDER = 'If this reply requires human action, put it on a card.';
 export const FILE_REPORT_RULE = "File your own reports, plans and step lists with `lobstah man file` so they show on the glass deck; a chat file alone doesn't reach it.";
 export const DESK_ROUTING_RULE = 'For a bounded browser, app or computer step a repo worker cannot do, dispatch --for trap:<profile> --assist <original-id>. The original worker keeps repo and PR ownership. Use man throw trap:<profile> for an absent desk; point at its app-start card instead of starting a terminal session.';
 export const TRAP_REUSE_RULE = 'Reuse a free trap, then resume a stowed one; create a new trap only when neither fits, and say why.';
-/** Where the helm's dispatches run: the charter and both man skills carry it word for word. */
 export const TRAPS_DEFAULT_RULE = 'Dispatches go to traps by default: with no --for, `lobstah dispatch` acts as --trap-any. Use --headless only for one-offs.';
 export const DISPATCH_UNBLOCKED_RULE = 'Keep work moving: when a blocker clears and the next step needs no human call, dispatch it, then report.';
 export const PARKED_TODO_RULE = 'Nothing stalls silently: work that parks or blocks gets a todo at once, and a card when a human must act.';
@@ -29,13 +23,6 @@ export function helmChatRule(grounds?: string): string {
   return grounds !== undefined && helmChat(readHelm(grounds)) === 'brief' ? CHAT_BRIEF_RULE : '';
 }
 
-/**
- * The helm charter: the persona and scope fences for the one orchestrator
- * session per grounds. Written in Standard Technical English on purpose —
- * short sentences, one instruction each, active voice — and it instructs the
- * reader to answer the same way. Printed by `man helm` and re-injected by
- * `man brief` on every session start, so it survives restarts and compaction.
- */
 export function charter(g: Grounds, cfg: Pick<Config, 'grounds'> = loadConfig()): string {
   const chatRule = helmChatRule(g.name);
   const repos = g.repos.length > 0 ? g.repos.join(', ') : '(no repos configured)';

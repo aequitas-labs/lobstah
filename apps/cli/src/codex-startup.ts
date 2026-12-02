@@ -11,26 +11,20 @@ import { enabledCodexPlugins, installedCodexPlugin } from './plugin-version.js';
 
 type HookGroups = Record<string, Array<{ matcher?: string; hooks?: HookHandler[] }>>;
 
-/** One command hook from a hooks.json, under the key and hash Codex trusts it by. */
 export interface CodexHookEntry {
-  /** `<hooks.json path or plugin id>:<snake_event>:<group>:<handler>`. */
   key: string;
   event: string;
   command: string;
   hash: string;
 }
 
-/** A hook that would hold a Codex trap at "Hooks need review" before its first prompt. */
 export interface CodexHookBlocker extends CodexHookEntry {
-  /** In plain words: why Codex would ask about it. */
   reason: string;
-  /** For another plugin's hook: its `<plugin>@<marketplace>`. */
   plugin?: string;
 }
 
 const snakeEvent = (event: string): string => event.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 
-/** The command hooks of one hooks.json, keyed the way Codex keys their trust. */
 function hookEntries(source: string, hooks: HookGroups | undefined): CodexHookEntry[] {
   const out: CodexHookEntry[] = [];
   for (const [event, groups] of Object.entries(hooks ?? {})) {
@@ -66,15 +60,9 @@ const git = (cwd: string, args: string[]): string | undefined => {
 export interface CodexFolderTrust {
   args: string[];
   detail: string;
-  /** The folder these args trust, when they trust one. */
   trustedPath?: string;
 }
 
-/**
- * Only a matching soak-created linked checkout receives session folder trust.
- * Primary/adopted checkouts and explicit untrusted decisions keep Codex's
- * native prompt. Hook trust is separate: these flags authorize no hook hash.
- */
 export function codexTrapFolderTrust(cwd: string, trapId: string, opts: { env?: NodeJS.ProcessEnv; home?: string } = {}): CodexFolderTrust {
   const review = (why: string): CodexFolderTrust => ({ args: [], detail: `Codex may wait at Folder access / Trust this folder for ${cwd}; ${why}` });
   const anchor = readTrapAnchor(cwd);
@@ -97,36 +85,23 @@ export function codexTrapFolderTrust(cwd: string, trapId: string, opts: { env?: 
   const targets = new Set([cwd, canonicalCwd, primary].map(spelling));
   if (Object.entries(projects).some(([key, project]) => targets.has(spelling(key)) && project.trust_level === 'untrusted'))
     return review('an explicit untrusted decision is preserved');
+  const projectTrustAsOneInlineTable = `projects={${JSON.stringify(canonicalCwd)}={trust_level="trusted"}}`;
   return {
-    // Codex splits override keys on dots without unquoting path segments.
-    // One inline table keeps the native pathname literal, including dots.
-    args: ['-c', `projects={${JSON.stringify(canonicalCwd)}={trust_level="trusted"}}`],
+    args: ['-c', projectTrustAsOneInlineTable],
     trustedPath: canonicalCwd,
     detail: `Folder access: launch-only trust for lobstah-created worktree ${canonicalCwd}; hook trust remains separate`,
   };
 }
 
-/**
- * The project hooks.json Codex loads for a checkout: in a linked worktree it
- * reads the main checkout's `.codex/hooks.json`, not the worktree's own
- * (observed with Codex 0.160.1), and keys its trust by that absolute path.
- */
 export function codexProjectHooksFile(cwd: string): string | undefined {
-  // git prints forward slashes on Windows too; path.resolve gives native ones.
-  const native = (p: string | undefined): string | undefined => (p?.trim() ? path.resolve(p.trim()) : undefined);
-  const common = native(git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
+  const nativeSeparators = (p: string | undefined): string | undefined => (p?.trim() ? path.resolve(p.trim()) : undefined);
+  const common = nativeSeparators(git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
   if (!common) return undefined;
-  const root = path.basename(common) === '.git' ? path.dirname(common) : native(git(cwd, ['rev-parse', '--show-toplevel']));
+  const root = path.basename(common) === '.git' ? path.dirname(common) : nativeSeparators(git(cwd, ['rev-parse', '--show-toplevel']));
   const file = root ? path.join(root, '.codex', 'hooks.json') : undefined;
   return file && fs.existsSync(file) ? file : undefined;
 }
 
-/**
- * The checkout's project hooks lobstah supplies session trust for: exactly
- * those Codex will load, and only when that file matches the
- * `.codex/hooks.json` committed at the checkout's HEAD. A local edit, or a
- * file the repo does not track, gets no trust from lobstah.
- */
 export function codexProjectHookTrust(cwd: string): { file?: string; supplied: CodexHookEntry[]; unverified?: string } {
   const file = codexProjectHooksFile(cwd);
   if (!file) return { supplied: [] };
@@ -138,7 +113,6 @@ export function codexProjectHookTrust(cwd: string): { file?: string; supplied: C
   return { file, supplied: hookEntries(file, loaded) };
 }
 
-/** Codex's own trust record: `[hooks.state."<key>"]` in `$CODEX_HOME/config.toml`. */
 function codexHookState(codexDir: string): Record<string, { enabled?: boolean; trusted_hash?: string }> {
   try {
     const cfg = parse(fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf8')) as { hooks?: { state?: Record<string, { enabled?: boolean; trusted_hash?: string }> } };
@@ -148,22 +122,13 @@ function codexHookState(codexDir: string): Record<string, { enabled?: boolean; t
   }
 }
 
-/** Where Codex's hooks and their trust live, and lobstah's choice for other plugins' hooks. */
 export interface CodexHookOpts {
   env?: NodeJS.ProcessEnv;
   home?: string;
   listed?: CodexHookList;
-  /** `[soak].codexPluginHooks`; only `trust` supplies trust for other plugins' hooks. */
   pluginHooks?: CodexPluginHooks;
 }
 
-/**
- * The hooks that would hold a Codex trap in `cwd` at "Hooks need review"
- * before its first prompt: the user's `$CODEX_HOME/hooks.json`, the
- * checkout's project hooks and other plugins' hooks, less those Codex already
- * trusts at their current hash and those lobstah supplies for the session. A
- * disabled hook never asks.
- */
 export function codexTrapHookBlockers(cwd: string, opts: CodexHookOpts = {}): CodexHookBlocker[] {
   const env = opts.env ?? process.env;
   const codexDir = env.CODEX_HOME ?? path.join(opts.home ?? os.homedir(), '.codex');
@@ -184,13 +149,6 @@ export function codexTrapHookBlockers(cwd: string, opts: CodexHookOpts = {}): Co
   return out;
 }
 
-/**
- * Another plugin's hooks that would hold a Codex trap at hook review: only
- * Codex knows their trust (since 0.166, a hash of the plugin's contents too),
- * so this reads its `hooks/list` answer. With `trust` (the opt-in
- * `codexPluginHooks = "trust"`), a hook lobstah supplies trust for doesn't
- * hold the trap. Plugin hooks apply in every folder, unlike project hooks.
- */
 export function codexPluginHookBlockers(
   listed: CodexHookList | undefined,
   state: Record<string, { enabled?: boolean }> = {},
@@ -219,51 +177,29 @@ export function codexPluginHookBlockers(
   return out;
 }
 
-/** One plugin whose hooks Codex wants reviewed, and how many. */
 export interface CodexPluginReview {
-  /** `<plugin>@<marketplace>`. */
   plugin: string;
   hooks: number;
 }
 
-/** The plugins among `blockers`, in order, with their hook counts. */
 export function codexPluginReviews(blockers: readonly CodexHookBlocker[]): CodexPluginReview[] {
   const counts = new Map<string, number>();
   for (const b of blockers) if (b.plugin) counts.set(b.plugin, (counts.get(b.plugin) ?? 0) + 1);
   return [...counts].map(([plugin, hooks]) => ({ plugin, hooks }));
 }
 
-/** `ume@ume's hooks` or `ume@ume's and ghost@acme's hooks`. */
 export function pluginHooksPhrase(reviews: readonly CodexPluginReview[]): string {
   const names = reviews.map((r) => `${r.plugin}'s`);
   const list = names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
   return `${list} hooks`;
 }
 
-/** Another plugin's hooks lobstah trusts for a trap, and why it doesn't trust the rest. */
 export interface CodexPluginHookTrust {
   entries: CodexHookTrustEntry[];
-  /** By `[hooks.state]` key: a hook in an installed plugin's files that lobstah won't trust. */
   unsupplied: Map<string, string>;
-  /** The installed, enabled plugins whose hooks were read. */
   plugins?: Set<string>;
 }
 
-/**
- * Session trust for every other installed, enabled plugin's hooks, at their
- * current hash, so a change to one (a plugin update) doesn't hold a Codex
- * trap at "Hooks need review" before it can sign on. Used only with the
- * opt-in `[soak] codexPluginHooks = "trust"`. Only command hooks in
- * the plugin's `hooks/hooks.json`, as cached in this Codex home, count: a
- * disabled plugin or hook, and a hook in no installed plugin's files, gets
- * none.
- *
- * With `listed`, Codex's answer supplies the hash (since 0.166 it covers the
- * plugin's contents too), and only when it agrees with the hook in the
- * installed files: the same command and the same hook hash. A hook Codex
- * doesn't list gets no trust. Without an answer from Codex, lobstah computes
- * the hook hash itself, which is all Codex before 0.166 asks for.
- */
 export function codexPluginHookTrust(opts: { env?: NodeJS.ProcessEnv; home?: string; listed?: CodexHookList } = {}): CodexPluginHookTrust {
   const codexDir = (opts.env ?? process.env).CODEX_HOME ?? path.join(opts.home ?? os.homedir(), '.codex');
   const state = codexHookState(codexDir);
@@ -298,10 +234,8 @@ export function codexPluginHookTrust(opts: { env?: NodeJS.ProcessEnv; home?: str
   return { entries, unsupplied, plugins };
 }
 
-/** A plugin id as Codex keys a plugin hook's trust: `<plugin>@<marketplace>`. */
 const PLUGIN_ID = /^[^/\\:@\s]+@[^/\\:@\s]+$/;
 
-/** The commands this CLI authorizes for its own trap lifecycle, never repo hooks. */
 const COMMANDS: Record<CodexHook, string> = {
   SessionStart: 'lobstah hook session-start',
   UserPromptSubmit: 'lobstah hook user-prompt-submit',
@@ -312,36 +246,16 @@ const COMMANDS: Record<CodexHook, string> = {
   SessionEnd: 'lobstah hook session-end',
 };
 
-/**
- * Codex blocks before its first prompt when any hook needs review.
- * Supply trust for only the installed plugin's exact, vetted lobstah commands,
- * for `cwd`'s project hooks when they match the committed file (see
- * codexProjectHookTrust), and only with the opt-in `pluginHooks: 'trust'`,
- * for other installed, enabled plugins' hooks as their files declare them
- * (see codexPluginHookTrust), as a session flag. No persisted config writes, no blanket trust bypass,
- * and no changes to enabled=false or to any other hook's trust.
- *
- * With `listed` (see listCodexHooks), Codex supplies the hash for a vetted command: since 0.166
- * a plugin hook's trust also covers the plugin's contents, which lobstah can't
- * compute. Without an answer from Codex, lobstah computes the hook hash itself,
- * which is all that Codex before 0.166 asks for.
- *
- * hooks.state is one inline TOML value: plugin IDs contain dots and must not
- * be interpreted as dotted override paths. Codex merges session hook state
- * with user state field by field (codex-hooks config_rules).
- */
 export function codexTrapHookArgs(opts: CodexHookOpts & { cwd?: string } = {}): string[] {
   const entries = codexTrapHookTrust(opts).map(({ key, values }) => `${JSON.stringify(key)}=${codexHookTrustToml(values)}`);
   return entries.length ? ['-c', `hooks.state={${entries.join(',')}}`] : [];
 }
 
-/** One hook lobstah is prepared to trust, and the values that trust it. */
 export interface CodexHookTrustEntry {
   key: string;
   values: CodexHookTrustValues;
 }
 
-/** The hooks a Codex trap may trust, by the rules on codexTrapHookArgs: its own vetted commands, committed project hooks, and with the opt-in `trust` choice, installed plugins' hooks. */
 export function codexTrapHookTrust(opts: CodexHookOpts & { cwd?: string } = {}): CodexHookTrustEntry[] {
   const plugin = installedCodexPlugin(opts);
   if (!plugin) return [];
@@ -370,11 +284,10 @@ export function codexTrapHookTrust(opts: CodexHookOpts & { cwd?: string } = {}):
       }
     }
   }
-  // The checkout's own committed project hooks, keyed by the file Codex loads.
   for (const e of opts.cwd ? codexProjectHookTrust(opts.cwd).supplied : []) {
     const reported = opts.listed?.get(e.key);
-    // A project hook is vetted by its hash, so Codex's answer only counts when the two agree.
-    const values = reported && codexHookTrustValues(reported.currentHash).trusted_hash === e.hash
+    const codexAgreesWithVettedHash = reported && codexHookTrustValues(reported.currentHash).trusted_hash === e.hash;
+    const values = codexAgreesWithVettedHash
       ? codexHookTrustValues(reported.currentHash)
       : { trusted_hash: e.hash };
     entries.push({ key: e.key, values });
@@ -383,15 +296,6 @@ export function codexTrapHookTrust(opts: CodexHookOpts & { cwd?: string } = {}):
   return entries;
 }
 
-/**
- * `lobstah doctor`: the hooks that would hold a Codex trap in each
- * configured repo at "Hooks need review" before it can sign on. Skips when
- * the Codex plugin is not installed. Read-only.
- *
- * Other plugins' hooks fail the row only when nothing gets a trap past the
- * review: with `ask`, or with `trust` when lobstah can't trust them. With
- * the default `skip`, they warn: traps start without them.
- */
 export function codexTrapHooksRow(
   repos: Record<string, { path: string }>,
   opts: CodexHookOpts = {},

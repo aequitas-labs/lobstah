@@ -80,7 +80,6 @@ describe('the card reminder at a helm turn end', () => {
 });
 
 describe('man haul arm mode', () => {
-  // A short grace window keeps the block paths fast; the window has its own tests.
   beforeEach(() => graceConfig(0.2));
 
   it('blocks with an arm instruction when queued work has no watcher', () => {
@@ -173,7 +172,6 @@ describe('man haul arm mode', () => {
   });
 });
 
-// The hook spawned async, so a registration can land while it is polling.
 const haulAsync = (): Promise<{ stdout: string; ms: number }> => new Promise((resolve, reject) => {
   const started = Date.now();
   const child = spawn(process.execPath, [cli, 'man', 'haul'], { env: { ...process.env, LOBSTAH_HOME: home }, stdio: 'pipe' });

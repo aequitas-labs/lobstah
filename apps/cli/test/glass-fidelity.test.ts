@@ -8,106 +8,26 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { FIXTURES, NOW } from './fixtures/glass-snapshots.js';
 
-/**
- * The fidelity diff: the page as it shipped before the source split
- * (fixtures/glass-legacy.html, the exact bytes the old template string
- * served) and the built page render the same DOM for the same snapshot.
- * Both pages are driven the way a reader drives them — hash links, clicks
- * on rows and chips, the settings menu, the filter controls, Escape —
- * through every tab in both views, the filters, every modal, the lobs, and
- * the preview lob; every visible section is compared after each step.
- *
- * Settings are now read-only, so their contents are excluded from the legacy
- * comparison. glass-page.test.ts and helm-chat.test.ts cover those values and
- * the refused writes. Each view is loaded from stored browser preferences.
- *
- * The comparison is canonical, and each normalization is a documented
- * difference of the Preact page, not a visible one:
- * - event handlers are listeners, not on* attributes, so on* attributes
- *   are dropped (the DOM tests click through them);
- * - attributes compare in sorted order, with style declarations
- *   whitespace-normalized and empty class/style attributes dropped;
- * - a select's chosen option is compared as its value, not a `selected`
- *   attribute;
- * - only the active tab's section is compared: the old page left a hidden
- *   tab's last render in place, the new one does not render hidden tabs;
- * - likewise the modal box only while the overlay is open: the old page
- *   left a closed modal's markup behind the hidden overlay;
- * - reports are not in the compared snapshots: the old page had no reports
- *   (glass-page.test.ts covers the reports block and the report modals);
- * - the Reports and Reviews tabs (their nav links and pages) are removed before comparing,
- *   and `title` attributes (hover text for clamped card text) are dropped:
- *   glass-reports.test.ts and glass-reviews.test.ts cover them;
- * - the card overflow rules (badge truncation, two-line meta, the card's own
- *   overflow) changed on purpose, so the computed-style check compares the
- *   table views only; glass-reports.test.ts checks the card rules.
- * - a card badge longer than 12 characters carries a `long` class (it may
- *   truncate); the class is dropped before comparing.
- * - an attachment image grew a thumb that opens the in-page image overlay
- *   (`button.thumb`); it is dropped before comparing, and
- *   glass-decisions.test.ts covers it.
- * The tab bar grew a `.navbar` wrapper and a More menu on purpose
- * (glass-navigation.test.ts tests them): More is removed, the wrapper unwraps
- * to the old `#tabs`, and the computed-style check leaves the tab bar out.
- * The PR Ack stack control is removed before comparing against the frozen
- * page; glass-pr-ack.test.ts covers its visibility, scope and behavior.
- * The glass also grew PR titles on purpose (glass-page.test.ts tests them):
- * a card's `<span class="prname"><b>#n</b> title</span>` folds back to the
- * old `<b>#n title</b>`, and a stack line's per-number `<span title>#n</span>`
- * folds back to plain text (foldPrTitles).
- * The glass also shows each trap by name on purpose (glass-page.test.ts tests
- * it): a `.trapname` link folds back to its text, and a dispatch modal's
- * `claimed by <name>` line is removed (foldPrTitles).
- * A question lob grew into a link to its card on the deck on purpose
- * (glass-page.test.ts and glass-decisions.test.ts test it): its
- * `<a class="lob" href="#decision/<key>">` folds back to the old
- * `<div class="lob">` (foldPrTitles), and the lobs are left out of the
- * computed-style check on both pages.
- * PR views intentionally replace the old PR modal; glass-pr-view.test.ts covers
- * them. Draft lobs route internally now; their destinations normalize below.
- * The glass also links each bare http(s) URL in free text on purpose
- * (glass-links.test.ts tests it): an `<a class="autolink">` folds back to
- * its text (foldPrTitles).
- * The snapshot names each trap's catches by dispatch id; the old page read
- * full dispatch objects there, so the old page is served the ids expanded
- * back into those objects (legacyWire). Both pages render the same catches.
- * /data sends dispatch summaries, and a dispatch modal fetches the rest
- * from /data/dispatch/<id>; the old page read whole dispatches from /data,
- * so it is served the whole snapshot (the harness's `whole` option). The
- * built page's modal renders the same DOM once its detail lands.
- */
-/**
- * Take what the old page never had out of a live page, so the page compares
- * with the old one: the Reports, Stats and Settings tabs, and the decision modal, the
- * new-decision alert, and the unread badge on the deck tab
- * (glass-decisions.test.ts covers those).
- */
 function withoutNewTabs(g: GlassDom): void {
-  // Helm conversations have dedicated behavior tests in glass-threads; the frozen page predates them.
-  // Provider-limited workers add a filter state the frozen page did not have.
   for (const option of g.$$('#f-verb option')) if (option.textContent === 'limited') option.remove();
   for (const el of g.$$(
     '.message-fab, #tabs a[data-tab="helm"], #page-helm, .nav-toggle, #tabs a[data-tab="settings"], #page-settings, #tabs a[data-tab="grants"], #page-grants, #tabs a[data-tab="todos"], #page-todos, #tabs a[data-tab="reports"], #page-reports, #tabs a[data-tab="reviews"], #page-reviews, #tabs a[data-tab="stats"], #page-stats, #doverlay, .dalert-live, .glass-toasts, #tabs .dbadge, .phone-helm, .phone-strip, .bottombar',
   ))
     el.remove();
-  // The phone's header parts are new (glass-phone-nav.test.ts tests them); the filter row now names its tab for them.
   const controls = g.$('.controls');
   if (controls) controls.className = 'controls';
   const bar = g.$('.navbar');
   if (bar) bar.replaceWith(...Array.from(bar.childNodes));
 }
-/** The old page knew no viewer: it always offered what a page on the machine offers. */
 const legacyShape = (d: GlassSnapshot): GlassSnapshot => ({
   ...d,
   reports: [],
   viewer: { onMachine: true, windowFocus: false, machine: 'studio', device: 'desktop' },
 });
-/** The old page's wire shape: each trap's catch ids as the dispatch objects it read. */
 const legacyWire = (d: GlassSnapshot): GlassSnapshot => {
   const shaped = legacyShape(d);
   return { ...shaped, traps: shaped.traps.map((t) => trapView(shaped, t) as unknown as GlassTrap) };
 };
-// The exact bytes served, whatever line endings the checkout gave the fixture.
 const LEGACY = fs.readFileSync(new URL('./fixtures/glass-legacy.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 const TABS = ['deck', 'dispatches', 'traps', 'prs', 'notices'];
@@ -121,12 +41,10 @@ const normStyle = (s: string) =>
     .filter(Boolean)
     .join(';');
 
-/** A canonical serialization: sorted attributes, no handlers, adjacent text merged, empty text dropped. */
 function canon(node: Node, skeletonOnly = false): string {
   let out = '';
   let text = '';
   const flush = () => {
-    // The skeleton's formatting whitespace (index.html vs the old one-line markup) is not content.
     if (skeletonOnly) text = text.trim() ? text.replace(/\s+/g, ' ') : '';
     if (text) out += JSON.stringify(text);
     text = '';
@@ -141,23 +59,17 @@ function canon(node: Node, skeletonOnly = false): string {
     const el = c as Element;
     if (el.tagName === 'SCRIPT') continue;
     if (el.tagName === 'BUTTON' && el.classList.contains('thumb')) continue;
-    // Menu icons (components/icons.ts) are new beside each view's name; the gear's replaced its ⚙.
     if (el.tagName.toLowerCase() === 'svg' && el.classList.contains('navicon')) {
       if (el.parentElement?.id === 'gearbtn') text += '⚙';
       continue;
     }
-    // Where a link out of the glass opens, and its ↗ mark, are html.ts's rule now; glass-links tests them.
     const external = el.tagName === 'A' && isExternalHref(el.getAttribute('href') ?? '', el.ownerDocument.location.origin);
-    // Every button is the Button atom now (components/button.ts): its variant and size classes and its
-    // type="button" are the atom's own; glass-button.test.ts tests them. The role classes still compare.
     const atom = el.classList.contains('btn') || (el.tagName === 'BUTTON' && el.getAttribute('type') === 'button');
-    // The modal's close was a span; it is the atom's icon button now, so a keyboard reaches it.
     const close = el.classList.contains('x');
     const attrs = [...el.attributes]
       .filter((a) => !a.name.startsWith('on') && a.name !== 'selected' && a.name !== 'title')
       .filter((a) => !(atom && el.tagName === 'BUTTON' && a.name === 'type' && a.value === 'button'))
       .filter((a) => !(close && a.name === 'aria-label'))
-      // A button's name that only repeats its title: the atom sets both on an icon button, the old page often only one.
       .filter((a) => !((el.tagName === 'BUTTON' || el.tagName === 'A') && a.name === 'aria-label' && a.value === el.getAttribute('title')))
       .filter((a) => !(external && (a.name === 'target' || a.name === 'rel')))
       .map(
@@ -182,11 +94,9 @@ function canon(node: Node, skeletonOnly = false): string {
 
 const STACK_NUMBER = /^#\d+$/;
 
-/** A copy of el with the PR-title markup in its pre-title form (see the header). */
 function foldPrTitles(el: Element): Node {
   const copy = el.cloneNode(true) as Element;
   const doc = el.ownerDocument;
-  // Transparent branding and dark-only native controls are intentional changes.
   for (const img of copy.querySelectorAll('img.glass-brand')) img.replaceWith(doc.createTextNode('🦞✨'));
   for (const n of copy.querySelectorAll('[data-helm-chat]')) n.remove();
   if (copy.querySelector('.settings')) {
@@ -196,8 +106,6 @@ function foldPrTitles(el: Element): Node {
   }
   for (const n of copy.querySelectorAll('.chip.click .dim')) n.textContent = (n.textContent ?? '').replace(/ · chat (full|brief)$/, '');
   for (const n of copy.querySelectorAll('.prack')) n.remove();
-  // Product icons replace text intentionally. Restore only their legacy representation;
-  // the worker metadata tests check the real accessible names and selection behavior.
   for (const icon of copy.querySelectorAll('.harness-icon')) {
     if (icon.parentElement?.classList.contains('worker-harness') && icon.parentElement.querySelector('b')) {
       const gap = icon.nextSibling;
@@ -205,8 +113,6 @@ function foldPrTitles(el: Element): Node {
       icon.remove();
     } else icon.replaceWith(doc.createTextNode((icon.getAttribute('aria-label') ?? '').toLowerCase()));
   }
-  // Intentional worker UI additions have functional coverage separately.
-  // Keep comparing the unrelated UI against the frozen pre-metadata page.
   for (const n of copy.querySelectorAll('.worker-details')) {
     const harness = n.querySelector('dd')?.textContent ?? '';
     const h3 = copy.querySelector('h3');
@@ -227,9 +133,6 @@ function foldPrTitles(el: Element): Node {
     n.classList.remove('worker-harness');
     if (!n.className) n.replaceWith(...n.childNodes);
   }
-  // Crawlers intentionally use the embedded pet art now.
-  // Compare unrelated markup with the frozen page; functional art tests
-  // check that the real sprite and star are always paired.
   for (const n of copy.querySelectorAll('.lob .pet-art')) {
     n.querySelector('.sprite')?.removeAttribute('style');
     n.querySelector('.star')?.setAttribute('src', '/star.png');
@@ -241,7 +144,6 @@ function foldPrTitles(el: Element): Node {
     b.textContent = name.textContent;
     name.replaceWith(b);
   }
-  // The old card wrote `#n ${title || ''}`: a PR without a title left a trailing space.
   for (const b of copy.querySelectorAll('.card .top > b')) b.textContent = (b.textContent ?? '').trimEnd();
   for (const n of copy.querySelectorAll('.claimedby')) n.remove();
   for (const n of copy.querySelectorAll('.trapname')) n.replaceWith(doc.createTextNode(n.textContent ?? ''));
@@ -268,7 +170,6 @@ function foldPrTitles(el: Element): Node {
 
 const activeTab = (g: GlassDom) => (g.$('.tabpage.on')?.id ?? 'page-deck').slice(5);
 
-/** The static skeleton: every region, tab page, and select emptied, then canonical. */
 function skeleton(g: GlassDom): string {
   withoutNewTabs(g);
   const body = g.document.body.cloneNode(true) as unknown as HTMLElement;
@@ -280,7 +181,6 @@ function skeleton(g: GlassDom): string {
   return canon(foldPrTitles(body), true);
 }
 
-/** Everything the reader can see in the page right now, section by section. */
 function capture(g: GlassDom): Record<string, string> {
   withoutNewTabs(g);
   const out: Record<string, string> = {};
@@ -288,24 +188,15 @@ function capture(g: GlassDom): Record<string, string> {
     const el = g.$('#' + id);
     out[id] = el ? canon(foldPrTitles(el)) : '<missing>';
   }
-  // A closed modal is hidden: the old page left its last markup behind the closed overlay, the new one unmounts it.
   if (g.$('#overlay')!.className !== 'open') out.modalbox = '(closed)';
-  // Settings left the overlay for a dialog (components/dialog.ts); glass-page tests it.
   if (g.$('.settings-dialog') || (out.modalbox !== '(closed)' && g.$('#modalbox .settings'))) out.modalbox = '(settings in a dialog)';
   if (g.$('.helm-dialog') || text(g.$('#modalbox h3')).startsWith('⛵')) out.modalbox = '(helm in a dialog)';
   const tab = activeTab(g);
   out.tab = tab;
-  // The glass intentionally grew a trap-window action in these two views.
-  // Their new affordance has its own DOM tests; keep comparing all other
-  // regions against the frozen pre-action page.
   out.page = tab === 'deck' || tab === 'traps' ? '(trap window action changed)' : canon(foldPrTitles(g.$('#' + tab)!));
-  // Dispatch cards were redrawn on the shared card (components/card.ts); glass-cards-deck tests them. The table is still compared.
   if (tab === 'dispatches' && g.$('#dispatches .cards')) out.page = '(dispatch cards redrawn)';
-  // So were PR cards (glass-page tests them); the PRs table is still compared.
   if (tab === 'prs' && g.$('#prs .cards')) out.page = '(PR cards redrawn)';
-  // The PRs tab lists only owned PRs (prs.ts); glass-prs-tab tests it.
   if (tab === 'prs') out.page = '(PRs tab lists owned PRs)';
-  // Shared page headings intentionally differ on these tabs; glass-sections.test.ts covers their labels and routes.
   if (tab === 'dispatches' || tab === 'notices') out.page = '(shared page heading changed)';
   if (text(g.$('#modalbox h3')).startsWith('🪤')) out.modalbox = '(trap window action changed)';
   for (const id of CONTROLS) {
@@ -344,7 +235,6 @@ async function control(g: GlassDom, id: string, value: string | boolean, type = 
 }
 async function openRow(g: GlassDom, tab: string, label: string) {
   await g.go('#' + tab);
-  // A stack of PRs is one card that opens to its members' cards (prs.ts StackCard): open each before looking for a PR's card.
   for (const stack of g.$$(`#${tab} .stackcard[aria-expanded="false"]`)) await click(g, stack);
   await click(
     g,
@@ -355,7 +245,6 @@ async function openRow(g: GlassDom, tab: string, label: string) {
 
 type Step = { name: string; run: (g: GlassDom) => Promise<void> };
 
-/** Every view the page shows for a snapshot: tabs × views, filters, every modal — as a reader reaches them. */
 function steps(d: GlassSnapshot, view: 'table' | 'cards'): Step[] {
   const out: Step[] = [];
   for (const tab of TABS) out.push({ name: `${view} #${tab}`, run: (g) => g.go('#' + tab) });
@@ -437,8 +326,6 @@ describe('glass fidelity: the built page renders the legacy page’s DOM', () =>
     }, 60_000);
   }
 
-  // The CSS moved to glass.css and its literals became tokens (custom
-  // properties): every visible element's computed style must come out the same.
   it('every visible element computes the same style under glass.css as under the legacy stylesheet', async () => {
     const computed = async (page: string) => {
       const d = FIXTURES['every-attention']!();
@@ -448,13 +335,6 @@ describe('glass fidelity: the built page renders the legacy page’s DOM', () =>
         withoutNewTabs(g);
         const hidden = [...g.$$('.tabpage:not(.on)'), ...(g.$('#overlay')!.className === 'open' ? [] : [g.$('#modalbox')!])];
         g.$$('body *')
-          // PR status cells use shared tags now; behavioral coverage lives in glass-pr-view and glass-reviews.
-          // PR names and stack numbers grew title markup (see the header); their styles have DOM tests of their own.
-          // Trap names grew a link and a modal line (see the header); glass-page.test.ts tests them.
-          // The PRs tab grew Open and Closed sections, and Closed its own table frame; glass-prs-tab.test.ts tests them.
-          // A question lob became a link (see the header); the lobs have DOM tests of their own.
-          // Every button is the Button atom (components/button.ts), sized and colored there; glass-button.test.ts tests it.
-          // A verb cell is colored as its icon is (components/run-status.ts VERB_TONE); glass-verb-icons.test.ts tests it.
           .filter(
             (el) =>
               !el.matches(
@@ -467,7 +347,6 @@ describe('glass fidelity: the built page renders the legacy page’s DOM', () =>
             const props = Array.from({ length: cs.length }, (_, k) => cs.item(k))
               .filter((p) => p !== 'color-scheme')
               .sort();
-            // extlink only draws the ↗ after a link out of the glass (see canon); the link's own style is compared.
             const cls = el.className.replace(/(^| )extlink(?= |$)/, '').trim();
             out.push(`${label} ${i} ${el.tagName}.${cls} ` + props.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(';'));
           });
@@ -484,8 +363,6 @@ describe('glass fidelity: the built page renders the legacy page’s DOM', () =>
       }
       return out;
     };
-    // Prettier writes glass.css numbers with a leading zero (.55 → 0.55), which
-    // happy-dom reports verbatim; the value is the same.
     const norm = (s: string) => s.replace(/(?<![\d.])0\.(\d)/g, '.$1');
     const unaffected = (s: string) => /^table#(?:dispatches|prs|notices) /.test(s);
     const [legacy, built] = [

@@ -10,7 +10,6 @@ import { configuredTrapSlots, harnessProcessAlive, sessionHolders, sessionHolder
 import { focusRegistration } from './focus.js';
 import { harnessCommand, macTerminalAdapter, tmuxTerminalAdapter, startTimeoutSecs, type TerminalAdapter } from './throw.js';
 
-/** Launch-only folder trust preserves an explicit untrusted ancestor and never inspects or trusts repo hooks. */
 function configuredCodexFolderArgs(cwd: string): string[] {
   const configFile = path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'config.toml');
   let projects: Record<string, { trust_level?: string }> = {};
@@ -19,17 +18,15 @@ function configuredCodexFolderArgs(cwd: string): string[] {
   const canonical = fs.realpathSync.native(cwd);
   for (const [folder, project] of Object.entries(projects)) {
     let ancestor = path.resolve(folder);
-    try { ancestor = fs.realpathSync.native(ancestor); } catch { /* Keep the recorded spelling when its folder is absent. */ }
+    try { ancestor = fs.realpathSync.native(ancestor); } catch { }
     const relative = path.relative(ancestor, canonical);
     if (project.trust_level === 'untrusted' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) return [];
   }
   return ['-c', `projects={${JSON.stringify(canonical)}={trust_level="trusted"}}`];
 }
 
-/** A configured start never creates a git checkout or substitutes a terminal for a desktop session. */
 export type ConfiguredThrowResult = DesktopStartResult | { state: 'listening' | 'starting' | 'live'; profile: string; trapId: string; seconds: number; registration?: TrapRegistration };
 
-/** Start the profile's actual surface; a desktop returns a concrete app-start card for its next turn. */
 export async function throwConfiguredTrap(config: Config, name: string, by: string, options: { command?: string; adapter?: TerminalAdapter; timeoutSecs?: number; pollMs?: number; listHooks?: (cwd: string) => Promise<CodexHookList | undefined>; tmux?: TmuxRunner } = {}): Promise<ConfiguredThrowResult> {
   const profile = config.traps?.[name];
   if (!profile) throw new Error(`unknown configured trap trap:${name}`);
@@ -38,12 +35,10 @@ export async function throwConfiguredTrap(config: Config, name: string, by: stri
   if (profile.surface === 'claude-desktop') return requestDesktopStart(config, name, by, options.command);
   const priorSlot = configuredTrapSlots(name)[0], roster = priorSlot ? readRoster(priorSlot.trapId) : undefined;
   if (roster?.harnessProcess && harnessProcessAlive(roster.harnessProcess)) throw new Error(`trap:${name} still has a running ${roster.harness} process; return to its session instead of starting another writer`);
-  // A saved session held anywhere must not gain a second terminal writer.
   if (roster?.sessionId) {
     const holders = sessionHolders(roster.sessionId);
     if (holders.length) throw new Error(`not starting trap:${name}: ${sessionHolderText(roster.sessionId, holders)}`);
   }
-  // A stale duplicate roster claim starts cold, as the repo throw path does.
   const resumeSession = roster?.harness === profile.harness && !sessionClaimedElsewhere(roster.sessionId, roster.trapId) ? roster.sessionId : undefined;
   const slot = withConfiguredTrapSlot(name, profile, undefined, (instance) => instance);
   const command = options.command ?? 'lobstah';
@@ -73,7 +68,6 @@ export async function throwConfiguredTrap(config: Config, name: string, by: stri
   return { state: 'starting', profile: name, trapId: slot.trapId, seconds: (Date.now() - started) / 1000 };
 }
 
-/** Use this build's entry point in a preview without changing the installed CLI or its configuration. */
 export function configuredSignOnCommand(): string {
   return `${shellQuote(process.execPath)} ${shellQuote(process.argv[1]!)}`;
 }

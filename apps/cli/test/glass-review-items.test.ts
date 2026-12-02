@@ -55,7 +55,6 @@ describe('the item card', () => {
     expect(card.querySelector('.gavatar')?.getAttribute('title')).toBe('requested by: dana');
     expect(card.classList.contains('gedge-bad')).toBe(true);
     expect(card.querySelector('.gactions .gopenbtn')?.getAttribute('href')).toBe('https://github.com/acme/web/pull/7/files');
-    // The review controls stay in the bar, before Open.
     expect(text(card.querySelector('.gactions'))).toContain('Review (draft)');
   });
 

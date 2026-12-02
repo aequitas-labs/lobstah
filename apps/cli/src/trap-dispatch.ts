@@ -7,20 +7,13 @@ import { swapTrapCatch } from './trap-swap.js';
 import { throwNew, throwTrap } from './throw.js';
 import type { ThrowOptions } from './throw.js';
 
-/** Launch and handover operations used by the daemon's dispatch pass. */
 export interface TrapDispatchOptions extends Pick<ThrowOptions, 'adapter' | 'timeoutSecs' | 'pollMs' | 'listHooks'> {
-  /** Tests replace the handover without stopping a real session. */
   swap?: typeof swapTrapCatch;
 }
 
-/**
- * The daemon owns starts; trap-only work stays unaddressed until a real
- * claimant takes it. A slow or failed start cannot reserve that work.
- */
 export function createTrapDispatchScheduler(options: TrapDispatchOptions = {}) {
   const running = new Set<string>();
   return (cfg: Config, now: number, log: (message: string) => void): void => {
-    // A separate daemon owns the swap: ending the writer must not kill the handover itself.
     for (const trap of listTraps()) {
       const bait = unreportedTrapBait(trap);
       if (!bait || !needsFreshTrapSession(bait.descriptor) || cancelRequested(bait.id, bait.lane)) continue;
@@ -53,23 +46,17 @@ export function createTrapDispatchScheduler(options: TrapDispatchOptions = {}) {
       if (!d.repo || d.target || running.has(key)) continue;
       const failures = listNotices(Number.MAX_SAFE_INTEGER).filter((n) =>
         n.kind === 'trap-start-failed' && n.repo === d.repo && n.at >= since);
-      // Notices persist across daemon restarts, including throws that withdrew
-      // their reservation. Do not keep retrying a quota-exhausted trap for this work.
       const failed = new Set(failures.flatMap((n) => n.refId ? [n.refId] : []));
       const choice = selectRepoTrap(cfg, d.repo, d.harness, now, failed);
       if (choice.action === 'reuse' || choice.action === 'wait') continue;
       if (listReservations().some((r) => r.repo === d.repo && !r.failedAt &&
         Date.parse(r.deadline) >= now && (!d.harness || r.harness === d.harness))) continue;
-      // After exhausted candidates, wait for a real listener instead of making
-      // a succession of new traps. A later dispatch can try starting again.
       if (choice.action === 'new' && failures.length) continue;
       running.add(key);
       let label = choice.action === 'return' ? trapRepoLabel(choice.row) : `new ${d.repo} trap`;
       const trapId = choice.action === 'return' ? choice.row.trapId : undefined;
-      // The async start reserves before its first await, so another group sees
-      // that fence immediately. Its sign-on wait never holds the daemon tick.
       void (async () => {
-        if (!queuedDescriptor(d.id, lane)) return; // A listener won before startup began.
+        if (!queuedDescriptor(d.id, lane)) return;
         const opts = { ...options, cfg, onLaunch: (launch: { trap: string }) => { label = withTrapRepo(d.repo, launch.trap); } };
         if (choice.action === 'return') await throwTrap({ ...opts, address: `wt:${choice.row.trapId}` });
         else await throwNew({ ...opts, repo: d.repo!, harness: choice.harness ?? d.harness, reason: choice.why });

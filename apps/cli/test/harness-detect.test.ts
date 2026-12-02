@@ -8,9 +8,8 @@ import { ensureLayout, listNotices, readTrap } from '@lobstah/core';
 import { detectHarness, harnessFromSessionId } from '../src/harness-detect.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// Real ids from this machine (see the comment in harness-detect.ts).
-const CODEX_ID = '01a0ceb8-b9bd-7d42-927c-c52a334b8e2d'; // UUIDv7
-const CLAUDE_ID = '19a4f6e4-1341-492c-86a2-0d9261f5c632'; // UUIDv4
+const CODEX_ID = '01a0ceb8-b9bd-7d42-927c-c52a334b8e2d';
+const CLAUDE_ID = '19a4f6e4-1341-492c-86a2-0d9261f5c632';
 const BOTH = { CODEX_HOME: '/x', CLAUDE_CODE_SESSION_ID: 'y' };
 
 describe('detectHarness', () => {
@@ -34,7 +33,6 @@ describe('detectHarness', () => {
     const r = detectHarness({ sessionId: 's-helm', env: BOTH });
     expect(r.harness).toBeUndefined();
     expect(r.reason).toMatch(/both CLAUDE\* and CODEX\* are set.*neither a UUIDv7.*nor a UUIDv4/);
-    // a UUID of another version is no better than garbage
     expect(detectHarness({ sessionId: '01a0ceb8-b9bd-1d42-927c-c52a334b8e2d', env: BOTH }).harness).toBeUndefined();
   });
 
@@ -62,7 +60,6 @@ describe('detectHarness', () => {
   });
 });
 
-// End to end: soak from a linked worktree of a throwaway repo.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 let tmp: string;
 let home: string;
@@ -85,7 +82,6 @@ afterEach(() => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** Run soak in the worktree with exactly the given harness env (the runner's own is stripped). */
 function soak(env: Record<string, string>, ...args: string[]) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX')));
   return spawnSync(process.execPath, [cli, 'soak', ...args], {
@@ -121,7 +117,7 @@ describe('soak — the harness is inferred', () => {
   it('a re-soak keeps the registered harness; a differing --harness wins, updates it, and says so', () => {
     expect(soak({ CODEX_HOME: '/x' }, '--session', CLAUDE_ID).status).toBe(0);
     expect(trap().harness).toBe('codex');
-    const again = soak({ CLAUDECODE: '1' }); // same session, from the anchor file
+    const again = soak({ CLAUDECODE: '1' });
     expect(again.stdout).toContain('harness: codex (as signed on)');
     const flipped = soak({}, '--harness', 'claude');
     expect(flipped.stdout).toContain('harnessChanged: codex → claude (registration updated)');

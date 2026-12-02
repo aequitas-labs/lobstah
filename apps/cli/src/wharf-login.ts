@@ -15,7 +15,7 @@ export function systemBoatName(): string {
     try {
       const short = childProcess.execFileSync('/usr/sbin/scutil', ['--get', 'LocalHostName'], { encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       if (short) return cleanBoatName(short);
-    } catch { /* A missing short system name falls back to the hostname. */ }
+    } catch { }
   }
   return cleanBoatName(os.hostname().split('.')[0]);
 }
@@ -32,24 +32,18 @@ function importedCredential(file: string): string {
     return bytes.subarray(0, length).toString('utf8').trim();
   } finally { if (file !== '-') fs.closeSync(descriptor); }
 }
-/**
- * Whether this terminal can open a browser: a person at a terminal (stdout is
- * a TTY), not over SSH, not in CI, and on Linux only with a display.
- */
 export function canOpenBrowser(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, tty = !!process.stdout.isTTY): boolean {
   if (!tty || env.CI || env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return false;
   return platform === 'darwin' || platform === 'win32' || !!(env.DISPLAY || env.WAYLAND_DISPLAY);
 }
-/** Open a link in the default browser. A failure is quiet: the link is printed as well. */
 export function openBrowser(url: string): void {
   const [command, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]];
   try {
     const child = childProcess.spawn(command, args, { stdio: 'ignore', detached: true });
     child.on('error', () => {});
     child.unref();
-  } catch { /* The printed link still works. */ }
+  } catch { }
 }
-/** A link on the glass host the CLI may print or open: https, or http on this machine, with no credentials. */
 function approvalLink(value: unknown, origin?: string): URL | undefined {
   if (typeof value !== 'string') return undefined;
   let url: URL; try { url = new URL(value); } catch { return undefined; }
@@ -74,6 +68,8 @@ async function authPost(scope: WharfScope, path: string, body: unknown): Promise
   if (!data || typeof data !== 'object' || Array.isArray(data) || response.status >= 300 && response.status < 400) throw new Error('invalid wharf login response');
   return { status: response.status, data: data as Record<string, unknown> };
 }
+const SLOW_DOWN_EXTRA_SECS = 5;
+
 export async function wharfLogin(scope: WharfScope, action: string, opts: Options): Promise<void> {
   if (process.env.LOBSTAH_WHARF_AGENT === '1') throw new Error('job subprocesses cannot enroll or store boat credentials');
   if (action === 'logout') {
@@ -83,10 +79,8 @@ export async function wharfLogin(scope: WharfScope, action: string, opts: Option
     return;
   }
   if (opts.has('--helm') && opts.has('--work-only')) throw new Error('choose --helm or --work-only, not both');
-  // A mirror boat shows its own fleet on the hosted glass: it asks for mirror and read only, never work or the helm.
   const mirror = opts.has('--mirror');
   if (mirror && (opts.has('--helm') || opts.has('--work-only'))) throw new Error('--mirror asks for mirror and read only; drop --helm and --work-only');
-  // A mirror boat may also ask to read every other mirror boat's walking list, so its pet walks them.
   const attention = opts.has('--attention');
   if (attention && !mirror) throw new Error('--attention goes with --mirror: only a mirror boat reads other boats\' items');
   const credentialFile = opts.opt('--credential-file');
@@ -109,12 +103,11 @@ export async function wharfLogin(scope: WharfScope, action: string, opts: Option
   if (typeof code.device_code !== 'string' || code.device_code.length > 256 || typeof code.user_code !== 'string' || !/^[A-Za-z0-9-]{1,128}$/.test(code.user_code) || typeof code.verification_uri !== 'string') throw new Error('invalid boat approval code');
   const page = approvalLink(code.verification_uri);
   if (!page) throw new Error('invalid boat approval URL');
-  // The link that carries the code, so the browser opens straight to this boat's approval.
   const url = approvalLink(code.verification_uri_complete, page.origin) ?? page;
   const expires = Number(code.expires_in), requested = Number(opts.opt('--timeout') ?? expires);
   if (!Number.isFinite(expires) || expires <= 0 || expires > 3600 || !Number.isFinite(requested) || requested <= 0) throw new Error('invalid boat approval timeout');
-  let interval = Number(code.interval ?? 5);
-  if (!Number.isFinite(interval) || interval < 1 || interval > 30) throw new Error('invalid boat approval interval');
+  let pollIntervalSecs = Number(code.interval ?? 5);
+  if (!Number.isFinite(pollIntervalSecs) || pollIntervalSecs < 1 || pollIntervalSecs > 30) throw new Error('invalid boat approval interval');
   const access = mirror ? (attention ? 'mirror + attention + read' : 'mirror + read') : steering === 'none' ? 'work only' : `work + ${steering}`;
   const opening = canOpenBrowser();
   console.log(`Approve boat ${name} (${access}) at ${url.href}, code ${code.user_code}.${opening ? ' Opening it in your browser.' : ''} The browser can approve${mirror ? '' : ', lower access,'} or refuse.`);
@@ -127,10 +120,10 @@ export async function wharfLogin(scope: WharfScope, action: string, opts: Option
       if (process.env[scope.location.tokenEnv]) console.log(`Unset ${scope.location.tokenEnv} to use the saved login; environment credentials take precedence.`);
       console.log(JSON.stringify({ loggedIn: true, boat: { id: result.data.id, name: result.data.name, permissions: result.data.permissions } })); return;
     }
-    // A rate-limited poll (429) is busy, not refused: wait longer and ask again.
-    if (result.data.error === 'slow_down' || result.status === 429) interval += 5;
+    const rateLimitedNotRefused = result.data.error === 'slow_down' || result.status === 429;
+    if (rateLimitedNotRefused) pollIntervalSecs += SLOW_DOWN_EXTRA_SECS;
     else if (result.data.error !== 'authorization_pending') throw new Error('boat approval refused, expired, or invalid; nothing was saved');
-    await new Promise((resolve) => setTimeout(resolve, Math.min(interval * 1000, Math.max(0, deadline - Date.now()))));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalSecs * 1000, Math.max(0, deadline - Date.now()))));
   }
   throw new Error('boat approval timed out; nothing was saved');
 }

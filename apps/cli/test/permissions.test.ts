@@ -30,7 +30,6 @@ afterEach(() => {
 
 const NO_EXT = { environment: [], allow: [], deny: [], codex: { forbidden: [], prompt: [], allow: [] } };
 const profile = (p: Partial<Profile>): Profile => ({ ...EMPTY_PROFILE, ...p });
-/** A person's terminal: no agent variables, Claude settings in the temp home. */
 const person = () => ({ CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'no-codex') }) as NodeJS.ProcessEnv;
 const run = async (sub: string | undefined, opts: { yes?: boolean; env?: NodeJS.ProcessEnv; tty?: boolean; ask?: () => boolean } = {}) => {
   const out: string[] = [];
@@ -74,7 +73,6 @@ describe('merging into Claude Code settings', () => {
       permissions: { allow: ['Bash(npm run test *)', 'Edit(//w/**)'], defaultMode: 'auto', deny: ['Bash(env pull *)'] },
       autoMode: { environment: ['$defaults', 'ctx'] },
     });
-    // The user's own rule is never claimed: removing the profile leaves it.
     expect(plan.owned).toEqual({ environment: ['$defaults', 'ctx'], allow: ['Edit(//w/**)'], deny: ['Bash(env pull *)'] });
     expect(planProfile(plan.settings, EMPTY_PROFILE, plan.owned).settings).toEqual(USER);
   });
@@ -97,7 +95,6 @@ describe('merging into Claude Code settings', () => {
     expect(planProfile(edited, EMPTY_PROFILE, first.owned).settings).toEqual({ autoMode: { environment: ['$defaults', 'mine'] } });
     const newer = '**lobstah rule**: newer text';
     expect(planProfile(edited, profile({ environment: [newer] }), first.owned).settings).toEqual({ autoMode: { environment: ['$defaults', 'mine', newer] } });
-    // Without an owned entry under that heading, the same text is the user's and never claimed.
     expect(planProfile(edited, profile({ environment: [next] })).owned.environment).toEqual([]);
   });
 

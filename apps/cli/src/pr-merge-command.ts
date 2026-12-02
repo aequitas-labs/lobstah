@@ -3,14 +3,12 @@ import { ghPrViewDirect, loadConfig, parsePrRef, prEvidence, readPr, upsertPr, t
 import { cancelPrMerge, prMergeMethod, requestPrMerge } from './pr-merge.js';
 import { UsageError } from './usage.js';
 
-/** Repository settings GitHub permits for a merge authorization. */
 export interface RepositoryMergeMethods {
   mergeCommitAllowed: boolean;
   squashMergeAllowed: boolean;
   rebaseMergeAllowed: boolean;
 }
 
-/** Read allowed methods rather than guessing what GitHub will accept. */
 function repositoryMethods(repo: string): RepositoryMergeMethods {
   const result = spawnSync('gh', ['repo', 'view', repo, '--json', 'mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed'], {
     encoding: 'utf8', timeout: 20_000, windowsHide: true,
@@ -19,7 +17,6 @@ function repositoryMethods(repo: string): RepositoryMergeMethods {
   return JSON.parse(result.stdout) as RepositoryMergeMethods;
 }
 
-/** Validate and store the helm's explicit authorization, without performing a merge. */
 export function mergeWhenGreenCommand(
   positionals: string[],
   flags: { opt: (name: string) => string | undefined; has: (name: string) => boolean },

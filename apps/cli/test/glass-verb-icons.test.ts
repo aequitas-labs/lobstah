@@ -7,13 +7,6 @@ import { NOW, acceptanceFleet, ago, trapStatesFleet } from './fixtures/glass-sna
 import { VERB_TONE, isIconVerb, verbIconLabel } from '../../../packages/glass-ui/ui/components/run-status.js';
 import type { VerbIconVerb } from '../../../packages/glass-ui/ui/components/run-status.js';
 
-/**
- * A dispatch's verb is an icon in a small pill on its card and deck row
- * (components/run-status.ts VerbIcon), and every state has one colour
- * meaning: amber in progress, green done or idle and listening, grey paused,
- * not listening or signed off, red blocked or failed, blue needs a decision.
- */
-
 let pages: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(pages.map((g) => g.close()));
@@ -28,7 +21,6 @@ async function page(d: GlassFullSnapshot, hash: string, view: 'cards' | 'table' 
   return g;
 }
 
-/** Each verb: its icon's tone, its accessible name, and a mark of its drawing. */
 const VERBS: Array<{ verb: VerbIconVerb; tone: string; label: string; draws: string }> = [
   { verb: 'working', tone: 'warn', label: 'Working · 12m', draws: '.runspin' },
   { verb: 'needs-decision', tone: 'info', label: 'Needs decision · 5m · waiting on person', draws: 'g[transform] path' },
@@ -40,7 +32,6 @@ const VERBS: Array<{ verb: VerbIconVerb; tone: string; label: string; draws: str
 const SINCE: Record<VerbIconVerb, number> = { working: 12 * MIN, 'needs-decision': 5 * MIN, blocked: 40_000, paused: 180 * MIN, done: 2 * MIN, failed: 8 * MIN, queued: MIN, limited: MIN, unknown: MIN };
 const WAITING: Partial<Record<VerbIconVerb, string>> = { 'needs-decision': 'person', paused: 'heavy' };
 
-/** One in-flight dispatch in each verb, newest first in the list's order. */
 function verbsFleet(): GlassFullSnapshot {
   const d = acceptanceFleet();
   const base = d.dispatches.find((x) => x.id.startsWith('bbbbbbbb'))!;
@@ -89,7 +80,6 @@ describe('a dispatch card', () => {
     expect(icon.getAttribute('aria-label')).toBe(label);
     expect(icon.getAttribute('title')).toBe(label);
     expect(icon.querySelector(`svg[aria-hidden="true"] ${draws}`)).toBeTruthy();
-    // The word is the icon's name, not its text: no chip, no emoji.
     expect(card.querySelector('.gtop .gchip')).toBeNull();
     expect(text(icon)).toBe('');
   });
@@ -147,7 +137,6 @@ describe('one colour meaning', () => {
     });
     const signedOff = { ...d.traps.find((t) => t.trapId === 'stale')!, trapId: 'gone', live: false };
     d.traps.push(reserved('starting', false), reserved('failed', true), signedOff);
-    // By trap id: working, starting, listening, parked, not listening (stale), signed off (gone), start failed.
     const want: Record<string, string> = { working: 'warn', starting: 'warn', listening: 'ok', parked: 'dim', stale: 'dim', gone: 'dim', failed: 'bad' };
     const g = await page(d, '#traps', 'table');
     const rows = g.$$('#traps tr.rowhead');
@@ -159,7 +148,6 @@ describe('one colour meaning', () => {
       }),
     );
     expect(got).toEqual(want);
-    // The cards' chips stay words, in the same tones.
     const cards = await page(d, '#traps');
     for (const [id, tone] of Object.entries(want)) {
       const card = cards.$$('#traps .card').find((c) => c.querySelector('.gtitle')?.getAttribute('title') === `wt:${id}`)!;

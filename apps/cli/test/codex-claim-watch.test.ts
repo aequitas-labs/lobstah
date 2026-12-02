@@ -18,7 +18,6 @@ afterEach(() => {
   removeTempDir(home);
 });
 
-/** A Codex trap that claimed ID; returns the trap and when it claimed. */
 function claimedCodexTrap(over: Partial<TrapRegistration> = {}): { trap: TrapRegistration; at: number } {
   const worktree = path.join(home, 'wt');
   fs.mkdirSync(worktree, { recursive: true });
@@ -30,7 +29,6 @@ function claimedCodexTrap(over: Partial<TrapRegistration> = {}): { trap: TrapReg
 }
 const WAKE_MS = 120_000;
 const LOBSTAH_PANE = { tmuxPane: '%7', tmuxSocket: '/private/tmp/tmux-501/lobstah' };
-/** The bottom of an idle Codex TUI, as tmux captures it. */
 const IDLE = '  Worked for 2h 31m 55s • 2:54 PM\n› Ask Codex to do anything\n  GPT-6-Luna high · ~/wt · Soak a…\n  ? for shortcuts    ⚠ 6 warnings · f2 to view\n';
 
 describe('the Codex claim watch', () => {

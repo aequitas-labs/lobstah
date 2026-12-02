@@ -13,14 +13,6 @@ import { NOW } from './fixtures/glass-snapshots.js';
 import { RUN_KEY, glassRun, runCardFleet } from './fixtures/run-card.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Run cards, PR 1 (ume 3ef69c1d-026, intent run-card-post): `man ask --run`
- * posts a card that carries its script whole with the stored copy's hash, a
- * trap proposes a script with `report needs-decision --run`, and the glass
- * shows the script, its flagged characters and what runs it, with Run
- * disabled until a passkey is set up.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const D = 'aaaaaaaa-1111-4000-8000-0000000000d1';
 
@@ -44,7 +36,6 @@ function lobstah(...args: string[]) {
   delete env.CLAUDE_CODE_SESSION_ID;
   return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, timeout: 15_000 });
 }
-/** What the CLI said, on either stream. */
 const said = (res: ReturnType<typeof lobstah>): string => `${res.stdout}${res.stderr}`;
 const write = (name: string, body: string) => {
   const file = path.join(src, name);
@@ -133,7 +124,6 @@ describe('a run card in the glass', () => {
     expect(card.textContent).toContain('the agent sees the exit code and output, with secrets removed');
     const input = card.querySelector('.runinput input') as HTMLInputElement;
     expect(input.getAttribute('type')).toBe('password');
-    // Run sits in the dock's one row of actions, beside Decline; the card body has none.
     expect(card.querySelector('.runbtn')).toBeNull();
     const row = g.$('#doverlay .ddock .runfoot .runactions')!;
     const run = row.querySelector('.runbtn') as HTMLButtonElement;
@@ -141,7 +131,6 @@ describe('a run card in the glass', () => {
     expect([...row.children].map((b) => b.textContent?.trim())).toEqual(['Run', '1Decline']);
     expect(g.$('#doverlay .ddock .runnote')!.textContent).toContain('Set up a passkey in Configuration');
     expect(g.$$('#doverlay .dopt').map((b) => b.textContent?.trim())).toEqual(['1Decline']);
-    // A run card also takes a reply, sent with Send; Decline sends at once.
     expect(g.$('#doverlay .ddock textarea')).toBeTruthy();
     expect(g.$('#doverlay .ddock .dsend')).toBeTruthy();
   });
@@ -154,7 +143,6 @@ describe('a run card in the glass', () => {
     expect(icon.getAttribute('role')).toBe('img');
     expect(icon.getAttribute('aria-label')).toBe('Run card');
     expect(icon.nextElementSibling!.className).toBe('dtitle');
-    // No pill: the terminal alone, in the row's grey.
     expect(icon.className).toBe('runkind');
   });
 
@@ -237,7 +225,6 @@ describe('a run card in the glass', () => {
     expect(g.$('#doverlay .runbtn')?.textContent).toBe('Run again');
     expect(g.$$('#doverlay .dopt')).toHaveLength(0);
     const dismiss = g.$$('#doverlay .runfoot button').find((button) => button.textContent === 'Dismiss') as HTMLButtonElement;
-    // Run again and Dismiss share the dock's one row.
     expect([...dismiss.closest('.ddock .runactions')!.children].map((b) => b.textContent)).toEqual(['Run again', 'Dismiss']);
     dismiss.click();
     await g.settle();
@@ -288,7 +275,6 @@ describe('a run card in the glass', () => {
   });
 
   it('wraps a long path, hash or name at phone width, and lets each row of the card shrink', () => {
-    // happy-dom lays nothing out, so this reads the stylesheet; the PR's 375px screenshots show the result.
     const css = fs.readFileSync(new URL('../../../packages/glass-ui/ui/glass.css', import.meta.url), 'utf8');
     const rule = (sel: string) => {
       const at = css.indexOf(`\n${sel} {`);

@@ -25,12 +25,6 @@ import type { GlassDom, GlassDomOptions } from './glass-dom.js';
 import { NOW, acceptanceFleet } from './fixtures/glass-snapshots.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Presence and show: open glass pages report themselves, and the local pet or
- * CLI asks the page in front to show an item instead of opening a new tab.
- */
-
-/** The Claude desktop app's Browser pane drops only ` Electron/<v>` from Electron's user agent (app.asar, 2.16120.0). */
 const CLAUDE_PANE_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Claude/2.16120.0 Chrome/138.0.7204.251 Safari/537.36';
 const CLAUDE_ELECTRON_UA =
@@ -107,7 +101,6 @@ describe('GlassPresence', () => {
     expect(p.seen('page-app', true, CHROME_UA, true)).toEqual({ id: show.id, hash: '#report/r-1' });
     now += 10_001;
     expect(p.show('#prs', true)).toEqual({ delivered: false });
-    // Legacy selection and its existing expiry still work.
     expect(p.show('#prs').delivered).toBe(true);
   });
   it('has no target until a page is seen, and forgets a page after three minutes', () => {
@@ -127,7 +120,6 @@ describe('GlassPresence', () => {
     now += 1000;
     p.seen('page-chrome', false, CHROME_UA);
     expect(p.target()).toMatchObject({ id: 'page-claude', host: 'claude' });
-    // Once nothing is on screen, the latest page seen wins.
     now += 20_000;
     p.seen('page-chrome', false, CHROME_UA);
     expect(p.target()).toMatchObject({ id: 'page-chrome', host: 'chrome' });
@@ -161,7 +153,6 @@ describe('GlassPresence', () => {
     const second = p.show('#report/r-1');
     expect(p.seen('page-chrome', false, CHROME_UA)).toEqual({ id: second.id, hash: '#report/r-1' });
     p.show('#prs');
-    // The page stops reporting: past three minutes it and its show are gone.
     now += PRESENCE_RECENT_MS + 1;
     expect(p.target()).toBeUndefined();
     expect(p.seen('page-chrome', true, CHROME_UA)).toBeNull();
@@ -185,7 +176,6 @@ describe('the show secret', () => {
     expect(ensureShowSecret()).toBe(secret);
     if (process.platform !== 'win32') {
       expect(fs.statSync(showSecretPath()).mode & 0o777).toBe(0o600);
-      // A file others can read is no secret.
       fs.chmodSync(showSecretPath(), 0o644);
       expect(readShowSecret()).toBeUndefined();
     }
@@ -210,7 +200,6 @@ describe('the glass server', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  /** A raw request: node's fetch will not send a Host of our choosing. */
   const raw = (
     pathname: string,
     opts: { method?: string; headers?: Record<string, string>; body?: string } = {},
@@ -300,7 +289,6 @@ describe('the glass server', () => {
     expect((await show('#prs', { 'x-lobstah-show-secret': 'f'.repeat(64) })).status).toBe(403);
     expect((await show('#prs', { 'content-type': 'text/plain' })).status).toBe(403);
     expect((await raw('/api/show', { method: 'GET', headers: { 'x-lobstah-show-secret': secret } })).status).toBe(405);
-    // Nothing was queued by the refused requests.
     expect((await presence('page-chrome1', 'visible', CHROME_UA)).body).toEqual({ ok: true, show: null });
   });
 
@@ -352,10 +340,9 @@ describe('the glass page', () => {
     expect(g.intervals()).toEqual([30_000]);
     expect(vis(g.presence().at(-1))).toBe('hidden');
     const before = g.presence().length;
-    await g.poll(); // the heartbeat interval
+    await g.poll();
     expect(g.presence().length).toBe(before + 1);
     expect(g.presence().every((u) => new URLSearchParams(u.split('?')[1]).get('page') === id)).toBe(true);
-    // Presence calls are not the page's requests.
     expect(g.posts()).toEqual([]);
   });
 
@@ -366,7 +353,6 @@ describe('the glass page', () => {
     await g.poll();
     expect(g.window.location.hash).toBe('#prs');
     await g.go('#traps');
-    // The same id again (a retried answer) does not move the page.
     g.queueShow({ id: 'show-1', hash: '#prs' });
     await g.poll();
     expect(g.window.location.hash).toBe('#traps');

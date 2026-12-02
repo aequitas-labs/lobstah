@@ -9,11 +9,6 @@ import type { GlassDom, GlassDomOptions } from './glass-dom.js';
 import { NOW, PR_TITLES, acceptanceFleet, ago, emptyFleet, everyAttentionFleet, trapStatesFleet } from './fixtures/glass-snapshots.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * The spyglass page, tested as a page: the built HTML loads into happy-dom,
- * /data answers with a fixture snapshot, and every assertion reads the DOM.
- */
-
 let open: GlassDom[] = [];
 let home: string;
 it.each([
@@ -46,18 +41,14 @@ async function page(d: GlassSnapshot, opts: Partial<GlassDomOptions> = {}): Prom
   return g;
 }
 const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-/** An Open control as a person reads it: its words in a table or modal, its ↗ icon alone on a card. */
 const openLabel = (el: Element | null | undefined): string => (el?.querySelector('svg.openicon') && !text(el) ? '↗ Open' : text(el));
-/** Whether a section shows an Open control, in words or as a card's icon. */
 const hasOpen = (el: Element | null | undefined): boolean => text(el).includes('↗ Open') || !!el?.querySelector('.btn.open svg.openicon');
-/** A stack heading without its Ack stack control (glass-pr-ack.test.ts tests that). */
 const heading = (el: Element): Element => {
   const copy = el.cloneNode(true) as Element;
   for (const n of copy.querySelectorAll('.prack')) n.remove();
   return copy;
 };
 const shown = (g: GlassDom, id: string) => (g.$('#' + id) as HTMLElement).style.display !== 'none';
-/** Open every closed stack card on the PRs tab, as clicks would: a stack shows its PRs' cards only once open. */
 const openStacks = async (g: GlassDom) => {
   for (const s of g.$$('#prs .stackcard[aria-expanded="false"]')) (s as HTMLElement).click();
   await g.settle();
@@ -67,7 +58,6 @@ const click = async (g: GlassDom, el: Element | null) => {
   (el as HTMLElement).click();
   await g.settle();
 };
-/** Open a modal the way a reader does: click its row on its tab. */
 async function openRow(g: GlassDom, tab: string, label: string) {
   await g.go(tab);
   await click(g, g.$$(`#${tab.slice(1)} tr.rowhead`).find((tr) => text(tr).includes(label)) ?? null);
@@ -78,7 +68,6 @@ const escape = async (g: GlassDom) => {
   );
   await g.settle();
 };
-/** Record every DOM mutation under the body while fn runs. */
 async function mutations(g: GlassDom, fn: () => Promise<void>): Promise<MutationRecord[]> {
   const W = g.window as unknown as { MutationObserver: typeof MutationObserver };
   const seen: MutationRecord[] = [];
@@ -171,7 +160,6 @@ describe('glass page: tabs and hash routing', () => {
       'parked trap': ['dim', 'parked · waiting on review'],
       'stale trap': ['dim', 'idle · not listening'],
     };
-    /** The state dot's tone and its line's text, per trap label, in one tab's items. */
     const dots = (items: Element[]) =>
       Object.fromEntries(
         items.map((el) => {
@@ -241,7 +229,6 @@ describe('glass page: tabs and hash routing', () => {
       expect(text(g.$('#traps'))).not.toContain(command);
       expect(g.$$('#traps .cmd')).toHaveLength(0);
       await g.go('#deck');
-      // Deliberately stowed traps are kept on the Traps page.
       expect(text(g.$('#deck .deck-traps'))).not.toContain('wt:t2');
       expect(text(g.$('#deck'))).not.toContain(command);
       expect(g.$$('#deck .cmd')).toHaveLength(0);
@@ -253,7 +240,6 @@ describe('glass page: tabs and hash routing', () => {
       const row = g.$$('#modalbox .cmd').find((el) => text(el).includes(command))!;
       const button = row.querySelector('button')! as HTMLElement;
       button.click();
-      // Read confirmation before the page harness waits for its one-second reset.
       for (let i = 0; i < 10 && button.textContent !== '✓'; i++) await new Promise((r) => setTimeout(r, 10));
       expect(button.textContent).toBe('✓');
       expect(writes.at(-1)).toBe(command);
@@ -336,7 +322,6 @@ describe('glass page: tabs and hash routing', () => {
     Object.assign(d.traps[0]!, { harness: 'codex', link: 'codex://threads/live-session' });
     const g = await page(d, { hash: '#traps', prefs: { view: 'cards' } });
     const card = g.$$('#traps .card').find((el) => text(el).includes('wt:t1'))!;
-    // Open, its icon alone, sits at the right of the boat's line.
     expect(openLabel(card.querySelector('.gfoot .gopenbtn .btn'))).toBe('↗ Open');
     expect(text(card)).not.toContain('codex://threads/live-session');
     expect(card.querySelectorAll('.cmd')).toHaveLength(0);
@@ -387,7 +372,6 @@ describe('glass page: tabs and hash routing', () => {
       expect(g.$$('#traps button.open')).toHaveLength(0);
       return g.$$('#traps .card').find((c) => text(c).includes('wt:t1'))!;
     };
-    // The card names the boat; it never says where the trap is only reachable from (the modal does).
     expect(text((await foot()).querySelector('.gfoot'))).toContain('⛵ studio');
     expect(text(await foot())).not.toContain('only reachable');
     trap.attachCommand = 'ssh studio -t tmux -L lobstah attach -r -t %7';
@@ -754,7 +738,6 @@ describe('glass page: per-section change detection', () => {
     g.serve(d);
     const seen = await mutations(g, () => g.poll());
     expect(seen.length).toBeGreaterThan(0);
-    // Every mutation is inside the changed row: no other row, no header, no other section.
     expect(seen.filter((m) => !row.contains(m.target as never))).toEqual([]);
     expect(rowOf('bbbbbbbb')).toBe(row);
     expect(text(row)).toContain('a new note');
@@ -809,7 +792,6 @@ describe('glass page: per-section change detection', () => {
     await Promise.all([g.poll(), g.poll()]);
     expect(g.fetches()).toBe(fetched + 1);
     await g.hide(true);
-    // Only the presence heartbeat runs while hidden (presence.ts).
     expect(g.intervals()).toEqual([30_000]);
     await g.hide(false);
     expect(g.intervals()).toEqual([2000]);
@@ -856,7 +838,6 @@ describe('glass page: modals', () => {
     expect(text(title)).toContain('Brief for cccccccc');
     const d = acceptanceFleet();
     for (let i = 0; i < 10; i++) {
-      // Another dispatch changes every tick; the modal's nodes stay put.
       d.dispatches[0]!.note = `elsewhere ${i}`;
       g.serve(structuredClone(d));
       await g.poll();
@@ -864,7 +845,6 @@ describe('glass page: modals', () => {
       expect(g.$('#modalbox h2')).toBe(title);
       expect(g.$$('#modalbox .detail-scroll > section > h4')).toEqual(secs);
     }
-    // Its own dispatch changes: same nodes, new state.
     const own = structuredClone(d);
     own.dispatches.find((x) => x.id.startsWith('cccccccc'))!.verb = 'working';
     g.serve(own);
@@ -872,7 +852,6 @@ describe('glass page: modals', () => {
     expect(g.$('#modalbox h2')).toBe(title);
     expect(text(title)).toContain('Brief for cccccccc');
     expect(text(g.$('.pr-view-chips'))).toContain('working');
-    // The dispatches table row changed too; nothing outside the modal and that row moved.
     const row = g.$$('#dispatches tr.rowhead').find((tr) => text(tr).includes('cccccccc'))!;
     expect(seen.filter((m) => !root.contains(m.target as never) && !row.contains(m.target as never))).toEqual([]);
   });
@@ -884,7 +863,6 @@ describe('glass page: modals', () => {
     await escape(g);
     expect(g.$('#overlay')!.className).toBe('');
     await openRow(g, '#traps', 'wt:t1');
-    // A click inside the modal keeps it open; a click on the backdrop closes it.
     await click(g, g.$('#modalbox .view-meta'));
     expect(g.$('#overlay')!.className).toBe('open');
     await click(g, g.$('#overlay'));
@@ -919,7 +897,6 @@ describe('glass page: modals', () => {
     expect(text(box)).toContain('#41 → #42 → #43 · 2 of 3 · base main · waiting for #41');
     expect([...box.querySelectorAll('b')].some(b => b.textContent === '#42')).toBe(true);
     expect(text(box)).toContain('checked 60s ago');
-    // The chain links open the dispatch modals.
     await click(
       g,
       g.$$('#modalbox a').find((a) => text(a) === 'aaaaaaaa')!,
@@ -934,7 +911,6 @@ describe('glass page: modals', () => {
     const dialog = g.$('.settings-dialog')!;
     expect(text(dialog.querySelector('h3'))).toBe('Settings');
     expect(g.$('#overlay')!.className).not.toBe('open');
-    // Attention kinds and helm chat are lobstah's settings: Configuration's, nowhere else.
     expect(text(dialog)).not.toContain('question · landed · pr:draft');
     expect(dialog.querySelector('[data-helm-chat]')).toBeNull();
     expect(text(dialog.querySelector('.settings-config a'))).toBe('Configuration');
@@ -950,7 +926,6 @@ describe('glass page: modals', () => {
     expect(g.$$('#dispatches tr.rowhead')).toHaveLength(4);
     expect(g.$$('#lobs .lob')).toHaveLength(0);
     expect(g.posts()).toEqual([]);
-    // Its link goes to Configuration, which shows each helm's chat as a value.
     await click(g, g.$('.settings-config a'));
     await g.go('#settings');
     expect(g.$('.settings-dialog')).toBeNull();
@@ -964,14 +939,12 @@ describe('glass page: modals', () => {
   });
 });
 
-/** A PR card's number, from its second line: `web #41 · …`. */
 const cardNumber = (c: Element) => /#\d+/.exec(text(c.querySelector('.gcontext')))?.[0] ?? '';
 
 describe('glass page: PRs', () => {
   it("chips each PR lifecycle and includes an actionable badge when it is not green", async () => {
     const d = everyAttentionFleet();
     const g = await page(d, { hash: '#prs', prefs: { view: 'cards' } });
-    // The stack of #41–#43 is one card, closed, with no number chain or floor: its summary and how many PRs it holds.
     const stack = g.$('#prs .stackcard')!;
     expect(stack.getAttribute('aria-expanded')).toBe('false');
     expect([...stack.querySelectorAll('.gstate .gchip')].map(text)).toContain('3 PRs');
@@ -985,7 +958,6 @@ describe('glass page: PRs', () => {
       const chips = [...c.querySelectorAll('.gstate .gchip')].map(text);
       expect(chips).toEqual(p.badge.state === 'open' && p.badge.tone !== 'ok' ? [state, p.badge.text.toLowerCase()] : [state]);
       expect(openLabel(c.querySelector('.gactions a.open'))).toBe('↗ Open');
-      // Title, status, meta, buttons, nothing more: merge readiness, the watch and the gate are in the modal.
       expect(c.querySelectorAll(':scope > .gline')).toHaveLength(4);
     }
   });
@@ -1035,7 +1007,6 @@ describe('glass page: PRs', () => {
     expect(rows[1]![5]).toBe('CLEAN · blocked by #41 Merge when green');
     expect(rows[1]![6]).toBe('watching · 60s ago');
     expect(text(g.$('#prs'))).not.toContain('a-long-opaque-cursor');
-    // Non-PR watches follow the owned PRs, under Open, with shortened cursors.
     expect(g.$$('#prs h2').map(text)).toEqual(['Open', 'Other watches']);
     expect(text(g.$$('#prs table')[1]!)).toContain('ci-nightly');
   });
@@ -1052,7 +1023,6 @@ describe('glass page: PRs', () => {
   });
 
   it('titles: a PR card leads with its title and puts the number on line 2; no title shows the number alone', async () => {
-    // PR cards live on the PRs tab; the deck has none.
     for (const hash of ['#prs']) {
       const g = await page(everyAttentionFleet(), { hash, prefs: { view: 'cards' } });
       if (hash === '#prs') await openStacks(g);
@@ -1072,7 +1042,6 @@ describe('glass page: PRs', () => {
       ['#42', PR_TITLES[42]],
       ['#43', null],
     ];
-    // The PRs table's stack heading; as cards, a stack is one card titled by its top PR or its own title.
     const table = await page(everyAttentionFleet(), { hash: '#prs', prefs: { view: 'table' } });
     const head = heading(table.$$('#prs th[colspan]').find((h) => text(h).startsWith('#41'))!);
     expect(text(head)).toBe('#41 → #42 → #43 · floor main · open');
@@ -1109,16 +1078,13 @@ describe('glass page: On deck', () => {
   it('shows decisions (no pr:* kinds), in flight, landed, reports and traps as five full-width sections, and no PRs', async () => {
     const g = await page(everyAttentionFleet());
     const sections = g.$$('#deck .deckgrid > section');
-    // The decisions heading carries the unread count as a badge.
     const heading = (s: Element) => (s.querySelector('.section-head h2 a') ?? s.querySelector('.section-head h2'))?.firstChild?.textContent?.trim();
     expect(sections.map(heading)).toEqual(['Decisions', 'In flight', 'Landed · 24h', 'Reports', 'Traps']);
-    // Only raw questions (and framed decisions) are rows; PR kinds stay with the PRs.
     const rows = [...sections[0]!.querySelectorAll('.drow')];
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((r) => r.querySelector('.dopen'))).toBe(true);
     expect(text(sections[0]!.querySelector('h2 .dbadge'))).toBe(text(g.$('#tabs a[data-tab="deck"] .dbadge')));
     expect(rows).toHaveLength(5);
-    // PRs live on the PRs tab, as stack cards: the deck shows none.
     expect(g.$$('#deck .prcard, #deck .stackcard')).toHaveLength(0);
     expect(text(g.$('#deck'))).not.toContain('#41 → #42 → #43');
   });
@@ -1126,7 +1092,6 @@ describe('glass page: On deck', () => {
   it('a queued in-flight row shows the queued badge, its queue time, and its trap address', async () => {
     const g = await page(acceptanceFleet());
     const flight = g.$$('#deck section')[1]!;
-    // Two lines: the instruction and its status chip; the repo and trap, with the queue time at the right.
     const line = [...flight.querySelectorAll('.deckrow')].find((l) => text(l).includes('dddddddd'))!;
     expect(line.querySelector('.verb-queued')?.getAttribute('aria-label')).toContain('Queued');
     expect(text(line.querySelector('.gtext'))).toBe('api · 🪤 wt:t2');
@@ -1148,7 +1113,6 @@ describe('glass page: On deck', () => {
     const landed = g.$$('#deck section')[2]!;
     const lines = [...landed.querySelectorAll('.deckrow')];
     expect(lines).toHaveLength(5);
-    // Each row's title carries its id on hover; the title is the dispatch's, else its note's first line.
     expect(lines.map((l) => l.querySelector('b')!.getAttribute('title')!.split(' ')[0])).toEqual(
       Array.from({ length: 5 }, (_, i) => `1${i}aaaaaa`),
     );
@@ -1198,7 +1162,6 @@ describe('glass page: header', () => {
     d.viewer = { onMachine: true, windowFocus: true, machine: 'studio', device: 'desktop' };
     const g = await page(d);
     const chip = g.$('#chips .chip.click')!;
-    // The helm's chat is Configuration's, not the chip's.
     expect(text(chip)).toBe('⛵ claude @ web helm fleet 30s ago');
     expect(chip.querySelector('.ok')).toBeTruthy();
     await click(g, chip);
@@ -1251,18 +1214,15 @@ describe('glass page: lobs', () => {
 
   it('acked items do not walk; a clicked lob hides in this browser until its state changes', async () => {
     const g = await page(everyAttentionFleet());
-    // Four walk at most, the last counting the rest; acked ones never do.
     const bubs = g.$$('#lobs .lob .bub').map(text);
     expect(bubs).toHaveLength(4);
     expect(bubs.join(' ')).not.toMatch(/landed item 1|pr:checks item 4|watch item 7/);
-    // Clicking a question lob goes to its card and hides that lob here.
     await click(g, g.$$('#lobs .lob').find((l) => text(l).includes('question item 0')) ?? null);
     expect(g.$('#overlay')!.className).not.toBe('open');
     expect(JSON.parse(g.window.localStorage.getItem('spyglass-lob-hidden')!)).toEqual({
       'work:cccccccc-0000-4000-8000-000000000003': 'h0',
     });
     expect(g.$$('#lobs .lob .bub').map(text).join(' ')).not.toContain('question item 0');
-    // A new state hash walks it again.
     const d = everyAttentionFleet();
     d.attention[0]!.stateHash = 'h0-changed';
     g.serve(d);
@@ -1279,7 +1239,6 @@ describe('glass page: lobs', () => {
 });
 
 describe('glass page: a dispatch shows its trap by name', () => {
-  /** t1 is live (crisp-heron), t2 signed off with a recorded name (kind-crab), wt:gone has no known name. */
   function namedFleet(): GlassSnapshot {
     const d = acceptanceFleet();
     d.trapNames = { t1: 'crisp-heron', t2: 'kind-crab' };

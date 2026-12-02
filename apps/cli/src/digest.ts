@@ -16,7 +16,6 @@ export interface DigestLanding {
   prUrl?: string;
 }
 
-/** A trap lifecycle event that woke no one: a sign-off, or a ghost sweep of an idle trap. */
 export interface DigestTrapEvent {
   kind: string;
   at: string;
@@ -33,13 +32,6 @@ export interface DigestAttention {
   note?: string;
 }
 
-/**
- * The delta since the last report, plus the standing picture: what landed
- * (terminal catches), what arose (new attention), what still waits, and the
- * fleet verdict. `changed` is true only when the delta is non-empty — the
- * carriers (man report, man wait's timeout, the haul throttle) use it to
- * stay silent when there is nothing new to say.
- */
 export interface Digest {
   since: string;
   now: string;
@@ -47,9 +39,7 @@ export interface Digest {
   landed: DigestLanding[];
   arisen: DigestAttention[];
   standing: DigestAttention[];
-  /** Current stack progress, using the same observation-only derivation as tend. */
   stacks: string[];
-  /** Quiet trap events since the cursor (stowed, ghosted while idle): reported here, never a wake. */
   traps: DigestTrapEvent[];
   verdict: TendReport['verdict'];
   counts: TendReport['counts'];
@@ -68,11 +58,8 @@ function doneIds(lane: Lane): string[] {
 export { repoOf } from './tend.js';
 
 export interface DigestOptions {
-  /** Cursor name; each grounds keeps its own. Default: the whole fleet. */
   cursor?: string;
-  /** Limit the digest to these repo keys (a helm's grounds). Items whose repo is unknowable stay in. */
   repos?: Set<string>;
-  /** Explicit owner for configured catches and notices with no repository. */
   grounds?: string;
   now?: number;
 }
@@ -80,8 +67,6 @@ export interface DigestOptions {
 export function buildDigest(opts: DigestOptions = {}): Digest {
   const now = opts.now ?? Date.now();
   const name = opts.cursor ?? 'fleet';
-  // A helm's report starts no earlier than its wake cursor: a new helm on
-  // empty grounds is not handed old landings as news.
   const sinceMs = Math.max(reportedThroughMs(name, now), wakeFloorMs(readHelm(name)));
   const since = new Date(sinceMs).toISOString();
   const config = loadConfig();
@@ -94,7 +79,6 @@ export function buildDigest(opts: DigestOptions = {}): Digest {
     for (const id of doneIds(lane)) {
       const last = readStatusLog(id, lane).at(-1);
       if (!last || !TERMINAL_VERBS.includes(last.verb)) continue;
-      // A completed draft stays on the person's Reviews page.
       if (lane === 'chore' && last.verb === 'done' && reviewJobs.has(id)) continue;
       const at = Date.parse(last.at) || 0;
       if (at <= sinceMs || at > now) continue;
@@ -114,11 +98,9 @@ export function buildDigest(opts: DigestOptions = {}): Digest {
   landed.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   const tend = buildTendReport(now);
-  // Only questions and watch events arise: landed items are the landings
-  // above, and PR kinds are something to look at, not something that
-  // blocks work — they walk in tend and the pet, but stay out of the digest.
+  const blocksWork = (a: TendReport['attention'][number]): boolean => a.kind === 'question' || a.kind === 'watch';
   const attention = tend.attention.filter(
-    (a) => (a.kind === 'question' || a.kind === 'watch') && (a.verb === 'watch' || inGrounds(repoOf(a.id, a.lane), storedDescriptor(a.id, a.lane)?.target?.grounds)),
+    (a) => blocksWork(a) && (a.verb === 'watch' || inGrounds(repoOf(a.id, a.lane), storedDescriptor(a.id, a.lane)?.target?.grounds)),
   );
   const standing: DigestAttention[] = attention.map((a) => ({
     id: a.id,
@@ -150,12 +132,6 @@ export function buildDigest(opts: DigestOptions = {}): Digest {
   };
 }
 
-/**
- * The park-delivered digest decision for a helm session: due only when the
- * report cadence has elapsed since the last delivered report AND the grounds
- * delta is non-empty. Change-gating is what makes it safe to call from a
- * Stop hook — an empty delta can never loop the hook.
- */
 export function dueHelmDigest(
   helm: { grounds: string; repos: string[] },
   reportSecs: number,

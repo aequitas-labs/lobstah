@@ -29,7 +29,6 @@ afterEach(() => {
   removeTempDir(home);
 });
 
-/** Run the real CLI with this test's isolated store and helm identity. */
 function run(args: string[], input?: string): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CLAUDE') && !key.startsWith('CODEX') && key !== 'LOBSTAH_GROUNDS'));
   const result = spawnSync(process.execPath, [cli, 'man', ...args, ...(args[0] === 'haul' ? [] : ['--session', session])], { cwd: home, env, input, encoding: 'utf8', timeout: 15_000 });
@@ -37,12 +36,10 @@ function run(args: string[], input?: string): string {
   return result.stdout;
 }
 
-/** A conversation quiet for 25 hours with no linked work. */
 function staleThread(grounds: string = 'alpha'): string {
   return startHelmThread({ grounds, title: 'Outreach reshape', now: new Date(Date.now() - 25 * 60 * 60 * 1000) }).id;
 }
 
-/** Deliver through a wake carrier, extracting a Stop block's JSON envelope. */
 function wake(surface: string, peek: boolean = false): string {
   if (surface === 'stop') {
     const lines = run(['haul'], JSON.stringify({ session_id: session })).trim().split('\n').filter(Boolean);
@@ -59,7 +56,6 @@ it.each(['wait', 'report', 'stop'])('delivers one stale-thread notice through %s
   expect(output).toContain('Outreach reshape');
   expect(output).toContain('quiet 25.0h');
   expect(output).toContain('next:');
-  // toon quotes fields that contain quotes; the Stop hook has already been decoded above.
   expect(output.replaceAll('\\"', '"')).toContain(staleThreadResolveCommand(id));
   for (const nextSurface of ['wait', 'report', 'stop']) expect(wake(nextSurface, true)).not.toContain('thread-stale');
   expect(listNotices().filter((notice) => notice.kind === 'thread-stale')).toHaveLength(1);

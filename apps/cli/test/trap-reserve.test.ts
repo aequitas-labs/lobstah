@@ -7,16 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { closeRequest, ensureLayout, listReservations, listTraps, queuedDescriptor, readTrapAnchor, reserveTrap, writeRequest, type TrapRegistration } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end: reservations (what `man throw` makes) and soak --ticket through the built CLI, against
-// a throwaway repo with a bare origin. Every test has its own LOBSTAH_HOME.
-// Kept apart from soak-worktree.test.ts: each file's synchronous CLI runs
-// block its vitest worker, and one file must stay well under the worker's
-// 60-second RPC timeout on Windows.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SESSION = '11111111-2222-4333-8444-555555555555';
 const OTHER = '99999999-8888-4777-8666-555555555555';
 
-/** Each test spawns git and the CLI several times. */
 const processTest = (name: string, run: () => void) => it(name, run, 90_000);
 
 let tmp: string;
@@ -33,7 +27,6 @@ function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
-/** config.toml with repo `r`; single-quoted TOML strings keep Windows paths literal. */
 function config(extra = '', limits = ''): void {
   fs.writeFileSync(
     path.join(home, 'config.toml'),
@@ -64,7 +57,6 @@ afterEach(() => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** Run the CLI in `cwd` with no harness environment of its own. */
 function lobstah(cwd: string, ...args: string[]) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX')));
   return spawnSync(process.execPath, [cli, ...args], {
@@ -86,7 +78,6 @@ const only = (): TrapRegistration => {
 };
 
 describe('reservations and soak --ticket', () => {
-  /** The CLI with extra environment (a ticket in LOBSTAH_TRAP_TICKET). */
   const withEnv = (cwd: string, env: Record<string, string>, ...args: string[]) => {
     const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX')));
     return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', env: { ...base, LOBSTAH_HOME: home, ...env }, input: '', timeout: 60_000 });
@@ -123,9 +114,7 @@ describe('reservations and soak --ticket', () => {
     expect(soakDirs()).toEqual([`soak-${reg.trapId}`]);
     expect(readTrapAnchor(reg.worktree)).toMatchObject({ trapId: reg.trapId, name: 'amber-gull', createdBy: 'soak', sessionId: SESSION });
     expect(fs.existsSync(path.join(home, 'soaking', `${reg.trapId}.starting`))).toBe(false);
-    // The same session re-running with the spent ticket is a no-op re-sign.
     expect(soak(primary, '--ticket', r.ticket).status).toBe(0);
-    // Another session cannot use it.
     const other = lobstah(primary, 'soak', '--session', OTHER, '--harness', 'claude', '--ticket', r.ticket);
     expect(other.status).not.toBe(0);
     expect(other.stdout + other.stderr).toContain('redeems no reserved trap');
@@ -137,12 +126,10 @@ describe('reservations and soak --ticket', () => {
     const res = withEnv(primary, { LOBSTAH_TRAP_TICKET: r.ticket }, 'soak', '--session', SESSION, '--harness', 'claude');
     expect(res.status, res.stderr).toBe(0);
     expect(kv(res.stdout, 'trap')).toBe(r.trap);
-    // A clean, pushed checkout can be removed; a no-upstream checkout is kept.
     git(only().worktree, 'branch', '--set-upstream-to=origin/main');
     const stowed = lobstah(primary, 'stow', '--session', SESSION, '--remove');
     expect(stowed.status, stowed.stderr).toBe(0);
     expect(stowed.stdout).toMatch(/^worktree: removed$/m);
-    // The session stays alive with the spent ticket in its environment: soak works as usual.
     const again = withEnv(primary, { LOBSTAH_TRAP_TICKET: r.ticket }, 'soak', '--session', SESSION, '--harness', 'claude');
     expect(again.status, again.stderr).toBe(0);
     expect(kv(again.stdout, 'trap')).not.toBe(r.trap);

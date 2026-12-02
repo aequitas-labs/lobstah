@@ -38,9 +38,6 @@ import { trapRows } from '../src/trap-list.js';
 import { buildGlassSnapshot } from '../src/glass.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// A throw through the real reservation, checkout, and sign-on paths. Only
-// the terminal is fake: its adapter runs what a launched session would,
-// `soak --ticket` and `soak --wait`, through the built CLI.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SESSION = '11111111-2222-4333-8444-555555555555';
 const OTHER = '99999999-8888-4777-8666-555555555555';
@@ -92,7 +89,6 @@ const only = (): TrapRegistration => {
   return traps[0]!;
 };
 
-/** A trap that signed on, listened once, and stowed. */
 function stowedTrap(): TrapRegistration {
   expect(lobstah(primary, 'soak', '--session', SESSION, '--harness', 'claude', '--name', 'amber-gull').status).toBe(0);
   const reg = only();
@@ -110,7 +106,6 @@ function claudeTranscript(cwd: string, session: string): void {
   fs.writeFileSync(path.join(dir, `${session}.jsonl`), '{}\n');
 }
 
-/** A terminal that runs what the launched session would: redeem the ticket, then park once. */
 function fakeTerminal(session: string, seen: TerminalLaunch[], waitOut: string[] = [], meanwhile?: () => void): (app: 'terminal' | 'iterm') => TerminalAdapter {
   return (app) => ({
     app,
@@ -127,11 +122,6 @@ function fakeTerminal(session: string, seen: TerminalLaunch[], waitOut: string[]
 }
 const idle = (seen: TerminalLaunch[]) => (app: 'terminal' | 'iterm'): TerminalAdapter => ({ app, launch: async (l) => void seen.push(l) });
 
-/**
- * A terminal whose session starts after the terminal opens, as a real one
- * does: `beforeSignOn` runs first, then the session redeems the ticket and
- * parks once, while the throw is already waiting.
- */
 function laterTerminal(session: string, seen: TerminalLaunch[], beforeSignOn?: () => void): (app: 'terminal' | 'iterm') => TerminalAdapter {
   return (app) => ({
     app,
@@ -161,7 +151,6 @@ describe('man throw <name>', () => {
     const stale = new Date(Date.now() - 180_000).toISOString();
     fs.writeFileSync(path.join(home, 'soaking', `${reg.trapId}.json`), JSON.stringify({ ...registration,
       heartbeatAt: stale, harnessProcess: { pid: process.pid, startedAt: 'old process' } }));
-    // The claim report must also be quiet before recovery is allowed.
     const status = statusPath('aaaaaaaa-bbbb-4ccc-8ddd-000000000002', 'work');
     fs.writeFileSync(status, fs.readFileSync(status, 'utf8').split('\n').filter(Boolean).map((line) => JSON.stringify({ ...(JSON.parse(line) as StatusEntry), at: stale })).join('\n') + '\n');
     const seen: TerminalLaunch[] = [];
@@ -298,7 +287,6 @@ describe('man throw <name>', () => {
     const reg = stowedTrap();
     stow(reg, true);
     claudeTranscript(reg.worktree, SESSION);
-    // While the throw starts, the reserved name takes addressed work.
     const address = () => {
       const sent = lobstah(primary, 'dispatch', '--repo', 'r', '--id', 'aaaaaaaa-bbbb-4ccc-8ddd-000000000001', '--brief-text', 'do it', '--for', 'amber-gull');
       expect(sent.status, sent.stderr).toBe(0);
@@ -317,12 +305,10 @@ describe('man throw <name>', () => {
     expect(only()).toMatchObject({ trapId: reg.trapId, name: 'amber-gull', sessionId: SESSION, worktree: reg.worktree });
     expect(readReservation(reg.trapId)).toBeUndefined();
     expect(readRoster(reg.trapId)).toMatchObject({ state: 'live', name: 'amber-gull', startMode: 'auto' });
-    // It started in auto mode, and says so: the throw, the roster, and the trap's worker label.
     expect(result.mode).toBe('auto');
     expect(seen[0]!.argv).toContain('auto');
     expect(trapRows().find((r) => r.name === 'amber-gull')?.worker).toMatch(/ · auto$/);
     expect(lobstah(primary, 'man', 'roster').stdout).toMatch(/amber-gull \(wt:[0-9a-f]+\),r,[^\n]*,claude,,auto,/);
-    // The addressed work reached the thrown trap at its first park.
     expect(out.join('')).toContain('aaaaaaaa-bbbb-4ccc-8ddd-000000000001');
     expect(readSessionClaim('aaaaaaaa-bbbb-4ccc-8ddd-000000000001', 'work')?.by).toBe(`wt:${reg.trapId}`);
   });
@@ -379,7 +365,6 @@ describe('man throw <name>', () => {
     expect(readRoster(reg.trapId)).toEqual(before);
     expect(planThrow(loadConfig(), { names: ['amber-gull'] })[0]!.action).toBe('cold');
     expect(listNotices().some((n) => n.kind === 'trap-start-failed' && n.refId === reg.trapId)).toBe(true);
-    // The ticket the session was given no longer redeems.
     const ticket = /--ticket (\S+)/.exec(seen[0]!.argv.at(-1)!)![1]!;
     expect(lobstah(reg.worktree, 'soak', '--ticket', ticket, '--session', OTHER, '--harness', 'claude').status).not.toBe(0);
   });
@@ -387,7 +372,6 @@ describe('man throw <name>', () => {
   processTest('a setup that outlasts the sign-on window leaves the whole window to the session once its terminal opens', async () => {
     const reg = stowedTrap();
     stow(reg, true);
-    // The setup changed since the checkout last ran it (a lockfile change: pnpm install), so the throw runs it first.
     const script = path.join(tmp, 'setup-slow.cjs');
     fs.writeFileSync(script, 'setTimeout(() => {}, 4000);\n');
     fs.appendFileSync(path.join(home, 'config.toml'), `setup = ['node "${script}"']\n`);
@@ -401,24 +385,20 @@ describe('man throw <name>', () => {
   processTest('time the machine sleeps while a throw waits does not use up the sign-on window', async () => {
     const reg = stowedTrap();
     stow(reg, true);
-    // The lid closes right after the terminal opens, for an hour.
     let asleepMs = 0;
     const now = () => Date.now() + asleepMs;
     let deadlineAtSignOn = 0;
     const seen: TerminalLaunch[] = [];
     const adapter = laterTerminal(OTHER, seen, () => { deadlineAtSignOn = Date.parse(readReservation(reg.trapId)!.deadline); });
-    // The sleep starts once the throw is waiting: before its next poll, and before the session signs on.
     const asleep = (app: 'terminal' | 'iterm'): TerminalAdapter => ({ app, launch: async (l) => { await adapter(app).launch(l); setTimeout(() => { asleepMs = 3_600_000; }, 0); } });
     const result = await throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: asleep, pollMs: 50, timeoutSecs: 30, now });
     expect(result.registration).toMatchObject({ trapId: reg.trapId, sessionId: OTHER });
-    // The reservation stayed due for the awake time left, an hour later on the wall clock.
     expect(deadlineAtSignOn - Date.now()).toBeGreaterThan(3_500_000);
   });
 
   processTest('a failed setup names the command and what it printed in the start-failed notice', async () => {
     const reg = stowedTrap();
     stow(reg, true);
-    // The setup changed since the checkout last ran it, so the throw runs it again.
     const script = path.join(tmp, 'setup-fails.cjs');
     fs.writeFileSync(script, "console.log('ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY  Aborted removal of modules directory due to no TTY'); process.exit(1);\n");
     fs.appendFileSync(path.join(home, 'config.toml'), `setup = ['node "${script}"']\n`);
@@ -441,7 +421,6 @@ describe('man throw <name>', () => {
     expect(launchText).toContain('up to 1s');
     expect(seen[0]!.argv).toContain('check_for_update_on_startup=false');
     const held = readReservation(reg.trapId)!;
-    // The window counts from the terminal opening, not from the reservation.
     expect(Date.parse(held.deadline) - Date.parse(held.launchedAt!)).toBe(1000);
     expect(Date.parse(held.launchedAt!)).toBeGreaterThanOrEqual(Date.parse(held.reservedAt));
     await expect(throwTrap({ address: 'amber-gull', cfg, adapter: idle(seen) })).rejects.toThrow(TrapStartingError);
@@ -478,7 +457,6 @@ describe('the sign-on clock', () => {
     }
     at += 2 * 3_600_000;
     expect(clock.poll()).toEqual({ expired: false, asleepMs: 2 * 3_600_000 - 100 });
-    // A slow poll under load is not a sleep: all of it counts.
     at += SIGN_ON_SLEEP_GAP_MS - 1;
     expect(clock.poll()).toEqual({ expired: true, asleepMs: 0 });
   });
@@ -530,7 +508,6 @@ describe('the start command', () => {
       expect(seen[0]!.argv.slice(-3, -1)).toEqual(['--remote-control', reg.name]);
       expect(reg.remoteControlSince).toBeTruthy();
       const live = () => buildGlassSnapshot().traps.find((t) => t.trapId === reg.trapId)!;
-      // Connected to nothing yet: no link, and the local session id isn't turned into one.
       expect(live().liveLink).toBeUndefined();
       const dir = path.join(claudeHome, 'projects', 'anywhere');
       fs.mkdirSync(dir, { recursive: true });
@@ -599,8 +576,6 @@ describe('the start command', () => {
             app,
             async launch(launch) {
               expect(harnessProcessAlive(old.harnessProcess!)).toBe(false);
-              // A delayed SessionEnd from the departed pane must leave the
-              // newly reserved ticket for the replacement to redeem.
               const ending = spawnSync(process.execPath, [cli, 'hook', 'session-end'], {
                 cwd: old.worktree, env: { ...process.env, LOBSTAH_HOME: home }, encoding: 'utf8', timeout: 20_000,
                 input: JSON.stringify({ session_id: old.sessionId, hook_event_name: 'SessionEnd' }),
@@ -612,8 +587,6 @@ describe('the start command', () => {
               const current = only();
               const on = signOnTrap({ ...current, harnessProcess: { pid: child.pid!, startedAt: processStartedAt(child.pid!)! }, ttlMs: 60_000 });
               expect(on).toHaveProperty('ok');
-              // Nor can that detached hook sign off a replacement after
-              // redemption, including a resume of the same session id.
               const late = spawnSync(process.execPath, [cli, 'hook', 'session-end'], {
                 cwd: old.worktree, env: { ...process.env, LOBSTAH_HOME: home }, encoding: 'utf8', timeout: 20_000,
                 input: JSON.stringify({ session_id: old.sessionId, hook_event_name: 'SessionEnd' }),
@@ -757,28 +730,23 @@ describe('the start command', () => {
         expect(reg.remoteControlSince).toBeUndefined();
         const live = () => buildGlassSnapshot().traps.find((t) => t.trapId === reg.trapId)!;
         const LINK = 'https://claude.ai/code/session_live';
-        // This Claude keeps no records, and the trap wasn't started connected.
         expect(live().liveLink).toBeUndefined();
-        // Its process runs and isn't connected: a URL in the transcript can't stand in for that.
         claudeFile(OTHER, a.pid!, '%14');
         const dir = path.join(claudeHome, 'projects', 'anywhere');
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, `${OTHER}.jsonl`), JSON.stringify({ type: 'system', subtype: 'bridge_status', url: 'https://claude.ai/code/session_old', timestamp: new Date().toISOString() }) + '\n');
         expect(live().liveLink).toBeUndefined();
-        // Connected, then disconnected: Claude sets and clears the id.
         claudeFile(OTHER, a.pid!, '%14', { bridgeSessionId: 'session_live' });
         expect(live().liveLink).toBe(LINK);
         claudeFile(OTHER, a.pid!, '%14', { bridgeSessionId: null });
         expect(live().liveLink).toBeUndefined();
         claudeFile(OTHER, a.pid!, '%14', { bridgeSessionId: 'session_live' });
-        // A second writer takes the link away until one ends.
         claudeFile(OTHER, b.pid!, '%20', { bridgeSessionId: 'session_live' });
         expect(live().liveLink).toBeUndefined();
         expect(live().sessionWriters?.sort()).toEqual([a.pid!, b.pid!].sort());
         await ended(b);
         expect(live().liveLink).toBe(LINK);
         expect(live().sessionWriters).toBeUndefined();
-        // Its process gone: nothing can open.
         await ended(a);
         expect(live().liveLink).toBeUndefined();
       } finally {
@@ -801,7 +769,6 @@ describe('the start command', () => {
       const seen: TerminalLaunch[] = [];
       const keys: string[][] = [];
       let escaped = false;
-      // Codex holds the session at the review until Esc; only then does the trap's prompt run.
       const tmux = async (args: string[]) => {
         if (args[0] !== 'send-keys') return escaped ? '› Ask Codex to do anything' : review;
         keys.push(args);
@@ -816,7 +783,6 @@ describe('the start command', () => {
       const result = await throwNew({ cfg: loadConfig(), repo: 'r', harness: 'codex', reason: 'test', adapter, tmux, listHooks: listed, pollMs: 50, timeoutSecs: 30 });
       expect(result.registration.harness).toBe('codex');
       expect(keys).toEqual([['send-keys', '-t', '%9', 'Escape']]);
-      // No trust for ume: the session flags carry none.
       expect(seen[0]!.argv.join(' ')).not.toContain('ume@ume');
       expect(pluginNotices()).toMatchObject([{ refId: result.registration.trapId, text: expect.stringMatching(/^Trap .* started without ume@ume's hooks/) }]);
     });
@@ -916,25 +882,21 @@ describe('the start command', () => {
   it('starts every trap in auto mode by default; a roster permissionMode overrides; bypass wins', () => {
     const base = { cwd: '/w', ticket: 'T' };
     expect(harnessCommand({ ...base, harness: 'claude' })).toMatchObject({ argv: ['claude', '--permission-mode', 'auto', '/lobstah:trap soak --ticket T'], mode: 'auto' });
-    // Codex auto: no OS sandbox; approvals on request, to Codex's automatic reviewer.
     const codexAuto: StartCommand = harnessCommand({ ...base, harness: 'codex' });
     expect(codexAuto).toMatchObject({
       argv: ['codex', '--cd', '/w', '-c', 'tui.terminal_title=[]', '--sandbox', 'danger-full-access', '--ask-for-approval', 'on-request', '-c', 'approvals_reviewer="auto_review"', '$lobstah:trap soak --ticket T'],
       mode: 'auto',
       unapplied: [],
     });
-    // The roster profile's mode, as today.
     expect(harnessCommand({ ...base, harness: 'claude', config: { permissionMode: 'plan' } }).argv).toEqual(['claude', '--permission-mode', 'plan', '/lobstah:trap soak --ticket T']);
     expect(harnessCommand({ ...base, harness: 'codex', config: { permissionMode: 'acceptEdits' } })).toMatchObject({
       argv: ['codex', '--cd', '/w', '-c', 'tui.terminal_title=[]', '$lobstah:trap soak --ticket T'],
       unapplied: ['permissionMode=acceptEdits'],
     });
-    // `man throw --bypass`, over any profile.
     expect(harnessCommand({ ...base, harness: 'claude', config: { permissionMode: 'plan' }, bypass: true })).toMatchObject({
       argv: ['claude', '--dangerously-skip-permissions', '/lobstah:trap soak --ticket T'],
       mode: 'bypassPermissions',
     });
-    // `bypass` is a mode a profile or the config can name.
     expect(harnessCommand({ ...base, harness: 'claude', config: { permissionMode: 'bypass' } }).argv).toEqual(['claude', '--dangerously-skip-permissions', '/lobstah:trap soak --ticket T']);
     expect(harnessCommand({ ...base, harness: 'codex', config: { permissionMode: 'bypassPermissions' } }).argv).toEqual(['codex', '--cd', '/w', '-c', 'tui.terminal_title=[]', '--dangerously-bypass-approvals-and-sandbox', '$lobstah:trap soak --ticket T']);
     expect(harnessCommand({ ...base, harness: 'codex', bypass: true }).argv).toEqual(['codex', '--cd', '/w', '-c', 'tui.terminal_title=[]', '--dangerously-bypass-approvals-and-sandbox', '$lobstah:trap soak --ticket T']);

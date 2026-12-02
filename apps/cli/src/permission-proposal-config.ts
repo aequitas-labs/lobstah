@@ -4,7 +4,6 @@ import type { PermissionRuleChange } from './permission-proposal-rules.js';
 
 interface TomlStatement { start: number; end: number; text: string }
 
-/** Statement boundaries ignore comments and quoted/triple-quoted values, including multiline arrays. */
 function tomlStatements(text: string): TomlStatement[] {
   const statements: TomlStatement[] = [];
   let start = 0, depth = 0, quote = '', comment = false;
@@ -27,7 +26,6 @@ function tomlStatements(text: string): TomlStatement[] {
   return statements;
 }
 
-/** Parse a table/key path with TOML itself, rather than treating quoted dotted keys as syntax. */
 function markerPath(source: string): string[] {
   const object = parse(source) as Record<string, unknown>;
   const path: string[] = [];
@@ -42,7 +40,6 @@ function markerPath(source: string): string[] {
 
 interface ArrayEntry { start: number; end: number; comma?: number; value: unknown }
 
-/** Locate array elements while preserving all whitespace and comments around their literal values. */
 function arrayEntries(text: string, opening: number): { closing: number; entries: ArrayEntry[] } {
   const entries: ArrayEntry[] = [];
   let depth = 1, quote = '', comment = false, start = -1, end = -1;
@@ -73,7 +70,6 @@ function arrayEntries(text: string, opening: number): { closing: number; entries
   throw new Error('The permissions allow array could not be edited safely.');
 }
 
-/** Edit only one explicit allow array; unsupported inline-table forms fail before a card or write. */
 function editAllowArray(text: string, table: string[], changes: PermissionRuleChange[]): string {
   const statements = tomlStatements(text);
   let scope: string[] = [], headerEnd = -1;
@@ -121,7 +117,6 @@ function editAllowArray(text: string, table: string[], changes: PermissionRuleCh
   return `${text}${text && !text.endsWith('\n') ? eol : ''}${eol}[${table.join('.')}]${eol}${line}${eol}`;
 }
 
-/** Surgical allow edits must parse to exactly the approved additions/removals, with every other setting unchanged. */
 export function editPermissionConfig(text: string, rules: PermissionRuleChange[]): string {
   const expected = parse(text) as Record<string, unknown>;
   let result = text;

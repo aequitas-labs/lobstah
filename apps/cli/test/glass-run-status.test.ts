@@ -8,12 +8,6 @@ import type { GlassDom } from './glass-dom.js';
 import { NOW } from './fixtures/glass-snapshots.js';
 import { RUN_KEY, glassRun, runCardFleet } from './fixtures/run-card.js';
 
-/**
- * A run card's state is an icon (components/run-status.ts): a green check,
- * a red X, a red clock, an amber spinner, a grey square or a grey slashed
- * circle, each named and titled with its words, exit code and duration.
- */
-
 const open: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(open.splice(0).map((g) => g.close()));

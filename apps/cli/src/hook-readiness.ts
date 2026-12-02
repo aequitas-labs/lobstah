@@ -14,24 +14,13 @@ import { liveWatcher } from './watchers.js';
 import { failureSince, knownHookCommand, readHookFailures } from './hook-failures.js';
 import type { HookFailure } from './hook-failures.js';
 
-/** One lobstah hook in one harness, as `lobstah doctor` reports it. */
 export interface HookReadiness {
   hook: CodexHook;
-  /** The plugin declares it. */
   installed: boolean;
-  /**
-   * Codex: `trusted` when its trust entry matches the hook as declared now,
-   * `changed` when the hook changed since it was trusted (Codex asks again),
-   * `untrusted` without an entry. Claude Code has no per-hook trust: `n/a`.
-   */
   trusted: 'trusted' | 'changed' | 'untrusted' | 'n/a';
-  /** Not turned off in the harness (a disabled hook, the plugin, or all hooks). */
   enabled: boolean;
-  /** The last run lobstah recorded (ISO). */
   lastRun?: string;
-  /** The handler's command, when this CLI doesn't run it as this hook (a plugin newer or older than the CLI). */
   unknownCommand?: string;
-  /** The hook's last failure, when it is newer than its last run. It failed open. */
   failure?: HookFailure;
 }
 
@@ -39,7 +28,6 @@ export interface HarnessHooks {
   harness: 'claude' | 'codex';
   plugin?: InstalledPlugin;
   hooks: HookReadiness[];
-  /** Why every hook is off, when the harness turns hooks off as a whole. */
   allOff?: string;
 }
 
@@ -47,7 +35,6 @@ interface Opts {
   env?: NodeJS.ProcessEnv;
   home?: string;
   now?: number;
-  /** Codex's own view of its hooks (see listCodexHooks); without it, this reads Codex's config only. */
   listed?: CodexHookList;
 }
 
@@ -70,13 +57,11 @@ export interface HookHandler {
 }
 type HookGroups = Record<string, Array<{ matcher?: string; hooks?: HookHandler[] }>>;
 
-/** The plugin's hooks.json events, or undefined when it has none. */
 function pluginHooks(root: string): HookGroups | undefined {
   const file = readJson(path.join(root, 'hooks', 'hooks.json')) as { hooks?: HookGroups } | undefined;
   return file?.hooks;
 }
 
-/** Where lobstah's handler sits in an event's groups: `[group, handler]`. */
 function lobstahHandler(groups: HookGroups[string] | undefined): [number, number] | undefined {
   for (const [g, group] of (groups ?? []).entries()) {
     const h = (group.hooks ?? []).findIndex((x) => typeof x.command === 'string' && x.command.trim().startsWith('lobstah '));
@@ -85,13 +70,11 @@ function lobstahHandler(groups: HookGroups[string] | undefined): [number, number
   return undefined;
 }
 
-/** The command at `at`, when this CLI doesn't run it as `hook`. */
 function unknownAt(hook: string, groups: HookGroups[string] | undefined, at: [number, number] | undefined): string | undefined {
   const command = at ? groups?.[at[0]]?.hooks?.[at[1]]?.command : undefined;
   return command !== undefined && !knownHookCommand(hook, command) ? command.trim() : undefined;
 }
 
-/** The fields every harness's readiness shares: last run, an unknown command, a failure since. */
 function runState(hook: string, harness: 'claude' | 'codex', groups: HookGroups[string] | undefined, at: [number, number] | undefined, runs: Record<string, string>, failures: Record<string, HookFailure>, now: number): Pick<HookReadiness, 'lastRun' | 'unknownCommand' | 'failure'> {
   const lastRun = runs[`${harness}:${hook}`];
   const unknownCommand = unknownAt(hook, groups, at);
@@ -99,11 +82,9 @@ function runState(hook: string, harness: 'claude' | 'codex', groups: HookGroups[
   return { ...(lastRun ? { lastRun } : {}), ...(unknownCommand ? { unknownCommand } : {}), ...(failure ? { failure } : {}) };
 }
 
-/** Extra plugin events also participate in Codex's blocking startup review. */
 export type CodexHook = LobstahHook | 'UserPromptSubmit' | 'PermissionRequest' | 'PreToolUse';
 export const CODEX_EXTRA_HOOKS = ['UserPromptSubmit', 'PermissionRequest', 'PreToolUse'] as const;
 
-/** Codex's snake_case event label, as its hook trust keys use it. */
 const snake = (hook: CodexHook) => hook.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 
 const sortKeys = (v: unknown): unknown =>
@@ -117,15 +98,18 @@ const sortKeys = (v: unknown): unknown =>
         )
       : v;
 
-/**
- * The hash Codex trusts a command hook by (codex-rs hooks `hook_hash` and
- * config `version_for_toml`): SHA-256 of the key-sorted, compact JSON of
- * `{ event_name, matcher?, hooks: [handler] }`, with the handler's timeout
- * normalized (SessionEnd: default 1, at most 3; others: default 600).
- */
+const CODEX_SESSION_END_TIMEOUT_DEFAULT_SECS = 1;
+const CODEX_SESSION_END_TIMEOUT_MAX_SECS = 3;
+const CODEX_HOOK_TIMEOUT_DEFAULT_SECS = 600;
+
+function codexNormalizedTimeoutSecs(hook: CodexHook, declared: number | undefined): number {
+  return hook === 'SessionEnd'
+    ? Math.min(CODEX_SESSION_END_TIMEOUT_MAX_SECS, Math.max(1, declared ?? CODEX_SESSION_END_TIMEOUT_DEFAULT_SECS))
+    : Math.max(1, declared ?? CODEX_HOOK_TIMEOUT_DEFAULT_SECS);
+}
+
 export function codexHookHash(hook: CodexHook, matcher: string | undefined, h: HookHandler): string {
-  const timeout =
-    hook === 'SessionEnd' ? Math.min(3, Math.max(1, h.timeout ?? 1)) : Math.max(1, h.timeout ?? 600);
+  const timeout = codexNormalizedTimeoutSecs(hook, h.timeout);
   const handler: Record<string, unknown> = { type: 'command', command: h.command, timeout, async: h.async ?? false };
   if (h.commandWindows !== undefined) handler.commandWindows = h.commandWindows;
   if (h.statusMessage !== undefined) handler.statusMessage = h.statusMessage;
@@ -135,7 +119,6 @@ export function codexHookHash(hook: CodexHook, matcher: string | undefined, h: H
   return `sha256:${createHash('sha256').update(JSON.stringify(sortKeys(identity))).digest('hex')}`;
 }
 
-/** Codex's `trustStatus` in lobstah's terms, or undefined when Codex gave none lobstah knows. */
 function reportedTrust(status: string | undefined): HookReadiness['trusted'] | undefined {
   if (status === 'trusted') return 'trusted';
   if (status === 'modified') return 'changed';
@@ -143,15 +126,6 @@ function reportedTrust(status: string | undefined): HookReadiness['trusted'] | u
   return undefined;
 }
 
-/**
- * Codex: the plugin's hooks and Codex's own record of them. Codex runs a
- * plugin hook only after the user trusts it in `/hooks`; it records trust
- * under `[hooks.state."<plugin>:hooks/hooks.json:<event>:<group>:<handler>"]`
- * with a `trusted_hash`, and asks again when the hook's hash changes (a
- * plugin update that changes a hook). From Codex 0.166 it also asks again when
- * the plugin's contents change, so with `listed` Codex's own answer wins.
- * Read-only: nothing here writes Codex's config.
- */
 export function codexHooks(opts: Opts = {}): HarnessHooks {
   const env = opts.env ?? process.env;
   const plugin = installedCodexPlugin(opts);
@@ -161,7 +135,6 @@ export function codexHooks(opts: Opts = {}): HarnessHooks {
   try {
     cfg = parse(fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf8')) as Record<string, unknown>;
   } catch {
-    // An unreadable config trusts nothing.
   }
   const state = (((cfg.hooks ?? {}) as Record<string, unknown>).state ?? {}) as Record<string, { enabled?: boolean; trusted_hash?: string }>;
   const features = (cfg.features ?? {}) as Record<string, unknown>;
@@ -193,10 +166,6 @@ export function codexHooks(opts: Opts = {}): HarnessHooks {
   };
 }
 
-/**
- * Claude Code: the plugin's hooks. Claude Code has no per-hook trust; a
- * disabled plugin or `disableAllHooks` turns them off. Read-only.
- */
 export function claudeHooks(opts: Opts = {}): HarnessHooks {
   const env = opts.env ?? process.env;
   const plugin = installedClaudePlugin(opts);
@@ -224,7 +193,6 @@ const ago = (iso: string, now: number): string => {
   return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : s < 172_800 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86_400)}d ago`;
 };
 
-/** The hooks each role needs: the helm parks and learns its charter; a trap also beats and stows. */
 export const ROLE_HOOKS: Record<'helm' | 'trap', readonly LobstahHook[]> = {
   helm: ['Stop', 'SessionStart'],
   trap: LOBSTAH_HOOKS,
@@ -232,7 +200,6 @@ export const ROLE_HOOKS: Record<'helm' | 'trap', readonly LobstahHook[]> = {
 
 const list = (hooks: readonly CodexHook[]) => (hooks.length === 1 ? hooks[0]! : `${hooks.slice(0, -1).join(', ')} and ${hooks.at(-1)}`);
 
-/** The hooks of `need` that cannot run: missing, untrusted, or off. */
 function notReady(h: HarnessHooks, need: readonly CodexHook[]): CodexHook[] {
   return need.filter((n) => {
     const x = h.hooks.find((y) => y.hook === n);
@@ -240,12 +207,6 @@ function notReady(h: HarnessHooks, need: readonly CodexHook[]): CodexHook[] {
   });
 }
 
-/**
- * One doctor row per harness with the plugin installed: readiness per role
- * (the helm needs Stop and SessionStart, a trap all four), then each hook's
- * installed, trusted, and last-run state. A hook that is missing, untrusted,
- * or off fails the row, and the remedy names the step.
- */
 export function hookRow(h: HarnessHooks, now = Date.now()): { check: string; status: 'ok' | 'fail' | 'skip'; detail: string } {
   const check = `hooks ${h.harness}`;
   if (!h.plugin) return { check, status: 'skip', detail: 'plugin not installed' };
@@ -287,22 +248,16 @@ export function hookRow(h: HarnessHooks, now = Date.now()): { check: string; sta
   };
 }
 
-/** A listener is live for a helm: a `man wait` watcher, or a park heartbeat in the Stop hook in the last few seconds. */
 function helmListening(h: HelmRegistration, now: number): boolean {
   if (liveWatcher(h.sessionId, 'man', undefined, now)) return true;
   return now - (Date.parse(h.parkedAt ?? '') || 0) < 10_000;
 }
 
-/** A listener is live for a trap: a `soak --wait` watcher, or a park heartbeat in the last few seconds. */
 function trapListening(t: TrapRegistration, now: number): boolean {
   if (liveWatcher(t.sessionId, 'trap', t.trapId, now)) return true;
   return now - (Date.parse(t.parkedAt ?? '') || 0) < 10_000;
 }
 
-/**
- * Whether each signed-on helm and trap has a listener: the helm a live
- * `man wait`, a trap a park. A trap working a catch needs none.
- */
 export function listenerRow(now = Date.now()): { check: string; status: 'ok' | 'warn' | 'skip'; detail: string } {
   const helms = listHelms();
   const traps = listTraps();

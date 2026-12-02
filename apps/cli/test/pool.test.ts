@@ -21,13 +21,6 @@ import { applyCull, planCull, planPressureCull } from '../src/cull.js';
 import { buildTendReport, renderTend } from '../src/tend.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Pools as the CLI and daemon see them: cull leaves them alone, tend shows
- * them, the daemon starts warm-ups, and traps never take pool work. Slots
- * only need a `.git` pointer for their lock and views; the removable cull
- * control is a real linked worktree so its Git state can be verified.
- */
-
 let home: string;
 const DAY = 86_400_000;
 
@@ -43,7 +36,6 @@ function config(size = 3): void {
   );
 }
 
-/** A fake ready slot: a checkout dir whose `.git` file points at a git dir. */
 function slot(n: number): string {
   const dir = poolSlotPath('p', n);
   const gitDir = path.join(home, 'gitdirs', String(n));
@@ -59,7 +51,6 @@ function hold(dir: string, id: string): void {
   fs.writeFileSync(path.join(gitDir, 'lobstah.lock'), JSON.stringify({ id, lane: 'work', pid: process.pid, at: new Date().toISOString() }));
 }
 
-/** A finished dispatch that ran in `dir`, finished `days` ago. */
 function finishedIn(id: string, dir: string, days: number): void {
   const done = path.join(laneDirs('work').done, id);
   fs.mkdirSync(done, { recursive: true });
@@ -84,7 +75,6 @@ describe('cull leaves pool worktrees alone', () => {
     const dir = slot(1);
     age(dir, 60);
     finishedIn('old', dir, 30);
-    // A finished dispatch's worktree beside it is still swept, so the cull did run.
     const repo = path.join(home, 'repo');
     fs.mkdirSync(repo);
     const git = (...args: string[]): void => {
@@ -149,7 +139,7 @@ describe('the daemon warms pools', () => {
     slot(1);
     fs.writeFileSync(path.join(home, 'pools', 'p', '.warm-state.json'), JSON.stringify({ fetchedAt: new Date().toISOString() }));
     const started: string[] = [];
-    const later = Date.now() + 60_000; // past the spawn throttle of any earlier test
+    const later = Date.now() + 60_000;
     expect(poolPass({ pools: { p: { repo: 'r', size: 1, overflow: 'queue' } } } as never, { spawnPoolWarm: (n) => started.push(n), now: () => later }, () => {})).toEqual([]);
   });
 });

@@ -3,7 +3,6 @@ import { promisify } from 'node:util';
 import type { GlassPrDetails } from '@lobstah/core';
 
 const exec = promisify(execFile);
-/** The GitHub fields needed by an open PR view, including fresh signed image URLs. */
 interface GitHubPrDetails {
   html_url: string;
   title: string;
@@ -17,7 +16,6 @@ interface GitHubPrDetails {
   draft?: boolean;
 }
 
-/** Read once through gh's existing sign-in; argv stays separate from the validated PR identity. */
 export async function readPrDetails(key: string, run: typeof exec = exec): Promise<GlassPrDetails | undefined> {
   const ref = /^pr:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#([1-9]\d*)$/.exec(key);
   if (!ref) return undefined;

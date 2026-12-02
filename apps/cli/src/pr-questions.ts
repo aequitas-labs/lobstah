@@ -4,7 +4,6 @@ import type { Lane, PrQuestionReply, PrQuestionTransport, PrRef } from '@lobstah
 import { githubViewer } from './pr-ownership.js';
 
 
-/** Bounded GitHub API calls; question bodies go on stdin, never through a shell. */
 async function api<T>(endpoint: string, method = 'GET', body?: string): Promise<T> {
   const args = ['api', endpoint, '--method', method];
   if (body !== undefined) args.push('--input', '-');
@@ -13,13 +12,12 @@ async function api<T>(endpoint: string, method = 'GET', body?: string): Promise<
       if (error) reject(error);
       else { try { resolve(stdout.trim() ? JSON.parse(stdout) as T : undefined as T); } catch (parseError) { reject(parseError); } }
     });
-    child.stdin?.on('error', () => {}); // execFile's callback reports an early exit or missing gh.
+    child.stdin?.on('error', () => {});
     if (body !== undefined) child.stdin!.end(JSON.stringify({ body }));
     else child.stdin!.end();
   });
 }
 
-/** Page both comment collections: an answer may arrive after hundreds of earlier comments. */
 async function comments(endpoint: string): Promise<PrQuestionReply[]> {
   const rows: PrQuestionReply[] = [];
   for (let page = 1; ; page++) {
@@ -29,7 +27,6 @@ async function comments(endpoint: string): Promise<PrQuestionReply[]> {
   }
 }
 
-/** The CLI's transport is also used by the daemon when pickup is disabled. */
 export function githubQuestionTransport(identity = githubViewer()): PrQuestionTransport | undefined {
   if (!identity) return undefined;
   const repo = (pr: PrRef) => `repos/${pr.owner}/${pr.repo}`;
@@ -42,15 +39,15 @@ export function githubQuestionTransport(identity = githubViewer()): PrQuestionTr
   };
 }
 
-/** A report posts immediately when possible; the daemon retries failures without losing the question. */
 export async function publishDispatchQuestions(id: string, lane: Lane): Promise<void> {
   if (!capturePrQuestions(id, lane).length) return;
   const transport = githubQuestionTransport();
   if (transport) await syncDispatchPrQuestions(id, lane, transport);
 }
 
-/** Nonblocking daemon pass: polls answers even when no pickup source owns the PR. */
-export function createPrQuestionWatch(everyMs = 45_000): (now: number, log: (message: string) => void) => void {
+const PR_QUESTION_POLL_MS = 45_000;
+
+export function createPrQuestionWatch(everyMs = PR_QUESTION_POLL_MS): (now: number, log: (message: string) => void) => void {
   let last = -Infinity;
   let running = false;
   return (now, log) => {

@@ -7,16 +7,8 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom, GlassDomOptions } from './glass-dom.js';
 import { NOW, ago, emptyFleet, everyAttentionFleet } from './fixtures/glass-snapshots.js';
 
-/**
- * The deck's decisions: a full-row card per framed decision (title, detail
- * as markdown, dispatch and repo, age, options, text box, attach control),
- * a plain card per raw question, one Send per card, the answered state, and
- * the `#decision/<key>` link the pet and the lobs open.
- */
-
 const KEY = 'decision:0a1b2c3d';
 const Q = 'work:bbbbbbbb-0000-4000-8000-000000000002';
-/** The id the page gives each answer it sends (submissions.ts). */
 const SUBMISSION = expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 const DISPATCH = 'aaaaaaaa-0000-4000-8000-000000000001';
 
@@ -87,17 +79,13 @@ const click = async (g: GlassDom, el: Element | null | undefined) => {
   (el as HTMLElement).click();
   await g.settle();
 };
-/** The decision modal, when it shows `key`. */
 const card = (g: GlassDom, key: string) => g.$$('.dmodal').find((c) => c.getAttribute('data-decision') === key);
-/** The deck's row for `key`. */
 const row = (g: GlassDom, key: string) => g.$$('#deck .drow').find((c) => c.getAttribute('data-decision') === key);
-/** Open the decision modal at `key` from its row. */
 const show = async (g: GlassDom, key: string) => {
   if (!row(g, key)) await g.go('#deck');
   await click(g, row(g, key)!.querySelector('.dopen'));
   expect(card(g, key)).toBeTruthy();
 };
-/** The answers the page posted (not its view records). */
 const answers = (g: GlassDom) => g.posts().filter((p) => (JSON.parse(p.body) as { kind: string }).kind === 'decision-answer');
 const views = (g: GlassDom) => g.posts().filter((p) => (JSON.parse(p.body) as { kind: string }).kind === 'decision-viewed').map((p) => (JSON.parse(p.body) as { payload: { key: string } }).payload.key);
 const key = async (g: GlassDom, k: string, target?: Element | null) => {
@@ -154,7 +142,6 @@ describe('glass: the decisions list', () => {
     const tags = g.$$('.dmodal .dtop .dprtag');
     expect(tags.map(text)).toEqual([pr.key.replace(/^pr:/, '')]);
     expect(tags[0]!.getAttribute('href')).toBe('#pr/' + encodeURIComponent(pr.key));
-    // The card keeps every answer control.
     expect([...g.$$('.dmodal .doptions .dopt .dlabel')].map(text)).toEqual(['v1', 'v2']);
     expect(g.$('.dmodal textarea')).toBeTruthy();
     await click(g, tags[0]);
@@ -189,7 +176,6 @@ describe('glass: the decisions list', () => {
     expect(g.$$('#deck .dlist > .drow').map((c) => c.getAttribute('data-decision'))).toEqual([KEY, Q]);
     const r = row(g, KEY)!;
     expect(text(r.querySelector('.dtitle'))).toBe('Which schema should the tray use?');
-    // The row is the question, then its repo and age, all one button that opens it; the highlight says unread, no word does.
     expect(text(r.querySelector('.dopen .dmeta'))).toBe('web · 2m ago');
     expect(r.querySelectorAll('button')).toHaveLength(1);
     expect(r.querySelector('.dstate')).toBeNull();
@@ -285,16 +271,13 @@ describe('glass: the decision modal', () => {
     expect([...c.querySelectorAll('.doptions .dopt .dlabel')].map(text)).toEqual(['v1', 'v2']);
     expect((c.querySelector('textarea.danswer') as HTMLTextAreaElement).value).toBe('');
     expect(c.querySelector('.dattach input[type="file"]')!.getAttribute('accept')).toBe('.png,.txt');
-    // Attach and Send are icon buttons: each names itself to a screen reader and in its tooltip.
     expect(['aria-label', 'title'].map((a) => c.querySelector('.dsend')!.getAttribute(a))).toEqual(['Send', 'Send']);
     expect(c.querySelector('.dattach input')!.getAttribute('aria-label')).toBe('Attach');
     expect(c.querySelector('.dattach')!.getAttribute('title')).toBe('Attach images or files');
-    // Oldest first: the question (10m), then this decision (2m).
     expect(text(c.querySelector('.dpos'))).toBe('2 of 2');
     expect(views(g)).toEqual([KEY]);
     expect(answers(g)).toEqual([]);
     expect(row(g, KEY)!.className).not.toContain('unread');
-    // Closing and opening again records nothing more.
     await key(g, 'Escape');
     expect(card(g, KEY)).toBeUndefined();
     await show(g, KEY);
@@ -326,14 +309,11 @@ describe('glass: the decision modal', () => {
     const link = (name: string) => fileRow(name).querySelector('a.dfile-name')!;
     expect([...card(g, KEY)!.querySelectorAll('.dfiles .dfile-name')].map(text)).toEqual(['tray.png', 'reply-draft.md', 'notes.txt', 'build.zip', 'huge.log', 'gone.md']);
     for (const name of ['tray.png', 'reply-draft.md', 'notes.txt', 'build.zip', 'huge.log']) expect(link(name).getAttribute('href')).toBe(files + name);
-    // Name, type and size lead the row; the local path is the secondary line.
     expect(text(fileRow('reply-draft.md'))).toContain('reply-draft.md · text/plain · 40 bytes');
     expect(text(fileRow('reply-draft.md').querySelector('.dfile-path'))).toBe(dir + 'reply-draft.md');
 
-    // An image shows its preview from the start.
     expect(fileRow('tray.png').querySelector('.dfile-preview .dimg img')!.getAttribute('src')).toBe(files + 'tray.png');
 
-    // Markdown opens in the card, rendered safely: raw HTML stays text.
     expect(link('reply-draft.md').getAttribute('download')).toBeNull();
     expect(link('reply-draft.md').getAttribute('aria-expanded')).toBe('false');
     expect(fileRow('reply-draft.md').querySelector('.dfile-preview')).toBeNull();
@@ -344,25 +324,20 @@ describe('glass: the decision modal', () => {
     expect(md.querySelector('script')).toBeNull();
     expect(text(md)).toContain('<script>alert(1)</script>');
     expect(link('reply-draft.md').getAttribute('aria-expanded')).toBe('true');
-    // A second click closes it.
     await click(g, link('reply-draft.md'));
     expect(fileRow('reply-draft.md').querySelector('.dfile-preview')).toBeNull();
 
-    // Plain text opens as written.
     await click(g, link('notes.txt'));
     const pre = fileRow('notes.txt').querySelector('.dfile-preview pre.dfile-text')!;
     expect(pre.textContent).toBe('line one\n<b>two</b>');
     expect(pre.querySelector('b')).toBeNull();
 
-    // Anything the card cannot preview downloads, and so does text over the preview limit.
     expect(link('build.zip').getAttribute('download')).toBe('build.zip');
     expect(link('huge.log').getAttribute('download')).toBe('huge.log');
 
-    // A file the glass cannot read says so in the card.
     await click(g, link('gone.md'));
     expect(text(fileRow('gone.md').querySelector('.dfile-preview'))).toBe("Couldn't open this file. Try again, or open it in a new tab.");
 
-    // Opening files neither closes nor answers the card.
     expect(card(g, KEY)).toBeTruthy();
     expect(answers(g)).toEqual([]);
   });
@@ -379,7 +354,7 @@ describe('glass: the decision modal', () => {
     expect(card(g, Q)).toBeTruthy();
     await key(g, 'ArrowRight');
     expect(card(g, KEY)).toBeTruthy();
-    await key(g, 'ArrowRight'); // the last one: it stays
+    await key(g, 'ArrowRight');
     expect(card(g, KEY)).toBeTruthy();
     const box = card(g, KEY)!.querySelector('textarea')!;
     await type(g, box, 'half an answer');
@@ -387,7 +362,6 @@ describe('glass: the decision modal', () => {
     expect(card(g, KEY)).toBeTruthy();
     expect(answers(g)).toEqual([]);
     expect(views(g)).toEqual([Q, KEY]);
-    // The typed text stays with its decision while the modal moves.
     await click(g, card(g, KEY)!.querySelector('.dprev'));
     await click(g, card(g, Q)!.querySelector('.dnext'));
     expect((card(g, KEY)!.querySelector('textarea') as HTMLTextAreaElement).value).toBe('half an answer');
@@ -400,7 +374,6 @@ describe('glass: the decision modal', () => {
     await type(g, card(g, Q)!.querySelector('textarea')!, '8080');
     await click(g, card(g, Q)!.querySelector('.dsend'));
     expect(JSON.parse(answers(g)[0]!.body)).toEqual({ kind: 'decision-answer', payload: { key: Q, text: '8080', files: [], submission: SUBMISSION } });
-    // The next open one loads; the answered one left the order.
     expect(card(g, KEY)).toBeTruthy();
     expect(text(card(g, KEY)!.querySelector('.dpos'))).toBe('1 of 1');
     expect(row(g, Q)!.className).toContain('answered');
@@ -412,7 +385,6 @@ describe('glass: the decision modal', () => {
     expect(text(done)).toContain('All decisions answered');
     await click(g, done);
     expect(g.$('.dmodal')).toBeNull();
-    // The next snapshot no longer carries them.
     d.attention = [];
     d.decisions = [];
     g.serve(d);
@@ -440,20 +412,20 @@ describe('glass: the decision modal', () => {
         if (removal === 'answer') {
           await type(g, card(g, closed)!.querySelector('textarea')!, 'Done');
           await click(g, card(g, closed)!.querySelector('.dsend'));
-          expectSelection(); // Advance before the server's next snapshot arrives.
+          expectSelection();
         }
         d.attention = d.attention.filter((item) => item.key !== closed);
         d.decisions = d.decisions.filter((item) => item.key !== closed);
         g.serve(d); await g.poll();
         expectSelection();
       };
-      await remove(keys[1]!, keys[2]!, '2 of 3'); // Middle: the next card takes the same slot.
+      await remove(keys[1]!, keys[2]!, '2 of 3');
       await key(g, 'ArrowRight');
       expect(card(g, keys[3]!)).toBeTruthy();
-      await remove(keys[3]!, keys[2]!, '2 of 2'); // Last: keep the new last, never wrap to the first.
+      await remove(keys[3]!, keys[2]!, '2 of 2');
       await key(g, 'ArrowLeft');
       await remove(keys[0]!, keys[2]!, '1 of 1');
-      await remove(keys[2]!, null); // Only: keep the existing empty state.
+      await remove(keys[2]!, null);
     }
   });
 
@@ -462,7 +434,6 @@ describe('glass: the decision modal', () => {
     await show(g, Q);
     await type(g, card(g, Q)!.querySelector('textarea')!, '8080');
     await click(g, card(g, Q)!.querySelector('.dsend'));
-    // The modal moved on when it was sent. A toast names the card and opens it.
     expect(card(g, Q)).toBeUndefined();
     expect(row(g, Q)!.className).not.toContain('answered');
     expect(g.$('.dretry')).toBeNull();
@@ -470,7 +441,6 @@ describe('glass: the decision modal', () => {
     expect(text(toast)).toBe('Your answer to “which port should the api bind?” didn\'t go through. Open it to try again.');
     await click(g, toast);
     expect(g.$('.toast-action')).toBeNull();
-    // The card, with its draft and the reason; Send sends it again.
     expect(text(card(g, Q)!.querySelector('.derr'))).toBe('no standing decision or question');
     expect((card(g, Q)!.querySelector('textarea') as HTMLTextAreaElement).value).toBe('8080');
   });
@@ -491,14 +461,12 @@ describe('glass: the decision modal', () => {
     await g.settle();
     await g.settle();
     expect(answers(g)).toHaveLength(1);
-    // Delivery refused it: the toast opens the card, with the reason and the typed text.
     await click(g, g.$('.toast-action .toast-open'));
     expect(text(card(g, Q)!.querySelector('.derr'))).toBe('This question has already been answered.');
     expect((card(g, Q)!.querySelector('textarea') as HTMLTextAreaElement).value).toBe('8080');
     status = { state: 'applied' };
     await click(g, card(g, Q)!.querySelector('.dsend'));
     await g.settle();
-    // A refused submission is not resent under its own id: the retry is a new one.
     const ids = answers(g).map((p) => (JSON.parse(p.body) as { payload: { submission: string } }).payload.submission);
     expect(ids).toHaveLength(2);
     expect(ids[1]).not.toBe(ids[0]);
@@ -585,19 +553,16 @@ describe('glass: decision hotkeys', () => {
 
   it('d opens the decision modal at the oldest unread decision, else the oldest open one; with none open it does nothing', async () => {
     const d = fleet();
-    // The question (10m) is the oldest; once viewed, d goes to the oldest unread one instead.
     d.attention = d.attention.map((a) => (a.key === Q ? { ...a, viewedAt: ago(60_000) } : a));
     const g = await page(d, { hash: '#prs', post: ok });
     await press(g, { key: 'd' });
     expect(shown(g)).toBe(KEY);
     await key(g, 'Escape');
-    // Every one viewed: the oldest open one.
     d.decisions = d.decisions.map((x) => ({ ...x, viewedAt: ago(30_000) }));
     g.serve(d);
     await g.poll();
     await press(g, { key: 'd' });
     expect(shown(g)).toBe(Q);
-    // None open: nothing happens.
     const empty = await page(emptyFleet(), { post: ok });
     await press(empty, { key: 'd' });
     expect(empty.$('.dmodal')).toBeNull();
@@ -635,19 +600,16 @@ describe('glass: decision hotkeys', () => {
     await press(g, { key: '2' });
     expect(text(card(g, KEY)!.querySelector('.dopt.on .dlabel'))).toBe('v2');
     expect(g.document.activeElement).toBe(card(g, KEY)!.querySelector('.dopt.on'));
-    // Pressing it again keeps it chosen: a number selects, it never toggles or sends.
     await press(g, { key: '2' }, g.$('.dmodal'));
     expect(text(card(g, KEY)!.querySelector('.dopt.on .dlabel'))).toBe('v2');
     expect(answers(g)).toEqual([]);
     await press(g, { key: '3' }, g.$('.dmodal'));
     expect(g.document.activeElement).toBe(card(g, KEY)!.querySelector('textarea'));
-    // Numbers typed in the text field are text, not keys.
     const box = card(g, KEY)!.querySelector('textarea')!;
     const typed = await press(g, { key: '1' }, box);
     expect(typed.defaultPrevented).toBe(false);
     expect(text(card(g, KEY)!.querySelector('.dopt.on .dlabel'))).toBe('v2');
     expect(answers(g)).toEqual([]);
-    // A raw question has no options: 1 is its text field.
     await key(g, 'Escape');
     await key(g, 'Escape');
     await show(g, Q);
@@ -659,21 +621,17 @@ describe('glass: decision hotkeys', () => {
   it('Enter on the selected option sends it and the next decision loads; arrows still step; Esc leaves the text field, then closes', async () => {
     const g = await page(fleet(), { post: ok });
     await show(g, KEY);
-    // Arrows step as before, and number keys do not change that.
     await press(g, { key: 'ArrowLeft' }, g.$('.dmodal'));
     expect(shown(g)).toBe(Q);
     await press(g, { key: 'ArrowRight' }, g.$('.dmodal'));
     expect(shown(g)).toBe(KEY);
-    // Enter with nothing chosen sends nothing.
     await press(g, { key: 'Enter' }, g.$('.dmodal'));
     expect(answers(g)).toEqual([]);
     await press(g, { key: '1' }, g.$('.dmodal'));
     const ev = await press(g, { key: 'Enter' });
     expect(ev.defaultPrevented).toBe(true);
     expect(JSON.parse(answers(g)[0]!.body)).toEqual({ kind: 'decision-answer', payload: { key: KEY, option: 'v1', files: [], submission: SUBMISSION } });
-    // The next open one loaded.
     expect(shown(g)).toBe(Q);
-    // Esc in the text field leaves it first; the modal stays.
     await press(g, { key: '1' }, g.$('.dmodal'));
     const box = card(g, Q)!.querySelector('textarea')!;
     expect(g.document.activeElement).toBe(box);
@@ -702,7 +660,6 @@ describe('glass: decision hotkeys', () => {
 
 describe('glass: Ctrl+Enter sends from the answer box', () => {
   type SendKey = { key?: string; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; altKey?: boolean; repeat?: boolean };
-  /** A keydown in the answer box; returns the event, to see whether the box kept its newline. */
   const press = async (g: GlassDom, key: string, opts: SendKey) => {
     const W = g.window as unknown as { KeyboardEvent: typeof KeyboardEvent };
     const ev = new W.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...opts });
@@ -710,7 +667,6 @@ describe('glass: Ctrl+Enter sends from the answer box', () => {
     await g.settle();
     return ev;
   };
-  /** The page on a Mac or a PC: the platform decides whether ⌘ sends and what the hint says. */
   const on = (platform: 'MacIntel' | 'Win32') => ({
     prepare: (w: unknown) => Object.defineProperty((w as { navigator: object }).navigator, 'platform', { value: platform, configurable: true }),
   });
@@ -764,12 +720,10 @@ describe('glass: Ctrl+Enter sends from the answer box', () => {
     expect(answers(g)).toEqual([]);
     const W = g.window as unknown as { KeyboardEvent: typeof KeyboardEvent };
     const enter = () => new W.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
-    // Two presses before the page renders again: the first marks the card answered, so the second sends nothing.
     box.dispatchEvent(enter());
     box.dispatchEvent(enter());
     await g.settle();
     expect(answers(g)).toHaveLength(1);
-    // The card reads as answered while the answer is still on its way, and the modal has moved on.
     expect(text(row(g, Q)!.querySelector('.dsent'))).toBe('sent');
     expect(card(g, Q)).toBeUndefined();
     release();
@@ -817,10 +771,8 @@ describe('glass: the new-decision alert', () => {
     expect(g.$('.dalert')).toBeNull();
     expect(views(g)).toEqual([]);
     expect(text(g.$('#tabs a[data-tab="deck"] .dbadge'))).toBe('2');
-    // The same decisions on the next poll: still dismissed.
     await g.poll();
     expect(g.$('.dalert')).toBeNull();
-    // A new one arrives (a replace: a new key, unread).
     const NEW = 'decision:99999999';
     d.attention = [...d.attention, { ...d.attention.find((a) => a.key === KEY)!, key: NEW, at: ago(1000), standingSince: ago(1000) }];
     d.decisions = [...d.decisions, { ...d.decisions[0]!, key: NEW, title: 'A newer question', askedAt: ago(1000) }];
@@ -837,11 +789,9 @@ describe('glass: the new-decision alert', () => {
     expect(before).toBeGreaterThan(1);
     await g.go('#traps');
     await click(g, g.$$('#traps tr.rowhead').find((tr) => text(tr).includes('wt:t1')));
-    // The trap modal is open; the alert is still rendered (its layer is below the modal's) and has not taken focus.
     expect(g.$('#overlay')!.className).toBe('open');
     expect(g.$('.dalert')).toBeTruthy();
     expect(g.$('.dalert')!.contains(g.document.activeElement)).toBe(false);
-    // The decision modal opens over the trap modal; the alert stays behind both, its count one less.
     const first = g.$$('#lobs a.lob').map((l) => l.getAttribute('href')!).find((h) => h.startsWith('#decision/'))!;
     await g.go(first);
     expect(g.$('.dmodal')).toBeTruthy();
@@ -849,7 +799,6 @@ describe('glass: the new-decision alert', () => {
     expect(g.$('.dalert')).toBeTruthy();
     expect(count()).toBe(before - 1);
     expect(g.$('.dalert')!.contains(g.document.activeElement)).toBe(false);
-    // Escape closes the decision modal first, then the trap modal; the alert is still there.
     await key(g, 'Escape');
     expect(g.$('.dmodal')).toBeNull();
     expect(g.$('#overlay')!.className).toBe('open');
@@ -955,7 +904,6 @@ describe('glass: the image overlay', () => {
     await open();
     await click(g, overlay(g)!.querySelector('button.lbclose'));
     expect(overlay(g)).toBeNull();
-    // The detail page's image opens the same overlay.
     await click(g, card(g, KEY)!.querySelector('.mdpage .mdimg'));
     expect(overlay(g)!.querySelector('img.lbimg')!.getAttribute('src')).toBe(imgSrc);
   });
@@ -986,7 +934,6 @@ describe('glass: the image overlay', () => {
     expect(shot.querySelector('img')!.getAttribute('src')).toBe('/attachment/dispatch/work/cccccccc-0000-4000-8000-000000000003/shot.png');
     await click(g, shot);
     expect(overlay(g)!.querySelector('img')!.getAttribute('src')).toBe('/attachment/dispatch/work/cccccccc-0000-4000-8000-000000000003/shot.png');
-    // The modal stays open under it.
     expect(g.$('#overlay')!.className).toBe('open');
     await escape(g);
     expect(overlay(g)).toBeNull();
@@ -1028,7 +975,6 @@ describe('glass: pasting into the answer box', () => {
     d.answerLimits = { maxBytes: 1024, maxFiles: 8, textMax: 20_000, extensions: ['.png', '.txt'] };
     const g = await page(d, { post: () => ({ status: 201, body: { ok: true, id: 'r1', key: Q } }) });
     const ev = await paste(g, Q, [image(g, PNG), textItem]);
-    // Text still pastes as text: the box's own paste is not prevented.
     expect(ev.defaultPrevented).toBe(false);
     const chips = card(g, Q)!.querySelectorAll('.dfoot .dchip');
     expect(chips).toHaveLength(1);
@@ -1074,7 +1020,6 @@ describe('glass: pasting into the answer box', () => {
 
 describe('copying code from a card', () => {
   const COMMAND = 'gh pr view 7 --json title  --jq ".title"\necho "two  spaces"';
-  /** A card whose detail has inline code, a fenced command and code inside a link. */
   const cardFleet = (): GlassSnapshot => {
     const d = fleet();
     d.decisions = [{ ...d.decisions[0]!, detail: `Run \`lobstah man tend\` first, see [\`the guide\`](https://example.com/guide), then:\n\n\`\`\`sh\n${COMMAND}\n\`\`\`\n`, attachments: [] }];
@@ -1197,7 +1142,6 @@ describe('copying code from a card', () => {
 });
 
 describe('glass: an answered card handed to the helm', () => {
-  /** The fleet after the person answered KEY: no longer attention, but handed to the helm. */
   function handedOff(handoff: NonNullable<GlassSnapshot['decisions'][number]['handoff']>): GlassSnapshot {
     const d = fleet();
     d.attention = d.attention.filter((a) => a.key !== KEY);
@@ -1212,9 +1156,7 @@ describe('glass: an answered card handed to the helm', () => {
     const status = r.querySelector('.dsent')!;
     expect(status.querySelector('.runicon')!.className).toContain('run-running');
     expect(status.querySelector('.runicon')!.getAttribute('aria-label')).toBe('Helm is on it');
-    // The icon alone: no visible words beside it.
     expect(text(status)).toBe('');
-    // Only the raw question still waits on the person.
     expect(text(g.$('#deck .decisions h2 .section-count'))).toBe('· 1');
     expect(text(g.$('#tabs a[data-tab="deck"] .dbadge'))).toBe('1');
     expect(text(g.$('.dalert .dalert-open'))).toBe('1 1 new decision');
@@ -1243,7 +1185,6 @@ describe('glass: an answered card handed to the helm', () => {
     expect(row(g, KEY)).toBeUndefined();
   });
 
-  /** KEY handed off between two open cards: the question (older) and LATER (newer). */
   const LATER = 'decision:0f0f0f0f';
   function between(handoff: Parameters<typeof handedOff>[0]): GlassSnapshot {
     const d = handedOff(handoff);
@@ -1251,7 +1192,6 @@ describe('glass: an answered card handed to the helm', () => {
     d.attention.push({ ...fleet().attention.find((a) => a.key === KEY)!, key: LATER, stateHash: 'h3', at: ago(60_000), standingSince: ago(60_000) });
     return d;
   }
-  /** Where the modal stands: its card, position and which of prev / next it offers. */
   const at = (g: GlassDom) => {
     const m = g.$('.dmodal')!;
     return { key: m.getAttribute('data-decision'), pos: text(m.querySelector('.dpos')), prev: !(m.querySelector('.dprev') as HTMLButtonElement).disabled, next: !(m.querySelector('.dnext') as HTMLButtonElement).disabled };
@@ -1288,7 +1228,6 @@ describe('glass: an answered card handed to the helm', () => {
     await click(g, [...card(g, KEY)!.querySelectorAll('.dopt')].find((b) => text(b.querySelector('.dlabel')) === 'v2'));
     await click(g, card(g, KEY)!.querySelector('.dsend'));
     expect(answers(g)).toHaveLength(1);
-    // The modal moved on to the next open card; return to the answered one.
     g.serve(between({ state: 'answered', answeredAt: ago(0) }));
     await g.poll();
     await show(g, KEY);

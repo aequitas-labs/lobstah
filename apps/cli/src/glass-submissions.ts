@@ -23,63 +23,37 @@ import {
 import type { AnswerSource } from '@lobstah/core';
 import { answerKey, viewKey } from './decision-answer.js';
 
-/**
- * The glass's outbox. A card answer, a message to the helm, and a card's
- * first view are each recorded here with one exclusive, synced write, and
- * the glass replies at once. `lobstah glass deliver`, a process of its own,
- * then applies each one: it stores the answer and wakes the helm, or writes
- * the message into its conversation. Lock waits, a full tend scan and the
- * helm's other files never hold up the page or the glass server.
- *
- * Each submission is applied once. Its id is the page's own (a UUID it
- * keeps across retries of the same draft), so a second click or a retried
- * POST finds the first record. A delivery retried after a crash finds what
- * it already wrote: the answer's request id, the conversation's id, and a
- * posted message all carry the submission id.
- */
-
-/** The writes the glass records and delivers later. */
 export const SUBMISSION_KINDS = ['decision-answer', 'thread-start', 'thread-post', 'decision-viewed'] as const;
 export type SubmissionKind = (typeof SUBMISSION_KINDS)[number];
 
-/** A recorded submission: what the page sent, as the outbox keeps it until it is delivered. */
 export interface GlassSubmission {
   id: string;
   kind: SubmissionKind;
-  /** The request's payload, as checked at record time. A new conversation's grounds are already resolved. */
   payload: Record<string, unknown>;
   source: AnswerSource;
   at: string;
 }
 
-/** Where a submission stands: waiting for delivery, delivered, or refused for good. */
 export type SubmissionState = 'pending' | 'applied' | 'failed';
 
-/** What delivery produced: the stored answer, the conversation written to, or a recorded view. */
 export type SubmissionResult = { key: string; request: string } | { thread: string } | { viewed: string };
 
-/** A submission's state, as `GET /api/submissions/<id>` answers it. */
 export interface SubmissionStatus {
   id: string;
   kind: SubmissionKind;
   state: SubmissionState;
   at: string;
   settledAt?: string;
-  /** A refusal's HTTP-style status and its reason, in words a person reads. */
   status?: number;
   reason?: string;
   result?: SubmissionResult;
 }
 
-/** One delivery attempt: settled either way, or `busy` while another process holds a lock it needs. */
 export type DeliveryAttempt = { settled: SubmissionStatus } | { busy: string };
 
-/** A page-made submission id: a lowercase UUID, the same shape as a request id and a conversation id. */
 export const SUBMISSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** How long a busy submission keeps being retried before it is refused. */
 export const DELIVERY_PATIENCE_MS = 2 * 60_000;
-/** Settled statuses are kept this long, for a page that asks again after a reload. */
 export const SETTLED_KEEP_MS = 86400_000;
 
 export const submissionsDir = (): string => path.join(lobstahHome(), 'glass-submissions');
@@ -88,7 +62,6 @@ const statusFile = (id: string) => path.join(submissionsDir(), `${id}.status.jso
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
-/** A `decision-answer` (or message) payload, shape-checked and decoded. */
 export interface AnswerPayload {
   key: string;
   option?: string;
@@ -96,12 +69,6 @@ export interface AnswerPayload {
   uploads: Array<{ name: string; data: Buffer }>;
 }
 
-/**
- * A `decision-answer` request's payload, shape-checked: the decision key
- * (or a raw question's `<lane>:<id>`), an option, text, and base64 files.
- * Content checks (the key, the option, sizes, types) are answerKey's,
- * shared with `man answer`.
- */
 export function decisionAnswerRequest(raw: unknown): AnswerPayload {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new DecisionError('payload must be an object');
   const body = raw as { key?: unknown; option?: unknown; text?: unknown; files?: unknown };
@@ -127,7 +94,6 @@ export function decisionAnswerRequest(raw: unknown): AnswerPayload {
   };
 }
 
-/** limits.attachmentMaxBytes; a config error falls back to the default. */
 export function attachmentLimit(): number {
   try {
     return loadConfig().limits.attachmentMaxBytes;
@@ -136,7 +102,6 @@ export function attachmentLimit(): number {
   }
 }
 
-/** A refusal at record time, with the status the glass answers. */
 export class SubmissionRefused extends Error {
   constructor(
     message: string,
@@ -153,12 +118,6 @@ const refusal = (error: unknown, fallback: string): SubmissionRefused =>
       ? new SubmissionRefused(error.message, error.status)
       : new SubmissionRefused(fallback, 400);
 
-/**
- * The checks a submission passes before it is recorded: its shape, and what
- * a few small reads can tell (the card stands and is unanswered, the
- * conversation exists and is open). Delivery checks everything again.
- * Returns the payload to record.
- */
 export function checkSubmission(kind: SubmissionKind, raw: unknown): Record<string, unknown> {
   try {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new SubmissionRefused('Enter a message', 400);
@@ -205,7 +164,6 @@ function readJson<T>(file: string): T | undefined {
   }
 }
 
-/** Write `text` to a new temporary file beside `file`, synced to disk. Returns the temporary file. */
 function writeSynced(file: string, text: string): string {
   const tmp = uniqueTempPath(file);
   const fd = fs.openSync(tmp, 'wx');
@@ -218,12 +176,6 @@ function writeSynced(file: string, text: string): string {
   return tmp;
 }
 
-/**
- * Record a submission: one synced write, published with a hard link so a
- * second record of the same id never replaces the first. The write is
- * asynchronous, so the glass keeps answering other requests while the disk
- * syncs. Resolves to the submission's status and whether this call recorded it.
- */
 export async function recordSubmission(submission: GlassSubmission): Promise<{ status: SubmissionStatus; recorded: boolean }> {
   if (!SUBMISSION_ID.test(submission.id)) throw new SubmissionRefused('Reload the page and try again.', 400);
   const known = readSubmissionStatus(submission.id);
@@ -252,7 +204,6 @@ export async function recordSubmission(submission: GlassSubmission): Promise<{ s
 
 const pendingStatus = (s: GlassSubmission): SubmissionStatus => ({ id: s.id, kind: s.kind, state: 'pending', at: s.at });
 
-/** A submission's state: its settled status, pending while only its record exists, or undefined when the outbox never had it. */
 export function readSubmissionStatus(id: string): SubmissionStatus | undefined {
   if (!SUBMISSION_ID.test(id)) return undefined;
   const settled = readJson<SubmissionStatus>(statusFile(id));
@@ -261,14 +212,12 @@ export function readSubmissionStatus(id: string): SubmissionStatus | undefined {
   return body ? pendingStatus(body) : undefined;
 }
 
-/** Submissions recorded and not yet settled, oldest first. */
 export function pendingSubmissions(): GlassSubmission[] {
   return readDirIfPresent(submissionsDir())
     .filter((name) => /^[0-9a-f-]{36}\.json$/.test(name))
     .flatMap((name) => {
       const id = name.slice(0, -'.json'.length);
       if (fs.existsSync(statusFile(id))) {
-        // Settled before its record was removed: finish the removal.
         fs.rmSync(bodyFile(id), { force: true });
         return [];
       }
@@ -278,7 +227,6 @@ export function pendingSubmissions(): GlassSubmission[] {
     .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
 }
 
-/** Settle a submission: its status first, then its record (which may hold an answer's files) is removed. */
 function settle(submission: GlassSubmission, outcome: Omit<SubmissionStatus, 'id' | 'kind' | 'at' | 'settledAt'>, now: Date): SubmissionStatus {
   const status: SubmissionStatus = { id: submission.id, kind: submission.kind, at: submission.at, settledAt: now.toISOString(), ...outcome };
   const file = statusFile(submission.id);
@@ -287,7 +235,6 @@ function settle(submission: GlassSubmission, outcome: Omit<SubmissionStatus, 'id
   return status;
 }
 
-/** What this submission already wrote, when an earlier delivery stopped before settling it. */
 function alreadyDelivered(submission: GlassSubmission): SubmissionResult | undefined {
   const { id, kind, payload } = submission;
   if (kind === 'decision-answer') {
@@ -300,7 +247,6 @@ function alreadyDelivered(submission: GlassSubmission): SubmissionResult | undef
   return undefined;
 }
 
-/** Apply one submission. Throws what the core write throws. */
 function apply(submission: GlassSubmission): SubmissionResult {
   const { id, kind, payload, source } = submission;
   if (kind === 'decision-viewed') return { viewed: viewKey(String(payload.key)).key };
@@ -325,11 +271,6 @@ function apply(submission: GlassSubmission): SubmissionResult {
   return { thread: thread.id };
 }
 
-/**
- * One delivery attempt. A lock another process holds is `busy` until the
- * submission has waited DELIVERY_PATIENCE_MS; then, like any other refusal,
- * it settles as failed with a reason the page shows beside Retry.
- */
 export function deliverSubmission(submission: GlassSubmission, now = new Date()): DeliveryAttempt {
   const done = alreadyDelivered(submission);
   if (done) return { settled: settle(submission, { state: 'applied', result: done }, now) };
@@ -339,7 +280,6 @@ export function deliverSubmission(submission: GlassSubmission, now = new Date())
     if (isLockBusy(error) && now.getTime() - Date.parse(submission.at) < DELIVERY_PATIENCE_MS) {
       return { busy: error instanceof Error ? error.message : String(error) };
     }
-    // An earlier delivery may have stored it and stopped before settling: a 409 then means it is done.
     const late = alreadyDelivered(submission);
     if (late) return { settled: settle(submission, { state: 'applied', result: late }, now) };
     const known = error instanceof DecisionError || error instanceof ThreadError;
@@ -356,7 +296,6 @@ export function deliverSubmission(submission: GlassSubmission, now = new Date())
   }
 }
 
-/** Remove settled statuses older than SETTLED_KEEP_MS. */
 export function pruneSettledSubmissions(now = Date.now()): void {
   for (const name of readDirIfPresent(submissionsDir())) {
     if (!name.endsWith('.status.json')) continue;
@@ -367,13 +306,6 @@ export function pruneSettledSubmissions(now = Date.now()): void {
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/**
- * `lobstah glass deliver`: deliver every pending submission, oldest first.
- * Busy ones wait and are tried again, with a growing pause; submissions for
- * the same card or conversation keep their order. Each settled id is
- * reported through `onSettled` (the glass reads it from this process's
- * output). Returns once the outbox holds nothing pending.
- */
 export async function deliverPending(onSettled: (status: SubmissionStatus) => void, opts: { pauseMs?: (attempt: number) => number } = {}): Promise<void> {
   const wait = opts.pauseMs ?? ((attempt: number) => Math.min(2000, 100 * 2 ** attempt));
   for (let attempt = 0; ; attempt++) {
@@ -397,7 +329,6 @@ export async function deliverPending(onSettled: (status: SubmissionStatus) => vo
   }
 }
 
-/** What a submission writes to: later submissions for the same target wait for it. */
 function deliveryTarget(submission: GlassSubmission): string {
   if (submission.kind === 'thread-post') return `thread:${String(submission.payload.id)}`;
   if (submission.kind === 'thread-start') return `thread:${submission.id}`;

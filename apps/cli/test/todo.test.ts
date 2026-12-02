@@ -13,7 +13,6 @@ const HELM = 'helm-session';
 const DAY = 24 * 3600 * 1000;
 let home: string;
 
-/** The CLI with no harness session env; hook input on stdin when given. */
 const run = (args: string[], input?: Record<string, unknown>) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX')));
   return spawnSync(process.execPath, [cli, ...args], {
@@ -81,7 +80,6 @@ describe('helm todos: helm only', () => {
     expect(trap.stdout + trap.stderr).toContain('a trap keeps none');
     expect(run(['todo', 'add', 'x', '--session', 'other-session']).status).not.toBe(0);
     expect(run(['todo', 'add', 'x', '--session', HELM]).status).toBe(0);
-    // The text is the whole todo: no detail flags.
     expect(run(['todo', 'add', 'x', '--why', 'y', '--session', HELM]).status).toBe(2);
   });
 });

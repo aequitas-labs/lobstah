@@ -2,14 +2,6 @@ import { runSealKey } from './run-seal.js';
 import { answeredAt, cardCoversQuestion, decisionHandoff, handoffDecisions, archivedDecisionDir, decisionDir, decisionViewedAt, listDecisions, loadConfig, readDecision, readDecisionAck, readDecisionDetail, readRunAttempt, readStoredRunScript, scriptWarnings, standingDecisions, storageGrounds } from '@lobstah/core';
 import type { DecisionAnswerPayload, DecisionMeta, GlassDecision, GlassRunCard, LobstahRequest, TendAttention } from '@lobstah/core';
 
-/**
- * The CLI half of decisions (core's decisions.ts stores them): the
- * `decision` attention items, the rule that a framed decision hides the raw
- * question it frames, the glass rows, and how `man wait` and the park print
- * a `decision-answer` request.
- */
-
-/** One `decision` attention item per standing decision: it stands until answered or withdrawn. */
 export function decisionAttention(now: number, decisions: DecisionMeta[] = standingDecisions()): TendAttention[] {
   return decisions.map((d) => {
     const viewedAt = decisionViewedAt(d.key);
@@ -30,17 +22,10 @@ export function decisionAttention(now: number, decisions: DecisionMeta[] = stand
   });
 }
 
-/**
- * A raw `question` is hidden while a decision frames it: a decision on the
- * same dispatch for that question, or one linked from its report, that has
- * not been withdrawn. An answered one keeps hiding it until the worker reports
- * again or the helm sends the answer on.
- */
 export function hideFramedQuestions(
   attention: TendAttention[],
   decisions: Array<Pick<DecisionMeta, 'dispatch' | 'lane' | 'askedAt' | 'permission' | 'permissionsProposal'> & Partial<Pick<DecisionMeta, 'key' | 'questionAt'>>> = listDecisions(),
 ): TendAttention[] {
-  // A permission card frames nothing: it stands beside the trap's question, never in place of it.
   const frames = decisions.filter((d) => !d.permission && !d.permissionsProposal);
   return attention.filter(
     (a) =>
@@ -49,11 +34,6 @@ export function hideFramedQuestions(
   );
 }
 
-/**
- * A run card as the glass shows it: the stored script, read now, with the
- * characters to warn about. A copy that no longer hashes to the card's value
- * is shown as altered, and never runs.
- */
 export function glassRunCard(d: DecisionMeta): GlassRunCard | undefined {
   if (!d.run) return undefined;
   const dir = readDecision(d.key) ? decisionDir(d.key) : archivedDecisionDir(d.key);
@@ -69,7 +49,6 @@ export function glassRunCard(d: DecisionMeta): GlassRunCard | undefined {
   };
 }
 
-/** Standing decisions, then answered ones handed to the helm, as the glass renders them. */
 export function glassDecisions(decisions: DecisionMeta[] = [...standingDecisions(), ...handoffDecisions()]): GlassDecision[] {
   return decisions.map((d) => {
     const viewedAt = decisionViewedAt(d.key);
@@ -108,7 +87,6 @@ export function glassDecisions(decisions: DecisionMeta[] = [...standingDecisions
   });
 }
 
-/** The fields of one `decision-answer` event, in print order: the request id and its payload. */
 export function decisionEventFields(r: LobstahRequest): Record<string, string> {
   const p = r.payload as unknown as DecisionAnswerPayload;
   const discussion = decisionDiscussionNext({ ...p, thread: readDecision(p.key)?.thread ?? p.thread });
@@ -130,7 +108,6 @@ export function decisionEventFields(r: LobstahRequest): Record<string, string> {
   };
 }
 
-/** Move a free-text answer without an option into its existing thread or a new discussion. */
 export function decisionDiscussionNext(answer: { key: string; text?: string; option?: string; thread?: string }): string | undefined {
   if (!answer.text?.trim() || answer.option) return undefined;
   return answer.thread
@@ -138,14 +115,12 @@ export function decisionDiscussionNext(answer: { key: string; text?: string; opt
     : `this card has become a discussion; ${decisionThreadNext(answer.key)}`;
 }
 
-/** Start or reuse a discussion, preserving the card as context for the next question. */
 export function decisionThreadNext(key: string, thread?: string): string {
   return thread
     ? `reuse thread ${thread} (\`man note ${thread} --link ${key}\`), then ask the next card with \`man ask --thread ${thread}\``
     : `start \`man thread new --title "<title>" --link ${key}\` or reuse a thread (\`man note <thread> --link ${key}\`), then ask the next card with \`man ask --thread <id>\``;
 }
 
-/** Find an unthreaded card with the same title on this helm's grounds, open or acked within 24 hours. */
 export function reusedTitleCard(asked: Pick<DecisionMeta, 'title' | 'grounds'> & Partial<Pick<DecisionMeta, 'key'>>, now: number = Date.now()): DecisionMeta | undefined {
   const config = loadConfig();
   const helmGrounds = asked.grounds === undefined ? undefined : storageGrounds(asked.grounds, config);
@@ -160,10 +135,8 @@ export function reusedTitleCard(asked: Pick<DecisionMeta, 'title' | 'grounds'> &
   });
 }
 
-/** What a helm does with an answer that awaits its ack. */
 const ackNext = (key: string) => `act on it, then \`lobstah man ack ${key} "<what you did>"\`; until then the card spins in the glass and blocks your turn end`;
 
-/** A `man haul` line for a decision answer. */
 export function decisionLine(r: LobstahRequest): string {
   const p = r.payload as unknown as DecisionAnswerPayload;
   const decision = readDecision(p.key);

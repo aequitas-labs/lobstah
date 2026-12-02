@@ -41,7 +41,6 @@ it('renews the hook before its harness deadline throughout a seven-day review, w
   for (let hour = 0; hour < 7 * 24; hour += 4) {
     const start = Date.now();
     const park = soakPark(trapId, undefined);
-    // Activity can reset the idle deadline, but cannot extend this hook.
     vi.setSystemTime(start + HOOK_PARK_MS - 1000);
     resetWaitBackoff('review-session');
     await vi.advanceTimersByTimeAsync(1500);
@@ -65,9 +64,9 @@ it.each(['claude', 'codex'])('%s Stop renews quiet deadlines without a model con
   for (let i = 0; i < 100 && !readTrap(signed.ok.trapId)?.idleSince; i++) await sleep(20);
   const before = readTrap(signed.ok.trapId)!;
   expect(before.idleSince).toBeDefined();
-  await sleep(180); // Several complete quiet deadlines.
+  await sleep(180);
   expect(child.exitCode).toBeNull();
-  expect(output).toBe(''); // No block JSON to request a model turn.
+  expect(output).toBe('');
   expect(Date.parse(readTrap(signed.ok.trapId)!.heartbeatAt)).toBeGreaterThan(Date.parse(before.heartbeatAt));
   enqueue({ id: 'real-bait', repo: 'r', brief: 'Wake for this work', for: `wt:${signed.ok.trapId}` });
   await new Promise<void>(resolve => child.once('exit', () => resolve()));

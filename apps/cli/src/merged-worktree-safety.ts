@@ -11,9 +11,6 @@ const git = (dir: string, ...args: string[]): string | undefined => {
   }
 };
 
-/** A merged PR is evidence of a push, even after a squash merge deletes its branch.
- * Never infer that newer work is published merely because some remote contains it.
- */
 export function mergedWorktreeUnsafe(dir: string, heads: readonly string[], trunk: string, fetched: Map<string, boolean>): string | undefined {
   let modified: number;
   try { modified = cleanupModifiedFiles(dir); }
@@ -23,28 +20,24 @@ export function mergedWorktreeUnsafe(dir: string, heads: readonly string[], trun
   const recorded = [...new Set(heads.filter((s) => /^[a-f0-9]{40,64}$/i.test(s)))];
   if (head && recorded.includes(head)) return undefined;
   let available = recorded.filter((s) => git(dir, 'cat-file', '-t', s) === 'commit');
-  const count = (): number | undefined => {
+  const commitsNotInPrHeadsOrTrunk = (): number | undefined => {
     const base = git(dir, 'rev-parse', '--verify', `refs/remotes/origin/${trunk}^{commit}`);
     const exclusions = [...available, ...(base ? [base] : [])];
     if (!exclusions.length) return undefined;
     const n = git(dir, 'rev-list', '--count', 'HEAD', '--not', ...exclusions);
     return n === undefined ? undefined : Number(n);
   };
-  // Local ancestry already proves that no unpublished commits would be lost.
-  if (count() === 0) return undefined;
+  if (commitsNotInPrHeadsOrTrunk() === 0) return undefined;
   const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir') ?? dir;
   if (!fetched.has(common)) fetched.set(common, withRepoLockSync(dir, () => git(dir, 'fetch', '--quiet', 'origin')) !== undefined);
   available = recorded.filter((s) => git(dir, 'cat-file', '-t', s) === 'commit');
-  if (count() === 0) return undefined;
+  if (commitsNotInPrHeadsOrTrunk() === 0) return undefined;
   if (!fetched.get(common)) return 'unknown (fetch failed, remote state unknown; retry next pass)';
-  const n = count();
+  const n = commitsNotInPrHeadsOrTrunk();
   if (n !== undefined && recorded.length > 0 && available.length === recorded.length) return `ahead of PR head (${n} commits)`;
   return 'unknown (recorded PR heads unavailable; retry next pass)';
 }
 
-/** The retention/pressure cull must use the same proof as early release, and
- * retain its dispatch/PR records while a checkout is kept for a later retry.
- */
 export function mergedCullProofs(): Map<string, { heads: string[]; trunk: string; keys: Set<string>; users: Set<string> }> {
   const proofs = new Map<string, { heads: string[]; trunk: string; keys: Set<string>; users: Set<string> }>();
   const records = readPrs();

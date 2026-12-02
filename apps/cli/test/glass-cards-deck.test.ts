@@ -5,11 +5,6 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, acceptanceFleet, ago } from './fixtures/glass-snapshots.js';
 
-/**
- * Dispatch cards, the deck's two-line rows, and decision and run card rows
- * (components/card.ts, dispatches.ts, deck.ts, decisions.ts).
- */
-
 let open: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(open.map((g) => g.close()));
@@ -37,13 +32,10 @@ describe('a dispatch card', () => {
     const x = d.dispatches.find((y) => y.id.startsWith('cccccccc'))!;
     const g = await page(d, '#dispatches', 'cards');
     const card = g.$$('#dispatches .card').find((c) => c.querySelector('.gtitle')?.getAttribute('title')?.startsWith('cccccccc'))!;
-    // The title is the brief's first line (the server's briefTitle).
     expect(text(card.querySelector('.gtitle'))).toBe(x.brief.split('\n')[0]!.trim());
     expect(card.querySelector('.verbicon')!.getAttribute('aria-label')).toMatch(/^Needs decision · \S+$/);
     expect(text(card.querySelector('.gcontext'))).toMatch(/^web · 🪤 hardy-kelp · \d+\w ago$/);
-    // The repo carries GitHub's repo icon, which reads as nothing: the name is the text.
     expect(card.querySelector('.gcontext .reponame svg.repoicon')?.getAttribute('aria-hidden')).toBe('true');
-    // The id, note, worker, PR, waiting and activity lines are in the dispatch's modal.
     expect(card.querySelector('.gnow')).toBeNull();
     expect(card.querySelector('.gfoot')).toBeNull();
     expect(card.querySelector('.gicon')).toBeNull();
@@ -63,7 +55,6 @@ describe('the deck', () => {
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
       const [first, second] = [...row.querySelectorAll(':scope > .gline')];
-      // Its verb's icon in a pill; a queued dispatch keeps its word.
       expect(first!.lastElementChild!.className).toMatch(/^(runicon verbicon verb-|gchip )/);
       expect(second).toBeTruthy();
     }
@@ -88,7 +79,6 @@ describe('the deck', () => {
     for (const row of [unread, read]) {
       expect(row.querySelector('.gchip, .gword, .dstate')).toBeNull();
       expect(row.className).not.toContain('gcard-edge');
-      // One row, the whole of it the button that opens the decision: no separate Answer.
       expect(row.querySelectorAll('button')).toHaveLength(1);
       expect(row.querySelector('.dopen .dtitle')).toBeTruthy();
       expect(row.querySelector('.dopen .dmeta')).toBeTruthy();
@@ -133,7 +123,6 @@ describe('the deck', () => {
     const g = await page(d, '#deck', 'table');
     const row = g.$('#deck .drow[data-decision="decision:run"]')!;
     expect(row.querySelectorAll('button')).toHaveLength(1);
-    // Its state is an icon: a red X, named and titled with the words, the exit code and how long it ran.
     const icon = row.querySelector('.dopen .dsent .runicon')!;
     expect(icon.className).toContain('run-failed bad');
     expect([icon.getAttribute('role'), icon.getAttribute('aria-label'), icon.getAttribute('title')]).toEqual(['img', 'Failed · exit 3 · 1ms', 'Failed · exit 3 · 1ms']);

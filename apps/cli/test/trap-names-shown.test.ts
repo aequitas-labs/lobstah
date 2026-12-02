@@ -18,12 +18,6 @@ import type { TrapRegistration } from '@lobstah/core';
 import { buildGlassSnapshot } from '../src/glass.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A dispatch names its trap by name wherever it shows one: the live
- * registration's name, else the name registry's for a signed-off trap,
- * else `wt:<id>`.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 let home: string;
 
@@ -57,7 +51,6 @@ function signOn(name: string, session: string): TrapRegistration {
   return signed.ok;
 }
 
-/** crisp-heron is live and claimed LIVE; kind-crab claimed GONE, then signed off; UNKNOWN waits for wt:deadbeef. */
 function fleet(): { live: TrapRegistration; gone: TrapRegistration } {
   const live = signOn('crisp-heron', 'session-live');
   enqueue({ id: LIVE, repo: 'web', brief: 'live work', for: `wt:${live.trapId}` });
@@ -83,7 +76,6 @@ describe('trap names: the resolver', () => {
     expect(trapAddressText('wt:deadbeef', 'label')).toBe('wt:deadbeef');
     expect(trapAddressText('headless')).toBe('headless');
     expect(nameTrapsIn(`claimed by wt:${live.trapId}`)).toBe('claimed by crisp-heron');
-    // A label already in the text stays whole.
     expect(nameTrapsIn(`trap crisp-heron (wt:${live.trapId}) signed on`)).toBe(`trap crisp-heron (wt:${live.trapId}) signed on`);
   });
 });

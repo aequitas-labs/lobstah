@@ -5,13 +5,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * The glass runs a run card's script from a copy in its own run directory, so
- * deploy-from-main.sh can't find the checkout from its own location. It tries
- * LOBSTAH_REPO, then the working directory, then its own location. --dry-run
- * stops once the checkout is found, before any fetch or deploy.
- */
-
 const script = fs.readFileSync(new URL('../../../services/wharf/scripts/deploy-from-main.sh', import.meta.url), 'utf8');
 const slash = (s: string) => s.replace(/\\/g, '/');
 const bash = process.platform === 'win32'
@@ -27,7 +20,6 @@ const run = (cwd: string, extra: NodeJS.ProcessEnv = {}) => {
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-deploy-script-test-')));
-  // A stand-in checkout with no origin: a fetch or deploy from it would fail.
   checkout = path.join(root, 'lobstah'); other = path.join(root, 'other'); runDir = path.join(root, 'run');
   fs.mkdirSync(path.join(checkout, 'services/wharf'), { recursive: true });
   fs.writeFileSync(path.join(checkout, 'services/wharf/wrangler.jsonc'), '{}\n');
@@ -39,7 +31,6 @@ afterEach(() => removeTempDir(root));
 
 const found = (result: ReturnType<typeof run>) => {
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  // Git's own spelling of the checkout: on Windows the temp dir can be an 8.3 short path git expands.
   const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: checkout, encoding: 'utf8' }).trim();
   expect(result.stdout.trim()).toBe(`Would deploy main from ${top}. Dry run: nothing changed.`);
 };

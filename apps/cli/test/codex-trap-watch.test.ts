@@ -76,7 +76,7 @@ it.each(['paused', 'needs-decision', 'working'] as const)('delivers dispatch and
   await createCodexTrapWatch({ tmux })(now, () => {});
   expect(tmux.mock.calls[1][0][4]).toContain(`lobstah inbox ${ID}`);
   expect(tmux.mock.calls[1][0][4]).toContain('lobstah soak --wait --timeout 0');
-  expect(unhandled(ID, 'work')).toHaveLength(1); // Delivery never consumes an instruction.
+  expect(unhandled(ID, 'work')).toHaveLength(1);
   tmux.mockClear();
   await createCodexTrapWatch({ tmux })(now + 1000, () => {});
   expect(tmux).not.toHaveBeenCalled();

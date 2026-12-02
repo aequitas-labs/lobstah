@@ -10,7 +10,6 @@ afterEach(async () => {
   await Promise.all(pages.splice(0).map((page) => page.close()));
 });
 
-/** One grounds with a recent pass, so only a person's explicit request makes another due. */
 function fleet(): GlassFullSnapshot {
   return {
     ...emptyFleet(),

@@ -15,20 +15,11 @@ import type { LocalGlass, MirrorChannel, MirrorWharf } from '../src/wharf-mirror
 import { readOtherBoats } from '../src/wharf-attention.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * The daemon's mirror: this machine's glass on a wharf's hosted glass, over
- * its socket. While a glass is open it sends the local snapshot (never the
- * page token) each time it changes; it carries out on the local glass, over
- * loopback, the calls pushed to it, refusing any the hosted glass may not
- * make; and with no glass open and nothing changing it sends nothing.
- */
-
 let home: string;
 let server: Server | undefined;
 let port: number;
 let now: number;
 
-/** A wharf and its socket in one: what the mirror sends on the socket (frames, messages) and over HTTP. */
 class FakeWharf implements MirrorWharf, MirrorChannel {
   puts: Array<Record<string, unknown>> = [];
   rawPuts: Buffer[] = [];
@@ -53,7 +44,6 @@ class FakeWharf implements MirrorWharf, MirrorChannel {
     } else this.answers.set(frame.header.id, { status: frame.header.status, contentType: frame.header.contentType, body: Buffer.from(frame.payload).toString('utf8'), over: 'socket' });
     return true;
   }
-  /** Everything the mirror sent the wharf, on the socket or over HTTP, pings aside. */
   sent(): number { return this.puts.length + this.messages.length + this.answers.size + this.http.length; }
   async takeMirrorCall(id: string) { this.http.push(`take ${id}`); }
   async answerMirrorCall(id: string, status: number, contentType: string, body: Uint8Array) {
@@ -63,7 +53,6 @@ class FakeWharf implements MirrorWharf, MirrorChannel {
   async mirrorFile(id: string) { this.http.push(`file ${id}`); return this.files.get(id)!; }
 }
 
-/** The loopback glass, with every path and request kind the mirror sent it written down. */
 function recordingGlass(): LocalGlass & { gets: string[]; requests: string[] } {
   const glass = loopbackGlass(port);
   const gets: string[] = [], requests: string[] = [];
@@ -158,17 +147,14 @@ describe('the snapshot', () => {
     await m.onWatch(true);
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(wharf.puts).toHaveLength(1);
-    // Nothing changed: nothing is sent.
     now += MIRROR_WATCHED_READ_MS;
     expect(await m.read()).toBe(MIRROR_WATCHED_READ_MS);
     expect(wharf.puts).toHaveLength(1);
-    // The fleet changes: the next read, one interval later, sends it.
     askDecision({ title: 'Ship the tray?', options: ['Yes', 'No'], askedBy: 'helm', maxBytes: 1_000_000 });
     now += MIRROR_WATCHED_READ_MS;
     await m.read();
     expect(wharf.puts).toHaveLength(2);
     expect((wharf.puts[1]!.decisions as Array<{ key: string; title: string }>).map((d) => d.title)).toEqual(['Ship the tray?']);
-    // The glass closes: changes stay on the boat.
     await m.onWatch(false);
     askDecision({ title: 'And the lid?', options: ['Yes', 'No'], askedBy: 'helm', maxBytes: 1_000_000 });
     await m.read();
@@ -178,10 +164,8 @@ describe('the snapshot', () => {
   it('sends the wharf nothing at all, on the socket or over HTTP, while no glass is open and nothing changes', async () => {
     const wharf = new FakeWharf();
     const m = mirror(wharf);
-    // The first read sends the pet's walking list once.
     expect(await m.read()).toBe(MIRROR_IDLE_READ_MS);
     const first = wharf.sent();
-    // Ten minutes of reads, every 30 seconds.
     for (let i = 0; i < 20; i++) {
       now += MIRROR_IDLE_READ_MS;
       await m.read();
@@ -246,7 +230,6 @@ describe('relayed calls', () => {
     const m = mirror(wharf);
     await m.onWatch(true);
     expect((wharf.puts.at(-1)!.decisions as Array<{ key: string }>).map(item => item.key)).toContain(card.key);
-    // The person's click is pushed after the call ended on the boat.
     settlePermissionCards({ session_id: session, hook_event_name: 'PostToolBatch', tool_calls: [{ tool_use_id: 'mirror-call' }] });
     await m.onCall(call('late-allow', { write: { kind: 'decision-answer', payload: { key: card.key, option: 'Allow once' } } }));
     now += MIRROR_WATCHED_READ_MS;
@@ -474,7 +457,6 @@ describe('the doctor’s wharf mirror row', () => {
     process.env.LOBSTAH_TEST_WHARF = 'b.acct.boat-1.abcdefghijklmnopqrstuvwxyz012345';
     try {
       expect(mirrorRow(loadConfig(), now)).toMatchObject({ status: 'warn', detail: expect.stringContaining('has not run yet') });
-      // Unwatched, a mirror puts nothing for hours and is still fine: it reads and stays connected.
       writeMirrorStatus({ wharf: 'lobstah', lastPutAt: new Date(now - 6 * 3600_000).toISOString(), connected: true, calls: 2, at: new Date(now).toISOString() });
       expect(mirrorRow(loadConfig(), now)).toMatchObject({ status: 'ok', detail: expect.stringContaining('2 calls carried out') });
       expect(mirrorRow(loadConfig(), now + 10 * 60_000)).toMatchObject({ status: 'warn', detail: expect.stringContaining('longer ago') });
@@ -528,11 +510,9 @@ describe('the local glass’s focus probe for the hosted glass', () => {
 
   it('raises a window with its token and opens nothing else with it', async () => {
     const { token } = (await (await fetch(`${probeBase}/api/mirror/probe`, { headers: { Origin: HOSTED } })).json()) as { token: string };
-    // Past the token: the trap is not live here, so focus says so.
     const focus = await fetch(`${probeBase}/api/mirror/focus/no-such-trap`, { method: 'POST', headers: { Origin: HOSTED, 'x-lobstah-focus-token': token } });
     expect(focus.status).toBe(409);
     expect((await fetch(`${probeBase}/api/mirror/focus/no-such-trap`, { method: 'POST', headers: { Origin: HOSTED, 'x-lobstah-focus-token': 'f'.repeat(64) } })).status).toBe(403);
-    // The token is not this page's write token, and the hosted origin is not this page's origin.
     const write = await fetch(`${probeBase}/requests`, { method: 'POST', headers: { Origin: HOSTED, 'content-type': 'application/json', 'x-lobstah-token': token }, body: JSON.stringify({ kind: 'grant-revoke', payload: { id: 'g-1' } }) });
     expect(write.status).toBe(403);
     expect((await fetch(`${probeBase}/api/focus/no-such-trap`, { method: 'POST', headers: { Origin: HOSTED, 'x-lobstah-focus-token': token } })).status).toBe(403);

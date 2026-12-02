@@ -6,12 +6,6 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, acceptanceFleet, ago } from './fixtures/glass-snapshots.js';
 
-/**
- * Decision and run cards on a phone (components/decisions.ts): a head with
- * ‹ n of m ›, a body that scrolls, and a dock with the answer; no keyboard
- * legend on a touch screen; swipes; and a run card's reply and boat.
- */
-
 let open: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(open.map((g) => g.close()));
@@ -19,7 +13,6 @@ afterEach(async () => {
 });
 
 const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-/** The id the page gives each answer it sends (submissions.ts). */
 const SUBMISSION = expect.stringMatching(/^[0-9a-f-]{36}$/);
 const RUN = { scriptSha256: 'a'.repeat(64), scriptBytes: 10, inputs: [], cwd: '/r', timeoutSecs: 300, output: 'scrubbed', interpreter: '/bin/bash', script: 'echo hi', warnings: [] };
 
@@ -41,7 +34,6 @@ function fleet(withRun = false): GlassFullSnapshot {
   return d;
 }
 
-/** A touch-only screen: matchMedia says hover none and a coarse pointer. */
 const touch = (window: { matchMedia?: unknown }) => {
   window.matchMedia = (q: string) => ({ matches: q.includes('hover: none'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
 };
@@ -57,7 +49,6 @@ async function page(d: GlassFullSnapshot, key: string, opts: { touch?: boolean }
   return g;
 }
 
-/** A finger from (x0, y0) to (x1, y1), starting on `el`. */
 async function swipe(g: GlassDom, el: Element, [x0, y0]: [number, number], [x1, y1]: [number, number]) {
   const ev = (type: string, list: string, x: number, y: number) => {
     const e = new g.window.Event(type, { bubbles: true });
@@ -78,7 +69,6 @@ describe('a decision card', () => {
     const dock = card.querySelector('.ddock')!;
     const order = [...dock.querySelectorAll('.doptions, .danswer, .dsend')].map((el) => el.className.split(' ').find((c) => c.startsWith('d')));
     expect(order).toEqual(['doptions', 'danswer', 'dsend']);
-    // With a keyboard: hotkeys and the legend, as today.
     expect(dock.querySelector('.dkey')).toBeTruthy();
     expect(dock.querySelector('.dlegend')).toBeTruthy();
   });
@@ -96,14 +86,11 @@ describe('a decision card', () => {
     expect(text(g.$('.dmodal .dtitle'))).toBe('Second question?');
     await swipe(g, g.$('.dmodal .dbody')!, [100, 400], [300, 395]);
     expect(text(g.$('.dmodal .dtitle'))).toBe('First question?');
-    // A short or mostly vertical move does nothing.
     await swipe(g, g.$('.dmodal .dbody')!, [300, 400], [270, 400]);
     await swipe(g, g.$('.dmodal .dbody')!, [300, 200], [250, 500]);
     expect(text(g.$('.dmodal .dtitle'))).toBe('First question?');
-    // A swipe that starts in the text box moves the text, not the card.
     await swipe(g, g.$('.dmodal textarea')!, [300, 700], [100, 700]);
     expect(text(g.$('.dmodal .dtitle'))).toBe('First question?');
-    // Down from the body does not close; down from the head does.
     await swipe(g, g.$('.dmodal .dbody')!, [200, 100], [205, 400]);
     expect(g.$('.dmodal')).toBeTruthy();
     await swipe(g, g.$('.dmodal .dhead')!, [200, 20], [205, 300]);
@@ -134,7 +121,6 @@ describe('a run card', () => {
     expect(run.boat).toBe('studio');
     const g = await page(merged.snapshot as GlassFullSnapshot, 'decision:aaaa0003');
     expect(text(g.$('.dmodal .runhead .badge'))).toBe('runs on studio');
-    // The local glass is on its boat.
     const own = fleet(true);
     own.viewer = { onMachine: true, windowFocus: true, machine: 'mini', device: 'desktop' };
     const local = await page(own, 'decision:aaaa0003');

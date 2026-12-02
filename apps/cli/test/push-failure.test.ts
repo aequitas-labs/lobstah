@@ -48,14 +48,8 @@ function queued(): Descriptor[] {
     .map((f) => JSON.parse(fs.readFileSync(path.join(laneDirs('chore').queue, f), 'utf8')) as Descriptor);
 }
 
-/**
- * One repair cycle. A head no dispatch committed sends the repair to GitHub
- * for the PR's commits; here they cannot be read, as when gh is signed out,
- * and the machine's own gh is never started.
- */
 const deliver = () => deliverPrRepairs(() => {}, 3, { readCommits: () => undefined });
 
-/** A dispatch-owned PR with one conflict repair queued: the repair's descriptor. */
 function queuedRepair(): Descriptor {
   const done = path.join(laneDirs('work').done, OWNER);
   fs.mkdirSync(done, { recursive: true });
@@ -86,15 +80,15 @@ describe('a repair that cannot push', () => {
     const note = `push rejected: ${REJECTION}; moved head ${MOVED}`;
     appendStatus(repair.id, 'chore', 'failed', note);
     expect(recordPushFailure(repair.id, 'chore', note)).toBe(KEY);
-    expect(readPr(KEY)).toMatchObject({ headSha: SHA, state: 'OPEN' }); // the PR itself is left as it was
+    expect(readPr(KEY)).toMatchObject({ headSha: SHA, state: 'OPEN' });
     expect(readPr(KEY)?.repair).toMatchObject({ status: 'blocked', headSha: MOVED, fromHeadSha: SHA, dispatchId: repair.id });
     expect(readPr(KEY)?.repair?.reason).toContain('non-fast-forward');
     expect(listNotices().filter((n) => n.kind === 'push-failed').map((n) => n.refId)).toEqual([repair.id]);
 
-    expect(deliver()).toBe(0); // the head it started from
+    expect(deliver()).toBe(0);
     upsertPr(pr({ headSha: MOVED }), OWNER);
     upsertPr(pr({ headSha: MOVED }), OWNER);
-    expect(deliver()).toBe(0); // the moved head, once observed
+    expect(deliver()).toBe(0);
     expect(queued().map((d) => d.id)).toEqual([repair.id]);
   });
 

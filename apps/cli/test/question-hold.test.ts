@@ -21,7 +21,6 @@ import { pendingNotifications } from '@lobstah/supervisor';
 import { buildGlassSnapshot } from '../src/glass.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end against the built CLI (`pnpm build` runs before `pnpm test`).
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const HELM = '7e740e13-0000-4000-8000-000000000002';
 const ID = '51151151-1111-4111-8111-111111111111';
@@ -33,8 +32,6 @@ beforeEach(() => {
   process.env.LOBSTAH_HOME = home;
   ensureLayout();
   fs.writeFileSync(executorPath(), JSON.stringify({ heartbeat: new Date().toISOString() }));
-  // One repo, so the implicit "fleet" grounds covers it. The Stop hook arms
-  // (never parks) and does not wait for a watcher.
   fs.writeFileSync(
     path.join(home, 'config.toml'),
     `[repos.r]\npath = "${home.replace(/\\/g, '/')}"\ntrunk = "main"\n\n[helm]\npark = "arm"\narmGraceSecs = 0\n`,
@@ -73,7 +70,6 @@ describe('a question on the helm’s turn', () => {
     expect(tend()).toEqual([expect.objectContaining({ key: KEY, held: true, repo: 'r' })]);
     expect(lobstah(['attention']).stdout).toMatch(/work:51151151[^\n]*,question,,yes,which tray\?/);
     expect(lobstah(['man', 'tend']).stdout).toMatch(/51151151[^\n]*needs-decision,\d+,yes,no,which tray\?/);
-    // The glass reads the pet's list; notifyCommand waits too.
     expect(buildGlassSnapshot().attention.filter((a) => a.kind === 'question')).toEqual([]);
     expect(pendingNotifications(ID, 'work')).toEqual([]);
   });
@@ -92,7 +88,7 @@ describe('a question on the helm’s turn', () => {
   it('an answered question never walks: no release, no notification', async () => {
     signOn();
     ask();
-    await new Promise((r) => setTimeout(r, 10)); // an answer is newer than the question
+    await new Promise((r) => setTimeout(r, 10));
     sendMessage(ID, 'work', 'the blue one', 'helm');
     haul();
     expect(pet()).toEqual([]);
@@ -129,7 +125,6 @@ describe('a question on the helm’s turn', () => {
     haul();
     expect(pet()).toHaveLength(1);
     const first = readRelease(KEY)!.stateHash;
-    // The worker moves on, then asks again: a new entry, a new stateHash.
     appendStatus(ID, 'work', 'working', 'trying the blue one');
     ask('which lid?');
     expect(pet()).toEqual([]);

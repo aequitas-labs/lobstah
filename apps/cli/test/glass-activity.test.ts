@@ -16,7 +16,6 @@ async function page(d: GlassSnapshot, opts: Partial<GlassDomOptions> = {}): Prom
   return g;
 }
 const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-/** Click an element and let the page settle (a card opens its modal). */
 async function click(g: GlassDom, el: Element | null | undefined) {
   (el as unknown as HTMLElement).click();
   await g.settle();
@@ -34,7 +33,6 @@ describe('glass: the activity line sits under the verb and note', () => {
   for (const view of ['cards', 'table'] as const) {
     it(`${view}: fresh activity shows its summary and age`, async () => {
       const g = await page(fleet(false), { hash: '#dispatches', prefs: { view } });
-      // A dispatch card keeps its activity for its modal (components/card.ts); a table row shows it inline.
       if (view === 'cards') {
         expect(g.$$('#dispatches .card .activity')).toHaveLength(0);
         await click(
@@ -116,7 +114,6 @@ describe('glass: a reserved trap shows as starting, then as failed', () => {
           ? g.$$('#traps .card').find((c) => text(c).includes('amber-gull'))
           : g.$$('#traps tr').find((c) => text(c).includes('amber-gull'));
       if (view === 'cards') {
-        // The card's chip says starting; its third line says what it waits for; no note stands in for Open.
         expect(text(el?.querySelector('.gchip'))).toBe('starting');
         expect(text(el?.querySelector('.gnow'))).toBe('waiting for its session to sign on');
         expect(el?.querySelector('.gaction')).toBeNull();
@@ -178,7 +175,6 @@ describe('glass: a requested trap, and the start command on a starting card only
       const items = view === 'cards' ? g.$$('#traps .card') : g.$$('#traps tr');
       if (view === 'cards') {
         const requested = items.find((c) => text(c.querySelector('.gchip')) === 'requested')!;
-        // The repo line carries the catches.
         expect(text(requested.querySelector('.gcontext'))).toBe('web · 🦞 0');
         expect(text(requested.querySelector('.gnow'))).toBe('waiting for the helm');
         expect(requested.querySelector('.gicon .harness-icon')?.getAttribute('aria-label')).toBe('Claude');

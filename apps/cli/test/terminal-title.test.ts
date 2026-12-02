@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ITERM_TITLE_SCRIPT, TERMINAL_TITLE_SCRIPT, setTerminalTitle, titleCommand, trapTabTitle } from '../src/terminal-title.js';
 
-const env = {}; // the suite sets LOBSTAH_TERMINAL_TITLE=0; these calls use a fake runner
+const env = {};
 const terminal = { termProgram: 'Apple_Terminal', tty: 'ttys007' };
 const iterm = { termProgram: 'iTerm.app', tty: 'ttys012', itermSession: 'w0t0p0:ABC' };
 
@@ -45,9 +45,7 @@ describe('terminal tab titles', () => {
     expect(titleCommand({ ...pane, tmuxSocket: '/private/tmp/tmux-501/default' }, 'amber-gull', 'darwin')).toBeUndefined();
     expect(titleCommand({ termProgram: 'tmux', tmuxPane: '%7' }, 'amber-gull', 'darwin')).toBeUndefined();
     expect(titleCommand({ ...pane, tmuxPane: '%7;kill-server' }, 'amber-gull', 'darwin')).toBeUndefined();
-    // tmux runs a #(...) in a title, so nothing but a trap's title reaches it.
     expect(titleCommand(pane, '#(id) · amber-gull', 'darwin')).toBeUndefined();
-    // A stowed trap's pane still shows its session, so it keeps the title.
     expect(titleCommand(pane, '', 'darwin')).toBeUndefined();
   });
 

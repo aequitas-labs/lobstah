@@ -7,13 +7,6 @@ import { NOW, acceptanceFleet, emptyFleet } from './fixtures/glass-snapshots.js'
 import { stackMembers, stackSummary, stackUpdatedAt } from '../../../packages/glass-ui/ui/components/prs.js';
 import { githubAvatarUrl, personLabel } from '../../../packages/glass-ui/ui/components/card.js';
 
-/**
- * Stacks on the PRs tab are one card each (prs.ts StackCard): a summary, the
- * repo and the last change, opening downward to every member's own PR card,
- * the bottom of the stack first. Every PR, review and stack card has an
- * avatar chip at its top right, named only on hover.
- */
-
 let pages: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(pages.map((g) => g.close()));
@@ -29,7 +22,6 @@ async function page(d: GlassFullSnapshot, hash: string): Promise<GlassDom> {
   return g;
 }
 
-/** The acceptance fleet's stack of #41, #42 and #43, each authored by dana. */
 function fleet(): GlassFullSnapshot {
   const d = acceptanceFleet();
   d.prs = d.prs.map((p) => ({ ...p, author: 'dana' }));
@@ -79,7 +71,6 @@ describe('a stack card on the PRs tab', () => {
     expect(members).toEqual(['#41', '#42', '#43']);
     await g.poll();
     expect(stack().querySelectorAll('.stackmembers .card')).toHaveLength(3);
-    // A member card opens its PR, and leaves the stack open.
     (stack().querySelector('.stackmembers .card') as HTMLElement).click();
     await g.settle();
     expect(g.$('#modalbox')).toBeTruthy();
@@ -174,7 +165,6 @@ describe('the cleaned-up cards', () => {
 });
 
 describe('Merge stack when green', () => {
-  /** The acceptance stack, all the person's own, on a page that can write. */
   async function mine(over: Partial<GlassFullSnapshot['stacks'][number]> = {}) {
     const d = fleet();
     d.focusToken = 'tok';
@@ -197,7 +187,6 @@ describe('Merge stack when green', () => {
     expect(text(b)).toBe('Merge stack when green');
     expect(b.className).toContain('btn-primary');
     expect(b.getAttribute('title')).toBe('Merges #41, #42 and #43 into main in order, as a merge commit, once all are green');
-    // Open stays last, at the bar's right.
     expect(g.$('#prs .stackcard > .gactions')!.lastElementChild!.className).toContain('gopenbtn');
   });
 

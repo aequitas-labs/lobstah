@@ -35,7 +35,6 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); removeTempDir(home); delete process.env.LOBSTAH_HOME; });
 
-/** A finished implementation whose observed PR has green checks and needs a review. */
 function waiting(id = 'implementation', number = 1): string {
   const directory = path.join(home, 'worktrees', id);
   git(repo, 'worktree', 'add', '-q', '-b', id, directory);

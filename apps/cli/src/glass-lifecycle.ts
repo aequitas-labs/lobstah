@@ -34,7 +34,6 @@ function readStateText(): string | undefined {
   }
 }
 
-/** The state in `text` when it parses, is well formed, and names a live pid. */
 function liveState(text: string | undefined): GlassState | undefined {
   if (text === undefined) return undefined;
   let state: GlassState;
@@ -47,32 +46,23 @@ function liveState(text: string | undefined): GlassState | undefined {
   return pidAlive(state.pid) ? state : undefined;
 }
 
-/**
- * The detached glass's state, or undefined when there is no file, it does not
- * parse, or its pid is dead. A plain read never deletes the file: one bad read
- * must not destroy state for every reader after it. Deletion belongs to stop,
- * status, and --detach, which own the lifecycle (see pruneGlassState).
- */
 export function readGlassState(): GlassState | undefined {
   return liveState(readStateText());
 }
 
-/**
- * The read that stop, status, and --detach use. It deletes a state file that
- * is bad on two reads, 50 ms apart, so a file that a starter is replacing at
- * that moment survives.
- */
+const STATE_REREAD_DELAY_MS = 50;
+
 async function pruneGlassState(): Promise<GlassState | undefined> {
   if (readStateText() === undefined) return undefined;
   const first = readGlassState();
   if (first) return first;
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => setTimeout(resolve, STATE_REREAD_DELAY_MS));
   const second = readGlassState();
-  if (!second) removeGlassState();
+  const badOnBothReads = !second;
+  if (badOnBothReads) removeGlassState();
   return second;
 }
 
-/** Writes the state to a temp file, then renames it over the state file, so a reader never sees a partial file. */
 function writeGlassState(state: GlassState): void {
   const file = stateFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -98,12 +88,6 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/**
- * The version endpoint proves that the occupant is a lobstah glass, and names
- * its pid. `absent` means something answered the request without being that
- * endpoint, as a glass from before the endpoint existed does. Undefined means
- * nothing answered: the connection was refused or reset, or timed out.
- */
 function probeVersionEndpoint(port: number, timeoutMs: number): Promise<GlassInfo | 'absent' | undefined> {
   return new Promise((resolve) => {
     let settled = false;
@@ -142,7 +126,6 @@ function probeVersionEndpoint(port: number, timeoutMs: number): Promise<GlassInf
   });
 }
 
-/** Older glasses expose their version in /data but not /api/version. */
 function probeLegacyGlass(port: number, timeoutMs: number): Promise<GlassInfo | undefined> {
   return new Promise((resolve) => {
     let settled = false;
@@ -185,13 +168,6 @@ function probeLegacyGlass(port: number, timeoutMs: number): Promise<GlassInfo | 
   });
 }
 
-/**
- * The glass answering on `port`. Only a glass that answered the version
- * request without having that endpoint is asked the older way, and that
- * answer carries no pid. A version request that got no answer is no glass
- * yet: a glass that starts listening a moment later would answer the older
- * request, and its missing pid would read as some other glass.
- */
 export async function probeGlass(port: number, timeoutMs = 400): Promise<GlassInfo | undefined> {
   const info = await probeVersionEndpoint(port, timeoutMs);
   return info === 'absent' ? probeLegacyGlass(port, timeoutMs) : info;
@@ -207,12 +183,10 @@ export function glassLines(port: number, info: GlassInfo, already = false): Reco
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Signals `pid` and waits until it has exited. True when it is gone. */
 async function terminate(pid: number, timeoutMs: number): Promise<boolean> {
   try {
     process.kill(pid, 'SIGTERM');
   } catch {
-    // it has already exited
   }
   const deadline = Date.now() + timeoutMs;
   while (pidAlive(pid)) {
@@ -222,11 +196,6 @@ async function terminate(pid: number, timeoutMs: number): Promise<boolean> {
   return true;
 }
 
-/**
- * Starts a detached glass on `port`. It reports success only when the port
- * answers, the state file is on disk, and the answering pid equals the recorded
- * pid. On every other outcome, the child it spawned does not outlive it.
- */
 export async function startDetachedGlass(port: number): Promise<{ info: GlassInfo; already: boolean }> {
   const tracked = await pruneGlassState();
   if (tracked && tracked.port !== port) {
@@ -266,7 +235,6 @@ export async function startDetachedGlass(port: number): Promise<{ info: GlassInf
       if (childError) throw childError;
       const info = await probeGlass(port);
       if (info) {
-        // Another glass holds the port. Ours cannot bind it and is stopped below.
         if (info.pid !== child.pid) return { info, already: true };
         writeGlassState({ pid: info.pid!, port, startedAt: new Date().toISOString(), version: info.version });
         const recorded = readGlassState();
@@ -289,12 +257,6 @@ export async function startDetachedGlass(port: number): Promise<{ info: GlassInf
   }
 }
 
-/**
- * A detached glass keeps serving the build it started with, after an upgrade
- * too. When the tracked detached glass answers with another version than this
- * CLI, it is stopped and started again on its port. A service or foreground
- * glass is left alone; doctor names it.
- */
 export async function refreshStaleGlass(): Promise<{ port: number; from: string; to: string } | undefined> {
   const tracked = readGlassState();
   if (!tracked) return undefined;
@@ -305,11 +267,12 @@ export async function refreshStaleGlass(): Promise<{ port: number; from: string;
   return { port: tracked.port, from: info.version, to: fresh.version };
 }
 
+const SLOW_GLASS_PROBE_MS = 2000;
+
 export async function stopGlass(): Promise<{ stopped: boolean; port?: number; pid?: number }> {
   const state = await pruneGlassState();
   if (!state) return { stopped: false };
-  // A slow glass may miss one probe; do not forget a live glass on a single miss.
-  const info = (await probeGlass(state.port)) ?? (await probeGlass(state.port, 2000));
+  const info = (await probeGlass(state.port)) ?? (await probeGlass(state.port, SLOW_GLASS_PROBE_MS));
   if (!info || info.pid !== state.pid) {
     removeGlassState();
     return { stopped: false };
@@ -322,7 +285,7 @@ export async function stopGlass(): Promise<{ stopped: boolean; port?: number; pi
 export async function glassStatus(port = glassPort()): Promise<{ port: number; info?: GlassInfo; state?: GlassState }> {
   let state = await pruneGlassState();
   const selectedPort = state?.port ?? port;
-  const info = (await probeGlass(selectedPort)) ?? (state ? await probeGlass(selectedPort, 2000) : undefined);
+  const info = (await probeGlass(selectedPort)) ?? (state ? await probeGlass(selectedPort, SLOW_GLASS_PROBE_MS) : undefined);
   if (state && info?.pid !== state.pid) {
     removeGlassState();
     state = undefined;

@@ -3,53 +3,27 @@ import { Window } from 'happy-dom';
 import type { GlassFullSnapshot, GlassOlderKind } from '@lobstah/core';
 import { olderPage, pollBody } from '../src/glass-poll.js';
 
-/**
- * Load a spyglass page into happy-dom: /data answers with the snapshot the
- * test holds, slimmed as the server slims it (glass-poll.ts), with its ETag
- * and beats; /data/dispatch/<id> and /data/older answer from the same
- * snapshot. The clock is pinned, localStorage and the URL hash are the
- * test's. The page's own script runs exactly as it ships.
- */
 export interface GlassDom {
   window: Window;
   document: Window['document'];
-  /** Swap the snapshot /data serves next. */
   serve(d: GlassFullSnapshot): void;
-  /** How many times the page fetched /data. */
   fetches(): number;
-  /** How many of those /data fetches answered 304. */
   notModified(): number;
-  /** The /data/dispatch/ and /data/older URLs the page fetched, in order. */
   dataFetches(): string[];
-  /** The /report/ URLs the page fetched, in order. */
   reportFetches(): string[];
-  /** URLs the page opened with window.open, with target and features. */
   opened(): Array<[string, string | undefined, string | undefined]>;
-  /** URLs the page navigated to with location.replace. */
   replaced(): string[];
-  /** The POSTs the page made, in order, other than its presence calls. */
   posts(): Array<{ url: string; headers: Record<string, string>; body: string }>;
-  /** The page's presence calls (`/api/presence?page=…&vis=…`), in order. */
   presence(): string[];
-  /** Queue a show the page's next presence call receives, as the server hands one over. */
   queueShow(show: { id: string; hash: string }): void;
-  /** URLs the page navigated to with location.assign. */
   assigned(): string[];
-  /** The poll intervals (ms) the page currently holds. */
   intervals(): number[];
-  /** Hide or show the tab (visibilitychange). */
   hide(hidden: boolean): Promise<void>;
-  /** Let the page's pending fetch, render, and timers settle. */
   settle(): Promise<void>;
-  /** Fire the page's poll interval once and let it render. */
   poll(): Promise<void>;
-  /** Navigate to a tab (#hash) and let it render. */
   go(hash: string): Promise<void>;
-  /** Simulate the window scroll position; happy-dom has no layout engine. */
   setScroll(y: number): void;
-  /** Calls made by the page to scrollTo, for distinguishing entry from polls. */
   scrolls(): number[];
-  /** Call one of the page's window functions (showModal, closeModal…). */
   call(name: string, ...args: unknown[]): Promise<void>;
   $(sel: string): Element | null;
   $$(sel: string): Element[];
@@ -57,32 +31,22 @@ export interface GlassDom {
 }
 
 export interface GlassDomOptions {
-  /** Optional document-state endpoints for behavior tests. */
   get?: (url: string) => { status: number; body: unknown } | undefined;
 
   now: number;
-  /** What `GET /data/settings` answers; absent, it answers 500. */
   settings?: GlassSettings;
-  /** Optional installed-app API; absent in browsers that do not support it. */
   badge?: (count: number) => Promise<void>;
-  /** The page path, e.g. `/report/<key>`; the default is `/`. */
   path?: string;
   hash?: string;
   search?: string;
   prefs?: Record<string, unknown>;
   hidden?: boolean;
   initialScroll?: number;
-  /** Other URLs the page fetches (a report's markdown, a card's attachment), by path; any other /report/ or card file path is a 404. */
   files?: Record<string, string>;
-  /** The page token a report's /meta row carries in its x-lobstah-token header; none by default. */
   reportToken?: string;
-  /** Serve /data whole, without an ETag, as the server did before it slimmed the poll: the legacy page reads whole dispatches. */
   whole?: boolean;
-  /** The page's host; the default is 127.0.0.1:7777. Passkeys work only on localhost. */
   host?: string;
-  /** Set up the window before the page's script runs (stand-in browser APIs). */
   prepare?: (window: Window) => void;
-  /** Answers a POST the page makes (an answer to a decision); the default is a 404. */
   post?: (url: string, init: { headers: Record<string, string>; body: string }) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
 }
 
@@ -170,8 +134,6 @@ export async function loadGlass(page: string, snapshot: GlassFullSnapshot, opts:
     }
     return json(200, JSON.parse(p.body), headers);
   };
-  // The frozen legacy page probes its sprite. Resolve that probe immediately
-  // on slow Windows runners; the current page embeds the pet art instead.
   w.Image = class {
     onload: (() => void) | null = null;
     onerror: (() => void) | null = null;
@@ -179,8 +141,6 @@ export async function loadGlass(page: string, snapshot: GlassFullSnapshot, opts:
       queueMicrotask(() => this.onload?.());
     }
   };
-  // New tabs and navigations are recorded, never followed. happy-dom follows
-  // an in-page link through window.open(url, '_self'): that one passes through.
   const opened: Array<[string, string | undefined, string | undefined]> = [];
   const open = (w.open as (...a: unknown[]) => unknown).bind(window);
   w.open = (url: string, target?: string, features?: string) => {
@@ -192,10 +152,7 @@ export async function loadGlass(page: string, snapshot: GlassFullSnapshot, opts:
   Object.defineProperty(window.location, 'replace', { value: (url: string) => void replaced.push(url), configurable: true });
   const assigned: string[] = [];
   Object.defineProperty(window.location, 'assign', { value: (url: string) => void assigned.push(url), configurable: true });
-  // Pin the page's clock: ages and staleness are computed from Date.now().
   w.Date.now = () => opts.now;
-  // Polls run when the test says so, never on a real interval; the harness
-  // only records which intervals the page holds.
   const intervals = new Map<number, { fn: () => void; ms: number }>();
   let nextId = 1;
   w.setInterval = (fn: () => void, ms: number) => {
@@ -248,7 +205,6 @@ export async function loadGlass(page: string, snapshot: GlassFullSnapshot, opts:
     },
     settle,
     poll: async () => {
-      // Fire the page's own poll interval, as the 2s timer would.
       if (!intervals.size) throw new Error('the page holds no poll interval');
       for (const { fn } of intervals.values()) fn();
       await settle();
@@ -272,10 +228,7 @@ export async function loadGlass(page: string, snapshot: GlassFullSnapshot, opts:
   };
 }
 
-/** Keep feedback expiry out of the queue that page tests wait on to settle renders. */
 export function detachFeedbackTimers(window: Window): () => void {
-  // Feedback expiry must not make settle() wait for the feedback to disappear.
-  // Run long timers outside happy-dom's pending-work queue, and cancel on close.
   const delayed = new Set<ReturnType<typeof setTimeout>>();
   const timeout = window.setTimeout.bind(window);
   const clear = window.clearTimeout.bind(window);

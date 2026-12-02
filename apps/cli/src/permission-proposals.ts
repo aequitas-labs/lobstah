@@ -16,7 +16,6 @@ import { proposalTitle, validatePermissionProposal, type PermissionProposalInput
 const permissionReviewHash = (value: string): string => createHash('sha256').update(value).digest('hex');
 const readText = (file: string): string | undefined => { try { return fs.readFileSync(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; } };
 
-/** Hash all files that an approval may change; later edits require a fresh proposal, not an unreviewed merge. */
 function reviewedPermissionState(env: NodeJS.ProcessEnv): string {
   const files = [configPath(), claudeSettingsFile(env), path.join(lobstahHome(), 'claude-permissions.json'), path.join(codexHome(env), 'config.toml'), path.join(codexHome(env), 'rules/lobstah.rules')];
   return permissionReviewHash(JSON.stringify(files.map((file) => [file, readText(file)])));
@@ -24,7 +23,6 @@ function reviewedPermissionState(env: NodeJS.ProcessEnv): string {
 
 interface ProposalPlan { config: string; application: PermissionsApplication; diff: string; targets: string[] }
 
-/** Build the exact prospective config and existing apply diff without writing any settings. */
 function planProposal(rules: PermissionRuleChange[], env: NodeJS.ProcessEnv): ProposalPlan {
   const before = readText(configPath()) ?? '';
   const config = editPermissionConfig(before, rules);
@@ -49,7 +47,6 @@ function planProposal(rules: PermissionRuleChange[], env: NodeJS.ProcessEnv): Pr
   return { config, application, diff, targets };
 }
 
-/** Only a currently claimed helm session can file proposals; traps and unidentified callers ask the helm. */
 export function proposePermissions(input: PermissionProposalInput, sessionId: string | undefined, env: NodeJS.ProcessEnv = process.env): { meta: DecisionMeta; notes: string[] } {
   const cfg = loadConfig();
   const helm = sessionId ? helmOf(sessionId) : undefined;
@@ -65,7 +62,6 @@ export function proposePermissions(input: PermissionProposalInput, sessionId: st
   return { meta, notes: validated.notes };
 }
 
-/** A selected subset must contain only stored rule IDs; edits cannot introduce a new permission. */
 function proposalSelection(key: string, selected: unknown, env: NodeJS.ProcessEnv): { decision: DecisionMeta; rules: PermissionRuleChange[]; plan: ProposalPlan } {
   const decision = readDecision(key);
   if (!decision?.permissionsProposal) throw new DecisionError('No permissions proposal with that key.', 404);
@@ -84,13 +80,11 @@ function proposalSelection(key: string, selected: unknown, env: NodeJS.ProcessEn
   return { decision, rules, plan: planProposal(rules, env) };
 }
 
-/** Preview an unticked subset without answering the card or changing any file. */
 export function previewPermissionsProposal(key: string, selected: unknown, env: NodeJS.ProcessEnv = process.env): { diff: string; diffHash: string } {
   const { plan } = proposalSelection(key, selected, env);
   return { diff: plan.diff, diffHash: permissionReviewHash(plan.diff) };
 }
 
-/** Only the dedicated glass handler calls this; CLI and generic decision answers never dispatch here. */
 export function answerPermissionsProposal(key: string, option: unknown, selected: unknown, diffHash: unknown, env: NodeJS.ProcessEnv = process.env, check?: ExecpolicyCheck): { id: string } {
   fs.mkdirSync(lobstahHome(), { recursive: true });
   return withDirLock(path.join(lobstahHome(), 'permissions-proposal.lock'), () => {
