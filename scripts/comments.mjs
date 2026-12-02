@@ -63,7 +63,28 @@ function scriptKindFor(file) {
   return ts.ScriptKind.JS;
 }
 
+function commentOpenerPositions(text) {
+  const positions = [];
+  for (let slash = text.indexOf('/'); slash !== -1 && slash < text.length - 1; slash = text.indexOf('/', slash + 1)) {
+    if (text[slash + 1] === '/' || text[slash + 1] === '*') positions.push(slash);
+  }
+  return positions;
+}
+
+function anyPositionWithin(sortedPositions, start, end) {
+  let low = 0;
+  let high = sortedPositions.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sortedPositions[middle] < start) low = middle + 1;
+    else high = middle;
+  }
+  return low < sortedPositions.length && sortedPositions[low] < end;
+}
+
 function scriptComments(text, file) {
+  const openers = commentOpenerPositions(text);
+  if (openers.length === 0) return [];
   const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindFor(file));
   const diagnostics = sourceFile.parseDiagnostics ?? [];
   if (diagnostics.length > 0) {
@@ -73,7 +94,7 @@ function scriptComments(text, file) {
   const commentsByStart = new Map();
   const isJsDocNode = (node) => node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode;
   const visit = (node) => {
-    if (isJsDocNode(node)) return;
+    if (isJsDocNode(node) || !anyPositionWithin(openers, node.pos, node.end)) return;
     const children = node.getChildren(sourceFile);
     if (children.length > 0) {
       children.forEach(visit);
