@@ -4,7 +4,8 @@ import { ThreadNotes } from './helm.js';
 import { Composer } from './composer.js';
 import { DesktopStartAction } from './common.js';
 import { validDesktopStartLink } from '../../../core/src/desktop-start-link.js';
-import type { Attachment, GlassHandoff, RecentRun, RunResult } from '@lobstah/core';
+import type { GlassHandoff, RecentRun, RunResult } from '@lobstah/core';
+import { DecisionAttachments } from './decision-attachments.js';
 import { useEffect, useRef } from 'preact/hooks';
 import { decisionNeighbours, isOpenDecision } from '../../src/glass-diff.js';
 import type { DecisionCard } from '../../src/glass-diff.js';
@@ -24,7 +25,7 @@ import {
 import { html } from '../html.js';
 import type { DecisionDraft } from '../store.js';
 import { getState } from '../store.js';
-import { Age, ImageThumb, NamedText, RepoName, opener } from './common.js';
+import { Age, NamedText, RepoName, opener } from './common.js';
 import { Markdown } from './report.js';
 import { LinkedText } from './links.js';
 import { SectionHead } from './section-head.js';
@@ -48,17 +49,6 @@ import { DecisionEmbeds, DecisionPrTags } from './decision-embeds.js';
  * decision there records its first view on the server; viewing never
  * answers. A new-decision alert counts the unread ones on every tab.
  */
-
-const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
-
-function attachments(key: string, list: Attachment[]) {
-  if (!list.length) return null;
-  return html`<div class="dfiles">${list.map((a) =>
-    IMAGE.test(a.name)
-      ? html`<span key=${a.name}>${ImageThumb(fileUrl({ kind: 'decision', key }, a.name), a.name, 'dimg')}</span>`
-      : html`<div key=${a.name} class="dfile"><span>${a.name}</span> <span class="dim">· ${a.type} · ${a.bytes} bytes · </span><code>${a.path}</code></div>`,
-  )}</div>`;
-}
 
 /** `hotkeys` is false outside the modal, where number keys do not choose. */
 function answerForm(c: DecisionCard, draft: DecisionDraft | undefined, accept: string, hotkeys = true) {
@@ -413,7 +403,7 @@ export function DecisionModal({
                 c.kind === 'decision' &&
                   c.detail.trim() &&
                   html`<${Markdown} text=${c.detail} documentKey=${c.key} readOnly=${c.readOnly || !!draft?.sent || !!handoff} fileUrl=${(name: string) => fileUrl({ kind: 'decision', key: c.key }, name)} />`,
-                c.kind === 'decision' && attachments(c.key, c.attachments),
+                c.kind === 'decision' && html`<${DecisionAttachments} cardKey=${c.key} files=${c.attachments} />`,
                 c.kind === 'decision' && !!c.references?.length && html`<${DecisionEmbeds} references=${c.references} />`,
                 c.kind === 'decision' && c.run && html`<${RunCardBody} cardKey=${c.key} run=${c.run} readOnly=${c.readOnly} />`,
               ]

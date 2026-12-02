@@ -117,6 +117,7 @@ import { buildTendReport, landedCatches, walkingAttention } from './tend.js';
 import { helmTimezone, todoStaleLine, todoViews } from './todo.js';
 import type { LandedCatch } from './tend.js';
 import { GLASS_PAGE, GLASS_APP_ICONS } from './glass-page.generated.js';
+import { attachmentContentType, attachmentDownloadDisposition, attachmentPreviewKind } from '@lobstah/glass-ui';
 import { deriveGlassPrs, dispatchPrHead, dispatchPrList } from './glass-prs.js';
 import { githubViewer } from './pr-ownership.js';
 import { PrMergeRefused, cancelPrMerge, cancelStackMerge, prMergeMethod, requestPrMerge, requestStackMerge } from './pr-merge.js';
@@ -516,9 +517,9 @@ const REPORT_IMAGE_TYPES: Record<string, string> = {
 /**
  * `/report/<key>/md` and `/report/<key>/files/<name>`: a report's markdown as
  * text, and an image from that report's own attachments by basename.
- * `/decision/<key>/files/<name>` serves an image from a decision's own
- * attachments the same way. The key names a report or a decision, never a
- * path; a name with any path part is refused.
+ * `/decision/<key>/files/<name>` serves any file from a decision's own
+ * attachments directory (see serveDecisionFile). The key names a report or a
+ * decision, never a path; a name with any path part is refused.
  */
 export function serveReport(url: string, res: http.ServerResponse): boolean {
   const m = /^\/(report|decision)\/([^/?#]+)\/(md|files\/([^/?#]+))$/.exec(url.split('?')[0] ?? '');
@@ -546,12 +547,42 @@ export function serveReport(url: string, res: http.ServerResponse): boolean {
     res.end(text);
     return true;
   }
-  const file = name === undefined ? undefined : decision ? resolveDecisionFile(key, name) : resolveReportFile(key, name);
+  if (decision) return serveDecisionFile(key, name, res, headers), true;
+  const file = name === undefined ? undefined : resolveReportFile(key, name);
   const type = file && REPORT_IMAGE_TYPES[path.extname(file).toLowerCase()];
   if (!file || !type) return notFound(), true;
   res.writeHead(200, { ...headers, 'content-type': type });
   res.end(fs.readFileSync(file));
   return true;
+}
+
+/**
+ * One file from a decision card's own attachments directory, with the
+ * content type its name gives. A file the card cannot preview (anything but
+ * an image, text or Markdown) is sent as a download. An unknown key, an
+ * unknown name, a path, or a symlink out of the directory is not found.
+ */
+function serveDecisionFile(key: string, name: string | undefined, res: http.ServerResponse, headers: Record<string, string>): void {
+  const file = name === undefined ? undefined : resolveDecisionFile(key, name);
+  let data: Buffer | undefined;
+  try {
+    // Read before sending headers, so a file culled meanwhile is not found too.
+    if (file) data = fs.readFileSync(file);
+  } catch {
+    data = undefined;
+  }
+  if (!file || !data) {
+    res.writeHead(404, { ...headers, 'content-type': 'text/plain; charset=utf-8' });
+    res.end('not found');
+    return;
+  }
+  const stored = path.basename(file);
+  res.writeHead(200, {
+    ...headers,
+    'content-type': attachmentContentType(stored),
+    ...(attachmentPreviewKind(stored) ? {} : { 'content-disposition': attachmentDownloadDisposition(stored) }),
+  });
+  res.end(data);
 }
 
 /**

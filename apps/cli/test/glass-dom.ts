@@ -72,7 +72,7 @@ export interface GlassDomOptions {
   prefs?: Record<string, unknown>;
   hidden?: boolean;
   initialScroll?: number;
-  /** Other URLs the page fetches (a report's markdown), by path; any other /report/ path is a 404. */
+  /** Other URLs the page fetches (a report's markdown, a card's attachment), by path; any other /report/ or card file path is a 404. */
   files?: Record<string, string>;
   /** The page token a report's /meta row carries in its x-lobstah-token header; none by default. */
   reportToken?: string;
@@ -128,7 +128,7 @@ export async function loadGlass(page: string, snapshot: GlassFullSnapshot, opts:
       const res = opts.post ? await opts.post(url, req) : { status: 404, body: { reason: 'not found' } };
       return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => res.body };
     }
-    if (typeof url === 'string' && url.startsWith('/report/')) {
+    if (typeof url === 'string' && (url.startsWith('/report/') || /^\/decision\/[^/]+\/files\//.test(url))) {
       fetched.push(url);
       const file = opts.files?.[url];
       return {

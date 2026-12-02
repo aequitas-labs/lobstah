@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  vitest@3.2.7:
+    hash: deae24c1fc2840a88b5b98d900e2f900a374f1865e8a7b4998e4f7dd5f72a011
+    path: patches/vitest@3.2.7.patch
+
 importers:
 
   .:
@@ -25,7 +30,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^3.0.0
-        version: 3.2.7(@types/node@22.20.1)(happy-dom@20.14.5)(jiti@2.7.0)(yaml@2.9.0)
+        version: 3.2.7(patch_hash=deae24c1fc2840a88b5b98d900e2f900a374f1865e8a7b4998e4f7dd5f72a011)(@types/node@22.20.1)(happy-dom@20.14.5)(jiti@2.7.0)(yaml@2.9.0)
 
   apps/cli:
     dependencies:
@@ -5345,7 +5350,7 @@ snapshots:
       jiti: 2.7.0
       yaml: 2.9.0
 
-  vitest@3.2.7(@types/node@22.20.1)(happy-dom@20.14.5)(jiti@2.7.0)(yaml@2.9.0):
+  vitest@3.2.7(patch_hash=deae24c1fc2840a88b5b98d900e2f900a374f1865e8a7b4998e4f7dd5f72a011)(@types/node@22.20.1)(happy-dom@20.14.5)(jiti@2.7.0)(yaml@2.9.0):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/expect': 3.2.7

@@ -281,7 +281,7 @@ describe('glass: the decision modal', () => {
     const md = c.querySelector('.mdpage')!;
     expect(text(md.querySelector('h1'))).toBe('Context');
     expect(md.querySelector('img')!.getAttribute('src')).toBe(`/decision/${encodeURIComponent(KEY)}/files/tray.png`);
-    expect(text(c.querySelector('.dfiles .dfile'))).toContain('notes.txt');
+    expect([...c.querySelectorAll('.dfiles .dfile-name')].map(text)).toEqual(['tray.png', 'notes.txt']);
     expect([...c.querySelectorAll('.doptions .dopt .dlabel')].map(text)).toEqual(['v1', 'v2']);
     expect((c.querySelector('textarea.danswer') as HTMLTextAreaElement).value).toBe('');
     expect(c.querySelector('.dattach input[type="file"]')!.getAttribute('accept')).toBe('.png,.txt');
@@ -299,6 +299,72 @@ describe('glass: the decision modal', () => {
     expect(card(g, KEY)).toBeUndefined();
     await show(g, KEY);
     expect(views(g)).toEqual([KEY]);
+  });
+
+  it("each attachment row links its file: text and Markdown preview in the card on a click, an image's preview starts open, anything else downloads", async () => {
+    const d = fleet();
+    const dir = '/home/.lobstah/decisions/0a1b2c3d/attachments/';
+    const attachment = (name: string, type: string, bytes = 40) => ({ name, path: dir + name, bytes, type });
+    d.decisions[0]!.attachments = [
+      attachment('tray.png', 'image/png'),
+      attachment('reply-draft.md', 'text/plain'),
+      attachment('notes.txt', 'text/plain'),
+      attachment('build.zip', 'application/octet-stream'),
+      attachment('huge.log', 'text/plain', 2 * 1024 * 1024),
+      attachment('gone.md', 'text/plain'),
+    ];
+    const files = `/decision/${encodeURIComponent(KEY)}/files/`;
+    const g = await page(d, {
+      post: ok,
+      files: {
+        [files + 'reply-draft.md']: '# Reply\n\nThanks **so much**.\n\nSee <script>alert(1)</script> here.\n',
+        [files + 'notes.txt']: 'line one\n<b>two</b>',
+      },
+    });
+    await g.go('#decision/' + encodeURIComponent(KEY));
+    const fileRow = (name: string) => [...card(g, KEY)!.querySelectorAll('.dfiles .dfile')].find((r) => text(r.querySelector('.dfile-name')) === name)!;
+    const link = (name: string) => fileRow(name).querySelector('a.dfile-name')!;
+    expect([...card(g, KEY)!.querySelectorAll('.dfiles .dfile-name')].map(text)).toEqual(['tray.png', 'reply-draft.md', 'notes.txt', 'build.zip', 'huge.log', 'gone.md']);
+    for (const name of ['tray.png', 'reply-draft.md', 'notes.txt', 'build.zip', 'huge.log']) expect(link(name).getAttribute('href')).toBe(files + name);
+    // Name, type and size lead the row; the local path is the secondary line.
+    expect(text(fileRow('reply-draft.md'))).toContain('reply-draft.md · text/plain · 40 bytes');
+    expect(text(fileRow('reply-draft.md').querySelector('.dfile-path'))).toBe(dir + 'reply-draft.md');
+
+    // An image shows its preview from the start.
+    expect(fileRow('tray.png').querySelector('.dfile-preview .dimg img')!.getAttribute('src')).toBe(files + 'tray.png');
+
+    // Markdown opens in the card, rendered safely: raw HTML stays text.
+    expect(link('reply-draft.md').getAttribute('download')).toBeNull();
+    expect(link('reply-draft.md').getAttribute('aria-expanded')).toBe('false');
+    expect(fileRow('reply-draft.md').querySelector('.dfile-preview')).toBeNull();
+    await click(g, link('reply-draft.md'));
+    const md = fileRow('reply-draft.md').querySelector('.dfile-preview .mdpage')!;
+    expect(text(md.querySelector('h1'))).toBe('Reply');
+    expect(text(md.querySelector('strong'))).toBe('so much');
+    expect(md.querySelector('script')).toBeNull();
+    expect(text(md)).toContain('<script>alert(1)</script>');
+    expect(link('reply-draft.md').getAttribute('aria-expanded')).toBe('true');
+    // A second click closes it.
+    await click(g, link('reply-draft.md'));
+    expect(fileRow('reply-draft.md').querySelector('.dfile-preview')).toBeNull();
+
+    // Plain text opens as written.
+    await click(g, link('notes.txt'));
+    const pre = fileRow('notes.txt').querySelector('.dfile-preview pre.dfile-text')!;
+    expect(pre.textContent).toBe('line one\n<b>two</b>');
+    expect(pre.querySelector('b')).toBeNull();
+
+    // Anything the card cannot preview downloads, and so does text over the preview limit.
+    expect(link('build.zip').getAttribute('download')).toBe('build.zip');
+    expect(link('huge.log').getAttribute('download')).toBe('huge.log');
+
+    // A file the glass cannot read says so in the card.
+    await click(g, link('gone.md'));
+    expect(text(fileRow('gone.md').querySelector('.dfile-preview'))).toBe("Couldn't open this file. Try again, or open it in a new tab.");
+
+    // Opening files neither closes nor answers the card.
+    expect(card(g, KEY)).toBeTruthy();
+    expect(answers(g)).toEqual([]);
   });
 
   it('previous and next step oldest first, with buttons and arrow keys; arrows in the text box stay there; nothing is sent', async () => {

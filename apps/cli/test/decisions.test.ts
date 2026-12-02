@@ -492,14 +492,48 @@ describe('the glass answer POST', () => {
     expect((await fetch(`${base}/attachment/trap/..%2Fwork/shot.png`)).status).toBe(404);
   });
 
-  it('serves a decision image by bare name and nothing else', async () => {
-    const key = keyOf(lobstah('man', 'ask', '--title', 'Which tray?', '--attach', write('tray.png', PNG), '--attach', write('notes.txt', 'n')).stdout)!;
-    const img = await fetch(`${base}/decision/${encodeURIComponent(key)}/files/tray.png`);
+  it("serves each of a decision's attachments by bare name: previewable inline, anything else as a download", async () => {
+    const key = keyOf(
+      lobstah('man', 'ask', '--title', 'Which tray?', '--attach', write('tray.png', PNG), '--attach', write('reply-draft.md', '# Draft\n'), '--attach', write('notes.txt', 'n'), '--attach', write('build.zip', 'zip')).stdout,
+    )!;
+    const files = `${base}/decision/${encodeURIComponent(key)}/files`;
+    const img = await fetch(`${files}/tray.png`);
     expect(img.status).toBe(200);
     expect(img.headers.get('content-type')).toBe('image/png');
-    expect((await fetch(`${base}/decision/${encodeURIComponent(key)}/files/notes.txt`)).status).toBe(404);
-    expect((await fetch(`${base}/decision/${encodeURIComponent(key)}/files/..%2Fdecision.json`)).status).toBe(404);
+    expect(img.headers.get('content-disposition')).toBeNull();
+    const md = await fetch(`${files}/reply-draft.md`);
+    expect(md.status).toBe(200);
+    expect(md.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(md.headers.get('content-disposition')).toBeNull();
+    expect(md.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(await md.text()).toBe('# Draft\n');
+    const txt = await fetch(`${files}/notes.txt`);
+    expect(txt.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(await txt.text()).toBe('n');
+    const zip = await fetch(`${files}/build.zip`);
+    expect(zip.status).toBe(200);
+    expect(zip.headers.get('content-type')).toBe('application/octet-stream');
+    expect(zip.headers.get('content-disposition')).toBe(`attachment; filename="build.zip"; filename*=UTF-8''build.zip`);
+    expect(await zip.text()).toBe('zip');
+  });
+
+  it("refuses a decision file outside the card's attachments: a path, an unknown name or key, or the card's Markdown", async () => {
+    const key = keyOf(lobstah('man', 'ask', '--title', 'Which tray?', '--attach', write('notes.txt', 'n')).stdout)!;
+    const files = `${base}/decision/${encodeURIComponent(key)}/files`;
+    expect((await fetch(`${files}/..%2Fdecision.json`)).status).toBe(404);
+    expect((await fetch(`${files}/..%2F..%2F..%2Fconfig.toml`)).status).toBe(404);
+    expect((await fetch(`${files}/missing.txt`)).status).toBe(404);
+    expect((await fetch(`${base}/decision/${encodeURIComponent('decision:ffffffff')}/files/notes.txt`)).status).toBe(404);
+    expect((await fetch(`${base}/decision/${encodeURIComponent('../decisions')}/files/notes.txt`)).status).toBe(404);
     expect((await fetch(`${base}/decision/${encodeURIComponent(key)}/md`)).status).toBe(404);
+  });
+
+  it.runIf(process.platform !== 'win32')("does not serve a decision attachment that is a symlink out of the card's attachments", async () => {
+    const key = keyOf(lobstah('man', 'ask', '--title', 'Which draft?', '--attach', write('draft.md', '# Mine\n')).stdout)!;
+    const stored = path.join(decisionDir(key)!, 'attachments', 'draft.md');
+    fs.rmSync(stored);
+    fs.symlinkSync(write('secret.md', '# Not yours\n'), stored);
+    expect((await fetch(`${base}/decision/${encodeURIComponent(key)}/files/draft.md`)).status).toBe(404);
   });
 
   it('refuses malformed attachment filenames without throwing', () => {
