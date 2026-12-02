@@ -56,6 +56,11 @@ async function next<T extends ServerSocketMessage['t']>(client: Client, t: T, ma
 }
 const kinds = (client: Client) => client.received.filter((t) => t !== 'pong').map((t) => JSON.parse(t) as ServerSocketMessage)
   .flatMap((m) => (m.t === 'event' ? m.events.map((e) => e.kind) : []));
+async function send(client: Client, path: string, session: string, body: unknown) {
+  const id = `grounds-${++sequence}`;
+  client.socket.send(JSON.stringify({ t: 'command', id, method: 'POST', path, session, body }));
+  return next(client, 'result', (m) => m.id === id);
+}
 
 beforeEach(async () => {
   await authFixtures();
@@ -77,6 +82,59 @@ it('refuses an upgrade without lobstah.2 with 426 and the minimum client version
   // Read each refusal's body: an unread one holds the request open.
   const older = await upgrade(b.token, 'lobstah.1');
   expect(older.status).toBe(426); await older.text();
+});
+
+it('keeps two boats on one account at the helm of different grounds over sockets', async () => {
+  const home = await connect((await boat(['read', 'mirror'])).token);
+  const cloud = await connect((await boat(['read', 'helm'])).token);
+  const homeSeat = { session: 'mac-helm', grounds: 'home', mirror: true };
+  expect((await send(home, 'helm/take', 'mac-helm', homeSeat)).status).toBe(200);
+  expect((await send(cloud, 'helm/take', 'cloud-helm', { session: 'cloud-helm', grounds: 'helm-test', take: true })).status).toBe(200);
+  // The 0.8.19 mirror renews with take; its home lease must survive the cloud take.
+  expect((await send(home, 'helm/take', 'mac-helm', homeSeat)).status).toBe(200);
+  // Hibernation keeps both leases and accepts both generations' renewal bodies.
+  await evictDurableObject(stub(), { webSockets: 'hibernate' });
+  for (const body of [{}, { grounds: 'helm-test' }]) {
+    expect((await send(cloud, 'helm/renew', 'cloud-helm', body)).status).toBe(200);
+    expect((await send(home, 'helm/take', 'mac-helm', homeSeat)).status).toBe(200);
+  }
+  expect((await send(cloud, 'helm/release', 'cloud-helm', { grounds: 'home' })).status).toBe(409);
+  const sharedRepo = { repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'Shared repo' };
+  expect((await send(cloud, 'dispatches', 'cloud-helm', { id: 'cloud-job', grounds: 'helm-test', ...sharedRepo })).status).toBe(200);
+  // An old boat's empty release body releases only its own seat.
+  expect((await send(cloud, 'helm/release', 'cloud-helm', {})).status).toBe(200);
+  expect((await send(home, 'helm/take', 'mac-helm', homeSeat)).status).toBe(200);
+  expect((await send(cloud, 'helm/renew', 'cloud-helm', {})).status).toBe(409);
+  home.socket.close(); cloud.socket.close();
+});
+
+it('accepts grounds-addressed boat commands on the existing socket protocol', async () => {
+  // This contract also runs against the pre-scoping Account implementation:
+  // it accepts grounds in renew/release bodies but still has one account lease.
+  const b = await boat(['read', 'helm']), client = await connect(b.token);
+  expect((await api('helm/take', { session: 'helm', grounds: 'home' }, b.token)).status).toBe(200);
+  expect((await send(client, 'helm/renew', 'helm', { grounds: 'home' })).status).toBe(200);
+  expect((await send(client, 'dispatches', 'helm', { id: 'compatible', grounds: 'home', repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'Work' })).status).toBe(200);
+  expect((await api('helm/renew', { grounds: 'home' }, b.token)).status).toBe(200);
+  expect((await api('helm/release', { grounds: 'home' }, b.token)).status).toBe(200);
+  expect((await api('helm/take', { session: 'helm', grounds: 'home' }, b.token)).status).toBe(200);
+  expect((await send(client, 'helm/release', 'helm', { grounds: 'home' })).status).toBe(200);
+  expect((await send(client, 'helm/renew', 'helm', { grounds: 'home' })).status).toBe(409);
+  client.socket.close();
+});
+
+it('requires grounds when one boat session holds more than one lease', async () => {
+  const client = await connect((await boat(['read', 'helm'])).token);
+  for (const grounds of ['home', 'helm-test']) {
+    expect((await send(client, 'helm/take', 'helm', { session: 'helm', grounds })).status).toBe(200);
+  }
+  // An old client's empty body cannot choose between these leases safely.
+  expect((await send(client, 'helm/renew', 'helm', {})).status).toBe(409);
+  expect((await send(client, 'helm/release', 'helm', {})).status).toBe(409);
+  expect((await send(client, 'helm/renew', 'helm', { grounds: 'home' })).status).toBe(200);
+  expect((await send(client, 'helm/release', 'helm', { grounds: 'helm-test' })).status).toBe(200);
+  expect((await send(client, 'helm/renew', 'helm', { grounds: 'home' })).status).toBe(200);
+  client.socket.close();
 });
 
 it('resumes after hibernation: every event after the cursor, then hello with the newest cursor', async () => {

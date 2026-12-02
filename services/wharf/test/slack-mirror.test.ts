@@ -449,3 +449,45 @@ it('migrates an old account lease only into its recorded grounds', async () => {
   expect((await call('helm/renew', { grounds: 'home' }, home.token, MAC_SESSION)).status).toBe(200);
   expect(await (await call('glass')).json()).toMatchObject({ helmLive: true });
 });
+
+it('accepts 0.8.19 renew and release bodies after migrating a named account lease', async () => {
+  const home = await enrol('home-boat', ['work', 'helm']);
+  await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => {
+    state.storage.sql.exec("INSERT OR REPLACE INTO meta(key,value) VALUES ('helm',?)", JSON.stringify({ session: MAC_SESSION, actor: `boat:${home.id}`, grounds: 'home', until: Date.now() + 120_000, remindSecs: 900 }));
+  });
+  expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(200);
+  const cloud = await cloudHelm(true, OTHER_SESSION, 'helm-test');
+  expect(cloud.taken.status).toBe(200);
+  expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(200);
+  expect((await call('helm/release', {}, cloud.boat.token, OTHER_SESSION)).status).toBe(200);
+  expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(200);
+  // A repeat migration must never copy the Slack preference over the scoped seat.
+  expect((await call('helm/release', {}, home.token, MAC_SESSION)).status).toBe(200);
+  expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(409);
+});
+
+it('migrates an unnamed account lease without granting another boat its named grounds', async () => {
+  const home = await enrol('legacy-boat', ['work', 'helm']);
+  await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => {
+    state.storage.sql.exec("INSERT OR REPLACE INTO meta(key,value) VALUES ('helm',?)", JSON.stringify({ session: MAC_SESSION, actor: `boat:${home.id}`, until: Date.now() + 120_000, remindSecs: 900 }));
+  });
+  expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(200);
+  expect((await call('helm/renew', { grounds: 'home' }, home.token, MAC_SESSION)).status).toBe(200);
+  const cloud = await cloudHelm(false, OTHER_SESSION, 'helm-test');
+  expect(cloud.taken.status).toBe(200);
+  expect((await call('helm/renew', { grounds: 'helm-test' }, home.token, MAC_SESSION)).status).toBe(409);
+  expect((await call('helm/release', {}, home.token, MAC_SESSION)).status).toBe(200);
+  expect((await call('helm/renew', {}, cloud.boat.token, OTHER_SESSION)).status).toBe(200);
+});
+
+it('queues an unaddressed DM when the preferred lease expires but another grounds is live', async () => {
+  const home = await enrol('home-boat', ['work', 'helm']);
+  expect((await call('helm/take', { session: MAC_SESSION, grounds: 'home' }, home.token, MAC_SESSION)).status).toBe(200);
+  const cloud = await cloudHelm(false, OTHER_SESSION, 'helm-test');
+  expect(cloud.taken.status).toBe(200);
+  expect((await call('helm/release', {}, cloud.boat.token, OTHER_SESSION)).status).toBe(200);
+  expect((await slack(message())).status).toBe(200);
+  expect(await stored()).toMatchObject({ state: 'queued' });
+  expect((await stored())?.grounds).toBeUndefined();
+  expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(200);
+});

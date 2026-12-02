@@ -437,7 +437,8 @@ export class Account extends DurableObject<Env> {
       requireThat(!this.get('deleted'), 410, 'account deleted');
       const now = Date.now(); this.expire(now); this.capacity();
       const mac = this.macHelm(now);
-      const { relay, ...recorded } = this.glass.slackMessage(message, person, now, mac?.grounds ?? (this.helmLive(now) ? this.seat(now)!.grounds : undefined), mac);
+      const preferred = this.seat(now);
+      const { relay, ...recorded } = this.glass.slackMessage(message, person, now, mac?.grounds ?? (preferred && !preferred.mirror ? preferred.grounds : undefined), mac);
       if (relay) call = this.mirrorState.queueWrite(relay.boat, { kind: 'helm-request', payload: relay.payload }, 'wharf', now).id;
       this.cards.project(now);
       return recorded;

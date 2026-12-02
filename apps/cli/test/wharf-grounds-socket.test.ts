@@ -96,7 +96,7 @@ it('man wait ends on a pushed event, renews the helm on the socket, and sends no
   w.push({ t: 'event', events: [event], cursor: 'g.8' });
   await waiting;
   expect(JSON.parse(output.mock.calls[0]![0])).toEqual({ events: [event], cursor: 'g.8' });
-  expect(w.messages).toContainEqual(expect.objectContaining({ t: 'command', method: 'POST', path: 'helm/renew', session: 'helm' }));
+  expect(w.messages).toContainEqual(expect.objectContaining({ t: 'command', method: 'POST', path: 'helm/renew', session: 'helm', body: { grounds: 'away' } }));
   expect(w.http).toEqual([]);
 });
 
