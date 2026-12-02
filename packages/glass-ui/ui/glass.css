@@ -2344,6 +2344,31 @@ a.lob {
   width: 100%;
   font-size: 11px;
 }
+.dfiles .dfile-path {
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.dfiles .dfile-preview {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.dfiles .dfile-text {
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dfiles .dfile-preview .mdpage {
+  max-height: 480px;
+  overflow: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
 .doptions {
   display: flex;
   flex-wrap: wrap;

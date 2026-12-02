@@ -926,10 +926,11 @@ export function removeAnsweredDecision(key: string): void {
 
 /**
  * One of the decision's own attachments by basename (resolved through a
- * rename). Any path, `..`, or unknown name resolves to nothing.
+ * rename). Any path, `..`, unknown name, or a symlink that leads out of the
+ * card's attachments directory resolves to nothing.
  */
 export function resolveDecisionFile(key: string, name: string): string | undefined {
-  if (!name || name !== path.basename(name) || name !== path.win32.basename(name) || name === '.' || name === '..') return undefined;
+  if (!name || name.includes('\0') || name !== path.basename(name) || name !== path.win32.basename(name) || name === '.' || name === '..') return undefined;
   const active = readDecision(key);
   const meta = active ?? readArchivedDecision(key);
   const dir = active ? decisionDir(key) : archivedDecisionDir(key);
@@ -937,6 +938,23 @@ export function resolveDecisionFile(key: string, name: string): string | undefin
   const stored = meta.renamed?.[name] ?? name;
   const hit = meta.attachments.find((a) => a.name === stored);
   if (!hit) return undefined;
-  const file = path.join(dir, 'attachments', hit.name);
-  return fs.existsSync(file) ? file : undefined;
+  const attachmentsDir = path.join(dir, 'attachments');
+  const file = path.join(attachmentsDir, hit.name);
+  return isRegularFileInside(attachmentsDir, file) ? file : undefined;
+}
+
+/**
+ * Whether `file` is a regular file that, with every symlink followed, still
+ * sits inside `dir`. A missing file or directory is not.
+ */
+function isRegularFileInside(dir: string, file: string): boolean {
+  try {
+    const realDir = fs.realpathSync(dir);
+    const realFile = fs.realpathSync(file);
+    const relative = path.relative(realDir, realFile);
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return false;
+    return fs.statSync(realFile).isFile();
+  } catch {
+    return false;
+  }
 }

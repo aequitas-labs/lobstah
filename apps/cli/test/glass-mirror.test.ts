@@ -26,7 +26,8 @@ function boatFleet(tag: 'n' | 's'): GlassFullSnapshot {
   d.dispatches = d.dispatches.map((x) => ({ ...x, id: swap(x.id), ...(x.followUp ? { followUp: swap(x.followUp) } : {}) }));
   d.traps = d.traps.map((t) => ({ ...t, trapId: `${tag}-${t.trapId}`, live: true, catches: t.catches.map(swap) }));
   d.attention = d.attention.map((a) => ({ ...a, id: swap(a.id), key: a.key.replace(a.id, swap(a.id)) }));
-  d.decisions = [{ key: `decision:${tag}0000000`, dispatch: d.dispatches[0]!.id, lane: 'work', title: `${tag} base?`, detail: '', options: ['main', 'feature'], attachments: [], askedBy: 'helm', askedAt: new Date(NOW - 60_000).toISOString(), stateHash: tag }];
+  const draft = { name: 'reply-draft.md', path: `/home/.lobstah/decisions/${tag}0000000/attachments/reply-draft.md`, bytes: 40, type: 'text/plain' };
+  d.decisions = [{ key: `decision:${tag}0000000`, dispatch: d.dispatches[0]!.id, lane: 'work', title: `${tag} base?`, detail: '', options: ['main', 'feature'], attachments: [draft], askedBy: 'helm', askedAt: new Date(NOW - 60_000).toISOString(), stateHash: tag }];
   d.attention.push({ kind: 'decision', key: `decision:${tag}0000000`, stateHash: tag, id: d.dispatches[0]!.id, lane: 'work', verb: 'decision', ageSecs: 60, at: new Date(NOW - 60_000).toISOString(), standingSince: new Date(NOW - 60_000).toISOString(), note: `${tag} base?` });
   d.reviewSetup = { enabled: true, mode: 'notify', publish: false, running: true, identity: 'reviewer', perRepo: { web: { mode: 'on-demand', publish: true, overridden: true } } };
   d.reports = [{ key: `report:work:${d.dispatches[0]!.id}`, dispatch: d.dispatches[0]!.id, lane: 'work', title: `${tag} findings`, author: `${tag}-crab`, filedAt: new Date(NOW - 60_000).toISOString(), stateHash: tag, bytes: 40, attachments: [] }];
@@ -38,6 +39,9 @@ function boatFleet(tag: 'n' | 's'): GlassFullSnapshot {
 
 /** A report's markdown, as its boat's glass serves it. */
 const reportMarkdown = (tag: 'n' | 's') => `# ${tag} findings\n\nThe ${tag} boat found the cause.\n`;
+
+/** A card's attached draft, as its boat's glass serves it. */
+const draftMarkdown = (tag: 'n' | 's') => `# ${tag} reply\n\nThe ${tag} boat wrote this **draft**.\n`;
 
 /** What a boat puts: its /data body, without the page token, with where its glass listens. */
 const put = (tag: 'n' | 's', boat: typeof NORTH): GlassSnapshot => {
@@ -121,6 +125,17 @@ async function hosted(hash: string, opts: { onBoat?: typeof NORTH; southAt?: num
         return report[2] === 'meta' ? Response.json(found) : new Response(reportMarkdown(tag), { headers: { 'Content-Type': 'text/markdown' } });
       }
       if (call.write) return Response.json({ ok: true, id: 'request-1' }, { status: 201 });
+      return Response.json({ error: 'not found' }, { status: 404 });
+    }
+    // A read the page makes by URL (an image's src, a card's file): the same relay, as a GET.
+    if (path.startsWith('/api/glass/mirror/read?')) {
+      const query = new URL(path, 'https://glass.test').searchParams;
+      const call = { boat: query.get('boat') ?? '', read: query.get('path') ?? '' };
+      relayed.push(call);
+      const [, tag] = boats.find(([b]) => b.boat === call.boat) ?? [];
+      if (tag && call.read === `/decision/${encodeURIComponent(`decision:${tag}0000000`)}/files/reply-draft.md`) {
+        return new Response(draftMarkdown(tag), { headers: { 'Content-Type': 'text/markdown; charset=utf-8' } });
+      }
       return Response.json({ error: 'not found' }, { status: 404 });
     }
     return Response.json({ error: 'not found' }, { status: 404 });
@@ -279,6 +294,23 @@ describe('a mirrored boat’s standing card', () => {
     const h = await hosted('#deck', { boats: [[NORTH, 'n']], cards: [stored] });
     const deck = text(h.doc.querySelector('#page-deck'));
     expect(deck.split('n base?').length - 1).toBe(1);
+  });
+});
+
+describe('a card attachment on the hosted glass', () => {
+  it("opens a boat's card file inside the card, read from that boat through the relay", async () => {
+    const key = 'decision:s0000000';
+    const h = await hosted('#decision/' + encodeURIComponent(key));
+    const read = `/decision/${encodeURIComponent(key)}/files/reply-draft.md`;
+    const link = h.doc.querySelector('.dmodal .dfiles a.dfile-name')!;
+    expect(link.getAttribute('href')).toBe(`/api/glass/mirror/read?boat=${SOUTH.boat}&path=${encodeURIComponent(read)}`);
+    (link as unknown as HTMLElement).click();
+    await h.settle();
+    expect(text(h.doc.querySelector('.dmodal .dfile-preview .mdpage h1'))).toBe('s reply');
+    expect(text(h.doc.querySelector('.dmodal .dfile-preview .mdpage strong'))).toBe('draft');
+    expect(h.relayed.filter((c) => c.read?.startsWith('/decision/'))).toEqual([{ boat: SOUTH.boat, read }]);
+    // The boat relays only the reads it lists: this is one of them.
+    expect(mirrorReadAllowed(read)).toBe(true);
   });
 });
 
