@@ -13,7 +13,7 @@ const windowsWorkers = Number(process.env.LOBSTAH_TEST_WORKERS) || 2;
 
 export default defineConfig({
   test: {
-    include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'services/*/test/**/*.test.ts'],
+    include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'services/*/test/**/*.test.ts', 'test/**/*.test.ts'],
     environment: 'node',
     // Tests that run built code fail up front when the build is older than the source.
     setupFiles: ['test/stale-build.ts'],
