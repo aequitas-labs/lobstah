@@ -71,8 +71,10 @@ afterEach(async () => {
 });
 
 describe('glass process lifecycle', () => {
+  // Seven serial CLI launches plus detached server startup and shutdown can
+  // exceed five seconds under suite load. Each launch waits for process close.
   it('detaches, answers, reports already running, then stops and removes state', async () => {
-    const first = run('glass', '--detach');
+    const first = await runAsync('glass', '--detach');
     const answering = await track(port);
     expect(first.status, first.stderr).toBe(0);
     expect(first.stdout).toContain(`glass: http://127.0.0.1:${port}`);
@@ -83,22 +85,22 @@ describe('glass process lifecycle', () => {
     expect(fs.readdirSync(path.join(home, 'state')).filter((f) => f.startsWith('glass.json'))).toEqual(['glass.json']);
     expect(fs.readFileSync(path.join(home, 'logs', 'glass.log'), 'utf8')).toBeDefined();
 
-    const second = run('glass');
+    const second = await runAsync('glass');
     expect(second.status, second.stderr).toBe(0);
     expect(second.stdout).toContain('already: running');
-    expect(run('glass', '--detach').stdout).toContain('already: running');
+    expect((await runAsync('glass', '--detach')).stdout).toContain('already: running');
     expect(readGlassState()?.pid).toBe(state?.pid);
-    expect(run('glass', 'status').stdout).toContain('glass: running');
-    expect(run('doctor').stdout).toMatch(/glass.*answering/);
+    expect((await runAsync('glass', 'status')).stdout).toContain('glass: running');
+    expect((await runAsync('doctor')).stdout).toMatch(/glass.*answering/);
     const otherPort = await reserve();
-    expect(run('glass', '--detach', '--port', String(otherPort)).status).not.toBe(0);
+    expect((await runAsync('glass', '--detach', '--port', String(otherPort))).status).not.toBe(0);
     expect(readGlassState()?.pid).toBe(state?.pid);
 
-    const stop = run('glass', 'stop');
+    const stop = await runAsync('glass', 'stop');
     expect(stop.status, stop.stderr).toBe(0);
     expect(fs.existsSync(path.join(home, 'state', 'glass.json'))).toBe(false);
     expect(await probeGlass(port)).toBeUndefined();
-  });
+  }, 30_000);
 
   it('bare man helm signs on without starting the glass', async () => {
     const helm = run('man', 'helm', '--session', 'glass-test-helm');
