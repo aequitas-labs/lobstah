@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.20 — 2026-12-02
+
+- Nudge card discussions into threads (#634)
+- Notice stale threads and track replacements for failed dispatches (#635)
+- Keep queued dispatches quiet while workers are busy (#636)
+- Keep helm questions open and show withdrawn cards (#637)
+- Show review stacks as normal-size cards on the Reviews page (#638)
+- Keep the shell's "Terminated" line out of a timed-out run's output (#639)
+- Merge stacked PRs through GitHub's asynchronous endpoint (#640)
+- Keep helm leases independent per grounds across wharf and mirror (#625)
+- Open card attachments from the glass (#641)
+
 ## 0.8.19 — 2026-11-25
 
 ### Records and cleanup
