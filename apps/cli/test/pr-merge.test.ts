@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { ensureLayout, listNotices, loadConfig, pendingIds, prMergeStatus, prMergeStep, queuedDescriptor, readPr, readWatch, upsertPr, writePr } from '@lobstah/core';
 import type { PrEvidence, PrMergeMethod, PrRecord } from '@lobstah/core';
+import type { GithubApi } from '../src/pr-merge.js';
 import { PrMergeRefused, cancelPrMerge, mergeRequestedPrs, openPrBelow, prMergeMethod, repoKeyForForge, requestPrMerge } from '../src/pr-merge.js';
 import { deriveGlassPrs } from '../src/glass-prs.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -299,6 +300,69 @@ it('does not record a merge if GitHub refuses or does not confirm it', () => {
   expect(readPr(key(1))!.state).toBe('OPEN');
   expect(readPr(key(1))!.mergeRequest).toMatchObject({ status: 'failed', error: 'Required checks are pending' });
   expect(listNotices(50).some((n) => n.text.includes('Required checks are pending'))).toBe(true);
+});
+
+it.each(['pending', 'enqueued', 'merged'])('falls back for stacked PRs and waits for the watch after async %s', (status) => {
+  const requestId = status === 'pending' ? 'request/1' : undefined;
+  upsertPr(obs(1));
+  requestPrMerge(key(1), 'decision:70f8e700', { authorized: true, method: 'squash' });
+  upsertPr(obs(2, { baseRefName: 'branch-1' }));
+  const calls: unknown[] = [];
+  const api: GithubApi = (method, path, body) => {
+    calls.push([method, path, body]);
+    if (path.endsWith('/merge')) return { ok: false, why: 'gh: Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint instead. (HTTP 403)' };
+    if (method === 'PUT') return { ok: true, json: { status, details: { uuid: requestId } } };
+    return { ok: true, json: { status: 'merged', details: {} } };
+  };
+  const logs: string[] = [];
+  mergeRequestedPrs((line) => logs.push(line), { api });
+  expect(calls).toEqual([
+    ['PUT', 'repos/acme/web/pulls/1/merge', { sha: 'sha1', merge_method: 'squash' }],
+    ['PUT', 'repos/acme/web/pulls/1/merge-async', { sha: 'sha1', merge_method: 'squash', merge_action: 'default' }],
+  ]);
+  expect(readPr(key(1))).toMatchObject({ state: 'OPEN', mergeRequest: {
+    by: 'decision:70f8e700', status: 'merging', asyncMerge: { expectedHeadSha: 'sha1' },
+  } });
+  expect(readPr(key(2))!.baseRefName).toBe('branch-1');
+  expect(logs.some((line) => line.startsWith('merged '))).toBe(false);
+  expect(listNotices(50).filter((n) => n.kind === 'pr-merged')).toHaveLength(0);
+  // A restart or a new push must not submit a second merge or clear the queued status.
+  upsertPr(obs(1, { headSha: 'new-head', mergeStateStatus: 'BLOCKED' }));
+  mergeRequestedPrs(() => {}, { api });
+  if (requestId) expect(calls.at(-1)).toEqual(['GET', 'repos/acme/web/pulls/1/merge-async/request%2F1', undefined]);
+  expect(calls).toHaveLength(requestId ? 3 : 2);
+  expect(readPr(key(1))!.mergeRequest!.status).toBe('merging');
+  // Only the existing PR watch's observation completes it.
+  upsertPr(obs(1, { state: 'MERGED', mergedAt: '2026-11-30T20:00:00Z' }));
+  mergeRequestedPrs(() => {}, { api });
+  expect(calls).toHaveLength(requestId ? 3 : 2);
+  expect(readPr(key(1))!.mergeRequest).toMatchObject({ by: 'decision:70f8e700', status: 'merged', mergedAt: '2026-11-30T20:00:00Z' });
+  expect(readPr(key(1))!.mergeRequest!.asyncMerge).toBeUndefined();
+});
+
+it('keeps unrelated permission refusals on the normal merge path', () => {
+  upsertPr(obs(1));
+  requestPrMerge(key(1), 'chat', { authorized: true });
+  const calls: string[] = [];
+  mergeRequestedPrs(() => {}, { api: (_method, path) => {
+    calls.push(path);
+    return { ok: false, why: 'gh: Resource not accessible by integration (HTTP 403)' };
+  } });
+  expect(calls).toEqual(['repos/acme/web/pulls/1/merge']);
+  expect(readPr(key(1))!.mergeRequest!.status).toBe('failed');
+});
+
+it('records an async failure without reporting a merge and checks a new head before retrying', () => {
+  upsertPr(obs(1));
+  requestPrMerge(key(1), 'decision:deploy', { authorized: true });
+  mergeRequestedPrs(() => {}, { merge: () => ({ ok: true, queued: true, id: 'request' }) });
+  upsertPr(obs(1, { checks: { total: 2, passed: 1, failed: 0, pending: 1 } }));
+  mergeRequestedPrs(() => {}, { api: () => ({ ok: true, json: { status: 'failed', details: { message: 'Head branch was modified' } } }) });
+  expect(readPr(key(1))!.mergeRequest).toMatchObject({ by: 'decision:deploy', status: 'failed', error: 'Head branch was modified' });
+  expect(readPr(key(1))!.mergeRequest!.asyncMerge).toBeUndefined();
+  mergeRequestedPrs(() => {}, { merge: () => { throw new Error('checks are pending'); } });
+  expect(readPr(key(1))!.state).toBe('OPEN');
+  expect(listNotices(50).some((n) => n.kind === 'pr-merged')).toBe(false);
 });
 
 it('notifies about failed checks while a non-CI hold still prevents merging', () => {

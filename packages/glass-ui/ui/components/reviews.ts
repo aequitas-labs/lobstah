@@ -379,7 +379,7 @@ export function reviewStatus(
   word: string;
   tone: CardTone;
 } {
-  if (reviewUpdating(r)) return { word: 'Updating', tone: 'dim' };
+  if (reviewUpdating(r)) return { word: r.state === 'stale' ? 'stale: re-drafting' : 'Updating', tone: 'dim' };
   if (r.reReview) return { word: 're-review needed', tone: 'bad' };
   if (r.autoReapproved) return { word: 'automatically re-approved', tone: 'ok' };
   if (reviewState(r) === 'needs your call') return { word: 'needs your call', tone: 'bad' };
@@ -525,35 +525,42 @@ export function Reviews({ inp, setup, repo = '' }: { inp: SectionInputs['reviews
       : html`<div class="empty">Enable review notifications: <code>lobstah setup reviews</code></div>`,
     ...reviewSections(inp.list).map(({ id, title, groups, count }) => {
       const heading = count === undefined ? title : `${title} (${count})`;
-      const contents = groups.map(
-        ({ stack, reviews }) =>
-          html`<section class="rv-group">${
-            stack
-              ? html`<${StackCard}
-              id=${`review-stack:${stack.id}`}
-              prState=${reviews.some((review) => ['open', 'draft'].includes(reviewPrState(review))) ? 'open' : reviews.some((review) => reviewPrState(review) === 'merged') ? 'merged' : 'closed'}
-              repo=${reviews[0]!.repoKey ?? reviews[0]!.repo}
-              updatedAt=${reviews
-                .map((review) => review.updatedAt ?? review.postedAt ?? review.draftedAt ?? review.requestedAt)
-                .sort()
-                .at(-1)}
-              range=${reviews.length === 1 ? `#${reviews[0]!.number}` : `#${reviews[0]!.number} → #${reviews.at(-1)!.number}`}
-              header=${{
-                title: stack.title ?? reviews.at(-1)!.title,
-                titleAttr: stack.title ?? reviews.at(-1)!.title,
-                attrs: { 'data-review-stack': stack.id, 'aria-label': stack.title ?? reviews.at(-1)!.title },
-              }}
-              members=${() => reviews.map((review) => card(review, canDraft, publish))}
-            />`
-              : inp.view === 'cards'
-                ? html`<div class="cards">${reviews.map((review) => card(review, canDraft, publish))}</div>`
-                : Table(
-                    ['PR', 'title', 'author', 'asked by', 'asked', 'state', ''],
-                    reviews.map((review) => row(review, canDraft, publish)),
-                    'no review requests match',
-                  )
-          }</section>`,
-      );
+      const stackCard = (stack: NonNullable<GlassReview['stack']>, reviews: GlassReview[]) =>
+        html`<${StackCard}
+          key=${`review-stack:${stack.id}`}
+          id=${`review-stack:${stack.id}`}
+          prState=${reviews.some((review) => ['open', 'draft'].includes(reviewPrState(review))) ? 'open' : reviews.some((review) => reviewPrState(review) === 'merged') ? 'merged' : 'closed'}
+          repo=${reviews[0]!.repoKey ?? reviews[0]!.repo}
+          updatedAt=${reviews
+            .map((review) => review.updatedAt ?? review.postedAt ?? review.draftedAt ?? review.requestedAt)
+            .sort()
+            .at(-1)}
+          range=${reviews.length === 1 ? `#${reviews[0]!.number}` : `#${reviews[0]!.number} → #${reviews.at(-1)!.number}`}
+          header=${{
+            title: stack.title ?? reviews.at(-1)!.title,
+            titleAttr: stack.title ?? reviews.at(-1)!.title,
+            attrs: { 'data-review-stack': stack.id, 'aria-label': stack.title ?? reviews.at(-1)!.title },
+          }}
+          members=${() => reviews.map((review) => card(review, canDraft, publish))}
+        />`;
+      // Cards: one grid per section, a stack one card among the others, as on the PRs page. Table: a stack's card between the tables.
+      const contents =
+        inp.view === 'cards'
+          ? html`<section class="rv-group"><div class="cards">${groups.flatMap(({ stack, reviews }) =>
+              stack ? [stackCard(stack, reviews)] : reviews.map((review) => card(review, canDraft, publish)),
+            )}</div></section>`
+          : groups.map(
+              ({ stack, reviews }) =>
+                html`<section class="rv-group">${
+                  stack
+                    ? html`<div class="cards">${stackCard(stack, reviews)}</div>`
+                    : Table(
+                        ['PR', 'title', 'author', 'asked by', 'asked', 'state', ''],
+                        reviews.map((review) => row(review, canDraft, publish)),
+                        'no review requests match',
+                      )
+                }</section>`,
+            );
       return id === 'needs'
         ? html`<section class="rv-section" data-review-section=${id}><h2>${heading}</h2>${groups.length ? contents : html`<p class="empty">No reviews need you</p>`}</section>`
         : html`<details class="rv-section" data-review-section=${id} open=${inp.expanded?.[id] === true} onToggle=${(event: Event) => {

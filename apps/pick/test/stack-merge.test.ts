@@ -71,7 +71,7 @@ class Forge implements MergeSource {
     this.status[number] = 'pending';
     this.included.add(number);
   };
-  merge = async (number: number, method: string, head?: string): Promise<void> => {
+  merge = async (number: number, method: string, head?: string): Promise<void | AsyncMergeResult> => {
     const pr = (await this.refresh(number))!;
     expect(pr.baseRef).toBe('main');
     expect(head).toBe(pr.headSha);
@@ -81,6 +81,25 @@ class Forge implements MergeSource {
   };
 }
 const tick = async (forge: Forge): Promise<void> => mergeLoop(forge, policy, new PickupState());
+
+it('persists a fallback async merge across ticks and confirms it by disposition', async () => {
+  const forge = new Forge();
+  forge.open = [candidate(1)];
+  const merge = vi.spyOn(forge, 'merge').mockResolvedValue({ status: 'pending', details: { uuid: 'request' } });
+  const logs: string[] = [];
+  await mergeLoop(forge, policy, new PickupState(), (line) => logs.push(line));
+  expect(new PickupState().stackMerge('gh:o/r:stack:pr:1')).toMatchObject({ number: 1, members: [1], uuid: 'request' });
+  expect(logs.some((line) => line.includes(': merged '))).toBe(false);
+  await tick(forge);
+  expect(merge).toHaveBeenCalledTimes(1);
+  forge.result = { status: 'merged', details: {} };
+  await tick(forge);
+  expect(new PickupState().stackMerge('gh:o/r:stack:pr:1')).toBeDefined();
+  forge.merged.add(1);
+  forge.open = [];
+  await tick(forge);
+  expect(new PickupState().stackMerge('gh:o/r:stack:pr:1')).toBeUndefined();
+});
 
 it('merges an unlinked three-PR stack bottom-up, retargets and merges the default branch normally, and waits for new checks and approvals', async () => {
   const forge = new Forge();

@@ -509,6 +509,11 @@ lobstah), then pickup's method, then squash. An explicit CLI authorization
 can name any open PR. The glass's Merge when green button accepts your own
 PRs and PRs opened by a dispatch.
 
+For a GitHub stack, Merge when green queues the merge through the selected
+PR, including PRs below it. It pins the head that passed checks and shows
+Merging until the PR watch confirms the merge. The recorded authorization,
+including a `decision:<key>`, stays on the PR.
+
 `man tend`, PR cards, PR details, and matching Reviews rows show who gave
 permission, when, the note, any hold, and the current status. Cancel merge
 withdraws permission. A hold is a non-CI precondition; checks passing does
@@ -802,6 +807,10 @@ the same rule.
   for a question such as "cut 0.6.0?"), who asked (`helm`), and when. It is
   stored in `~/.lobstah/decisions/<rid>/`: `decision.json`, `detail.md`, and
   `attachments/`. The claimed helm alone may ask.
+  Reusing the title of an unthreaded card on the same helm's grounds prints a
+  note if the earlier card is open or was acked within 24 hours. The note
+  suggests starting or reusing a thread and linking the earlier card with
+  `man note <thread> --link decision:<key>`; the new card is still created.
 - **Context cards.** Repeat `--report <report-key>` and `--pr <pr-key>` to embed
   up to 16 existing report and PR cards in argument order. They appear above
   the answer controls. Opening a report or PR retains the decision's draft;
@@ -820,9 +829,11 @@ the same rule.
   newer `man ask` on the same dispatch keeps the older decisions: each shows
   as its own card. `lobstah man ask ... --replace <key>` replaces that one
   standing decision, or acks an answered one (see **The ack**); any other key
-  is refused. A card stays visible
+  is refused. A helm-asked card stays visible
   if its worker reports `paused`, `working`, `done`, or `failed`, and can still
-  be answered after the dispatch finishes.
+  be answered after the dispatch finishes. A worker's unanswered cards are withdrawn
+  when its dispatch reports `done` or `failed`. Withdrawn cards show when and why
+  they closed in their thread and open read-only, without an answer badge or count.
 - **Attention.** A standing decision is attention of kind `decision`, in
   the default `attentionKinds`. It makes the verdict `needs-attention`. A
   worker's raw `needs-decision` or `blocked` stays a `question` until the
@@ -871,13 +882,18 @@ the same rule.
   helm acts on it, usually with `lobstah send <dispatch> "<instruction>"`.
   Answering does not message the worker. When the answer awaits the helm's
   ack, the event's `next` field says so.
+  With text and no chosen option, `next` says the card has become a discussion:
+  start `man thread new --title "<title>" --link decision:<key>` or reuse a
+  thread, then ask the next card with `man ask --thread <id>`. If the card
+  already belongs to a thread, it names that thread. The answered-cards block
+  at Stop carries the same advice.
 - **The ack.** An answered card stays `answered` until the helm acks it:
   `lobstah man ack decision:<key> ["<what I did>"]` moves it to `acked` and
   stores `ack.json` beside `answer.json`. The claimed helm alone acks, and
   only once. Until then, the glass shows the run card's spinner on the card
   and nothing more. The Stop hook lists the card under `answered-cards` with
   its answer and blocks every helm turn end on it; it is not paced like an
-  open card. `man tend` lists it too, and `man report` never acks it. Once
+  open card. `man tend` and `man report` list it too; neither acks it. Once
   acked, the card shows the run card's check for two minutes, then leaves the
   glass, as a finished run card does. The note stays in `ack.json` and the
   CLI; the glass doesn't show it. Three other moves also ack the card:
@@ -1087,7 +1103,9 @@ A send still waiting on its reply is listed in the `man haul` block as
 watcher is live, beside the arm command. It is listed once, then every
 `remindSecs` until the worker's next note answers it. `man tend` shows it on
 the dispatch as `awaiting reply · <age>`, and the glass dispatch modal shows
-it under the inbox.
+it under the inbox. A send stranded after a dispatch finished stops waiting
+when a later follow-up reports `done` or `failed`. Sending to finished work,
+including failed work, starts a follow-up and prints its id.
 
 **Acknowledging, display-only.** Clicking a desktop pet opens its target and
 runs `lobstah attention ack <item-key> --by pet`, so that pet stops walking
@@ -1425,10 +1443,20 @@ from its upstream. Dirty, unpushed, no-upstream, or unreadable checkouts stay.
 The ghost notice includes the path, branch, modified-file count and
 unpushed-commit count (or `unknown` when inspection fails). Other worktrees
 stay in place. After the daemon's own tick gap exceeds `[soak].ttlSecs`,
-it grants a full TTL after resume before sweeping any traps, allowing
+it grants a full TTL after resume before sweeping traps with unknown process state, allowing
 sessions to renew their heartbeats. One that **never parked** is a **defective
 enlistment** — noticed with its diagnosis (usually a missing Stop hook →
 `soak --wait`) and left standing so the address keeps protecting its work.
+A confirmed dead session is released after two quiet minutes (or the configured
+TTL, when shorter), even during resume grace or if it never parked. A fresh
+report or heartbeat still protects it during that interval. A recorded process
+identity, or Claude's local session records, supplies the process check; missing
+process evidence keeps the normal TTL rules. The checkout stays in place.
+`man throw <trap>` also performs this check before launching, and resumes the
+saved session in that checkout. `cancel` immediately finalizes an active catch
+when its registered trap's process is confirmed dead; live or unknown claimants
+still receive a cancellation request.
+
 Nobody is conscripted: only a worktree whose session ran `soak` ever
 receives work.
 
@@ -1529,6 +1557,25 @@ writes the checkout's HEAD to the **protected ref**
 `refs/lobstah/traps/<trapId>` in the repository. It is not a branch:
 removing the worktree or deleting its branch leaves the ref and its commit in
 place.
+
+Before a sweep or cull removes a checkout with changes, it saves an archive in
+`<git-common-dir>/lobstah/archives/<trap-or-dispatch-id>/<timestamp>-<uuid>/`.
+This also saves changes ignored by cleanup policy. If saving fails, the checkout
+stays. A standalone clone stays too: its Git directory, and therefore its archive,
+would be removed with the checkout. Dirty trap checkouts stay even after a
+successful archive.
+
+Each archive contains `files/` (working files, including untracked files),
+`git/` (the index and merge/rebase state), `index-info` (all index stages),
+`objects.pack` (HEAD, index blobs and merge tips), and `manifest.json` (HEAD and
+file inventory, including deleted paths). To recover into a new empty repository,
+run `git init`, import `objects.pack` with `git index-pack --stdin`, copy `files/`
+into the repository and `git/` into its Git directory, then write the manifest's
+HEAD hash to `.git/HEAD` to detach at the saved commit. The original staged and
+unstaged changes and unresolved merge stages are then available. Use a fresh
+recovery directory so deleted paths stay deleted. Archives remain until removed
+by hand.
+
 
 ```bash
 lobstah man roster                                  # every trap the roster keeps
@@ -1787,10 +1834,11 @@ pools[1]{pool,repo,size,free,overflow,claimed,out,warming}:
 
 ### Culling and disk space
 
-Worktrees are 1 to 8 GB each. `lobstah cull` sweeps what is finished: `done/`
-entries older than the window (`--older-than <days>`, default 14), worktrees
-whose dispatch is finished or gone, stale state files, merged or closed PR
-records, and orphaned acks. It never touches queued or active work, and
+Worktrees are 1 to 8 GB each. `lobstah cull` removes finished or orphaned
+worktrees older than `--older-than <days>` (default 14). Independently, it
+archives finished dispatch entries, stale state, merged or closed PR records,
+answered cards, reports and orphaned acks after `[limits].recordRetentionDays`
+(default 30). It never touches queued or active work, and
 `git worktree remove` keeps each dispatch's branch. A worktree that soak
 created counts as in use while a trap registration anchors it. After that,
 the cull and the daemon's retention and free-space culls can remove it only
@@ -1817,14 +1865,14 @@ edits and unpublished commits still protect the worktree.
 Without `--apply` it is a dry run: it measures each target and prints the
 sizes. A worktree is measured with one `du -sk`; where `du` is missing
 (Windows) a file walk measures it instead. `--apply` measures nothing. It
-deletes, then prints the count and the change in free space on the worktrees
-volume.
+removes old worktrees and archives expired records, then prints the count and
+the change in free space on the worktrees volume.
 
 ```
 $ lobstah cull
 cull[2]{kind,id,ageDays,bytes}:
-  done,6a1f…,21,4120
-  worktree,6a1f…,21,3221225472
+  done,6a1f…,31,4120
+  worktree,6a1f…,31,3221225472
 totalBytes: 3221229592
 total: 3 GB
 dry run — pass --apply to remove
@@ -1834,9 +1882,10 @@ The daemon can do this on its own. Two `[limits]` keys turn it on
 ([configuration](configuration.md#limits)); both are off by default:
 
 - `retentionDays` — once an hour at most, the daemon starts a background
-  worker that drains finished dispatches older than this, without a count
-  limit. A dispatch whose PR is still open is kept. Worktrees go before
-  metadata, oldest first within each set. Claims continue during removal.
+  worker that removes finished worktrees older than this, without a count
+  limit. A dispatch whose PR is still open is kept. Claims continue during removal.
+  Records stay online for `recordRetentionDays` (30 by default), then move to
+  compressed archives. See [archive recovery](configuration.md#read-or-restore-archived-records).
 - `minFreeGB` — before it claims work (each claim creates a worktree), the
   daemon reads free space on the worktrees volume. Below the limit it schedules
   the background worker to remove finished worktrees, oldest first, until the limit is met. If space is still
@@ -1932,7 +1981,7 @@ both a full key such as `report:helm:fleet:<id>` and its bare form
 
 The helm uses `man triage <id> --as bait|thread`, then keeps `man note <id>
 --decided <line> --open <line>` current. Repeat either flag to replace that set of
-notes; an empty line clears it. `--link dispatched:<id>|report:<key>|planned:<url>`
+notes; an empty line clears it. `--link dispatched:<id>|report:<key>|planned:<https-url>|pr:<url>`
 adds context; `--link decision:<key>` attaches an existing card. `man ask --thread
 <id>` asks on a card; its answer stays on the card and the answer event names the
 conversation. `man ask --replace <key>` keeps the replaced card's conversation.
@@ -1970,6 +2019,15 @@ to read. Consider a report or plan at six rounds; further messages stop at 100.
 `man resolve <id> --outcome dispatched:<id>|planned:<https-url>|answered|dropped
 --note "<outcome>"` closes it. The person can reopen it.
 
+If failed dispatches were replaced, add
+`--superseded-by dispatched:<id>|pr:<url>|decision:<key>`. This marks every
+currently failed dispatch linked to the thread as superseded, retains its
+history, and links the replacement. The thread tracks the replacement and any
+other unfinished work; superseded failures no longer hold it open or hand it
+back. The dispatch's own failed status stays unchanged. A replacement dispatch
+must exist and cannot be one of those failures. This flag runs on the boat that
+tracks the thread.
+
 A resolved thread whose linked work is unfinished moves to tracking instead. Its
 links are the dispatches it names (`--link dispatched:<id>` or a dispatched
 outcome), its cards, its PRs (`man note <id> --link pr:<url>`) and any todo added
@@ -1986,6 +2044,13 @@ overdue or stale todo. A message from the person also reopens it. Unanswered mes
 on the configured reminder cadence. Discussion threads with no new message for
 seven days and no standing card close as dropped; bait and standing questions
 remain open. Reads never run this maintenance; the helm wait does.
+
+An open thread quiet for 24 hours, with no unfinished linked dispatch, card, PR
+or todo, raises a `thread-stale` notice. `man wait`, `man report` and the Stop
+hook deliver it once per quiet spell, naming the thread, its quiet age and the
+exact `man resolve` command. A new person or helm activity (including a card
+answer) starts a new spell. A pending notice stops applying if the conversation
+resumes, closes or gains unfinished work. `man report --peek` leaves it pending.
 
 A conversation reads as one continuous chat: the helm's notes pinned on top
 (decided lines with a check, open lines with a question mark), then every

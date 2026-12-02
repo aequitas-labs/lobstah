@@ -259,14 +259,15 @@ import { questionPark } from '@lobstah/core';
 import { deliverHelmPass, helmPassNotice } from './helm-pass.js';
 import { charter, HELM_REMINDER, HELM_STOP_REMINDER, helmChatRule } from './charter.js';
 import { buildBriefContext, titleReminder } from './brief.js';
-import { attentionKindLabel, buildTendReport, renderTend, poolRows, POOL_COLUMNS, walkingAttention } from './tend.js';
+import { attentionKindLabel, answeredCardRows, buildTendReport, renderAnsweredCards, renderTend, poolRows, POOL_COLUMNS, walkingAttention } from './tend.js';
 import { runCullWithServers } from './cull.js';
 import { telemetryCommand } from './telemetry.js';
 import { worktreeView } from './worktree-view.js';
 import { livenessView } from './liveness-view.js';
 import { backgroundCuller, runCullWorker } from './background-cull.js';
 import { MANUAL } from './manual.js';
-import { decisionEventFields, decisionLine } from './decisions.js';
+import { decisionEventFields, decisionLine, decisionThreadNext, reusedTitleCard } from './decisions.js';
+import { staleThreadNoticeFields } from './thread-notices.js';
 import { readHelmPassRequest, requestHelmPass } from '@lobstah/core';
 import { cardsDueAtStop, openCardsAtStop, waitingCardsAtStop } from './open-cards.js';
 import { answerKey } from './decision-answer.js';
@@ -322,7 +323,7 @@ import { briefPrMentions, resolvePrTarget } from './pr-target.js';
 import { createTodoFiring, emitTodoDue, helmTimezone, prepareTodoTriggers, quietGoalsNudge, renderTodoList, takeTodoDue, todoDueLine, todoTable, todoViews, watchTriggerPr } from './todo.js';
 import { explainRefusal, resolveSessionId, type ResolvedSession } from './session-id.js';
 import { UsageError, parseArgs, usageFor, decisionReferences, type FlagValue } from './usage.js';
-import { listThreads, readThread, startThread, startHelmThread, postThread, sayThread, triageThread, noteThread, resolveThread, threadView, threadSummaries, remindThreads, expireIdleThreads, trackThreads, checkThreadForLink, linkThreadDispatch, ThreadError } from '@lobstah/core';
+import { listThreads, readThread, startThread, startHelmThread, postThread, sayThread, triageThread, noteThread, resolveThread, threadView, threadSummaries, remindThreads, noticeStaleThreads, expireIdleThreads, trackThreads, checkThreadForLink, linkThreadDispatch, ThreadError } from '@lobstah/core';
 import { pluginBehindLine } from './plugin-version.js';
 import { detectHarness } from './harness-detect.js';
 import { alreadyArmed, armWatcher, awaitWatcher, liveWatcher, processGone, sessionWatcher, stopWatcher } from './watchers.js';
@@ -712,6 +713,10 @@ function trapRequestFields(n: Notice): Record<string, string> | undefined {
 
 function emitNotices(notices: Notice[], sessionId?: string): void {
   for (const n of notices) {
+    if (n.kind === 'thread-stale') {
+      console.log(toonKV(staleThreadNoticeFields(n)));
+      continue;
+    }
     if (n.kind === 'thread' && n.refId) {
       const item = readThread(n.refId);
       if (item?.state === 'open') console.log(toonKV({ event: 'thread', id: item.id, grounds: item.grounds, kind: item.kind, title: item.title, ...(item.relay ? { via: 'slack' } : {}), text: n.text }));
@@ -741,6 +746,10 @@ function emitReplies(replies: ReplyEvent[], sessionId?: string): void {
 
 /** A haul line for a notice; requests carry their own payload and remedy. */
 function noticeLine(n: Notice, prefix = 'notice '): string {
+  if (n.kind === 'thread-stale') {
+    const fields = staleThreadNoticeFields(n);
+    return `- thread-stale ${fields.thread} — ${fields.text}\nnext: ${fields.next}`;
+  }
   const answer = n.kind === 'decision-answer' && n.refId ? readRequest(n.refId) : undefined;
   if (answer) return decisionLine(answer);
   const r = trapRequestFields(n);
@@ -873,6 +882,8 @@ function dispatchChain(target: string): ChainMember[] {
 /** An active record only steers a worker while its runner or trap is live. */
 function liveChainMember(member: ChainMember): boolean {
   if (member.bucket !== 'active') return false;
+  const lastVerb = readStatusLog(member.id, member.lane).at(-1)?.verb;
+  if (lastVerb === 'done' || lastVerb === 'failed') return false;
   if (isParked(member.id, member.lane)) return true;
   const dir = path.join(laneDirs(member.lane).active, member.id);
   const claim = readSessionClaim(member.id, member.lane);
@@ -908,6 +919,7 @@ function rowsFor(lane: Lane, bucket: 'queue' | 'active' | 'done'): Array<Record<
     const state = limited ? 'limited' : displayState({ log, lastEventAt: lastEventAt(id, lane), queued, claimedAt });
     const activity = bucket === 'active' ? activityView(readActivity(id, lane), staleSecs) : undefined;
     const waiting = bucket === 'active' ? waitingView(log.at(-1)) : undefined;
+    const descriptor: Descriptor | undefined = storedDescriptor(id, lane);
     const updated =
       (queued && state === 'queued' ? queuedAt(id, lane) : undefined) ??
       (log.length === 0 ? claimedAt : undefined) ??
@@ -917,7 +929,8 @@ function rowsFor(lane: Lane, bucket: 'queue' | 'active' | 'done'): Array<Record<
       lane,
       bucket,
       state,
-      sessionMode: storedDescriptor(id, lane)?.sessionMode ?? 'continue',
+      sessionMode: descriptor?.sessionMode ?? 'continue',
+      ...(queued && descriptor ? { queueReason: dispatchQueueReason(descriptor, lane) } : {}),
       updated,
       waiting: limited ? `${limited.account} usage limit${limited.resetAt ? ` · resets ${limited.resetAt}` : ''}` : waiting ? waitingText(waiting) : '',
       activity: activity ? activityLine(activity) : '',
@@ -1379,6 +1392,8 @@ async function mainCli(): Promise<void> {
       if (!id) {
         const rows = (['work', 'chore'] as Lane[]).flatMap((lane) => rowsFor(lane, 'active'));
         console.log(toonTable('active', rows, ['id', 'lane', 'state', 'sessionMode', 'updated', 'waiting', 'activity']));
+        const queued = (['work', 'chore'] as Lane[]).flatMap((lane) => rowsFor(lane, 'queue'));
+        if (queued.length > 0) console.log(toonTable('queued', queued, ['id', 'lane', 'queueReason']));
         for (const p of dispatchProgress()) console.log(p.text);
         console.log(trapSummary(loadConfig()));
         const pools = poolViews(loadConfig());
@@ -1612,7 +1627,7 @@ async function mainCli(): Promise<void> {
       }
       const origin = chain.at(-1)!;
       const lastVerb = readStatusLog(origin.id, origin.lane).at(-1)?.verb;
-      if (origin.bucket !== 'done' && lastVerb !== 'needs-decision' && lastVerb !== 'blocked') {
+      if (origin.bucket !== 'done' && lastVerb !== 'done' && lastVerb !== 'failed' && lastVerb !== 'needs-decision' && lastVerb !== 'blocked') {
         throw new Error(`dispatch ${origin.id} has no live worker but is not finished — wait for reconciliation before sending`);
       }
       let address: string | undefined;
@@ -2120,7 +2135,7 @@ async function mainCli(): Promise<void> {
         if (!key) throw new UsageError(`reviews ${pos[0]} requires a review key\n\n${usageFor('reviews')!}`);
         acknowledgeReview(key);
         if (pos[0] === 'redraft') {
-          const why = await redraftReviewRound(key);
+          const why = await redraftReviewRound(key, { newRound: has('--new') });
           if (why) throw new Error(why);
           console.log(toonKV({ key, state: 'requested', next: 'the next lobstah pick cycle starts a draft job' }));
         } else if (pos[0] === 'dismiss') {
@@ -2312,7 +2327,7 @@ async function mainCli(): Promise<void> {
         let item;
         if (cmd === 'man:discuss') item = existing ? postThread(id, { text: opt('--said'), via: 'chat' }) : startThread({ grounds, title: pos.join(' '), text: opt('--said'), via: 'chat' });
         else if (cmd === 'man:triage') item = triageThread(id, opt('--as'));
-        else if (cmd === 'man:resolve') item = resolveThread(id, opt('--outcome'), opt('--note'));
+        else if (cmd === 'man:resolve') item = resolveThread(id, opt('--outcome'), opt('--note'), new Date(), opt('--superseded-by'));
         else if (cmd === 'man:say') {
           const said = pos.slice(1).join(' ');
           const files = values('--attach').map((file) => {
@@ -2382,6 +2397,7 @@ async function mainCli(): Promise<void> {
       const repo = dispatch !== undefined ? repoOf(dispatch, lane!) : undefined;
       if (groundsName === undefined && caller?.id !== undefined) groundsName = helmOf(caller.id)?.grounds;
       const grounds = groundsName !== undefined ? resolveGrounds(loadConfig(), groundsName).name : undefined;
+      const earlierCard = reusedTitleCard({ title, grounds });
       let asked: ReturnType<typeof askDecision>;
       try {
         asked = askDecision({
@@ -2404,6 +2420,7 @@ async function mainCli(): Promise<void> {
         throw err;
       }
       const { meta, replaced } = asked;
+      const repeatedCard = earlierCard ?? reusedTitleCard(meta);
       const url = `${glassUrl(glassPort())}/${decisionHash(meta.key)}`;
       const unshown = unattachedDecisionWarning(meta);
       console.log(
@@ -2420,6 +2437,7 @@ async function mainCli(): Promise<void> {
           ...(unshown ? { warning: unshown } : {}),
         }),
       );
+      if (repeatedCard) console.log(`note: this title repeats ${repeatedCard.key}; ${decisionThreadNext(repeatedCard.key, meta.thread)}.`);
       console.log(
         toonHelp([
           `Point to it with [card](${url}); the answer wakes man wait as a decision-answer event`,
@@ -2828,14 +2846,23 @@ async function mainCli(): Promise<void> {
       // An identified helm defaults to its own grounds.
       if (groundsName === undefined && sid !== undefined) groundsName = helmOf(sid)?.grounds;
       const grounds = groundsName !== undefined ? resolveGrounds(cfgReport, groundsName) : undefined;
+      noticeStaleThreads(grounds ? displayGrounds(grounds.name, cfgReport) : undefined);
+      const noticeFilter = grounds ? noticeFilterForGrounds(grounds.name, cfgReport) : undefined;
+      const staleNotices = unseenNotices(!has('--peek'), (notice) => notice.kind === 'thread-stale' && (!noticeFilter || noticeFilter(notice)), noticeWakes(sid ? helmOf(sid) : undefined));
       const cursor = storageGrounds(opt('--cursor') ?? grounds?.name ?? 'fleet', cfgReport);
       const digest = buildDigest({ cursor, grounds: grounds?.name, repos: grounds ? new Set(grounds.repos) : undefined });
       // Open todos are standing, not news: they show with or without a change.
       const todos = todoViews(Date.now(), grounds?.name);
-      if (has('--json')) console.log(JSON.stringify({ ...digest, todos }, null, 2));
+      if (has('--json')) console.log(JSON.stringify({ ...digest, todos, ...(staleNotices.length ? { staleThreads: staleNotices.map(staleThreadNoticeFields) } : {}) }, null, 2));
       else if (digest.changed) console.log(renderDigest(digest));
       else console.log(toonKV({ digest: 'no change', since: digest.since, fleet: digest.verdict }));
       if (!has('--json') && todos.length > 0) console.log(todoTable(todos, grounds === undefined && new Set(todos.map((t) => t.grounds)).size > 1));
+      if (!has('--json')) {
+        for (const notice of staleNotices) console.log(toonKV(staleThreadNoticeFields(notice)));
+        const cards = answeredCardRows(cfgReport).filter((card) => !grounds || card.grounds === undefined || card.grounds === displayGrounds(grounds.name, cfgReport));
+        const answered = renderAnsweredCards(cards);
+        if (answered) console.log(answered);
+      }
       if (digest.changed && !has('--peek')) advanceCursor(cursor, digest.now);
       break;
     }
@@ -2946,8 +2973,8 @@ async function mainCli(): Promise<void> {
         return keys.length > 0 ? { repairHeld: `${keys.join(', ')} (lobstah watch release <key> frees it)` } : {};
       };
       if (fs.existsSync(path.join(laneDirs(lane).active, id))) {
-        requestCancel(id, lane);
-        console.log(toonKV({ id, cancel: 'requested', note: 'the claimant (daemon or trap) winds it down at its next check', ...repairHeld() }));
+        const finalized = requestCancel(id, lane);
+        console.log(toonKV({ id, cancel: finalized ? 'finalized' : 'requested', note: finalized ? 'cancelled; worktree kept' : 'the claimant (daemon or trap) winds it down at its next check', ...repairHeld() }));
         break;
       }
       // Unclaimed: finalize with a record — never a silent delete. The
@@ -2957,8 +2984,8 @@ async function mainCli(): Promise<void> {
         break;
       }
       if (fs.existsSync(path.join(laneDirs(lane).active, id))) {
-        requestCancel(id, lane);
-        console.log(toonKV({ id, cancel: 'requested', note: 'claimed while cancelling — the claimant winds it down', ...repairHeld() }));
+        const finalized = requestCancel(id, lane);
+        console.log(toonKV({ id, cancel: finalized ? 'finalized' : 'requested', note: finalized ? 'cancelled; worktree kept' : 'claimed while cancelling — the claimant winds it down', ...repairHeld() }));
         break;
       }
       throw new Error(`${id} is neither queued nor active — already finished (\`lobstah catch ${id}\`)`);
@@ -3060,6 +3087,7 @@ async function mainCli(): Promise<void> {
         const floorMs = wakeFloorMs(callerHelm);
         const threadMaintenance = () => {
           const threadGrounds = groundsScope ? displayGrounds(groundsScope.name, cfgWait) : undefined;
+          noticeStaleThreads(threadGrounds);
           expireIdleThreads(threadGrounds);
           trackThreads(threadGrounds);
           remindThreads(threadGrounds, remindMs);
@@ -3328,6 +3356,11 @@ async function mainCli(): Promise<void> {
         // A pass stands even with an empty fleet or an already armed watcher.
         if (blockPass()) break;
         if (blockTodos()) break;
+        /** Scan the helm's threads before checking notices, including while the Stop hook parks. */
+        const staleThreadsAtStop = (): void => {
+          noticeStaleThreads(helm ? displayGrounds(helm.grounds, cfgHaul) : undefined);
+        };
+        staleThreadsAtStop();
         // The periodic digest: for a helm session, when the report cadence
         // has elapsed and the grounds delta is non-empty, a park delivers the
         // digest as the wake. Change-gated, so it can never loop the hook.
@@ -3454,6 +3487,7 @@ async function mainCli(): Promise<void> {
             }
             if (blockPass()) return;
             if (blockTodos()) return;
+            staleThreadsAtStop();
             if (helm) heartbeatHelm(helm.sessionId, { parked: true }); // a queued-only park is liveness too
             evs = freshWakeEvents(baseline, undefined, matchHelm);
             if (evs.length === 0) evs = attentionNow(true, remindMs, Date.now(), matchHelm); // reminders fire mid-park too
