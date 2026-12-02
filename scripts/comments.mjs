@@ -52,6 +52,7 @@ export const ALLOWED_COMMENTS = [
   { pattern: /^prettier-ignore\b/, reason: 'formatter directive' },
   { pattern: /^(c8|v8|istanbul) ignore\b/, reason: 'coverage directive' },
   { pattern: /^swiftlint:(disable|enable)\b/, reason: 'lint directive' },
+  { pattern: /^swift-tools-version:/, files: /(^|\/)Package\.swift$/, reason: 'Swift package manifest directive' },
   { pattern: /^shellcheck\s/, reason: 'lint directive' },
   { pattern: /^(noqa\b|type:\s*ignore\b|pyright:)/, reason: 'type-checker directive' },
   { pattern: /^\/\s*<reference\s/, reason: 'triple-slash reference' },

@@ -64,9 +64,11 @@ describe('finding comments in other languages', () => {
       '  // inside a string',
       '  """',
       '// swiftlint:disable line_length',
+      '// swift-tools-version:5.9',
       '',
     ].join('\n');
-    expect(found('a.swift', source)).toEqual(['// trailing', '/* outer /* inner */ still outer */']);
+    expect(found('Package.swift', source)).toEqual(['// trailing', '/* outer /* inner */ still outer */']);
+    expect(found('Sources/a.swift', '// swift-tools-version:5.9\n')).toEqual(['// swift-tools-version:5.9']);
   });
 
   it('reads shell quoting, parameter expansion and heredocs', () => {
