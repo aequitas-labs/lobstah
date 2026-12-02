@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -25,6 +25,7 @@ beforeEach(() => {
     fs.writeFileSync(path.join(home, 'trap-names', `${name}.json`), JSON.stringify({ trapId }));
 });
 afterEach(() => {
+  vi.useRealTimers();
   removeTempDir(home);
   delete process.env.LOBSTAH_HOME;
 });
@@ -66,8 +67,11 @@ describe('lobstah stats', () => {
   });
 
   it('cull removes old done entries and the totals stay the same', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
     fixture();
-    const old = new Date(Date.now() - 30 * DAY);
+    // Records must be older than the default 30-day retention window.
+    const old = new Date(Date.now() - 31 * DAY);
     for (const id of ['plan', 'stowed', 'headless', 'failure']) {
       fs.mkdirSync(path.join(home, 'done', id));
       fs.utimesSync(path.join(home, 'done', id), old, old);
