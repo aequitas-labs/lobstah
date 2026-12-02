@@ -52,6 +52,16 @@ describe('headless remote preservation', () => {
     expect(checkpointAllowed('cert.pem')).toBe(false);
   });
 
+  it('never checkpoints key files, credentials, or vendored directories, in any letter case', () => {
+    expect(checkpointAllowed('.ssh/id_ed25519')).toBe(false);
+    expect(checkpointAllowed('config/Credentials.json')).toBe(false);
+    expect(checkpointAllowed('secrets.yaml')).toBe(false);
+    expect(checkpointAllowed('signing/release.P12')).toBe(false);
+    expect(checkpointAllowed('packages/app/node_modules/lib/index.js')).toBe(false);
+    expect(checkpointAllowed('docs/secretsanta.md')).toBe(true);
+    expect(checkpointAllowed('src/environment.ts')).toBe(true);
+  });
+
   it('checkpoints eligible files, pushes the branch, and adopts a stubbed draft PR', async () => {
     const { dir, bare } = repo();
     const bin = path.join(root, 'bin');
@@ -73,7 +83,6 @@ describe('headless remote preservation', () => {
     const saved = await remote.saveBeforeStop();
     expect(saved).toContain('checkpoint committed');
     expect(saved).toContain('draft PR https://github.com/example/repo/pull/7');
-    // A new chain still gets its draft PR, with a neutral title.
     const create = fs.readFileSync(calls, 'utf8').split('\n').find((line) => line.includes('pr create'))!;
     expect(create).toContain('--title lobstah 33333333');
     expect(readEvidence(id, 'work').prUrl).toBe('https://github.com/example/repo/pull/7');
@@ -125,7 +134,6 @@ describe('headless remote preservation', () => {
       fs.chmodSync(gh, 0o755);
     }
     process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ''}`;
-    // The brief names the PR only as a heading and prose; the descriptor names it, as dispatch --pr writes it.
     const descriptor = { id, repo: 'r', brief: '# Fix the repair loop\n\nPush the fix to the branch of #241.', pr: { url: 'https://github.com/example/repo/pull/241', headRefName: 'fix-loop' } } as Descriptor;
     const bound = boundPr(descriptor, 'work');
     expect(bound).toEqual({ url: 'https://github.com/example/repo/pull/241', headRefName: 'fix-loop' });
@@ -205,7 +213,7 @@ describe('headless remote preservation', () => {
     await remote.stop();
     expect(readEvidence(id, 'work').note).toBe(note);
     git(dir, 'fetch', 'origin');
-    git(dir, 'rebase', 'origin/lobstah/test'); // a new HEAD can now fast-forward the branch
+    git(dir, 'rebase', 'origin/lobstah/test');
     await remote.stop();
     expect(git(bare, 'rev-parse', 'refs/heads/lobstah/test')).toBe(git(dir, 'rev-parse', 'HEAD'));
   });

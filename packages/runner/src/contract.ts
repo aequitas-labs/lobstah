@@ -1,11 +1,6 @@
 import { attachmentBlock, pushRule, VERBS, WAITING_ON } from '@lobstah/core';
 import type { Attachment, ChainPr } from '@lobstah/core';
 
-/**
- * The status/inbox contract every dispatch learns. Injected by the runner
- * into the prompt it composes — nothing is installed repo-side, and the
- * contract versions with the daemon instead of drifting per repo.
- */
 export function buildPrompt(brief: string, opts: { id: string; nudge?: string; attachments?: Attachment[]; existingPr?: ChainPr }): string {
   const reporting =
     `Report status by running \`lobstah report ${opts.id} <verb> [note]\` (verbs: ${VERBS.join(', ')}). ` +
