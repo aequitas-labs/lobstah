@@ -1,12 +1,7 @@
 import Foundation
 
-// MARK: - showing an item in a glass that is already open
-
-/// What `lobstah glass show <hash> --json` prints: whether a glass page was
-/// seen recently, and the app it runs in (apps/cli/src/glass-presence.ts).
 public struct GlassShowResult: Decodable, Equatable {
   public var delivered: Bool
-  /// claude | chrome | edge | firefox | safari | electron | other
   public var host: String?
   public var visible: Bool?
   public var seenAgoMs: Double?
@@ -19,8 +14,6 @@ public struct GlassShowResult: Decodable, Equatable {
   }
 }
 
-/// The glass an item belongs to: the hosted glass of its wharf (already at the
-/// item), or the local glass.
 public struct GlassAddress: Equatable {
   public let url: URL
   public let hosted: Bool
@@ -31,8 +24,6 @@ public struct GlassAddress: Equatable {
   }
 }
 
-/// A pet click's glass target: the hash an open glass page moves to, and the
-/// URL a new tab opens when no page is open.
 public struct GlassTarget: Equatable {
   public let hash: String
   public let url: URL
@@ -45,8 +36,6 @@ public struct GlassTarget: Equatable {
 
 public let claudeDesktopBundle = "com.anthropic.claudefordesktop"
 
-/// The apps a page's host can be, most likely first. Arc and Brave send
-/// Chrome's user agent, so `chrome` lists them too; the first one running wins.
 public func glassHostBundles(_ host: String?) -> [String] {
   switch host {
   case "claude": return [claudeDesktopBundle]
@@ -60,20 +49,11 @@ public func glassHostBundles(_ host: String?) -> [String] {
   }
 }
 
-/// How a click reaches the glass.
 public enum GlassRoute: Equatable {
-  /// A page was seen recently and will show the item: bring the first running
-  /// app of these to the front, then open the helm's session link if there is one.
   case raise(bundleIds: [String], sessionLink: URL?)
-  /// No page was seen recently, or the glass did not answer: today's path.
   case fallback
 }
 
-/// The route for a show's answer. A Claude desktop page raises the Claude app
-/// and, when the helm recorded a `claude://` session link, opens it so the
-/// helm's session (with its Browser pane) comes forward. A browser page raises
-/// that browser only: the default browser first when it fits the user agent,
-/// and the default browser alone when the user agent names none.
 public func glassRoute(_ result: GlassShowResult?, helm: HelmRegistration?, defaultBrowser: String? = nil) -> GlassRoute {
   guard let result, result.delivered else { return .fallback }
   if result.host == "claude" {
@@ -88,13 +68,10 @@ public func glassRoute(_ result: GlassShowResult?, helm: HelmRegistration?, defa
   return .raise(bundleIds: bundles, sessionLink: nil)
 }
 
-/// The CLI call behind a click: ask the glass on `port` to show `hash`.
 public func glassShowArguments(_ hash: String, port: Int, installedOnly: Bool = false) -> [String] {
   ["glass", "show", hash, "--port", String(port), "--json"] + (installedOnly ? ["--app"] : [])
 }
 
-/// Match Chrome's installed-app metadata to this item's exact glass origin, not
-/// an app's user-chosen name or a browser tab. Safari launching is unverified.
 public func isInstalledChromeGlass(_ info: [String: Any], glass: URL) -> Bool {
   guard info["CrBundleIdentifier"] as? String == "com.google.Chrome",
         let bundle = info["CFBundleIdentifier"] as? String, bundle.hasPrefix("com.google.Chrome.app."),
@@ -104,33 +81,20 @@ public func isInstalledChromeGlass(_ info: [String: Any], glass: URL) -> Bool {
     && (url.path.isEmpty || url.path == "/") && url.user == nil && url.password == nil && url.query == nil
 }
 
-/// Only the local glass accepts the local CLI's presence/show handoff.
-/// A hosted installed app receives its own URL, never a command to a local page.
 public func usesLocalGlassShow(_ target: GlassTarget, local: URL) -> Bool {
   target.url.scheme == local.scheme && target.url.host == local.host && target.url.port == local.port
 }
 
-/// A show's answer, or nil when the CLI failed (no glass, an older lobstah).
 public func decodeGlassShow(_ outcome: CommandOutcome) -> GlassShowResult? {
   guard case let .exited(status, data) = outcome, status == 0 else { return nil }
   return try? JSONDecoder().decode(GlassShowResult.self, from: data)
 }
 
-/// What a glass click did, for the log and the tests.
 public enum GlassClickOutcome: Equatable {
-  /// An open page shows the item; this app came forward.
   case raised(String)
-  /// No open page (or its app would not come forward): the fallback ran.
   case fellBack
 }
 
-/// Show `target` in a glass page that is already open, and bring that page's
-/// app forward; open nothing new. With no page seen recently, or when no app
-/// of the route comes forward, run `otherwise` (a new tab, as before).
-///
-/// - `show` runs `lobstah glass show` (blocking: call off the main thread).
-/// - `activate` brings the first running app of the list forward, returning its bundle id.
-/// - `open` opens a URL (the helm's session link).
 @discardableResult
 public func showInGlass(
   _ target: GlassTarget,

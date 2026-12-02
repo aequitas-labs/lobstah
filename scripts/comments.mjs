@@ -14,34 +14,6 @@ export const EXCLUDED_PATHS = [
   { glob: 'docs/**', reason: 'documentation' },
 ];
 
-export const NOT_YET_STRIPPED = [
-  'apps/node/',
-  'apps/pet/',
-  'apps/pick/',
-  'apps/site/',
-  'packages/adapters/',
-  'packages/glass-ui/',
-  'packages/supervisor/',
-  'packages/worktree/',
-  'services/',
-  'plugins/',
-  'scripts/',
-  'test/fixtures/',
-  'test/child-process.ts',
-  'test/process-test.ts',
-  'test/review-decisions.ts',
-  'test/stale-build.ts',
-  'test/stub-gh.ts',
-  'test/temp-dir.ts',
-  'bin/',
-  '.github/',
-  '.ume/',
-  '.gitattributes',
-  '.gitignore',
-  'pnpm-workspace.yaml',
-  'vitest.config.ts',
-];
-
 export const ALLOWED_COMMENTS = [
   { pattern: /^eslint(-disable|-enable|-env)?(-next-line|-line)?\b/, reason: 'lint directive' },
   { pattern: /^@ts-(expect-error|ignore|nocheck|check)\b/, reason: 'type-checker directive' },
@@ -619,12 +591,11 @@ const trackedFiles = (root) =>
     .split('\0')
     .filter(Boolean);
 
-export function filesToCheck(root = repositoryRoot, { scopes = [], includeNotYetStripped = false } = {}) {
+export function filesToCheck(root = repositoryRoot, { scopes = [] } = {}) {
   return trackedFiles(root).filter(
     (file) =>
       (scopes.length === 0 || scopes.some((scope) => file === scope || file.startsWith(scope.endsWith('/') ? scope : `${scope}/`))) &&
       !exclusionFor(file) &&
-      (includeNotYetStripped || !NOT_YET_STRIPPED.some((pending) => file === pending || file.startsWith(pending))) &&
       fs.existsSync(path.join(root, file)),
   );
 }
@@ -648,7 +619,7 @@ const packageOf = (file) => {
 
 function stripFiles(root, scopes) {
   const removedByPackage = new Map();
-  for (const file of filesToCheck(root, { scopes, includeNotYetStripped: true })) {
+  for (const file of filesToCheck(root, { scopes })) {
     const absolute = path.join(root, file);
     const original = fs.readFileSync(absolute, 'utf8');
     const { text, removed } = stripExtraneousComments(file, original);

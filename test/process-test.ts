@@ -1,5 +1,6 @@
 import { it } from 'vitest';
 
-/** Integration tests that spawn git or the CLI need startup headroom on Windows and on shared fleet hosts. */
+const SPAWN_STARTUP_HEADROOM_MS = 30_000;
+
 export const processTest = (name: string, run: () => void | Promise<void>) =>
-  it(name, run, 30_000);
+  it(name, run, SPAWN_STARTUP_HEADROOM_MS);

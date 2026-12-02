@@ -94,7 +94,7 @@ describe('notifications', () => {
     appendStatus('n1', 'work', 'working');
     appendStatus('n1', 'work', 'needs-decision', 'which db?');
     expect(pendingNotifications('n1', 'work').map((e) => e.entry.verb)).toEqual(['needs-decision']);
-    expect(pendingNotifications('n1', 'work')).toEqual([]); // cursor advanced
+    expect(pendingNotifications('n1', 'work')).toEqual([]);
     appendStatus('n1', 'work', 'done');
     expect(pendingNotifications('n1', 'work').map((e) => e.entry.verb)).toEqual(['done']);
   });
@@ -114,11 +114,11 @@ describe('notifications', () => {
   it('first sight with a baseline swallows history but keeps fresh entries', () => {
     appendStatus('n6', 'work', 'failed', 'ancient history');
     const future = Date.now() + 60_000;
-    expect(pendingNotifications('n6', 'work', undefined, future)).toEqual([]); // baselined, not emitted
+    expect(pendingNotifications('n6', 'work', undefined, future)).toEqual([]);
     appendStatus('n6', 'work', 'needs-decision', 'fresh');
     expect(pendingNotifications('n6', 'work', undefined, future).map((e) => e.entry.verb)).toEqual([
       'needs-decision',
-    ]); // cursor exists now — sinceMs no longer applies
+    ]);
   });
 
   it('a standing attention state is reported once, not on every check', () => {
@@ -126,8 +126,7 @@ describe('notifications', () => {
     appendStatus('a1', 'work', 'working');
     appendStatus('a1', 'work', 'needs-decision', 'which db?');
     expect(attentionNow().map((e) => e.id)).toEqual(['a1']);
-    expect(attentionNow()).toEqual([]); // consumed — no re-wake loop
-    // the human answers, the agent works, then hits a NEW question
+    expect(attentionNow()).toEqual([]);
     appendStatus('a1', 'work', 'working', 'answered, continuing');
     appendStatus('a1', 'work', 'needs-decision', 'and the cache layer?');
     expect(attentionNow().map((e) => e.entry.note)).toEqual(['and the cache layer?']);
@@ -137,13 +136,18 @@ describe('notifications', () => {
     fs.mkdirSync(path.join(home, 'active', 'a3'));
     appendStatus('a3', 'work', 'needs-decision', 'ok to deploy?');
     const t0 = Date.now();
-    expect(attentionNow(true, 900_000, t0)).toHaveLength(1); // first report
-    expect(attentionNow(true, 900_000, t0 + 60_000)).toEqual([]); // inside window: quiet
-    expect(attentionNow(true, 900_000, t0 + 901_000)).toHaveLength(1); // reminder
-    expect(attentionNow(true, 900_000, t0 + 902_000)).toEqual([]); // timer reset by reminder
-    // the answer arrives: agent works, question resolved — reminders end
+    const remindMs = 900_000;
+    const firstReport = t0;
+    const insideRemindWindow = t0 + 60_000;
+    const reminderDue = t0 + remindMs + 1_000;
+    const justAfterReminderResetTheTimer = reminderDue + 1_000;
+    expect(attentionNow(true, remindMs, firstReport)).toHaveLength(1);
+    expect(attentionNow(true, remindMs, insideRemindWindow)).toEqual([]);
+    expect(attentionNow(true, remindMs, reminderDue)).toHaveLength(1);
+    expect(attentionNow(true, remindMs, justAfterReminderResetTheTimer)).toEqual([]);
     appendStatus('a3', 'work', 'working', 'answered');
-    expect(attentionNow(true, 900_000, t0 + 2_000_000)).toEqual([]);
+    const longAfterTheAnswer = t0 + 2_000_000;
+    expect(attentionNow(true, remindMs, longAfterTheAnswer)).toEqual([]);
   });
 
   it('remindMs 0 is pure at-most-once', () => {
@@ -158,8 +162,8 @@ describe('notifications', () => {
     fs.mkdirSync(path.join(home, 'active', 'a2'));
     appendStatus('a2', 'work', 'blocked', 'waiting on creds');
     expect(attentionNow(false)).toHaveLength(1);
-    expect(attentionNow(false)).toHaveLength(1); // still standing
-    expect(attentionNow(true)).toHaveLength(1); // consumed now
+    expect(attentionNow(false)).toHaveLength(1);
+    expect(attentionNow(true)).toHaveLength(1);
     expect(attentionNow(false)).toEqual([]);
   });
 

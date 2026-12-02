@@ -22,20 +22,10 @@ import { Button } from '../../../../packages/glass-ui/ui/components/button.js';
 import { ITEM_ICON } from '../../../../packages/glass-ui/ui/components/icons.js';
 import { SectionHead } from '../../../../packages/glass-ui/ui/components/section-head.js';
 
-/**
- * The hosted glass: GitHub sign-in around the shared glass, which runs on the
- * wharf backend with the local glass's own components. This file holds only
- * what is the host's: the sign-in screen, sign-out, the wake hint, the boats
- * page, the human requests waiting for the helm, and the links boats hand out (`#job/<id>`, `#trap/<id>`) mapped onto the
- * shared glass's routes. An account with mirror boats runs on the mirror
- * backend: each boat's own glass, merged, with the wharf's own grounds beside
- * them. Boat approval on /device is its own consent page (device.ts).
- */
-
-/** The backend a session runs on: the wharf's, or its mirror boats' with the wharf's beside them. */
 type HostedBackend = WharfBackend | MirrorBackend;
 
-/** A live session's parts, all stopped together on sign-out or expiry. */
+const SOCKET_RECONNECT_EVERY_MS = 15_000;
+
 interface Session {
   page: GlassPage;
   backend: HostedBackend;
@@ -46,7 +36,6 @@ let session: Session | undefined;
 let hadSession = false;
 let notice: { text: string; bad: boolean } | undefined;
 
-/** The old hosted views and item links, as the shared glass names them; the item opens once it is listed. */
 function translateLink(): { kind: 'dispatch' | 'trap'; id: string } | undefined {
   const hash = location.hash;
   const item = /^#(job|trap)\/([A-Za-z0-9_-]{1,128})$/.exec(hash);
@@ -57,7 +46,6 @@ function translateLink(): { kind: 'dispatch' | 'trap'; id: string } | undefined 
 }
 
 function showAuth(state: AuthState): void {
-  // Signing in on the way to approve a boat shows the sign-in card alone.
   const device = authDestination(location).pathname === '/device';
   render(html`<${AuthScreen} state=${state} authenticate=${authenticate} device=${device} />`, document.body);
 }
@@ -83,7 +71,6 @@ async function authenticate(): Promise<void> {
   }
 }
 
-/** Stop everything a session runs, then show the sign-in screen in its place. */
 function end(state: AuthState): void {
   session?.stop();
   session = undefined;
@@ -96,7 +83,6 @@ function notify(text: string, bad = false): void {
   session?.page.repaint();
 }
 
-/** A write from the host's own pages (boats, trap requests): same-origin JSON with an idempotency key. */
 async function action(path: string, body: unknown): Promise<boolean> {
   try {
     await json('/api/glass/' + path, body);
@@ -132,7 +118,6 @@ async function deleteAccount(): Promise<void> {
   }
 }
 
-/** The human requests waiting for the helm: what the person queued from this glass. */
 function HumanRequests({ backend }: { backend: HostedBackend }) {
   const requests = backend.account()?.requests ?? [];
   if (!requests.length) return null;
@@ -142,7 +127,6 @@ function HumanRequests({ backend }: { backend: HostedBackend }) {
   )}</section>`;
 }
 
-/** Each mirror boat in the header, with how old its snapshot is: an asleep boat's rows are read-only. */
 function MirrorChips({ backend }: { backend: MirrorBackend }) {
   return backend
     .boats()
@@ -152,7 +136,6 @@ function MirrorChips({ backend }: { backend: MirrorBackend }) {
     );
 }
 
-/** A canonical card link stays inside the signed-in glass after the shared UI migration. */
 function HostedCard({ backend }: { backend: HostedBackend }): ReturnType<typeof html> | null {
   const match = /^#card\/(c\d{1,15})$/.exec(location.hash);
   if (!match) return null;
@@ -172,7 +155,6 @@ function start(mirror = false): void {
   const signedOut = (status: 401 | 403) => end(status === 403 ? 'denied' : hadSession ? 'expired' : 'signin');
   let page: GlassPage | undefined;
   let mirrorBackend: MirrorBackend | undefined;
-  // The page's live channel: pushed events read the page again, a boat's pushed snapshot shows with no request.
   const socket = glassSocket({
     live: (open) => page?.live(open),
     refresh: () => void page?.refresh(),
@@ -183,7 +165,6 @@ function start(mirror = false): void {
   const wharf = createWharfBackend({ onSignedOut: signedOut });
   const backend: HostedBackend = mirror ? (mirrorBackend = createMirrorBackend({ wharf, onSignedOut: signedOut, socket })) : wharf;
   const pending = translateLink();
-  // Registered before the glass's own route listener, so the glass reads the translated hash.
   const follow = () => {
     const item = translateLink();
     if (item) page?.open(item);
@@ -214,8 +195,7 @@ function start(mirror = false): void {
   if (pending) page.open(pending);
   const live = page;
   socket.connect();
-  // A dropped socket reconnects every 15 s; the page polls meanwhile, so nothing is lost.
-  const reconnect = setInterval(() => socket.connect(), 15000);
+  const reconnect = setInterval(() => socket.connect(), SOCKET_RECONNECT_EVERY_MS);
   hadSession = true;
   document.title = 'lobstah spyglass';
   session = {
@@ -230,13 +210,10 @@ function start(mirror = false): void {
   };
 }
 
-/** The session the server saw when it served this page (glass-page.ts), if it could tell. */
 function sessionHint(): string | undefined {
   return document.querySelector<HTMLMetaElement>('meta[name="lobstah-session"]')?.content;
 }
 
-/** Boat approval: its own page, for a signed-in person. */
-/** Pairing a phone's passkey with a boat: its own page, like boat approval. */
 function showPairing(): void {
   hadSession = true;
   render(html`<${PasskeyPairing} signedOut=${(status: 401 | 403) => end(status === 403 ? 'denied' : 'expired')} />`, document.body);
@@ -247,12 +224,6 @@ function showDevice(): void {
   render(html`<${DeviceConsent} signedOut=${(status: 401 | 403) => end(status === 403 ? 'denied' : 'expired')} />`, document.body);
 }
 
-/**
- * A returning auth error shows its screen. Otherwise the server's session
- * hint decides: signed out goes straight to sign-in; signed in (or unknown)
- * shows nothing until the session answers, then the glass or boat approval.
- * The sign-in screen never flashes before the glass.
- */
 async function boot(): Promise<void> {
   const entry = authEntry(location);
   if (entry) return showAuth(entry);
@@ -263,8 +234,6 @@ async function boot(): Promise<void> {
     await json('/api/glass');
     if (location.pathname === '/device') return showDevice();
     if (location.pathname === '/passkey') return showPairing();
-    // Mirror boats show their own glass here; without any, the wharf's grounds show as they always have.
-    // A wharf without mirror routes, or any odd answer, means no mirror boats.
     const mirrored = await json<{ boats?: unknown }>('/api/glass/mirror').catch(() => undefined);
     start(Array.isArray(mirrored?.boats) && mirrored.boats.length > 0);
   } catch (e) {

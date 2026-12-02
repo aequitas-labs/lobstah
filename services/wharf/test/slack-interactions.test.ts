@@ -13,7 +13,6 @@ const call = (path: string, body?: unknown, token = person, session = 'helm') =>
 });
 const encode = (s: string) => new TextEncoder().encode(s);
 const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, '0')).join('');
-/** An interaction as Slack sends it: a signed form body with one `payload` field. */
 async function interact(payload: Record<string, unknown>) {
   const body = `payload=${encodeURIComponent(JSON.stringify(payload))}`, ts = String(Math.floor(Date.now() / 1000));
   const key = await crypto.subtle.importKey('raw', encode('stub-signing-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -28,7 +27,6 @@ const deliver = () => env.ACCOUNTS.getByName('a').deliverSlack();
 type Element = { text: { text: string }; value?: string; url?: string };
 type Posted = { method: string; body: { text: string; blocks: Array<{ type: string; elements?: Element[] }>; trigger_id?: string; view?: { private_metadata: string; callback_id: string } } };
 let posted: Posted[] = [];
-/** The latest message of the card whose fallback starts so, and its buttons by label. */
 const buttons = (prefix: string) => {
   const message = posted.filter((p) => p.body.text?.startsWith(prefix)).at(-1)!;
   return Object.fromEntries(message.body.blocks.filter((b) => b.type === 'actions').flatMap((b) => b.elements!).map((e) => [e.text.text, e]));
@@ -38,7 +36,6 @@ beforeEach(async () => {
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   posted = [];
@@ -76,7 +73,6 @@ it('an option pressed in Slack answers the decision as the linked person; the sa
   await deliver();
   expect(posted.at(-1)).toMatchObject({ method: 'chat.update' });
   expect(Object.keys(buttons('Decision:'))).toEqual(['Open in glass']);
-  // The other option, pressed on the old message, is about a state that no longer stands.
   expect((await press(before['Keep the cache']!.value!)).status).toBe(200);
   expect((await doc('pick')).answer).toMatchObject({ option: 'Drop the cache' });
 });
@@ -89,7 +85,6 @@ it('only the linked person, in their own DM, with a handle the wharf gave them, 
   await press(`h${'0'.repeat(32)}`);
   await press('not-a-handle');
   expect((await doc('pick')).answer).toBeUndefined();
-  // A handle past its time asks for the card again.
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec('UPDATE slack_actions SET expires=0'));
   await press(drop!.value!);
   expect((await doc('pick')).answer).toBeUndefined();

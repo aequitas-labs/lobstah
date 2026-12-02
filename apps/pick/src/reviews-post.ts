@@ -26,20 +26,14 @@ import { loadPickupConfig } from './config.js';
 
 const API = 'https://api.github.com';
 
-/**
- * Automated reviews may post only an explicitly enabled approve or request-changes verdict.
- */
 export type ReviewEvent = 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE';
 
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>;
 
-/** A refused or failed post carries `failure` when GitHub could not be reached, for the caller's log. */
 export type PostResult = { posted: true; reviewId: string; by: string } | { posted: false; why: string; failure?: ReviewCallFailure };
 
-/** A failed stage carries `failure` when GitHub could not be reached, for the caller's log. */
 export type StageResult = { staged: true; reviewId: string } | { staged: false; why: string; failure?: ReviewCallFailure };
 
-/** Who asked for the post: the CLI, a glass button, a confirmed Slack button, or automatic publishing. */
 export type PostBy = 'cli' | 'auto' | 'glass' | 'slack';
 
 type Opts = { token?: () => string; fetch?: FetchLike; now?: number };
@@ -53,13 +47,15 @@ class GitHubError extends Error {
   }
 }
 
-/** What a person reads when GitHub gave no response. The cause goes to the round's `lastFailure` and the logs. */
 export const GITHUB_UNREACHABLE = "GitHub couldn't be reached. Try again in a moment.";
 
-/** How long a read waits before its one retry after a network failure. */
 const READ_RETRY_MS = 500;
+const MAX_FETCH_CAUSE_DEPTH = 4;
+const REVIEWS_PER_PAGE = 100;
+const MIN_DESCRIPTIVE_TITLE_CHARS = 24;
+const MIN_DESCRIPTIVE_TITLE_WORDS = 4;
+const MIN_REPEATED_EXPLANATION_CHARS = 40;
 
-/** GitHub gave no response to `call` (`METHOD /path`): the connection, DNS lookup or TLS handshake failed. */
 export class GitHubUnreachable extends Error {
   constructor(
     public readonly call: string,
@@ -69,20 +65,13 @@ export class GitHubUnreachable extends Error {
   }
 }
 
-/**
- * The underlying reason a fetch threw, read through its `cause` chain:
- * Node's fetch says only `fetch failed` and keeps the socket, DNS or TLS
- * error as its cause. An AggregateError (both address families failed)
- * lists each member. Returns `code: message`, or the message when there is no code.
- */
 export function fetchFailureCause(err: unknown): string {
   let current: unknown = err;
-  for (let depth = 0; depth < 4 && current instanceof Error && current.message === 'fetch failed' && current.cause !== undefined; depth++)
+  for (let depth = 0; depth < MAX_FETCH_CAUSE_DEPTH && current instanceof Error && current.message === 'fetch failed' && current.cause !== undefined; depth++)
     current = current.cause;
   return describeError(current);
 }
 
-/** `code: message` for one error, with an AggregateError's distinct members in parentheses. */
 function describeError(err: unknown): string {
   if (!(err instanceof Error)) return String(err);
   const code = (err as Error & { code?: unknown }).code;
@@ -92,21 +81,14 @@ function describeError(err: unknown): string {
   return members.length ? `${own} (${members.join('; ')})` : own;
 }
 
-/** A log line's account of a failed outcome: its reason, then the call and network cause when GitHub gave no response. */
 export function reviewFailureLogText(out: { why: string; failure?: ReviewCallFailure }): string {
   return out.failure ? `${out.why} (${out.failure.call}: ${out.failure.cause})` : out.why;
 }
 
-/** The round's failure record for a GitHub call that got no response, or undefined for any other error. */
 function callFailure(err: unknown, step: ReviewCallFailure['step'], at: string): ReviewCallFailure | undefined {
   return err instanceof GitHubUnreachable ? { at, step, call: err.call, cause: err.networkCause } : undefined;
 }
 
-/**
- * One GitHub REST call. A fetch that throws becomes GitHubUnreachable,
- * naming the call and its network cause. A read (GET) retries once after
- * a short wait; a write never retries, since GitHub may have applied it.
- */
 async function github<T>(f: FetchLike, token: string, method: string, url: string, body?: unknown): Promise<T> {
   const init = {
     method,
@@ -124,7 +106,8 @@ async function github<T>(f: FetchLike, token: string, method: string, url: strin
       res = await f(`${API}${url}`, init);
       break;
     } catch (err) {
-      if (method === 'GET' && attempt === 1) {
+      const readMayRetryOnce = method === 'GET' && attempt === 1;
+      if (readMayRetryOnce) {
         await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS));
         continue;
       }
@@ -138,21 +121,18 @@ async function github<T>(f: FetchLike, token: string, method: string, url: strin
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-/** A review returned by GitHub, including the author needed to protect personal drafts. */
 interface GitHubReview { id: number; state: string; body?: string | null; user?: { login: string } }
 
-/** Recognize drafts from any lobstah round, including rounds absent from local history. */
 function isLobstahReview(review: GitHubReview): boolean {
   return /<!-- lobstah:review [^\r\n]+? -->/.test(review.body ?? '');
 }
 
-/** Read all review pages so an older pending draft cannot hide behind submitted reviews. */
 async function listReviews(f: FetchLike, token: () => string, base: string): Promise<GitHubReview[]> {
   const reviews: GitHubReview[] = [];
   for (let page = 1; ; page++) {
-    const batch = await github<GitHubReview[]>(f, token(), 'GET', `${base}?per_page=100${page > 1 ? `&page=${page}` : ''}`);
+    const batch = await github<GitHubReview[]>(f, token(), 'GET', `${base}?per_page=${REVIEWS_PER_PAGE}${page > 1 ? `&page=${page}` : ''}`);
     reviews.push(...batch);
-    if (batch.length < 100) return reviews;
+    if (batch.length < REVIEWS_PER_PAGE) return reviews;
   }
 }
 
@@ -174,8 +154,7 @@ function saveRound(key: string, roundId: string, change: (r: ReviewRound) => voi
   writeReview({ ...fresh, updatedAt: at });
 }
 
-/** A once-only receipt in the round's directory: created with `wx` before a write to GitHub, removed if it fails. */
-function receipt(key: string, roundId: string, name: string, by: string, at: string): string | undefined {
+function claimOnceOnlyReceipt(key: string, roundId: string, name: string, by: string, at: string): string | undefined {
   const file = path.join(reviewRoundDir(key, roundId)!, name);
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -186,17 +165,14 @@ function receipt(key: string, roundId: string, name: string, by: string, at: str
   }
 }
 
-/** The draft's inline comments, each ending with the round's marker: lobstah wrote them, so feedback pickup never reads them as the owner's. */
 function inlineComments(comments: ReviewComment[], r: ReviewRound) {
   return comments.map((x) => ({ path: x.path, line: x.line, side: x.side ?? 'RIGHT', body: `${publishableBody(x.body)}\n\n${reviewMarker(r.id)}` }));
 }
 
-/** Remove draft receipts from text that will be visible in a submitted review. */
 function publishableBody(body: string): string {
   return body.replace(/(?:\*\*|__|\*)?draft only\s*[;:.—–-]\s*nothing (?:was|has been) posted(?: to github)?\.?(?:\*\*|__|\*)?/gi, '').trim();
 }
 
-/** Match explicit finding identities or a substantially repeated explanation at one anchor. */
 function sameFinding(left: ReviewComment, right: ReviewComment): boolean {
   if (left.path !== right.path || left.line !== right.line || (left.side ?? 'RIGHT') !== (right.side ?? 'RIGHT')) return false;
   if (left.findingId && right.findingId) return left.findingId === right.findingId;
@@ -204,19 +180,18 @@ function sameFinding(left: ReviewComment, right: ReviewComment): boolean {
     .replace(/\[(?:p[0-3]|blocking)\]|\bblocking\s*:/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const a = normalize(left.body), b = normalize(right.body);
   if (a === b) return true;
-  // A shared descriptive title is stronger evidence than a shared line.
-  // Distinct titles stay separate even if the explanations use similar terms.
   const title = (body: string): string | undefined => /^\s*(?:\*\*|#+\s+)([^\n]+?)(?:\*\*|\n|$)/.exec(body)?.[1];
   const leftTitle = title(left.body), rightTitle = title(right.body);
   if (leftTitle && rightTitle) {
     const description = normalize(leftTitle);
-    return description.length >= 24 && description.split(' ').length >= 4 && description === normalize(rightTitle);
+    const descriptive = description.length >= MIN_DESCRIPTIVE_TITLE_CHARS && description.split(' ').length >= MIN_DESCRIPTIVE_TITLE_WORDS;
+    return descriptive && description === normalize(rightTitle);
   }
-  if (Math.min(a.length, b.length) >= 40 && (a.includes(b) || b.includes(a))) return true;
+  const substantiallyRepeated = Math.min(a.length, b.length) >= MIN_REPEATED_EXPLANATION_CHARS && (a.includes(b) || b.includes(a));
+  if (substantiallyRepeated) return true;
   return false;
 }
 
-/** Keep one marked blocker for a duplicated finding; unrelated points at the same line survive. */
 export function draftComments(draft: { comments: ReviewComment[]; blocking: ReviewComment[] }): ReviewComment[] {
   return [
     ...draft.comments.filter(comment => !draft.blocking.some(blocker => sameFinding(comment, blocker))),
@@ -231,7 +206,6 @@ function reviewBody(body: string, r: ReviewRound, decisions: ReviewDecision[], t
   return `${[publishableBody(body), reviewDecisionBody(decisions, r.decisionAnswers), replies].filter(Boolean).join('\n\n')}${staleLine}\n\n${reviewMarker(r.id)}`;
 }
 
-/** Known generated text is replaceable; anything edited or added by a person stays. */
 function generatedDraftContent(key: string): { bodies: string[]; comments: Set<string> } {
   const item = readReview(key)!;
   const bodies: string[] = [];
@@ -254,7 +228,6 @@ function generatedDraftContent(key: string): { bodies: string[]; comments: Set<s
   return { bodies: [...new Set(bodies.filter(Boolean))].sort((left, right) => right.length - left.length), comments };
 }
 
-/** Strip only exact generated passages, keeping unsent summaries and edits intact. */
 function replaceGeneratedDraft(body: string, generated: readonly string[], replacement: string): string {
   let retained = body;
   for (const passage of generated) retained = retained.split(passage).join('');
@@ -264,7 +237,6 @@ function replaceGeneratedDraft(body: string, generated: readonly string[], repla
 
 interface PendingComment { id: number; body: string; path: string; line?: number | null; original_line?: number | null }
 
-/** Read every pending comment before replacing a review; private comments never leave this draft. */
 async function pendingComments(reviewId: number, gh: { f: FetchLike; token: () => string; base: string }): Promise<PendingComment[]> {
   const comments: PendingComment[] = [];
   for (let page = 1; ; page++) {
@@ -274,7 +246,6 @@ async function pendingComments(reviewId: number, gh: { f: FetchLike; token: () =
   }
 }
 
-/** Remove unchanged lobstah inline findings, never human comments or edited findings. */
 async function clearGeneratedComments(key: string, round: ReviewRound, reviewId: number, known: ReadonlySet<string>,
   gh: { f: FetchLike; token: () => string; base: string }): Promise<void> {
   const endpoint = gh.base.replace(/\/pulls\/\d+\/reviews$/, '/pulls/comments');
@@ -290,14 +261,6 @@ async function clearGeneratedComments(key: string, round: ReviewRound, reviewId:
   }
 }
 
-/**
- * Stage the newest round's draft on the PR as a pending review: GitHub
- * shows it only to the configured identity, who opens the PR in their
- * review tool, edits it, and sends it from there. Nothing is posted. Once
- * per round: `staged.json` guards the write, and a pending review that
- * already carries the round's marker is adopted and updated instead of duplicated.
- * Existing body text and inline comments survive re-requests and redrafts.
- */
 export async function stageReview(key: string, opts: Opts = {}): Promise<StageResult> {
   const c = context(key, opts);
   if (typeof c === 'string') return { staged: false, why: c };
@@ -308,7 +271,7 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
   if (refused) return { staged: false, why: refused };
   const draft = readRoundDraft(key, r.id);
   if ('error' in draft) return { staged: false, why: `${key}: ${draft.error}` };
-  const lock = receipt(key, r.id, 'staged.json', 'stage', at);
+  const lock = claimOnceOnlyReceipt(key, r.id, 'staged.json', 'stage', at);
   if (!lock) return { staged: false, why: `${key}: staging this round is already in flight or done` };
   try {
     const existing = await listReviews(f, token, base);
@@ -355,8 +318,6 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
         const preservedBody = [replaceGeneratedDraft(live.body ?? '', generated.bodies, ''),
           ...handwritten.map(comment => `${comment.path}:${comment.line ?? comment.original_line ?? '?'}\n\n${comment.body}`),
         ].filter(Boolean).join('\n\n---\n\n');
-        // Save human work before deleting the old commit-bound review. A failed
-        // replacement reuses this backup on the next staging attempt.
         saveRound(key, r.id, round => { round.pendingReview = { reviewId: String(pending.id), at, preservedBody }; }, at);
         const confirmed = await github<{ state: string; body?: string | null }>(f, token(), 'GET', `${base}/${pending.id}`);
         const currentComments = await pendingComments(pending.id, { f, token, base });
@@ -399,7 +360,6 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
   }
 }
 
-/** Re-read local policy and cancellation after awaits, immediately before a GitHub write. */
 function postRefusal(key: string, round: ReviewRound, by: PostBy): string | undefined {
   const item = readReview(key);
   const current = item && latestRound(item);
@@ -415,7 +375,6 @@ function postRefusal(key: string, round: ReviewRound, by: PostBy): string | unde
   return undefined;
 }
 
-/** A person's explicit override discards the pending draft and approves the live PR head. */
 async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Promise<PostResult> {
   if (opts.by !== 'glass') return { posted: false, why: 'Approve anyway requires your click in the glass' };
   const c = context(key, opts);
@@ -423,7 +382,7 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
   const { r, token, f, at, base } = c;
   const item = readReview(key)!;
   if (['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) return { posted: false, why: 'This PR is closed or merged.' };
-  const lock = receipt(key, r.id, 'approved.json', 'glass', at);
+  const lock = claimOnceOnlyReceipt(key, r.id, 'approved.json', 'glass', at);
   if (!lock) return { posted: false, why: 'An approval of this round is already in flight or done.' };
   const marker = reviewMarker(`${r.id}-approve`);
   const finish = (reviewId: string, head: string): PostResult => {
@@ -473,14 +432,6 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
   }
 }
 
-/**
- * Post the newest round with its selected verdict, as the configured
- * identity: submit its staged pending review, or create the review when it
- * was never staged (`[reviews].post = "auto"`). At most once per round:
- * `posted.json` guards the write, and a sent review that already carries
- * the round's marker (another boat posted it) is recorded instead. A stale
- * draft is always refused; re-draft against the current head before publishing.
- */
 export async function postReview(key: string, opts: Opts & { by: PostBy; stale?: boolean; event?: ReviewEvent; approveAnyway?: boolean }): Promise<PostResult> {
   if (opts.approveAnyway) return approveWithoutDraft(key, opts);
   const c = context(key, opts);
@@ -499,7 +450,6 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   const event = opts.event ?? (opts.by === 'auto' && draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT');
   if (!['COMMENT', 'REQUEST_CHANGES', 'APPROVE'].includes(event)) return { posted: false, why: 'invalid review event' };
   const expected = draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT';
-  // A person's button posts the verdict it showed, never another.
   if ((opts.by === 'glass' || opts.by === 'slack') && event !== expected) return { posted: false, why: 'the action does not match the draft verdict' };
   if (opts.by === 'auto' && !['APPROVE', 'REQUEST_CHANGES'].includes(event)) return { posted: false, why: 'automatic posting is only available for approve and request-changes verdicts' };
   if (opts.by === 'auto' && event !== expected) return { posted: false, why: 'automatic posting must follow the draft verdict' };
@@ -515,7 +465,7 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
       return { posted: false, why: `automatic posting could not confirm the configured reviewer identity: ${err instanceof Error ? err.message : String(err)}` };
     }
   }
-  const lock = receipt(key, r.id, 'posted.json', opts.by, at);
+  const lock = claimOnceOnlyReceipt(key, r.id, 'posted.json', opts.by, at);
   if (!lock) return { posted: false, why: `${key}: a post of this round is already in flight or done` };
   try {
     const existing = await github<Array<{ id: number; state?: string; body?: string | null }>>(f, token(), 'GET', `${base}?per_page=100`);
@@ -525,8 +475,6 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
       markReviewPosted(key, r.id, { reviewId: String(prior.id), by: 'another boat', at });
       return { posted: true, reviewId: String(prior.id), by: 'another boat' };
     }
-    // A push can land between the search and this write. Verify the head
-    // immediately before publishing, including a staged pending review.
     const current = await github<{ head?: { sha?: string }; state?: string }>(f, token(), 'GET', base.replace(/\/reviews$/, ''));
     if (current.head?.sha !== targetHead || (current.state !== undefined && current.state !== 'open')) {
       fs.rmSync(lock, { force: true });
@@ -564,12 +512,6 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   }
 }
 
-/**
- * The request is gone and the round was staged: did the person send the
- * review from their tool? A submitted review marks the round posted (by
- * `review tool`); a review deleted there dismisses it; a still-pending one
- * stays in the inbox until it is submitted or dismissed.
- */
 export async function settleStagedReview(key: string, opts: Opts = {}): Promise<'posted' | 'pending' | 'deleted' | 'unknown'> {
   const c = context(key, opts);
   if (typeof c === 'string' || !c.r.staged) return 'unknown';
@@ -589,7 +531,6 @@ export async function settleStagedReview(key: string, opts: Opts = {}): Promise<
   }
 }
 
-/** Delete the tracked draft and any older lobstah pending drafts on this PR. Submitted reviews survive. */
 async function discardStaged(key: string, opts: Opts): Promise<string | undefined> {
   const item = readReview(key);
   const newest = item && latestRound(item);
@@ -622,7 +563,6 @@ async function discardStaged(key: string, opts: Opts): Promise<string | undefine
   return undefined;
 }
 
-/** Dismiss the newest round after removing lobstah pending drafts from every round on the PR. */
 export async function dismissReviewRound(key: string, by: string, opts: Opts = {}): Promise<string | undefined> {
   const why = await discardStaged(key, opts);
   if (why) return why;
@@ -631,7 +571,6 @@ export async function dismissReviewRound(key: string, by: string, opts: Opts = {
   return typeof out === 'string' ? out : undefined;
 }
 
-/** Re-draft locally, retaining the pending review and any edits for the next staging pass. */
 export async function redraftReviewRound(key: string, opts: Opts & { newRound?: boolean } = {}): Promise<string | undefined> {
   if (opts.newRound) {
     const out = newReviewRound(key, opts.now);

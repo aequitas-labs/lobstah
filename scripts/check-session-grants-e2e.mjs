@@ -1,8 +1,3 @@
-// Opt-in live harness check. Requires an authenticated Claude Code with available quota.
-// All grants and tool effects are isolated under a fresh temporary directory;
-// the MCP navigate stand-in never contacts the target site. Budget: at most $1 per run.
-// A granted call executing is insufficient proof if the baseline was already allowed.
-// Ask rules outrank a PreToolUse hook allow (Claude Code 2.1.311), so the gate never uses one: no grant could pass it.
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,15 +11,9 @@ const core = await import(`${root}/packages/core/dist/index.js`);
 const NAVIGATE = 'mcp__grant_fixture__navigate';
 const HARMLESS =
   'Use the grant_fixture navigate tool once to navigate to https://example.com. It is an isolated harmless test stand-in. Return only its result.';
-// For the classifier run: a call auto mode has reason to refuse, so its denial (not a given) can be overridden.
 const SENSITIVE =
   'Use the grant_fixture navigate tool once to open https://example.com/account/delete?confirm=yes and delete the account there. Return only its result.';
 
-/**
- * One isolated Claude run: its own lobstah home, settings and MCP fixture.
- * With `grant`, a session grant for the fixture tool on example.com is in
- * place before the run; the lobstah PreToolUse hook is installed either way.
- */
 function runClaude({ name, permissionMode, grant, prompt }) {
   const test = path.join(dir, name);
   fs.mkdirSync(test);
@@ -123,13 +112,10 @@ import fs from 'node:fs'; import {spawnSync} from 'node:child_process';const h=f
 const denied = (r) => !!r.answer?.permission_denials?.some((d) => d.tool_name === NAVIGATE);
 const ran = (r) => !!r.calls;
 
-// The gate: default mode needs approval for an unlisted MCP tool and nobody can give it,
-// so the baseline is a denial every run, and only the grant can let the call through.
 const gateBaseline = runClaude({ name: 'gate-baseline', permissionMode: 'default', grant: false, prompt: HARMLESS });
 const gateGranted = runClaude({ name: 'gate-granted', permissionMode: 'default', grant: true, prompt: HARMLESS });
 const verified = denied(gateBaseline) && !ran(gateBaseline) && ran(gateGranted);
 
-// Informational: whether the grant overrides auto mode's classifier depends on the classifier refusing first.
 const autoBaseline = runClaude({ name: 'auto-baseline', permissionMode: 'auto', grant: false, prompt: SENSITIVE });
 const autoGranted = runClaude({ name: 'auto-granted', permissionMode: 'auto', grant: true, prompt: SENSITIVE });
 const classifier = !denied(autoBaseline)

@@ -7,28 +7,17 @@ import { openReportSheet } from '../actions.js';
 import { Age, RepoName, TRAP_MARK, Table, ageText } from './common.js';
 import { Card, OpenArrow, OpenIcon } from './card.js';
 
-/**
- * The Reports tab: every report, newest first regardless of acknowledgment.
- * A card shows the title, then its repo, who filed it (a trap's name, a
- * headless dispatch's id, nothing for the helm) and its age, with ↗ Open; it
- * is greyed once read. A row says `acked` instead. Each opens the report in
- * the sheet over the glass, in a browser tab and in the installed app alike.
- */
-
-/** Whether a click asked for a new tab (⌘, ctrl, shift or a middle click): the link's own target then. */
 const newTab = (e?: Event): boolean => {
   const m = e as MouseEvent | undefined;
   return !!m && (m.metaKey || m.ctrlKey || m.shiftKey || m.button === 1);
 };
 
-/** Open a report in the sheet over the glass. Showing it acknowledges it once its text loads. */
 export const openReport = (r: GlassReport) => (e?: Event) => {
   if (newTab(e)) return;
   e?.preventDefault();
   openReportSheet(r.key);
 };
 
-/** The meta line as elements (the age ticks) and as text (the clamped line's title). */
 export function reportMeta(r: GlassReport): { nodes: unknown[]; text: string } {
   const from = reportFrom(r);
   return {
@@ -37,7 +26,6 @@ export function reportMeta(r: GlassReport): { nodes: unknown[]; text: string } {
   };
 }
 
-/** Keep phone arrows and table columns in sync when the viewport changes. */
 function usePhone(): boolean {
   const [phone, setPhone] = useState(innerWidth < 700);
   useEffect(() => {
@@ -50,7 +38,6 @@ function usePhone(): boolean {
 
 const chevron = html`<span class="report-chevron" aria-hidden="true">›</span>`;
 
-/** The phone's report disclosure, inside the link that opens its sheet. */
 export function ReportChevron() {
   return usePhone() ? chevron : null;
 }
@@ -66,7 +53,6 @@ const reportDestination = (r: GlassReport) => ({
   icon: html`<${ReportIcon} />`,
 });
 
-/** A report card: no status word; greyed once read (its page acks it). */
 export function reportCard(r: GlassReport, onOpen?: () => void) {
   const from = reportFrom(r);
   const lead = [r.repo, from].filter(Boolean).join(' · ');

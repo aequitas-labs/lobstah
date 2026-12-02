@@ -34,11 +34,6 @@ import { NewTrap } from './common.js';
 import { ToastHost } from './toast.js';
 import { host } from '../host.js';
 
-/**
- * The whole page as a pure function of the store. Only the active tab's
- * section renders; the others are empty until opened. Rows, cards, and
- * lobs are keyed, so a new snapshot changes only the DOM whose data changed.
- */
 export function App({ state }: { state: GlassState }) {
   const d = viewOf(state);
   const tab = state.route === 'decisions' ? 'deck' : state.route;
@@ -107,15 +102,12 @@ export function App({ state }: { state: GlassState }) {
       ];
     return null;
   };
-  // The glass's own settings open in a Dialog (a sheet on a phone), not the overlay's modal.
   const settingsOpen = state.modal?.type === 'settings';
   const helm = state.modal?.type === 'helm' ? d?.helms.find((helm) => helm.grounds === state.modal!.key) : undefined;
-  // Threads (the list or one conversation) show their own cards inline, so the new-decision alert stays away until you leave.
   const inThreads = tab === 'helm' || !!state.threadSheet;
   const onOverlay = (e: Event) => {
     if (e.target === e.currentTarget) closeModal();
   };
-  // Each modal owns its controls: retain them on polls, reset them when switching cards.
   return [
     html`<${Header} d=${d} inp=${inp} tab=${tab} st=${state.prefs} stale=${state.stale} unread=${unread.length} />`,
     host().banner?.(),

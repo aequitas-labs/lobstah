@@ -4,15 +4,6 @@ import { html } from './common.js';
 import logo from '../../../../docs/assets/favicon.png';
 import { Button } from '../../../../packages/glass-ui/ui/components/button.js';
 
-/**
- * Pairing a phone's passkey with a boat (ume 2ec9c88b-193, intent
- * run-access): `/passkey?boat=<name>&pair=<code>`, the link
- * `lobstah run passkey add --hosted` opens. The page asks the boat, through
- * the wharf's relay, for a challenge under the pairing code, makes a passkey
- * for this host, and sends it back the same way. The boat stores it only
- * under the code it issued; the wharf relays but can't make one.
- */
-
 type Step = 'ready' | 'working' | 'paired' | 'failed' | 'unusable' | 'unsupported';
 
 const b64u = (bytes: ArrayBuffer): string =>
@@ -22,14 +13,8 @@ const b64u = (bytes: ArrayBuffer): string =>
     .replace(/=+$/, '');
 const fromB64u = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
-/** How long a relayed call waits for its boat in all. */
 const RELAY_WAIT_MS = 60_000;
 
-/**
- * One relayed write to a boat, waited for: the boat's own status and answer.
- * The wharf holds each relay up to 20 s for the answer; posting the same id
- * again waits on the same call (it never runs twice), until RELAY_WAIT_MS.
- */
 async function relay(boat: string, kind: string, payload: unknown): Promise<{ status: number; body: { ok?: boolean; reason?: string; challenge?: string; rpId?: string } }> {
   const id = crypto.randomUUID();
   const post = () =>
@@ -109,7 +94,6 @@ export function PasskeyPairing({ signedOut }: { signedOut: (status: 401 | 403) =
       setStep('paired');
     } catch (e) {
       if (e instanceof HttpError && (e.status === 401 || e.status === 403)) return signedOut(e.status);
-      // The person closed the passkey prompt, or the browser refused it.
       fail(e instanceof DOMException && e.name === 'NotAllowedError' ? 'No passkey was made. Try again' : 'Something went wrong. Try again');
     }
   };

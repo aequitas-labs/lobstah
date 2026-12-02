@@ -3,63 +3,29 @@ import type { Children } from '../html.js';
 import { html } from '../html.js';
 import { showToast } from './toast.js';
 
-/**
- * The glass's one button, the atom every control on every page is built
- * from: the local glass, the hosted glass and its Boats page alike.
- *
- * - `secondary` (the default): a quiet bordered button, its words in grey.
- * - `primary`: the one main action of a card, dialog or row, in the text's color.
- * - `danger`: filled red, for what can't be undone (Stop, Revoke).
- * - `icon`: an icon alone, a square, named by its label for screen readers and on hover.
- * - `icon-flat`: the same icon hit target, without a background or border.
- * - `menu`: a full-width row with its icon and words centered together.
- *
- * Touch pointers keep `md` at 32px and `lg` at 40px. Fine pointers use 26px
- * and 32px. The pointer, not viewport width, selects the size.
- * Molecules (the split button, the copy button, an option card, a segmented
- * control) are built from it and add only layout.
- */
-
 export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'icon' | 'icon-flat' | 'menu';
 export type ButtonSize = 'md' | 'lg';
 
 export type ButtonAction = (event: Event) => Promise<string | undefined | void> | string | undefined | void;
 
-/**
- * The classes a button wears: `btn`, its variant, its size when not `md`,
- * then any role classes. For an element that can't be a Button (a file
- * picker's label, a button a ref must reach).
- */
 export const buttonClass = (variant: ButtonVariant = 'secondary', size: ButtonSize = 'md', extra?: string | false | null): string =>
   ['btn', variant === 'icon-flat' && 'btn-icon', `btn-${variant}`, size === 'lg' && 'btn-lg', extra].filter(Boolean).join(' ');
 
 export interface ButtonProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  /** A link that looks like a button: renders an `<a>`. */
   href?: string;
-  /** The button's name, for an icon alone: its aria-label, and its title unless one is given. */
   label?: string;
-  /** A toggle that is on: `aria-pressed` and the pressed look. */
   pressed?: boolean;
-  /** Role classes the page and its tests find it by (`open`, `runbtn`); never sizes or colors. */
   class?: string | false;
   type?: 'button' | 'submit';
-  /** An async action: disables this button, shows progress and reports its result. */
   action?: ButtonAction;
-  /** Another surface is running this same action; share progress and prevent duplicate submissions. */
   pending?: boolean;
-  /** The short label to show while `action` is running. */
   sending?: string;
-  /** Keep the action's normal label beside the progress icon while it runs. */
   preserveLabel?: boolean;
-  /** Replace the hover text while `action` is running. */
   pendingTitle?: string;
-  /** The caller owns error presentation when false. */
   showError?: boolean;
-  /** Handle action failures instead of showing an inline error. */
   onError?: (message: string) => void;
-  /** The success message to announce after `action` completes. */
   done?: string;
   onClick?: (event: Event) => void;
   children?: Children;

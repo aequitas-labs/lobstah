@@ -9,38 +9,27 @@ import type { Children } from '../html.js';
 import { Button } from './button.js';
 import { UrlLink } from './links.js';
 
-/** Shared safe Markdown: raw HTML stays text; images resolve to owned files, or to https on a card. */
 type Image = (name: string, alt: string) => Children;
 
-/** Opens an image larger, in the page's own overlay. */
 type OpenImage = (src: string, alt: string, origin?: Element) => void;
 
-/** How one Markdown body renders: where its images come from, and whether its code can be copied. */
 interface RenderOptions {
   image: Image;
   surface: ImageSurface;
   openImage?: OpenImage;
   copyCode: boolean;
-  /** A bare URL opens in the glass when the glass shows it (a PR), as LinkedText does. */
   glassLinks: boolean;
   checklist?: { progress?: ChecklistProgress; pending: boolean; readOnly: boolean; toggle: (id: string, checked: boolean) => void };
 }
 
-/** What a copy control shows and says in each state. */
 const COPY_NOTE = {
   idle: { icon: '⧉', title: 'Copy' },
   copied: { icon: '✓', title: 'Copied' },
   selected: { icon: '✓', title: 'Selected, ready to copy' },
 };
 
-/** How long a control says what just happened. */
 const COPY_NOTE_MS = 1500;
 
-/**
- * Copies exactly `text`. The clipboard is missing on a plain HTTP address off
- * the machine, and a browser can refuse it: then the code is selected instead,
- * ready to copy by hand.
- */
 function useCopy(text: string) {
   const [state, setState] = useState<keyof typeof COPY_NOTE>('idle');
   const code = useRef<HTMLElement>(null);
@@ -63,7 +52,6 @@ function useCopy(text: string) {
   return { state, code, copy };
 }
 
-/** A fenced block with an icon button floating over its top-right corner. */
 function CopyableBlock({ text }: { text: string }) {
   const { state, code, copy } = useCopy(text);
   const note = COPY_NOTE[state];
@@ -74,11 +62,6 @@ function CopyableBlock({ text }: { text: string }) {
   return html`<div class="mdcodewrap"><pre class="mdcode"><code ref=${code}>${text}</code></pre><${Button} variant="icon" class="copybtn" label=${note.title} onClick=${click}>${note.icon}<//></div>`;
 }
 
-/**
- * Inline code that copies when clicked or tapped, so a sentence keeps its exact
- * layout: a hover control wouldn't work on a phone. A drag across the code is
- * someone selecting part of it, and stays theirs.
- */
 function CopyableInline({ text }: { text: string }) {
   const { state, code, copy } = useCopy(text);
   const click = (e: Event) => {
@@ -101,11 +84,6 @@ function CopyableInline({ text }: { text: string }) {
   return html`<code ref=${code} class=${'copyinline' + (state === 'idle' ? '' : ' copied')} role="button" tabindex="0" title=${COPY_NOTE[state].title} onClick=${click} onKeyDown=${key}>${text}</code>`;
 }
 
-/**
- * A card's remote https image, loaded lazily with no referrer, that opens
- * with `open` when given. One that fails to load (a private repo's raw URL,
- * say) becomes a plain link to the URL, its alt text as the label.
- */
 function RemoteImage({ url, alt, open }: { url: string; alt: string; open?: OpenImage }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
@@ -137,7 +115,6 @@ function inline(options: RenderOptions, nodes: MdInline[]): Children {
         const href = safeHref(n.href);
         const bare = n.c.length === 1 && n.c[0]!.t === 'text' && n.c[0]!.v === n.href;
         if (href && bare && options.glassLinks && /^https?:\/\//i.test(href)) return UrlLink(href);
-        // Code inside a link stays the link: its click opens it.
         return href
           ? html`<a href=${href} target="_blank" rel="noopener noreferrer">${inline({ ...options, copyCode: false }, n.c)}</a>`
           : inline(options, n.c);
@@ -195,7 +172,6 @@ function blocks(options: RenderOptions, list: MdBlock[]): Children {
 }
 const parsed = new Map<string, MdBlock[]>();
 
-/** The parsed tree for `text`, from a small cache of recent bodies. */
 function parsedMarkdown(text: string, lineBreaks: LineBreaks = 'markdown'): MdBlock[] {
   const key = `${lineBreaks}\n${text}`;
   let tree = parsed.get(key);
@@ -207,7 +183,6 @@ function parsedMarkdown(text: string, lineBreaks: LineBreaks = 'markdown'): MdBl
   return tree;
 }
 
-/** The attachment names a Markdown body shows inline, so its attachment list can leave them out. */
 export function inlineAttachmentNames(text: string): Set<string> {
   const names = new Set<string>();
   for (const src of markdownImageSources(parsedMarkdown(text))) {
@@ -217,7 +192,6 @@ export function inlineAttachmentNames(text: string): Set<string> {
   return names;
 }
 
-/** Render Markdown, synchronizing task state only for a stored document. */
 export function MarkdownElements({
   text,
   image,
@@ -232,14 +206,10 @@ export function MarkdownElements({
 }: {
   text: string;
   image: Image;
-  /** A card loads remote https images; a report shows them as links. */
   surface?: ImageSurface;
-  /** Where a remote image opens larger when clicked. */
   openImage?: OpenImage;
   copyCode?: boolean;
-  /** `typed` keeps each newline as a line break, for a chat message. */
   lineBreaks?: LineBreaks;
-  /** A bare URL to something the glass shows (a PR) opens it in the glass. */
   glassLinks?: boolean;
   documentKey?: string;
   token?: string;
@@ -319,7 +289,6 @@ export function MarkdownElements({
   ];
 }
 
-/** Render GitHub's HTML through a tag and URL allowlist; attributes and executable content never pass through. */
 export function GitHubDescription({ source, openImage }: { source: string; openImage?: OpenImage }): Children {
   const doc = new DOMParser().parseFromString(source, 'text/html');
   const allowed = new Set([

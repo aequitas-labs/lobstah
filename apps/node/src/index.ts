@@ -1,12 +1,6 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/core';
 import { cancelTool, dispatchTool, sendTool, statusTool } from './tools.js';
 
-/**
- * OpenClaw plugin surface for lobstah. Fleet agents get typed tools that
- * translate into queue descriptors and file reads on this host; operators get
- * a /lobstah status command. Additive by design: the file queue and CLI stay
- * the primary path, and nothing in lobstah core imports from this package.
- */
 export default definePluginEntry({
   id: 'lobstah',
   name: 'Lobstah',

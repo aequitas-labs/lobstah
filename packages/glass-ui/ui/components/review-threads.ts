@@ -3,7 +3,6 @@ import { html } from '../html.js';
 import { Age } from './common.js';
 import { StatusChip } from './prs.js';
 
-/** Your threads lobstah resolved after a draft found them fixed: which one, why, and when. */
 export function ResolvedThreads({ review }: { review: GlassReview }) {
   if (!review.threadHistory?.length) return null;
   return html`<section class="pr-findings" aria-label="Resolved threads">

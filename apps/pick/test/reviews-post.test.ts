@@ -27,7 +27,6 @@ const KEY = 'review:acme/web#7';
 const MARKER = '<!-- lobstah:review RRE_7 -->';
 const tok = () => 'token';
 
-/** A drafted round of acme/web#7 at head aaaaaaa1. */
 function drafted(state: 'drafted' | 'stale' = 'drafted'): void {
   observeReviewRequest({
     pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 't', author: 'dana', headSha: 'aaaaaaa1', repoKey: 'web' },
@@ -57,11 +56,6 @@ interface Call {
   body?: Record<string, unknown>;
 }
 
-/**
- * A fake GitHub for one PR's reviews: the reviews already there, a create
- * that answers with id 99 (or fails with `postStatus`), a submit of a pending
- * review, one review's state by id, and a delete.
- */
 function github(calls: Call[], existing: Array<{ id: number; body: string; state?: string }> = [], postStatus = 200, head = 'aaaaaaa1'): FetchLike {
   return async (url, init) => {
     calls.push({ method: init.method, url, ...(init.body ? { body: JSON.parse(init.body) } : {}) });
@@ -74,7 +68,6 @@ function github(calls: Call[], existing: Array<{ id: number; body: string; state
     if (init.method === 'GET' && /\/pulls\/\d+$/.test(url)) return new Response(JSON.stringify({ head: { sha: head }, state: 'open' }));
     if (init.method === 'GET') return new Response(JSON.stringify(existing), { status: 200 });
     if (init.method === 'DELETE') return new Response(JSON.stringify({}), { status: 200 });
-    // Let a second, concurrent caller run while this one waits on GitHub.
     await new Promise((r) => setTimeout(r, 5));
     return postStatus === 200 ? new Response(JSON.stringify({ id: 99 }), { status: 200 }) : new Response('Unprocessable: line not in diff', { status: postStatus });
   };
@@ -82,7 +75,6 @@ function github(calls: Call[], existing: Array<{ id: number; body: string; state
 
 const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST');
 
-/** Save real per-round answers through the same function as Glass. */
 function answerCalls(): void {
   const r = latestRound(readReview(KEY)!)!;
   const draft = { roundId: r.id, headSha: r.headSha, draftedAt: r.draftedAt! };
@@ -309,10 +301,8 @@ describe('postReview', () => {
 });
 
 describe('GitHub that gives no response', () => {
-  /** What Node's fetch throws when the connection resets: `fetch failed`, with the socket error as its cause. */
   const resetError = (): TypeError => new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
 
-  /** The fake GitHub, except that requests matching `fails` throw a reset, `times` times each. */
   function unreachable(calls: Call[], fails: (method: string, url: string) => boolean, times = Infinity, existing: Array<{ id: number; body: string; state?: string }> = []): FetchLike {
     const fake = github(calls, existing);
     let thrown = 0;
@@ -395,7 +385,6 @@ describe('GitHub that gives no response', () => {
 });
 
 describe('posting from the reviews loop', () => {
-  // issueCount 1 with no nodes: a truncated search, which withdraws nothing, so the draft stays open.
   const search: GhGraphql = () => ({ status: 0, stdout: JSON.stringify({ data: { search: { issueCount: 1, nodes: [] } } }) });
   const config = (post: string) =>
     fs.writeFileSync(path.join(home, 'config.toml'), ['[reviews]', 'enabled = true', 'identity = "chris"', 'work = "off"', 'mode = "auto-draft"', `post = "${post}"`, '[repos.web]', 'path = "/w"', 'origin = "git@github.com:acme/web.git"'].join('\n'));

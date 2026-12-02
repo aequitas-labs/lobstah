@@ -2,9 +2,6 @@ import Foundation
 import XCTest
 @testable import LobstahPetCore
 
-/// A report or decision click shows the item in a glass that is already open
-/// and brings that page's app forward; only with no open page does it open a
-/// new tab (the old click).
 final class GlassShowTests: XCTestCase {
   private let glass = URL(string: "http://127.0.0.1:4949")!
   private let decision = AttentionItem(id: "abc", verb: "decision", note: "Cut 0.6.0?", key: "decision:0a1b2c3d", kind: "decision")
@@ -13,13 +10,11 @@ final class GlassShowTests: XCTestCase {
                                              window: HelmWindow(bundleId: "com.anthropic.claudefordesktop"),
                                              link: "claude://claude.ai/code/session_01abc")
 
-  /// Everything a click did, in order.
   private final class Recorder {
     var shown: [String] = []
     var activated: [[String]] = []
     var opened: [String] = []
     var fellBack = 0
-    /// The apps that are running, for `activate`.
     var running: Set<String> = []
   }
 
@@ -138,7 +133,6 @@ final class GlassShowTests: XCTestCase {
                                       "com.operasoftware.Opera", "org.chromium.Chromium", "com.google.Chrome.canary"], sessionLink: nil))
     XCTAssertEqual(glassRoute(GlassShowResult(delivered: true, host: "other"), helm: nil, defaultBrowser: "org.example.Browser"),
                    .raise(bundleIds: ["org.example.Browser"], sessionLink: nil))
-    // A link that is not a Claude desktop session link is never opened.
     var helm = desktopHelm
     helm.link = "https://example.com"
     XCTAssertEqual(glassRoute(GlassShowResult(delivered: true, host: "claude"), helm: helm),

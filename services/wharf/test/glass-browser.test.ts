@@ -7,7 +7,6 @@ import { sealToken } from '../src/slack-install.js';
 import { slackSchema } from '../src/slack-outbox.js';
 import { authFixtures, SLACK_MIGRATIONS, slackMigrations } from './auth-fixture.js';
 let cookie: string, account: string, token: string, sequence = 0;
-/** Every kind group Slack sends, all on until the person turns some off. */
 const ALL_KINDS = ['decisions', 'permissions', 'prs', 'jobs', 'notices'];
 const cookies = (r: Response) => r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 const browser = (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', headers: Record<string, string> = {}) => SELF.fetch(`https://glass.test/api/glass${path ? '/' + path : ''}`, {
@@ -40,7 +39,6 @@ beforeEach(async () => {
   await runInDurableObject(env.ACCOUNTS.getByName(account), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'assistance_results', 'assistance_stops', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   await env.AUTH_DB.exec('DELETE FROM rateLimit');
@@ -53,10 +51,8 @@ async function job() {
 it('serves the same bundled look on the glass host only, with nonce CSP and no credentials', async () => {
   const page = await SELF.fetch('https://glass.test/'); expect(page.status).toBe(200);
   const content = await page.text(); expect(content).toContain('spyglass'); expect(content).toContain('--lobstah');
-  // Besides the wharf, only a boat's glass on loopback: the mirror probe and ↗ Open.
   expect(page.headers.get('content-security-policy')).toContain("connect-src 'self' http://127.0.0.1:*;");
   expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
-  // Avatars, PR evidence and rendered PR descriptions load only from these GitHub image hosts.
   const imagePolicy = page.headers.get('content-security-policy')?.split(';').find(directive => directive.trim().startsWith('img-src '));
   expect(imagePolicy?.trim().split(/\s+/).slice(1)).toEqual([
     "'self'", 'blob:', 'data:',
@@ -69,10 +65,8 @@ it('serves the same bundled look on the glass host only, with nonce CSP and no c
   ]);
   expect(page.headers.get('cache-control')).toBe('no-store'); expect(content).not.toContain(token);
   expect((await SELF.fetch('https://glass.test/device')).status).toBe(200);
-  // A report opens on its own page, as in the local glass; the page reads the report through /api/glass.
   const report = await SELF.fetch('https://glass.test/report/r1');
   expect(report.status).toBe(200); expect(report.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
-  // A boat's report key, encoded as the glass links it, opens the same page.
   expect((await SELF.fetch('https://glass.test/report/' + encodeURIComponent('report:work:0b9a434a-0c53-4131-915b-e8474b5be5c2'))).status).toBe(200);
   expect((await SELF.fetch('https://glass.test/report/' + encodeURIComponent('report:helm:fleet:ec632297'))).status).toBe(200);
   for (const path of ['/report/', '/report/a/b', '/report/..%2Fdevice', '/report/a%2Fb', '/report/a%5Cb', '/report/' + 'a'.repeat(301)]) expect((await SELF.fetch('https://glass.test' + path)).status, path).toBe(404);
@@ -98,7 +92,6 @@ it('requires its cookie, not an API bearer, and derives the account rather than 
 });
 it('links this person’s own Slack to their wharf once per connect, with no grounds to choose, shows their standing cards there, and disconnects', async () => {
   await job();
-  // The Slack row has nothing to choose: Connect Slack links the whole wharf.
   expect(await (await browser('slack')).json()).toEqual({ configured: true, kinds: ALL_KINDS });
   expect((await browser('slack/grounds', { grounds: ['away'] })).status).toBe(404);
   expect((await browser('slack/connect', {}, 'POST', { Origin: 'https://evil.test' })).status).toBe(403);
@@ -128,13 +121,10 @@ it('links this person’s own Slack to their wharf once per connect, with no gro
     const back = accepted[0]!;
     expect(back.status).toBe(302); expect(back.headers.get('Location')).toBe('https://glass.test/#boats');
     expect(await (await browser('slack')).json()).toEqual({ configured: true, kinds: ALL_KINDS, link: { team: 'T9', slackUser: 'U9', linkedAt: expect.any(String) } });
-    // The token is sealed at rest, never stored as sent.
     const stored = await env.AUTH_DB.prepare('SELECT botToken FROM slackInstallation WHERE team=?').bind('T9').first<{ botToken: string }>();
     expect(stored!.botToken).toMatch(/^v1\./); expect(stored!.botToken).not.toContain('xoxb-installed');
-    // Linking shows the standing cards: the job's progress card is posted to the opened DM.
     await env.ACCOUNTS.getByName(account).deliverSlack();
     expect(slackCalls).toContain('chat.postMessage');
-    // A state is good once.
     const again = await SELF.fetch(`https://glass.test/api/slack/oauth?code=granted&state=${state}`, { redirect: 'manual', headers: { Cookie: cookie } });
     expect(new URL(again.headers.get('Location')!).searchParams.get('slack_error')).toContain('expired or was already used');
     expect((await browser('slack/disconnect', {})).status).toBe(200);
@@ -145,7 +135,6 @@ it('links this person’s own Slack to their wharf once per connect, with no gro
 it('keeps a link that had a grounds list live through the migration, in the same DM, with no new OAuth', async () => {
   await job();
   expect((await api('dispatches', { id: 'home-job', grounds: 'home', brief: 'Home work', repo: 'repo', repoRemote: 'github.com/test/repo' })).status).toBe(200);
-  // A link made before the migration: D1 and the account both hold its grounds list, which named only away.
   const linkedAt = '2026-11-01T09:00:00.000Z';
   await env.AUTH_DB.batch(slackMigrations(SLACK_MIGRATIONS.slackGroundsSchema).map((s) => env.AUTH_DB.prepare(s)));
   await env.AUTH_DB.prepare('INSERT INTO slackInstallation VALUES (?,?,?,?,?,?)').bind('T1', 'B1', await sealToken(env, 'xoxb-test'), 'chat:write,im:write,im:history', account, linkedAt).run();
@@ -156,7 +145,6 @@ it('keeps a link that had a grounds list live through the migration, in the same
     state.storage.sql.exec('CREATE TABLE IF NOT EXISTS slack_link_grounds (person TEXT NOT NULL, grounds TEXT NOT NULL, PRIMARY KEY(person, grounds))');
     state.storage.sql.exec('INSERT INTO slack_link_grounds VALUES (?,?)', account, 'away');
   });
-  // The D1 migration, then the account's own schema as a new deploy runs it.
   await env.AUTH_DB.batch(slackMigrations(SLACK_MIGRATIONS.slackWharfSchema).map((s) => env.AUTH_DB.prepare(s)));
   await runInDurableObject(env.ACCOUNTS.getByName(account), (_instance: Account, state) => { state.storage.sql.exec(slackSchema); });
   const tables = await env.AUTH_DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'slack%' ORDER BY name").all<{ name: string }>();
@@ -174,7 +162,6 @@ it('keeps a link that had a grounds list live through the migration, in the same
     return Response.json({ ok: true, ts: `9.00000${posted.length}` });
   });
   try {
-    // The link still serves: a card from the grounds it never listed reaches the same DM.
     await api('documents', { id: 'home-choice', kind: 'decision', grounds: 'home', title: 'Ship the home build?', options: ['Ship it', 'Hold'] });
     await api('documents/home-choice/publish', {});
     await env.ACCOUNTS.getByName(account).deliverSlack();
@@ -200,12 +187,10 @@ it('sk-route: sets the kinds Slack sends only from the glass page, and only to k
   expect(await (await browser('slack/kinds', { kinds: ['requests'] })).json()).toEqual({ error: 'Unknown card kind: requests' });
   expect(await kinds()).toEqual(ALL_KINDS);
   expect(await sql('SELECT * FROM slack_link_kinds')).toEqual([]);
-  // The glass's own Save: the groups left on.
   const saved = await browser('slack/kinds', { kinds: ['decisions', 'prs', 'notices'] });
   expect(saved.status).toBe(200);
   expect(await saved.json()).toEqual({ kinds: ['decisions', 'prs', 'notices'] });
   expect(await kinds()).toEqual(['decisions', 'prs', 'notices']);
-  // A refused try after that leaves the saved choice as it was.
   expect((await browser('slack/kinds', { kinds: ['jobs', 'reviews'] })).status).toBe(400);
   expect((await browser('slack/kinds', { kinds: ALL_KINDS }, 'POST', { Origin: 'https://evil.test' })).status).toBe(403);
   expect(await kinds()).toEqual(['decisions', 'prs', 'notices']);
@@ -235,7 +220,6 @@ it('accepts a cookie-scoped socket without a helm lease and fences expired sessi
   const closed = new Promise((resolve) => socket.addEventListener('close', resolve, { once: true }));
   const previous = await env.AUTH_DB.prepare('SELECT expiresAt FROM session WHERE token=?').bind(token).first<{ expiresAt: number }>();
   await env.AUTH_DB.prepare('UPDATE session SET expiresAt=0 WHERE token=?').bind(token).run();
-  // A private fixture emits an account event after expiry: no content is delivered.
   await env.ACCOUNTS.getByName(account).handle(JSON.stringify({ account, helm: true, personId: account, token, path: 'helm/take', method: 'POST', body: { session: 'fixture' }, key: 'expired-wake' }));
   await closed; expect(socket.readyState).not.toBe(WebSocket.OPEN);
   await env.AUTH_DB.prepare('UPDATE session SET expiresAt=? WHERE token=?').bind(previous!.expiresAt, token).run();
@@ -284,7 +268,6 @@ it('can be installed: a manifest and star-with-lobster icons, public, with no ac
   for (const icon of [...manifest.icons, { src: '/icons/apple-touch-icon.png', sizes: '180x180' }, { src: '/icons/favicon.png', sizes: '64x64' }]) {
     const image = await SELF.fetch('https://glass.test' + icon.src); expect(image.status, icon.src).toBe(200);
     expect(image.headers.get('content-type')).toBe('image/png'); expect(image.headers.get('x-content-type-options')).toBe('nosniff');
-    // A PNG whose header states the size the manifest promises.
     const bytes = new DataView(await image.arrayBuffer()); expect(bytes.getUint32(0)).toBe(0x89504e47);
     expect(`${bytes.getUint32(16)}x${bytes.getUint32(20)}`).toBe(icon.sizes);
   }
@@ -325,7 +308,6 @@ it('the signed-in page acks a document or a job with its cookie and origin only'
   const acked = await browser('documents/card/ack', {}); expect(acked.status).toBe(200);
   expect(await acked.json()).toMatchObject({ id: 'card', ack: { by: 'glass' } });
   expect((await (await browser('')).json<{ documents: { id: string; ack?: { by: string } }[] }>()).documents[0]).toMatchObject({ id: 'card', ack: { by: 'glass' } });
-  // The job route is open to the page too; this job has reported nothing to have seen.
   expect((await browser('dispatches/job/ack', { at: new Date().toISOString() })).status).toBe(409);
   expect((await browser('dispatches/job/ack/extra', {})).status).toBe(404);
   expect(await sql("SELECT value FROM meta WHERE key='helm'")).toEqual(before);

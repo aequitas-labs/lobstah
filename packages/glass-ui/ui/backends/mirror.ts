@@ -19,21 +19,6 @@ import type { WharfBackend } from './wharf.js';
 import type { WharfGlass } from '../wharf-model.js';
 import { viewerDevice } from '../../../core/src/viewer-device.js';
 
-/**
- * The hosted glass on mirror boats: each boat's own glass, merged into one
- * fleet (mirror-merge.ts). A boat's new snapshot arrives on the page's
- * socket and shows with no request. Reads and writes go to the row's boat
- * as relayed calls on the socket, answered there with the boat's own
- * response, so every tab and review action works here as it does there;
- * while the socket is down they go through the wharf's HTTP relay
- * (`/api/glass/mirror/relay`), which waits for the answer. Review settings and helm chat
- * stay read-only. ↗ Open shows only on the trap rows of the boat this browser
- * runs on, found by a probe of that boat's glass over loopback.
- * Jobs on a wharf's own grounds stay as the wharf backend shows them, side
- * by side with the boats.
- */
-
-/** A mirror boat as the wharf lists it, with its snapshot when the page does not hold it yet. */
 interface ListedBoat {
   boat: string;
   name: string;
@@ -45,33 +30,19 @@ interface ListedBoat {
   snapshot?: GlassSnapshot & { mirror?: { port: number; id: string } };
 }
 
-/**
- * What the mirror fills: every tab and action of the local glass, and the
- * wharf's Boats tab, but not the pet's presence (it shows items on its own
- * machine's screen), and not ↗ Open, which shows only once the probe
- * finds this browser on a boat. Run is relayed: the boat checks a phone's
- * passkey, paired for the hosted glass, or that page's 15-minute window key,
- * and runs only its own stored script. Review settings and helm chat are
- * visible values, with no editing controls.
- */
 export const MIRROR_CAPABILITIES: GlassCapabilities = {
   tabs: [...ALL_CAPABILITIES.tabs, 'boats'],
   actions: new Set([...ALL_CAPABILITIES.actions].filter((a) => a !== 'presence' && a !== 'focus')),
   daemon: false,
 };
 
-/** The wharf's own jobs, decisions and reports, when the account has any: a source beside the boats. */
 const WHARF_SOURCE = '@wharf';
 
-/** Marks the page as able to write; the wharf authorizes each write by its cookie and Origin, so this is never sent. */
 const WRITES_BY_COOKIE = 'wharf-session';
 
-/** How long a write waits for its boat's answer on the socket. */
 const WRITE_WAIT_MS = 60_000;
-/** How long a read waits for its boat's answer on the socket: the HTTP relay's own wait. */
 const READ_WAIT_MS = 20_000;
 
-/** One relayed call on the socket: a read of a boat's glass, or a write, with files uploaded first. */
 export interface MirrorCall {
   id: string;
   boat: string;
@@ -80,7 +51,6 @@ export interface MirrorCall {
   files?: string[];
 }
 
-/** A boat's answer as the socket brings it; `large` when it was too big to push and must be read over HTTP. */
 export interface MirrorAnswer {
   status: number;
   contentType: string;
@@ -88,15 +58,11 @@ export interface MirrorAnswer {
   large?: true;
 }
 
-/** The page's socket to its account, as the mirror backend relays over it. */
 export interface MirrorSocket {
-  /** Whether it is open now. */
   connected(): boolean;
-  /** Send one call; the boat's answer, or undefined when none came within `waitMs`. */
   call(call: MirrorCall, waitMs: number): Promise<MirrorAnswer | undefined>;
 }
 
-/** A boat's snapshot as the socket pushed it: who put it, when, its ETag, and the snapshot's JSON. */
 export interface PushedSnapshot {
   boat: string;
   name: string;
@@ -105,7 +71,6 @@ export interface PushedSnapshot {
   json: string;
 }
 
-/** The probe's answer: the boat this browser runs on, and the token its glass takes for focus. */
 interface Probe {
   boat: string;
   port: number;
@@ -114,23 +79,16 @@ interface Probe {
 }
 
 export interface MirrorBackendOptions {
-  /** The wharf backend: the account (boats, human requests) and the wharf's own grounds. */
   wharf: WharfBackend;
-  /** The wharf refused the session: the host shows sign-in. */
   onSignedOut?: (status: 401 | 403) => void;
   now?: () => number;
-  /** Loopback reads, for the focus probe and focus; the page's fetch by default. */
   loopback?: typeof fetch;
-  /** The page's socket: relayed calls go on it while it is open. */
   socket?: MirrorSocket;
 }
 
 export interface MirrorBackend extends GlassBackend {
-  /** The mirror boats shown, with their snapshots' ages. */
   boats(): MirrorBoatView[];
-  /** The account, as the wharf backend last read it. */
   account(): WharfGlass | undefined;
-  /** A boat's snapshot pushed on the socket, merged with the rest: the page shows it with no request. */
   applySnapshot(pushed: PushedSnapshot): GlassSnapshot;
 }
 
@@ -142,7 +100,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
   let wharfPart: GlassSnapshot | undefined;
   let probe: Probe | undefined;
   let probedPorts = '';
-  /** How many older rows each boat has paged in, per kind: each boat pages its own history. */
   const olderLoaded = new Map<string, Map<string, number>>();
 
   async function call(path: string, init: RequestInit = {}): Promise<Response> {
@@ -151,7 +108,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
     return response;
   }
 
-  /** The wharf's list: snapshots of the boats whose ETag the page does not hold. */
   async function list(): Promise<void> {
     const known = [...sources.values()].map((s) => `${s.boat}:${s.etag}`).join(',');
     const response = await call(`/api/glass/mirror${known ? `?known=${encodeURIComponent(known)}` : ''}`);
@@ -175,7 +131,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
     for (const boat of [...sources.keys()]) if (!seen.has(boat)) sources.delete(boat);
   }
 
-  /** Whether this browser runs on one of the boats: its glass answers the probe with the id its snapshot carries. */
   async function probeBoats(): Promise<void> {
     const ports = [...sources.values()].map((s) => `${s.boat}:${s.mirror?.port}:${s.mirror?.id}`).join(',');
     if (ports === probedPorts) return;
@@ -196,15 +151,12 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
           probe = { boat: s.boat, port: s.mirror.port, token: answer.token, windowFocus: answer.windowFocus === true };
           return;
         }
-      } catch {
-        // Not this boat, or no glass here: its traps keep their attach command.
-      }
+      } catch {}
     }
   }
 
   async function load(): Promise<GlassSnapshot> {
     const [, wharf] = await Promise.all([list(), options.wharf.snapshot()]);
-    // The wharf's own grounds show beside the boats only when it holds any of their work.
     wharfPart =
       wharf.dispatches.length || wharf.reports.length || wharf.decisions?.length || wharf.threads?.length || wharf.backends?.length
         ? wharf
@@ -213,7 +165,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
     return mergeNow();
   }
 
-  /** The boats' snapshots held now, and the wharf's own grounds, merged into the page's one fleet. */
   function mergeNow(): GlassSnapshot {
     const parts: MirrorBoatSnapshot[] = [...sources.values()].sort((a, b) => a.name.localeCompare(b.name));
     if (wharfPart) parts.push({ boat: WHARF_SOURCE, name: 'wharf', at: new Date(now()).toISOString(), etag: '', snapshot: wharfPart });
@@ -227,14 +178,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
   const route = <T>(value: T) => merged?.router.resolve(value) ?? { value, boat: undefined, ambiguous: false };
   const missing = <T>(): GlassRead<T> => ({ ok: false, status: 404 });
 
-  /** One relayed call, waited for: the boat's own answer, or the page's refusal when no boat answers. */
-  /**
-   * One call to a boat. On the socket, the boat's answer comes back on it
-   * (a read waits READ_WAIT_MS, a write WRITE_WAIT_MS); an answer too large
-   * to push is read once more over HTTP. Without the socket, the wharf's
-   * HTTP relay holds the request up to 20 s for the answer. Either way a
-   * boat that does not answer in time gives 202, with no polling.
-   */
   async function relay(
     boat: string,
     body: { read?: string; write?: MirrorCall['write']; files?: string[] },
@@ -265,15 +208,8 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
     return { ok: true, status: r.status, data: (as === 'json' ? await r.json() : await r.text()) as T };
   }
 
-  /**
-   * Reads kept per boat and path, with the ETag of the boat's snapshot they
-   * were read at. An open job modal asks for its detail after every poll; while
-   * that boat's snapshot is unchanged, the detail is the one already read, and
-   * no call reaches the boat.
-   */
   const kept = new Map<string, { etag: string; read: GlassRead<unknown> }>();
 
-  /** A read of one row's record, from the boat that row came from; `keep` reuses it while the boat's snapshot is unchanged. */
   async function readFor<T>(
     key: string,
     path: (id: string) => string,
@@ -293,7 +229,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
     return read;
   }
 
-  /** Files a person attached, sent to the wharf for their boat to fetch with the call. */
   async function uploadFiles(boat: string, files: ReadonlyArray<{ name: string; data: string }>): Promise<string[]> {
     const ids: string[] = [];
     for (const f of files) {
@@ -312,7 +247,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
   const capabilities = (): GlassCapabilities => {
     const actions = new Set(MIRROR_CAPABILITIES.actions);
     if (probe) actions.add('focus');
-    // A fleet whose boats are all asleep is shown read-only: its controls would reach no one.
     const boats = merged?.boats.filter((b) => b.boat !== WHARF_SOURCE) ?? [];
     if (boats.length && boats.every((b) => b.stale)) actions.clear();
     if (wharfPart) for (const a of options.wharf.capabilities.actions) actions.add(a);
@@ -365,7 +299,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
         () => options.wharf.decision(key),
       ),
     async older(kind: GlassOlderKind, offset: number, limit: number): Promise<GlassRead<GlassOlderPage>> {
-      // Each boat pages its own history from where it left off; the pages are merged, newest first.
       const loaded = olderLoaded.get(kind) ?? new Map<string, number>();
       if (offset === 0) loaded.clear();
       olderLoaded.set(kind, loaded);
@@ -451,7 +384,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
       return { ok: response.ok, status: response.status, body };
     },
     async focus(trapId) {
-      // Never relayed: the browser asks this machine's own glass, and only when the probe found it here.
       if (!probe) return refused('↗ Open works only on the boat the trap runs on.');
       const r = await loopback(`http://127.0.0.1:${probe.port}/api/mirror/focus/${encodeURIComponent(trapId)}`, {
         method: 'POST',
@@ -508,7 +440,6 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
   return backend;
 }
 
-/** A write the page does not send, refused before it leaves. */
 function refused<T extends GlassVerdict>(reason: string): GlassWrite<T> {
   return { ok: false, status: 400, body: { ok: false, reason } as T };
 }
