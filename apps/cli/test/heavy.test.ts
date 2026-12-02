@@ -5,7 +5,7 @@ import os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendStatus, claimBait, enqueue, ensureLayout, heavyDaemonPass, laneDirs, signOnTrap, unhandled, worktreeLockFile } from '@lobstah/core';
+import { appendStatus, claimBait, dropHeavyTickets, enqueue, ensureLayout, heavyDaemonPass, laneDirs, signOnTrap, unhandled, worktreeLockFile } from '@lobstah/core';
 import { stopChildren } from '../../../test/child-process.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 import { windowsCommand } from '../src/heavy.js';
@@ -225,21 +225,22 @@ describe('lobstah heavy', () => {
 
   it('a cancelled waiter exits having run nothing', async () => {
     setSlots(1);
+    const { id, worktree } = claimHeavyTrap();
     const marker = path.join(home, 'ran');
     const holding = path.join(home, 'holding');
-    const first = start(sleeper(30_000, holding));
+    const release = path.join(home, 'release');
+    const first = start(`const fs=require('fs');fs.writeFileSync(${JSON.stringify(holding)},'');const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)}))clearInterval(timer)},25)`);
     await until(() => fs.existsSync(holding));
-    const waiter = start(`require('fs').writeFileSync(${JSON.stringify(marker)},'')`);
-    await until(() => tickets().length === 2);
-    const line = path.join(home, 'heavy', 'line');
-    const [name] = fs.readdirSync(line).filter((f) => f.endsWith('.json')).sort().slice(-1);
-    const ticket = JSON.parse(fs.readFileSync(path.join(line, name!), 'utf8'));
-    fs.writeFileSync(path.join(line, name!), JSON.stringify({ ...ticket, state: 'cancelled', reason: 'trap stowed' }));
+    const waiter = start(`require('fs').writeFileSync(${JSON.stringify(marker)},'')`, {}, worktree);
+    await until(() => waiter.output().includes('heavy: in line,'));
+    // Cancellation must take the same lock and atomic write as the waiter.
+    // A raw file write can be read mid-write or overwritten by its first check.
+    expect(dropHeavyTickets({ dispatch: id }, 'trap stowed')).toBe(1);
     expect(await waiter.done).toBe(75);
     expect(waiter.output()).toContain('trap stowed');
     expect(fs.existsSync(marker)).toBe(false);
-    first.child.kill('SIGTERM');
-    await first.done;
+    fs.writeFileSync(release, '');
+    expect(await first.done).toBe(0);
   }, TEST_MS);
 
   describe.skipIf(!unix)('with processes killed', () => {
