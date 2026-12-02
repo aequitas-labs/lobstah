@@ -1,5 +1,3 @@
-/** Local observations, not a telemetry vocabulary. Custom model IDs remain
- * visible locally; the wire layer must apply its own catalog allowlist. */
 export const WORKER_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 export const WORKER_PERMISSIONS = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions', 'auto'] as const;
 export interface WorkerConfig {
@@ -10,7 +8,6 @@ export interface WorkerMetadata {
   harness: string | null;
   model: string | null;
   config: WorkerConfig;
-  /** Local hook/launch observation time; absent on older records. */
   observedAt?: string;
 }
 export function localModel(value: unknown): string | null {

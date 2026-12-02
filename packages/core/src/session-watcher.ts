@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lobstahHome } from './paths.js';
 
-/** A foreground wait whose harness delivers its completion to this session. */
 export interface SessionWatcher {
   sessionId: string;
   kind: 'man' | 'trap';

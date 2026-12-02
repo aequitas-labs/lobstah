@@ -10,10 +10,10 @@ export interface CatchContext { claimHelm?: boolean | null; helm?: boolean | nul
 export function readCatchContext(dir: string, id: string): CatchContext {
   try { return JSON.parse(fs.readFileSync(path.join(dir, `${id}.catch-context`), 'utf8')); } catch { return {}; }
 }
-/** Forward-only observation. A missing old claim is unknown, not a guess. */
 export function observeLocalCatch(id: string, lane: Lane, phase: 'claim' | 'finish', now = Date.now()): void {
   const dir = laneDirs(lane).state, old = readCatchContext(dir, id), cfg = loadConfig();
-  if (phase === 'finish' && Object.hasOwn(old, 'helm')) return; // A done retry cannot rewrite the first completion's observation.
+  const firstCompletionAlreadyObserved = phase === 'finish' && Object.hasOwn(old, 'helm');
+  if (firstCompletionAlreadyObserved) return;
   const descriptor = storedDescriptor(id, lane), repo = descriptor?.repo;
   const helms = liveHelms(cfg.helm.ttlSecs * 1000, now);
   const present = descriptor?.target ? helms.some((helm) => helm.grounds === descriptor.target!.grounds) : repo ? helms.some((h) => h.repos.includes(repo)) : null;

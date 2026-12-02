@@ -10,11 +10,6 @@ interface ReviewAutomationState {
   repos: Record<string, ReviewActivation>;
 }
 
-/**
- * Remember enable and automatic-mode transitions across polls and restarts.
- * Setup calls this when settings change; hand-edited config is observed on the next poll.
- * An explicit requestedAfter timestamp overrides the activation cutoff.
- */
 export function reviewAutomationCutoff(config: ReviewsConfig, repoKey?: string, now = Date.now()): string {
   const file = path.join(lobstahHome(), 'review-automation.json');
   if (!config.enabled && !fs.existsSync(file)) return new Date(now).toISOString();

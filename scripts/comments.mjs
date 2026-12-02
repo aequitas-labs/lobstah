@@ -15,7 +15,6 @@ export const EXCLUDED_PATHS = [
 ];
 
 export const NOT_YET_STRIPPED = [
-  'packages/core/',
   'packages/runner/',
   'apps/node/',
   'apps/pet/',

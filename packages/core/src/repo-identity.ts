@@ -1,4 +1,3 @@
-/** Portable remote identity; never includes credentials, query strings or local paths. */
 export function canonicalRepoRemote(value: string): string {
   let host: string; let pathname: string;
   const scp = /^(?:[^@\s/:]+@)?([^\s/:]+):(.+)$/.exec(value);
@@ -14,8 +13,8 @@ export function canonicalRepoRemote(value: string): string {
   host = host.toLowerCase();
   pathname = pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
   if (!/^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?$/.test(host) || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(pathname) || pathname.split('/').some((s) => s === '.' || s === '..')) throw new Error('no usable git remote');
-  // GitHub repository names are case insensitive. Other hosts retain path case.
-  if (host === 'github.com') pathname = pathname.toLowerCase();
+  const caseInsensitiveRepoNames = host === 'github.com';
+  if (caseInsensitiveRepoNames) pathname = pathname.toLowerCase();
   const identity = `${host}/${pathname}`;
   if (identity.length > 512) throw new Error('git remote identity exceeds 512 characters');
   return identity;

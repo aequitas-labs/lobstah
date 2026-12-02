@@ -110,7 +110,6 @@ it('concurrent writers of the same watch all complete with a valid record', asyn
         worker.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`writer exited ${code}`))));
       }),
   );
-  // Observe rejections immediately, even while the other workers are starting.
   const result = Promise.allSettled(finished);
   try {
     await Promise.all(workers.map((worker) => new Promise<void>((resolve) => worker.once('message', () => resolve()))));

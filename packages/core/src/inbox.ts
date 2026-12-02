@@ -14,16 +14,12 @@ export interface InboxMessage {
   text: string;
 }
 
-/** The shared NNN.meta.json sidecar: sender, timestamp, and optional attachments. */
 export interface MessageMeta {
-  /** The exact question this message won; later messages cannot replace its answer. */
   questionAt?: string;
   from: string;
   at: string;
   attachments?: Attachment[];
-  /** Stable internal delivery receipt, retained after the message is handled. */
   deliveryId?: string;
-  /** The permission card (`decision:<id>`) this message answers. It never answers the dispatch's question. */
   permissionCard?: string;
 }
 
@@ -33,7 +29,6 @@ function inboxDir(id: string, lane: Lane): string {
   return path.join(laneDirs(lane).inbox, id);
 }
 
-/** Queue a message. The sidecar lands before its sequenced message. */
 export function sendMessage(id: string, lane: Lane, text: string, from?: string, attachments: Attachment[] = []): string {
   return withInboxWrite(id, lane, () => {
     const question = questionEntry(readStatusLog(id, lane));
@@ -42,10 +37,8 @@ export function sendMessage(id: string, lane: Lane, text: string, from?: string,
   });
 }
 
-/** A question answer committed under the same lock as terminal sends and PR replies. */
 export interface QuestionAnswerCommit<T> { value: T; text: string; from: string; attachments?: Attachment[] }
 
-/** First answer wins across all surfaces; a stale question runs no callback and sends nothing. */
 export function commitQuestionAnswer<T>(id: string, lane: Lane, questionAt: string, commit: () => QuestionAnswerCommit<T>): { accepted: true; value: T } | { accepted: false } {
   return withInboxWrite(id, lane, () => {
     const current = questionEntry(readStatusLog(id, lane));
@@ -62,16 +55,10 @@ function withInboxWrite<T>(id: string, lane: Lane, action: () => T): T {
   return withDirLock(path.join(directory, '.write-lock'), action, { staleMs: 30_000, waitMs: 1000, busy: () => new Error(`inbox ${id} is busy; retry`) });
 }
 
-/**
- * Tell a dispatch how its permission card was answered. The message is
- * marked with the card, so it does not answer the dispatch's question:
- * the trap's question stands until it is answered on its own card.
- */
 export function sendPermissionAnswer(id: string, lane: Lane, text: string, card: string): string {
   return withInboxWrite(id, lane, () => appendMessage(id, lane, text, 'glass', [], undefined, card));
 }
 
-/** Publish one visible result across retries, including a crash after delivery but before its outbox receipt. */
 export function sendMessageOnce(id: string, lane: Lane, deliveryId: string, text: string, from: string, attachments: Attachment[] = []): string {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(deliveryId)) throw new Error('invalid inbox delivery id');
   return withInboxWrite(id, lane, () => {
@@ -118,7 +105,6 @@ export function readMessageMeta(id: string, lane: Lane, file: string, handled = 
   }
 }
 
-/** Every message sidecar for a dispatch, pending and handled. */
 export function messageMetas(id: string, lane: Lane): MessageMeta[] {
   const dir = inboxDir(id, lane);
   const out: MessageMeta[] = [];
@@ -135,28 +121,16 @@ export function messageMetas(id: string, lane: Lane): MessageMeta[] {
         if (typeof m.from === 'string' && m.from !== '' && typeof m.at === 'string')
           out.push({ from: m.from, at: m.at, ...(typeof m.questionAt === 'string' ? { questionAt: m.questionAt } : {}), ...(typeof m.permissionCard === 'string' ? { permissionCard: m.permissionCard } : {}) });
       } catch {
-        // unreadable sidecar: no provenance, never counts
       }
     }
   }
   return out;
 }
 
-/** Which messages `answeredAt` counts. */
 export interface AnsweredAtOptions {
-  /** Count answers to permission cards too: for a status entry that is itself a permission request. */
   permissionAnswers?: boolean;
 }
 
-/**
- * When a question standing since `since` (its status entry's at) was
- * answered: the newest message with provenance sent after it, else
- * undefined. Any sender counts — every inbound message to a dispatch is an
- * instruction from someone acting for the human; a record without a
- * sidecar never does. A permission card's answer counts only with
- * `permissionAnswers`: it answers that card, not the trap's question.
- * Uses the sidecar's at, never file mtime.
- */
 export function answeredAt(id: string, lane: Lane, since: string, options: AnsweredAtOptions = {}): string | undefined {
   const t = Date.parse(since) || 0;
   const messages = messageMetas(id, lane);
@@ -177,7 +151,6 @@ export function unhandled(id: string, lane: Lane): InboxMessage[] {
     .map((f) => ({ file: f, text: fs.readFileSync(path.join(dir, f), 'utf8') }));
 }
 
-/** Acknowledge by rename into handled/ — a side effect that cannot be faked. */
 export function acknowledge(id: string, lane: Lane, file: string): void {
   const dir = inboxDir(id, lane);
   fs.mkdirSync(path.join(dir, 'handled'), { recursive: true });
@@ -185,17 +158,9 @@ export function acknowledge(id: string, lane: Lane, file: string): void {
   try {
     fs.renameSync(path.join(dir, metaName(file)), path.join(dir, 'handled', metaName(file)));
   } catch {
-    // Legacy messages have no sidecar.
   }
 }
 
-/**
- * Trap messages: conversational continuations for the session manning a
- * worktree — no catch lifecycle, no branch, no report obligation. Each
- * message carries provenance so the receiver can tell steering (from the
- * helm) from information (anyone else). Stored under the work-lane inbox
- * keyed by the trap id, same files, same validated write path.
- */
 export interface TrapMessage {
   file: string;
   from: string;
@@ -225,11 +190,6 @@ export function acknowledgeTrapMessage(trapId: string, file: string): void {
   acknowledge(trapKey(trapId), 'work', file);
 }
 
-/**
- * Bounce undelivered messages to the helm as notices — used when a trap is
- * stowed or ghost-swept with unread mail. Never delivered to whoever holds
- * the address next, never silently dropped.
- */
 export function bounceTrapMessages(trapId: string): number {
   const msgs = unhandledTrapMessages(trapId);
   for (const m of msgs) {
@@ -243,12 +203,6 @@ export function bounceTrapMessages(trapId: string): number {
   return msgs.length;
 }
 
-/**
- * The end of each signed-off trap's grace: a trap that has not re-soaked
- * within `graceMs` of signing off gets its held messages bounced to the helm.
- * A trap that re-soaked only has its hold released. Returns the trap ids
- * whose messages bounced.
- */
 export function bounceExpiredSignOffs(graceMs: number, now = Date.now()): string[] {
   const out: string[] = [];
   for (const s of listSignedOff()) {
@@ -263,7 +217,6 @@ export function bounceExpiredSignOffs(graceMs: number, now = Date.now()): string
   return out;
 }
 
-/** The text of every message a dispatch was sent, pending and handled. */
 export function messageTexts(id: string, lane: Lane): string[] {
   const dir = inboxDir(id, lane);
   const texts: string[] = [];
@@ -278,17 +231,12 @@ export function messageTexts(id: string, lane: Lane): string[] {
       try {
         texts.push(fs.readFileSync(path.join(d, f), 'utf8'));
       } catch {
-        // gone meanwhile
       }
     }
   }
   return texts;
 }
 
-/**
- * The text of every message a trap was sent directly (`lobstah send <trap>`),
- * pending and handled; with `sinceMs`, only those sent at or after it.
- */
 export function trapMessageTexts(trapId: string, sinceMs = 0): string[] {
   return messageTexts(trapKey(trapId), 'work').flatMap((raw) => {
     try {

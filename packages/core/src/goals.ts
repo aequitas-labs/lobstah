@@ -5,10 +5,8 @@ import { goalLine } from './goal-line.js';
 
 export interface DailyGoals { grounds: string; date: string; lines: string[]; recap: string }
 
-/** The one wording rule for a goal: charter, man skills, goals help and the first-message prompt. */
 export const GOAL_WORDING_RULE = "A goal is one line with a verb and a done state you'd recognise at a glance: merged, released, live, replying. PR numbers, commits and migration lists stay in the helm's tracking and the cards, not in the goal.";
 
-/** Building a formatter costs far more than using one, and goalDate runs once per todo on every glass poll. */
 const goalFormats = new Map<string, Intl.DateTimeFormat>();
 function goalFormat(timezone?: string): Intl.DateTimeFormat {
   const key = timezone ?? '';
@@ -80,12 +78,10 @@ export function setGoalDone(grounds: string, date: string, number: number, done:
 }
 export const goalsCardTitle = (date: string) => `Goals for ${validGoalDate(date)}`;
 
-/** One prompt per grounds/day, not per session: restarts must not ask again. */
 export function claimGoalsPrompt(grounds: string, date: string, cardExists = false): boolean {
   if (readGoals(grounds, date).lines.length || cardExists) return false;
   const file = goalsFile(grounds, date);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  // The daily file is also the once-only claim: no second daily state file.
   try { fs.writeFileSync(file, `# Goals for ${date}\n\n<!-- First-chat goals reminder delivered. Fill in today's goal lines here. -->\n`, { flag: 'wx' }); return true; }
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false; throw e; }
 }

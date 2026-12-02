@@ -16,7 +16,6 @@ function stripTerminalSequences(value: string): string {
     .replace(/\u001b[ -/]*[@-~]/g, '');
 }
 
-/** Remove terminal controls before the brief can reach a title setter. */
 export function cleanTitleText(value: string): string {
   return stripTerminalSequences(value)
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
@@ -24,7 +23,6 @@ export function cleanTitleText(value: string): string {
     .trim();
 }
 
-/** Cap by code point, preferring the last whole word in the sidebar width. */
 function shortWork(value: string, limit = 40): string {
   const points = Array.from(value);
   if (points.length <= limit) return value;
@@ -38,7 +36,6 @@ export function titleFromBrief(brief: string): string {
   return shortWork(cleanTitleText(first).replace(/^#{1,6}\s*/, ''));
 }
 
-/** The title only for the caller's signed-on trap. Never reads a transcript. */
 export function trapSessionTitle(input: { sessionId?: string; cwd: string }): TrapSessionTitle | undefined {
   const reg = input.sessionId ? trapBySession(input.sessionId) : readTrap(trapIdAbove(input.cwd) ?? '');
   if (!reg || (input.sessionId && reg.sessionId !== input.sessionId)) return undefined;

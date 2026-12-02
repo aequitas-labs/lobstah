@@ -1,76 +1,39 @@
 import type { PrRecord } from './prs.js';
 
-/** How a PR merges on GitHub. A repo sets its own with `[repos.<key>].mergeMethod`. */
 export type PrMergeMethod = 'merge' | 'squash' | 'rebase';
 export const PR_MERGE_METHODS: readonly PrMergeMethod[] = ['merge', 'squash', 'rebase'];
 
-/** GitHub's specific refusal of a legacy merge endpoint for a native stack. */
 export function requiresStackedMergeEndpoint(message: string): boolean {
   return /\b403\b/.test(message) && /Merging stacked PRs via this endpoint is not supported/i.test(message);
 }
 
-/**
- * "Merge when green", as the glass asked for it on one PR. It stands until
- * the PR merges, closes, or the person cancels it.
- */
 export interface PrMergeRequest {
-  /** When it was asked for. */
   at: string;
-  /** Who authorized it: `chat`, `decision:<key>`, `glass`, or a hosted relay. */
   by: string;
-  /** The recorded merge method; only an explicit request changes it. */
   method: PrMergeMethod;
-  /** Optional context supplied with the authorization. */
   note?: string;
-  /** A non-CI precondition; only an explicit release lets the daemon merge. */
   hold?: string;
-  /** Last attempt, retained across daemon restarts and observations. */
   status?: 'waiting' | 'failed' | 'conflict' | 'merging' | 'merged';
-  /** An accepted async merge, retained until the PR watch confirms MERGED or GitHub reports failure. */
   asyncMerge?: { id?: string; expectedHeadSha: string };
-  /** GitHub's merge commit, retained after completion. */
   mergeSha?: string;
-  /** When GitHub confirmed the merge. */
   mergedAt?: string;
-  /** Last refusal from GitHub, visible to the helm. */
   error?: string;
-  /** Retarget children after a merge, retrying safely after a crash or refusal. */
   retargetPending?: boolean;
-  /** The repair dispatch lobstah filed for a PR no dispatch owned, and the head it was filed for. */
   repair?: { dispatchId: string; headSha: string };
-  /** A head the helm was told is stuck: told once per head. */
   stuckHeadSha?: string;
 }
 
-/**
- * "Merge stack when green", as the glass asked for it on a stack of several
- * PRs. It lives on the stack's bottom PR record (the stack's id is that PR's
- * key) and stands until every PR in the stack has merged, one closes
- * unmerged, GitHub refuses the merge, or the person cancels it before GitHub
- * has taken the merge. The boat links a plain branch stack on GitHub first,
- * then asks GitHub to merge the top PR with everything under it
- * (`merge-async`), once every open PR in it is green.
- */
 export interface StackMergeRequest {
-  /** When it was asked for. */
   at: string;
-  /** Who asked: `glass`, or a hosted glass's relay. */
   by: string;
-  /** The method it merges with, fixed when asked (the repo's, at that time). */
   method: PrMergeMethod;
-  /** The stack's PR numbers when it was asked, bottom first. */
   numbers: number[];
-  /** GitHub's stack number, once it is linked (the boat links a plain stack itself). */
   linked?: number;
-  /** The merge GitHub accepted for the top PR: its id, the top's head, and when. It can't be called back. */
   merging?: { id: string; number: number; headSha: string; at: string };
-  /** Repairs filed for a member no dispatch owns, by PR number: the head each was filed for. */
   repairs?: Record<string, string>;
-  /** The last reason the helm was told the stack is stuck: told once per reason. */
   stuck?: string;
 }
 
-/** What a standing stack merge needs on this observation of its PRs. */
 export type StackMergeStep =
   | { kind: 'merge' }
   | { kind: 'repair'; pr: PrRecord; why: 'checks' | 'conflict' }
@@ -79,11 +42,6 @@ export type StackMergeStep =
   | { kind: 'done' }
   | { kind: 'closed'; number: number };
 
-/**
- * The step a merge-requested stack needs, from its members' records, bottom
- * first. Every open PR must be green on its own: a draft, running checks or
- * GitHub's own hold waits; a red check or a conflict asks for a repair first.
- */
 export function stackMergeStep(members: readonly PrRecord[]): StackMergeStep {
   const closed = members.find((p) => p.state === 'CLOSED');
   if (closed) return { kind: 'closed', number: closed.number };
@@ -98,7 +56,6 @@ export function stackMergeStep(members: readonly PrRecord[]): StackMergeStep {
   return { kind: 'merge' };
 }
 
-/** What a standing merge request needs on this observation of its PR. */
 export type PrMergeStep =
   | { kind: 'merge' }
   | { kind: 'repair'; why: 'checks' | 'conflict' }
@@ -106,11 +63,6 @@ export type PrMergeStep =
   | { kind: 'wait'; why: string }
   | { kind: 'done' };
 
-/**
- * The step a merge-requested PR needs, from its record alone. `belowOpen` is
- * true while an open PR sits under this one in its stack (its base is that
- * PR's branch): a stack merges from the bottom.
- */
 export function prMergeStep(pr: PrRecord, belowOpen: boolean): PrMergeStep {
   if (pr.state !== 'OPEN') return { kind: 'done' };
   if (pr.mergeRequest?.hold) return { kind: 'wait', why: `held: ${pr.mergeRequest.hold}` };
@@ -127,7 +79,6 @@ export function prMergeStep(pr: PrRecord, belowOpen: boolean): PrMergeStep {
   return { kind: 'merge' };
 }
 
-/** The same standing merge status on PR cards, reviews, and the helm's listing. */
 export function prMergeStatus(pr: PrRecord): string {
   const request = pr.mergeRequest;
   if (!request) return '';

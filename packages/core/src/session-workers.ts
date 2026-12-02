@@ -9,8 +9,6 @@ import { updateHelmWorker } from './helm.js';
 function file(session: string): string | undefined {
   return /^[a-zA-Z0-9_-]{1,128}$/.test(session) ? path.join(lobstahHome(), 'session-workers', `${session}.json`) : undefined;
 }
-/** SessionStart can precede sign-on. Cache only the observed fields so a later
- * registration can seed itself without reading transcripts or agent settings. */
 export function sessionWorker(session: string, harness?: string): WorkerMetadata {
   try {
     const p = file(session);
@@ -42,6 +40,5 @@ export function observeSessionWorker(input: { session_id?: string; model?: unkno
     updateTrapWorker(input.session_id, next);
     updateHelmWorker(input.session_id, next);
   } catch {
-    // Observational metadata must not break the hook.
   }
 }

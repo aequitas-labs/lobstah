@@ -32,10 +32,8 @@ async function aProcess(): Promise<number> {
   await new Promise((resolve) => child.stdout!.once('data', resolve));
   return child.pid!;
 }
-/** What Claude Code 2.1.317 records as procStart: `ps lstart`, in UTC, not local time. */
 const claudeProcStart = (pid: number): string | undefined =>
   process.platform === 'win32' ? undefined : execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' } }).trim();
-/** The file Claude Code 2.1.317 keeps per process, with the fields this reads. */
 function sessionFile(pid: number, over: Record<string, unknown> = {}): void {
   fs.writeFileSync(path.join(claudeHome, 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId: SESSION, procStart: claudeProcStart(pid), kind: 'interactive', tmux: 'lobstah:@3.%14', ...over }));
 }
@@ -57,7 +55,6 @@ it('finds a live Claude process with the session open, from any pane, with its p
 });
 
 it('matches Claude’s UTC start time on a machine in any zone', async () => {
-  // CI runs in UTC, where local and UTC agree and this mistake can't show.
   vi.stubEnv('TZ', 'Asia/Tokyo');
   try {
     const pid = await aProcess();
@@ -157,8 +154,6 @@ it('only the trap’s own process ending signs it off', () => {
   const recorded = { pid: 2669, startedAt: 'x' };
   expect(endingProcessOwnsTrap(recorded, 2669)).toBe(true);
   expect(endingProcessOwnsTrap(recorded, 6882)).toBe(false);
-  // A detached old SessionEnd hook no longer has a harness ancestor. It
-  // cannot sign off a replacement that recorded its own process.
   expect(endingProcessOwnsTrap(recorded, undefined)).toBe(false);
   expect(endingProcessOwnsTrap(undefined, 6882)).toBe(true);
 });

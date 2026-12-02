@@ -22,7 +22,6 @@ afterEach(() => {
 
 const EARLIER = new Date(Date.now() - 2 * 86_400_000).toISOString();
 
-/** Write a status log straight to disk, as an older lobstah (no store hook) would have. */
 function legacy(dir: string, id: string, verbs: string[], at: string, trap?: string): void {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${id}.status`), verbs.map((verb) => JSON.stringify({ at, verb })).join('\n') + '\n');
@@ -111,7 +110,6 @@ describe('catch store', () => {
     fs.writeFileSync(statsPath(), JSON.stringify({ version: 1, totalCatches: 90, perTrap: { 'wt:a': 40 }, day: '2026-10-05', catchesToday: 1, counted: ['kept'] }));
     recordCatch('kept', 'work', now);
     expect(readStatsStore(now)).toMatchObject({ totalCatches: 90, perTrap: { 'wt:a': 40 }, counted: ['kept'], utc: { date: '2026-10-06', catches: 1, perTrap: { 'wt:a': 1 } } });
-    // The saved new counters are authoritative, not rescanned on each poll.
     legacy(path.join(home, 'state'), 'late', ['done'], new Date(now).toISOString());
     expect(readStatsStore(now).utc?.catches).toBe(1);
   });
@@ -152,7 +150,6 @@ describe('catch store', () => {
     expect(store).toMatchObject({ totalCatches: 3, catchesToday: 2, day: localDay(), perTrap: { 'wt:a': 2 } });
     expect(store.counted.sort()).toEqual(['headless', 'plan', 'report']);
     expect(fs.existsSync(statsPath())).toBe(true);
-    // Once: a later legacy write is not rescanned.
     legacy(path.join(home, 'state'), 'later', ['done'], EARLIER);
     expect(readStatsStore().totalCatches).toBe(3);
   });
@@ -165,7 +162,6 @@ describe('catch store', () => {
     legacy(backup, 'culled-failed', ['failed'], EARLIER, 'wt:a');
     const store = readStatsStore();
     expect(store).toMatchObject({ totalCatches: 2, perTrap: { 'wt:a': 2 } });
-    // A culled id never folds again, so it isn't kept for de-duplication.
     expect(store.counted).toEqual(['kept']);
   });
 
@@ -209,17 +205,15 @@ describe('catch store', () => {
   });
 });
 
-/** Local noon on a local calendar day: the clock the store's `now` reads. */
 const noon = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12).getTime();
 const NOW = noon(2026, 10, 7);
-/** A done report at a local time, as its ISO string. */
 const localAt = (y: number, m: number, d: number, h = 12, min = 0, s = 0) => new Date(y, m - 1, d, h, min, s).toISOString();
 const readDaily = () => (JSON.parse(fs.readFileSync(statsPath(), 'utf8')) as StatsStore).daily;
 
 describe('daily catch history', () => {
   it('counts a catch once on its local day, however often done is reported or folded', () => {
     legacy(path.join(home, 'state'), 'seed', ['working'], localAt(2026, 10, 7));
-    readStatsStore(NOW); // the store exists before the catch
+    readStatsStore(NOW);
     legacy(path.join(home, 'state'), 'd1', ['working', 'done'], localAt(2026, 10, 6, 9));
     recordCatch('d1', 'work', NOW);
     recordCatch('d1', 'work', NOW);
@@ -233,7 +227,6 @@ describe('daily catch history', () => {
     process.env.TZ = 'America/Los_Angeles';
     try {
       readStatsStore(NOW);
-      // 23:59:59 and 00:00:01 local: two days. 04:00Z on the 7th is still the 6th in Los Angeles.
       legacy(path.join(home, 'state'), 'late', ['done'], localAt(2026, 10, 5, 23, 59, 59));
       legacy(path.join(home, 'state'), 'early', ['done'], localAt(2026, 10, 6, 0, 0, 1));
       legacy(path.join(home, 'state'), 'utc', ['done'], '2026-10-07T04:00:00.000Z');
@@ -264,21 +257,17 @@ describe('daily catch history', () => {
     const state = path.join(home, 'state');
     const backup = path.join(home, 'state-backup-20261001');
     legacy(state, 'counted', ['done'], localAt(2026, 10, 5, 10));
-    legacy(state, 'uncounted', ['done'], localAt(2026, 10, 6, 10)); // the hook missed it: a fold counts it later
+    legacy(state, 'uncounted', ['done'], localAt(2026, 10, 6, 10));
     legacy(state, 'failed', ['done', 'failed'], localAt(2026, 10, 6, 10));
-    legacy(backup, 'counted', ['done'], localAt(2026, 10, 5, 10)); // the same dispatch: once
+    legacy(backup, 'counted', ['done'], localAt(2026, 10, 5, 10));
     legacy(backup, 'culled', ['done'], localAt(2026, 9, 22, 23, 30));
-    // An older store: no daily, and catches whose records are gone entirely.
     const before = { version: 1, totalCatches: 10, perTrap: { 'wt:a': 4 }, day: '2026-10-07', catchesToday: 2, counted: ['counted'] };
     fs.writeFileSync(statsPath(), JSON.stringify(before));
     const store = readStatsStore(NOW);
     expect(store.daily).toEqual({ '2026-09-22': 1, '2026-10-05': 1 });
-    // Existing fields keep their values and meaning.
     expect(store).toMatchObject({ totalCatches: 10, perTrap: { 'wt:a': 4 }, catchesToday: 2, counted: ['counted'] });
-    // Once: a record that appears later is not rescanned into history.
     legacy(backup, 'late', ['done'], localAt(2026, 9, 30));
     expect(readStatsStore(NOW).daily).toEqual({ '2026-09-22': 1, '2026-10-05': 1 });
-    // The missed catch counts once, on its own day, when cull folds it.
     foldCatches([{ id: 'uncounted', lane: 'work' }, { id: 'counted', lane: 'work' }], NOW);
     expect(readStatsStore(NOW)).toMatchObject({ totalCatches: 11, daily: { '2026-09-22': 1, '2026-10-05': 1, '2026-10-06': 1 } });
   });
@@ -299,7 +288,6 @@ describe('stats page', () => {
   it('lays out 53 weeks, Sunday to Saturday, ending today, with month labels', () => {
     const page = statsPage(base({}), new Map(), NOW);
     expect(page.weeks).toHaveLength(HEATMAP_WEEKS);
-    // 2026-10-07 is a Wednesday: the last column runs Sunday the 4th to today.
     expect(page.weeks.at(-1)!.map((d) => d.date)).toEqual(['2026-10-04', '2026-10-05', '2026-10-06', '2026-10-07']);
     expect(page.weeks[0]![0]!.date).toBe('2025-10-05');
     expect(page.weeks.slice(0, -1).every((w) => w.length === 7)).toBe(true);

@@ -44,7 +44,6 @@ it('uses one cached account roster/helm for several grounds, buckets counts and 
 });
 it('missing, stale and unreadable observations remain unknown, not one boat or no helm', () => {
   const cfg = config();
-  // The daemon reads usage hourly: older than two reads is stale.
   for (const setup of [() => {}, () => snapshot(NOW - 2 * USAGE_EVERY_MS - 1), () => snapshot(NOW, null, null)]) {
     setup(); expect(telemetryContext(cfg, NOW)).toMatchObject({ boats: null, remoteHelmsUnknown: true });
     expect(buildTelemetryPayload(ID, NOW).helms).toBeNull();
@@ -84,16 +83,15 @@ it('attributes new local catches at claim OR finish and preserves historical unk
   enqueue(desc('claim')); claimNext('work');
   takeHelm({ sessionId: 'local', grounds: { name: 'home', repos: ['repo'] }, ttlMs: 1_000, now: NOW });
   enqueue(desc('finish')); claimNext('work');
-  appendStatus('claim', 'work', 'done', 'done'); // No helm at claim, live at finish.
+  appendStatus('claim', 'work', 'done', 'done');
   vi.setSystemTime(NOW + 2_000);
   appendStatus('claim', 'work', 'done', 'retry after helm expired');
   expect(JSON.parse(fs.readFileSync(path.join(home, 'state', 'claim.catch-context'), 'utf8')).helm).toBe(true);
-  appendStatus('finish', 'work', 'done', 'done'); // Live at claim, expired at finish.
+  appendStatus('finish', 'work', 'done', 'done');
   enqueue(desc('none')); claimNext('work'); appendStatus('none', 'work', 'done', 'done');
   fs.writeFileSync(path.join(home, 'state', 'legacy.status'), JSON.stringify({ verb: 'done', at: new Date(NOW).toISOString() }) + '\n');
   recordCatch('legacy', 'work', NOW + 2_000);
   expect(buildTelemetryPayload(ID, NOW + 2_000).catches).toMatchObject({ today: 4, withHelm: '2', withoutHelm: '1', helmUnknown: '1', onLocal: '3-5', onWharf: '0', locationUnknown: '1' });
-  // No claim evidence in an old dispatch: seeing no helm now does not prove absence at claim.
   enqueue(desc('old')); observeLocalCatch('old', 'work', 'finish', NOW + 2_000);
   expect(JSON.parse(fs.readFileSync(path.join(home, 'state', 'old.catch-context'), 'utf8')).helm).toBeNull();
 });
@@ -103,7 +101,6 @@ it('deduplicates wharf retry receipts and dates them by the accepted completion,
   recordWharfCatch('hashed-receipt', true, at, NOW + 86400_000);
   expect(readStatsStore(NOW).totalCatches).toBe(1);
   expect(buildTelemetryPayload(ID, NOW).catches).toMatchObject({ today: 1, withHelm: '1', onWharf: '1' });
-  // A pre-upgrade UTC table gains no invented attribution.
   fs.writeFileSync(statsPath(), JSON.stringify({ version: 1, totalCatches: 2, perTrap: {}, day: '2026-10-11', catchesToday: 2, daily: {}, counted: [], utc: { date: '2026-10-11', catches: 2, perTrap: {}, byWorker: [] } }));
   expect(buildTelemetryPayload(ID, NOW).catches).toMatchObject({ helmUnknown: '2', locationUnknown: '2' });
 });

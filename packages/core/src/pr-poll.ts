@@ -43,6 +43,7 @@ interface Cycle {
   links: Record<string, Snapshot[]>;
   error?: string;
 }
+const CRASHED_BATCH_RETRY_MS = 120_000;
 const cycleFile = (repo: string) => path.join(lobstahHome(), 'pr-polls', `${repo.replace(/[^\w.-]/g, '_')}.json`);
 const readCycle = (repo: string): Cycle | undefined => {
   try {
@@ -58,7 +59,6 @@ export const prBatchInFlight = (key: string): boolean => {
   return !!ref && fs.existsSync(`${cycleFile(repoOf(ref))}.lock`);
 };
 
-/** Only pollers use this cache: a manual check-pr retains its immediate-read semantics. */
 export function cachedPrView(ref: PrRef): GhPrView | undefined {
   if (process.env.LOBSTAH_PR_BATCH !== '1') return undefined;
   const blocked = githubBlockedUntil();
@@ -79,7 +79,6 @@ const fields = `number url title author{login} state isDraft isCrossRepository h
     ... on CheckRun{name status conclusion detailsUrl startedAt completedAt checkSuite{app{name slug} workflowRun{workflow{name}}}}
     ... on StatusContext{context state targetUrl createdAt}} pageInfo{hasNextPage endCursor}}}}}}`;
 
-/** One repository query, including branch links (negative links otherwise cost one gh pr list each cycle). */
 export function prBatchQuery(refs: PrRef[]): { query: string; links: Array<{ alias: string; key: string }> } {
   const links: Array<{ alias: string; key: string }> = [];
   const branches = new Set<string>();
@@ -115,7 +114,6 @@ function toView(s: Snapshot): GhPrView {
     lastInlineCommentAt: s.reviewThreads?.nodes?.flatMap((t) => t.comments?.nodes ?? [])
       .filter((c) => !s.author?.login || c.author?.login !== s.author.login).map((c) => c.createdAt).sort().at(-1),
   };
-  // Match gh's flattened rollup shape so checks with the same name but different apps stay distinct.
   view.statusCheckRollup = view.statusCheckRollup?.map((c) => {
     const suite = (c as typeof c & { checkSuite?: { app?: typeof c.app; workflowRun?: { workflow?: { name?: string } } } }).checkSuite;
     return {
@@ -137,7 +135,6 @@ const runBatch: PrBatchRun = (query, ref) =>
     windowsHide: true,
   });
 
-/** Retire terminal records on the first pass after daemon restart; no network or duplicate notice. */
 export function retireTerminalPrWatches(): string[] {
   const retired: string[] = [];
   for (const w of listWatches()) {
@@ -150,7 +147,6 @@ export function retireTerminalPrWatches(): string[] {
   return retired;
 }
 
-/** Shared by daemon, pick and helm wait. Atomic per-repo claim prevents simultaneous duplicate batches. */
 export function preparePrWatchBatch(
   defaultEverySecs: number,
   now = Date.now(),
@@ -177,9 +173,7 @@ export function preparePrWatchBatch(
     if (!due.has(repo)) continue;
     const file = cycleFile(repo),
       lock = `${file}.lock`;
-    // A crashed batch is retried, never a permanently claimed cycle; a slow
-    // one keeps its claim while its process lives.
-    const held = tryDirLock(lock, { staleMs: 120_000 });
+    const held = tryDirLock(lock, { staleMs: CRASHED_BATCH_RETRY_MS });
     if (!held) continue;
     try {
       const before = readCycle(repo);
@@ -197,7 +191,6 @@ export function preparePrWatchBatch(
       try {
         answer = JSON.parse(body);
       } catch {
-        /* failure recorded below */
       }
       const reason =
         res.error?.message ??
@@ -246,11 +239,8 @@ export function preparePrWatchBatch(
             raw.reviewThreads?.nodes?.some((t) => t.comments?.pageInfo?.hasPreviousPage) ||
             raw.commits?.nodes?.[0]?.commit.statusCheckRollup?.contexts?.pageInfo?.hasNextPage ||
             answer.errors?.some((e) => e.path?.includes(`pr${ref.number}`));
-          // Every complete snapshot was just read, regardless of this watch's
-          // own cadence. Otherwise another feeder can stamp lastCheckedAt just
-          // before every batch and keep its previous view alive forever.
-          // Backoff only defers EXTRA detail reads, never the free batch data.
-          if (incomplete && previous && !dueRefs.has(ref.key) && (fingerprint !== previous.fingerprint || previous.error)) {
+          const deferExtraDetailReadUntilDue = incomplete && previous && !dueRefs.has(ref.key) && (fingerprint !== previous.fingerprint || previous.error);
+          if (deferExtraDetailReadUntilDue) {
             cycle.snapshots[ref.key] = {
               fingerprint,
               view: toView(raw),
@@ -280,14 +270,13 @@ export function preparePrWatchBatch(
       const tmp = uniqueTempPath(file);
       fs.writeFileSync(tmp, JSON.stringify(cycle));
       atomicRenameSync(tmp, file);
-      if (limited) break; // one shared failure, never hammer the next repository
+      if (limited) break;
     } finally {
       held.release();
     }
   }
 }
 
-/** Branch links already in this cycle cost no extra API requests, including negative answers. */
 export function cachedPrStackLink(
   ref: PrRef,
   branch: string,

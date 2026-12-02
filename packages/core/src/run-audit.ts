@@ -4,36 +4,22 @@ import { createHash } from 'node:crypto';
 import { lobstahHome } from './paths.js';
 import { withDirLock } from './dir-lock.js';
 
-/**
- * The run audit: one line per run card run, in `run/audit.jsonl`, each naming
- * the hash of the line before it, like the grants ledger (grants.ts). It
- * records what ran and how it ended, and never an input value or a byte of
- * output. An edited or removed line breaks the chain, which shows tampering;
- * it cannot stop a process running as the same user.
- */
-
 export interface RunAuditEntry {
   at: string;
-  /** The run card's decision key. */
   key: string;
   title: string;
   dispatch?: string;
-  /** Who posted the card (the helm), and the trap whose proposal it carries. */
   postedBy: string;
   proposedBy?: string;
   scriptSha256: string;
   cwd: string;
-  /** The passkey that confirmed the Run. */
   credentialId: string;
   exitCode: number;
   timedOut: boolean;
   durationMs: number;
   outputBytes: number;
-  /** How many input values the scrubber replaced. */
   scrubbed: number;
-  /** The previous line's hash, or `genesis`. */
   prev: string;
-  /** sha256 of this line without `hash`. */
   hash: string;
 }
 
@@ -43,7 +29,6 @@ export function runAuditFile(): string {
 
 const lineHash = (entry: Omit<RunAuditEntry, 'hash'>): string => createHash('sha256').update(JSON.stringify(entry)).digest('hex');
 
-/** Every entry, and whether the chain is whole. */
 export function readRunAudit(file = runAuditFile()): { entries: RunAuditEntry[]; intact: boolean } {
   let text = '';
   try {
@@ -71,7 +56,6 @@ export function readRunAudit(file = runAuditFile()): { entries: RunAuditEntry[];
   return { entries, intact };
 }
 
-/** Append one run, chained to the last line. */
 export function appendRunAudit(entry: Omit<RunAuditEntry, 'prev' | 'hash'>, file = runAuditFile()): RunAuditEntry {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   return withDirLock(`${file}.lock`, () => {

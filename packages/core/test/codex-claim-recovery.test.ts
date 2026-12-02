@@ -35,7 +35,6 @@ afterEach(() => {
   removeTempDir(home);
 });
 
-/** A trap of `harness` that has just claimed ID, and the claim's time. */
 function claimed(harness: string): { trap: TrapRegistration; at: number } {
   const worktree = path.join(home, `wt-${harness}`);
   fs.mkdirSync(worktree);
@@ -54,7 +53,6 @@ describe("a Codex trap's unacknowledged claim", () => {
     expect(kinds(at + WAKE - 1)).toEqual([]);
     expect(kinds(at + WAKE)).toEqual([`wake:${ID}`]);
     recordClaimWake(trap, ID, readStatusLog(ID, 'work').at(-1)!.at, at + WAKE);
-    // Woken: no second wake, and no release before its own grace.
     expect(kinds(at + WAKE + RELEASE - 1)).toEqual([]);
     const [release] = unacknowledgedCodexClaims(at + WAKE + RELEASE, opts);
     expect(release).toMatchObject({ kind: 'release', dispatchId: ID });
