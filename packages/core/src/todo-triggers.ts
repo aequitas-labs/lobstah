@@ -6,7 +6,7 @@ import { readRoster, rosterByAddress } from './roster.js';
 import { readTrap, trapByAddress } from './soak.js';
 import { readStatusLog } from './status.js';
 import { trapAvailability } from './trap-availability.js';
-import type { Lane } from './types.js';
+import { TERMINAL_VERBS, type Lane } from './types.js';
 import { TodoError, type TodoTrigger, type TodoTriggerSet, type TodoTriggerTarget } from './todos.js';
 import { latestFollowUp, laneOf } from './worktrees.js';
 
@@ -87,16 +87,13 @@ export function resolveTodoTrigger(target: TodoTriggerTarget): TodoTriggerTarget
   return target;
 }
 
-/** The verbs after which a dispatch reports nothing more; a follow-up runs under its own id. */
-const FINISHED_VERBS: ReadonlySet<string> = new Set(['done', 'failed']);
-
 /**
  * Refuse a trigger on a finished dispatch: it would fire at once, or never.
  * The hint names the follow-up to wait on instead, when one was started.
  */
 function refuseFinishedDispatch(id: string, lane: Lane): void {
   const finished = readStatusLog(id, lane).at(-1)?.verb;
-  if (!finished || !FINISHED_VERBS.has(finished)) return;
+  if (!finished || !TERMINAL_VERBS.includes(finished)) return;
   const followUp = latestFollowUp(id, lane);
   throw new TodoError(
     followUp
@@ -113,15 +110,13 @@ export function todoTriggerLabel(target: TodoTriggerTarget): string {
   return `trap:${target.name} free`;
 }
 
-/** Whether a dispatch reported the verb after the todo was made, or stood at it when the todo was made. */
-function dispatchReached(id: string, verb: string, createdAt: string): TriggerReading {
-  const lane = laneOf(id);
-  if (!lane) return { state: 'lost' };
+function dispatchReached(id: string, verb: Extract<TodoTriggerTarget, { kind: 'dispatch' }>['verb'], createdAt: string): TriggerReading {
   const since = Date.parse(createdAt);
-  const entries = readStatusLog(id, lane);
+  const entries = (['work', 'chore'] as const).flatMap((lane) => readStatusLog(id, lane));
   const latestAtAdd = entries.filter((entry) => Date.parse(entry.at) <= since).at(-1);
-  const reported = latestAtAdd?.verb === verb || entries.some((entry) => entry.verb === verb && Date.parse(entry.at) > since);
-  return reported ? { state: 'met', as: verb } : { state: 'waiting' };
+  const relevantEntries = [...(latestAtAdd ? [latestAtAdd] : []), ...entries.filter((entry) => Date.parse(entry.at) > since)];
+  const reached = relevantEntries.find((entry) => entry.verb === verb || TERMINAL_VERBS.includes(entry.verb));
+  return reached ? { state: 'met', as: reached.verb } : { state: 'waiting' };
 }
 
 /** A merge wait ends on either terminal PR outcome; green requires readable, passing checks. */
