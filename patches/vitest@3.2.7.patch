@@ -1,0 +1,15 @@
+diff --git a/dist/chunks/rpc.-pEldfrD.js b/dist/chunks/rpc.-pEldfrD.js
+index a48eb0174a4fbc508a36c46ff78b0f9bf7ba6295..82b13f7c9fb5cf6f08b1e5fc039c50b230cce921 100644
+--- a/dist/chunks/rpc.-pEldfrD.js
++++ b/dist/chunks/rpc.-pEldfrD.js
+@@ -52,6 +52,10 @@ function createRuntimeRpc(options) {
+ 			if (functionName === "onUnhandledError") message += ` with "${args[0]?.message || args[0]}"`;
+ 			throw new Error(message);
+ 		},
++		// Backport vitest-dev/vitest#8297 on Windows: synchronous CLI tests can
++		// delay result acknowledgements beyond the RPC deadline even when they pass.
++		// Test, hook, and teardown deadlines still bound test execution.
++		timeout: process.platform === "win32" ? -1 : 60_000,
+ 		...options
+ 	}));
+ 	return {
