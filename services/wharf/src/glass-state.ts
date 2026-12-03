@@ -17,6 +17,7 @@ export const glassSchema = `
   ${threadSchema}
   CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS human_requests (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS human_request_open ON human_requests(json_extract(data,'$.state'), json_extract(data,'$.expiresAt'));
   CREATE TABLE IF NOT EXISTS worker_details (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS dispatch_acks (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   ${cardSchema}

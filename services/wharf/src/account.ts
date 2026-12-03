@@ -16,11 +16,14 @@ import type { SlackLink } from './slack-install.js';
 import type { SlackMessageIn } from './slack-ingress.js';
 import { MirrorState, attentionJson, mirrorAnswerKey, mirrorFileKey, mirrorSchema, mirrorSnapshotKey, mirrorTables } from './mirror-state.js';
 import type { MirrorCleanup } from './mirror-state.js';
+import { INDEXED_LOOKUPS_SCHEMA, migrateToIndexedLookups } from './schema.js';
+import { RowMeter, callLabel } from './row-meter.js';
 import { MIRROR_SNAPSHOT_MAX_JSON_BYTES } from '../../../packages/core/src/backend-model.js';
 import { ANSWER_INLINE_MAX_BYTES, MINIMUM_SOCKET_CLIENT, PING_TEXT, PONG_TEXT, SOCKET_EVENTS_PER_MESSAGE, WHARF_SOCKET_PROTOCOL, decodeFrame, encodeFrame, offersSocketProtocol, parseClientMessage } from '../../../packages/core/src/wharf-socket.js';
 import type { CallMessage, CommandMessage, NudgeMessage, ServerSocketMessage, SocketFrame } from '../../../packages/core/src/wharf-socket.js';
 
 const SNAPSHOT_STORE_MS = 60_000;
+const ROW_RECOUNT_MS = 60 * 60_000;
 
 export type Actor = { kind: 'person' | 'boat'; id: string; permissions: Permission[] } | { kind: 'dispatch'; id: string; epoch: number };
 export type SlackActionResult = { done: true } | { form: { title: string; prompt: string } } | { refused: string };
@@ -50,11 +53,13 @@ export class Account extends DurableObject<Env> {
   private cards: Cards;
   private outbox: SlackOutbox;
   private mirrorState: MirrorState;
+  private meter: RowMeter;
   private pushedSeq = 0;
   private pushPending = false;
   private readonly answerWaiters = new Map<string, Array<() => void>>();
   private readonly snapshotStoredAt = new Map<string, number>();
   async fetch(request: Request): Promise<Response> {
+    this.meter.begin('GET wake');
     try {
       requireThat(request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket', 400, 'websocket upgrade required');
       const c: Command = JSON.parse(request.headers.get('X-Wharf-Command') ?? '{}');
@@ -83,6 +88,7 @@ export class Account extends DurableObject<Env> {
     }
   }
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
+    this.meter.begin(socketLabel(data));
     const a = socket.deserializeAttachment() as SocketAttachment | null;
     if (!a || a.protocol !== WHARF_SOCKET_PROTOCOL) return void socket.close(CLOSE_POLICY_VIOLATION,'unknown socket');
     if (!await this.socketAllowed(a)) return void socket.close(CLOSE_POLICY_VIOLATION,'credential expired or revoked');
@@ -248,6 +254,7 @@ export class Account extends DurableObject<Env> {
     await this.scheduleAlarm();
   }
   async alarm() {
+    this.meter.begin('alarm');
     if (this.get('deleted')) return;
     const now = Date.now();
     const account = this.ctx.id.name;
@@ -275,6 +282,7 @@ export class Account extends DurableObject<Env> {
   }
   async handle(command: string): Promise<string> { return JSON.stringify(await this.request(JSON.parse(command))); }
   async request(c: Command): Promise<StoredResult> {
+    this.meter.begin(callLabel(c.method, c.path));
     try {
       return c.path === 'boats' && c.method === 'POST' ? await this.issue(c)
         : c.path === 'claims' && c.method === 'POST' ? await this.claim(c) : await this.command(c);
@@ -295,7 +303,7 @@ export class Account extends DurableObject<Env> {
       } catch { }
     }
   }
-  async deliverSlack(): Promise<void> { await this.outbox.drain(); }
+  async deliverSlack(): Promise<void> { this.meter.begin('slack delivery'); await this.outbox.drain(); }
   private cardBoat(card: GlassCard): string | undefined {
     const name = (id: string | null | undefined) => (id ? this.ctx.storage.sql.exec<{ name: string }>('SELECT name FROM boats WHERE id=?', id).toArray()[0]?.name : undefined);
     if (card.source.startsWith('boat:')) return name(card.source.slice(5));
@@ -321,10 +329,11 @@ export class Account extends DurableObject<Env> {
     return this.outbox.kinds(person);
   }
   async slackMessage(person: string, message: SlackMessageIn): Promise<{ request?: string; ignored?: string }> {
+    this.meter.begin('slack message');
     let call: string | undefined;
     const result = this.ctx.storage.transactionSync(() => {
       requireThat(!this.get('deleted'), 410, 'account deleted');
-      const now = Date.now(); this.expire(now); this.capacity();
+      const now = Date.now(); this.expire(now); this.capacity(now);
       const mac = this.macHelm(now);
       const preferred = this.seat(now);
       const { relay, ...recorded } = this.glass.slackMessage(message, person, now, mac?.grounds ?? (preferred && !preferred.mirror ? preferred.grounds : undefined), mac);
@@ -337,6 +346,7 @@ export class Account extends DurableObject<Env> {
     return result;
   }
   async slackAction(person: string, handle: string, answer?: string): Promise<SlackActionResult> {
+    this.meter.begin('slack action');
     const result = this.ctx.storage.transactionSync((): SlackActionResult => {
       requireThat(!this.get('deleted'), 410, 'account deleted');
       const now = Date.now(); this.expire(now);
@@ -386,25 +396,37 @@ export class Account extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS configured_workers (id TEXT PRIMARY KEY, boat TEXT NOT NULL, target TEXT NOT NULL, seen INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS worker_nicknames (worker TEXT PRIMARY KEY, nickname TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS unservable (dispatch TEXT PRIMARY KEY, repo TEXT NOT NULL, note TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS dispatches (id TEXT PRIMARY KEY, data TEXT NOT NULL, state TEXT NOT NULL, worker TEXT, boat TEXT, epoch INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0, hash TEXT, nonce TEXT);
+      CREATE TABLE IF NOT EXISTS dispatches (id TEXT PRIMARY KEY, data TEXT NOT NULL, state TEXT NOT NULL, worker TEXT, boat TEXT, epoch INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0, hash TEXT, nonce TEXT, parent TEXT);
       CREATE INDEX IF NOT EXISTS dispatch_worker ON dispatches(worker, state);
+      CREATE INDEX IF NOT EXISTS dispatch_state ON dispatches(state, lease);
       CREATE TABLE IF NOT EXISTS reports (seq INTEGER PRIMARY KEY AUTOINCREMENT, dispatch TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS report_dispatch ON reports(dispatch, seq);
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, dispatch TEXT, at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS event_details (seq INTEGER PRIMARY KEY, note TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS idem (actor TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, at INTEGER, PRIMARY KEY(actor,key));
       CREATE TABLE IF NOT EXISTS recoveries (id TEXT PRIMARY KEY, dispatch TEXT NOT NULL, epoch INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS recovery_dispatch ON recoveries(dispatch);
       CREATE TABLE IF NOT EXISTS claims (dispatch TEXT NOT NULL, epoch INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(dispatch,epoch));
       CREATE TABLE IF NOT EXISTS catch_context (dispatch TEXT PRIMARY KEY, claim_helm INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS assistance_results (child TEXT PRIMARY KEY, parent TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS assistance_stops (child TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, dispatch TEXT NOT NULL, text TEXT NOT NULL, received INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS message_dispatch ON messages(dispatch, received);
       CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, dispatch TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS file_dispatch ON files(dispatch);
       ${glassSchema}
       ${mirrorSchema}
     `);
     ctx.storage.sql.exec('INSERT OR IGNORE INTO meta VALUES (?,?)', 'generation', crypto.randomUUID());
+    this.meter = new RowMeter({ load: () => JSON.parse(this.get('rows-today') ?? 'null') ?? undefined, save: (day) => this.set('rows-today', JSON.stringify(day)) },
+      (line) => console.log(JSON.stringify(line)));
+    this.meter.watch(ctx.storage.sql);
     if (!ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(idem)').toArray().some((c) => c.name === 'at')) ctx.storage.sql.exec('ALTER TABLE idem ADD COLUMN at INTEGER');
     ctx.storage.sql.exec("DELETE FROM meta WHERE key IN ('budget','mirror-budget','mirror-watched')");
+    if (this.get('schema') !== INDEXED_LOOKUPS_SCHEMA) {
+      migrateToIndexedLookups(ctx.storage.sql);
+      this.set('schema', INDEXED_LOOKUPS_SCHEMA);
+    }
     this.threads = new Threads(ctx.storage.sql, { person: () => ctx.id.name ?? 'owner', remindMs: () => (JSON.parse(this.get('helm') ?? 'null')?.remindSecs ?? DEFAULT_HELM_REMIND_SECS) * 1000, helm: (c, a, n) => this.helm(c, a, n), event: (k, d, note) => this.event(k, d, note) });
     this.glass = new GlassState(ctx.storage.sql, { threadGrounds: () => [...new Set([...this.helmSeats().filter((seat) => seat.until > Date.now() && !seat.mirror && seat.grounds).map((seat) => seat.grounds!), ...this.threads.summaries(Date.now()).map(t => t.grounds)])], messageLimits: () => ({ maxBytes: Math.min(10 * 1024 * 1024, Number(this.env.MAX_FILE_BYTES)), maxFiles: 8, textMax: 20000, extensions: Object.keys(MESSAGE_FILE_TYPES) }), threads: (n) => this.threads.summaries(n), threadCheck: (id, g) => this.threads.checkCard(id, g), threadLink: (id, key, n) => this.threads.linkCard(id, key, n), helm: (c, a, n) => this.helm(c, a, n), read: (a) => this.requirePermission(a, 'read'), work: (a) => this.requirePermission(a, 'work'), event: (k, d, note) => this.event(k, d, note),
       helmLive: (now) => this.helmLive(now), slackUpdate: (request, update, now) => this.outbox.repost(request, update, now) });
@@ -545,7 +567,7 @@ export class Account extends DurableObject<Env> {
     const input = JSON.parse(d.data) as DispatchInput; const target = this.targetBoat(input);
     const unservable = this.ctx.storage.sql.exec<{ repo: string; note: string }>('SELECT repo,note FROM unservable WHERE dispatch=?', d.id).toArray()[0];
     const status = this.lastReport(d.id), ack = this.glass.dispatchAck(d.id, status?.at);
-    const assistance = this.ctx.storage.sql.exec<DispatchRow>(`SELECT * FROM dispatches WHERE json_extract(data,'$.target.parentDispatch')=? ORDER BY rowid LIMIT 32`, d.id).toArray().map((child) => ({ id: child.id, state: child.state, note: this.lastReport(child.id)?.note, files: this.ctx.storage.sql.exec<{ id: string; name: string; size: number }>('SELECT id,name,size FROM files WHERE dispatch=? AND ready=1 LIMIT 32', child.id).toArray() }));
+    const assistance = this.ctx.storage.sql.exec<DispatchRow>(`SELECT * FROM dispatches WHERE parent=? ORDER BY rowid LIMIT 32`, d.id).toArray().map((child) => ({ id: child.id, state: child.state, note: this.lastReport(child.id)?.note, files: this.ctx.storage.sql.exec<{ id: string; name: string; size: number }>('SELECT id,name,size FROM files WHERE dispatch=? AND ready=1 LIMIT 32', child.id).toArray() }));
     return { ...input, ...(assistance.length ? { assistance } : {}), state: d.state, status, ...(ack ? { ack } : {}), ...(d.worker ? { workerId: d.worker } : {}), ...(d.boat ? { claimedBoat: d.boat } : {}), ...(target ? { boatName: target.name } : {}), ...(unservable ? { unservable } : {}) };
   }
   private authenticate(c: Command, hash: string, now: number): Actor {
@@ -607,10 +629,17 @@ export class Account extends DurableObject<Env> {
     if (oldest && (oldest.at ?? UNTIMED_IDEM_RECORD_AT) <= now - IDEM_WINDOW_MS) this.ctx.storage.sql.exec('DELETE FROM idem WHERE rowid=?', oldest.id);
   }
   private budget(now: number) { this.spend('account', Number(this.env.REQUESTS_PER_MINUTE), now, 'account rate limit'); }
-  private capacity() {
+  private capacity(now: number) {
+    requireThat(this.ctx.storage.sql.databaseSize < Number(this.env.MAX_ACCOUNT_BYTES), 507, 'account storage limit');
+    const counted = JSON.parse(this.get('row-count') ?? 'null') as { rows: number; at: number } | null;
+    const rows = counted && now - counted.at < ROW_RECOUNT_MS ? counted.rows : this.countRows(now);
+    requireThat(rows < Number(this.env.MAX_ROWS), 507, 'account storage limit');
+  }
+  private countRows(now: number): number {
     const tables = ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'recoveries', 'claims', 'catch_context', 'messages', 'assistance_results', 'assistance_stops', 'files', ...glassTables, ...mirrorTables];
-    const count = tables.reduce((n, t) => n + this.ctx.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${t}`).one().n, 0);
-    requireThat(count < Number(this.env.MAX_ROWS) && this.ctx.storage.sql.databaseSize < Number(this.env.MAX_ACCOUNT_BYTES), 507, 'account storage limit');
+    const rows = tables.reduce((n, t) => n + this.ctx.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${t}`).one().n, 0);
+    this.set('row-count', JSON.stringify({ rows, at: now }));
+    return rows;
   }
   async command(c: Command, credentialHash?: string): Promise<StoredResult> {
     const hash = credentialHash ?? await digest(c.token.startsWith('d.') || c.token.startsWith('b.') ? c.token.split('.').at(-1)! : c.token);
@@ -621,17 +650,18 @@ export class Account extends DurableObject<Env> {
       const actor = this.authenticate(c, hash, now); this.budget(now);
       this.authorize(c, actor);
       if (c.method === 'GET' && (c.path === 'glass' || c.path === 'threads' || c.path.startsWith('threads/'))) return this.execute(c, actor, now);
+      const evented = this.newestSeq();
       this.expire(now);
       if (c.method !== 'GET') {
         requireThat(c.key && /^[A-Za-z0-9_-]{1,128}$/.test(c.key), 400, 'Idempotency-Key required');
         const previous = this.ctx.storage.sql.exec<{ fingerprint: string; result: string }>('SELECT * FROM idem WHERE actor=? AND key=?', `${actor.kind}:${actor.id}`, c.key).toArray()[0];
         if (previous) { requireThat(previous.fingerprint === fingerprint, 409, 'idempotency key reused with different request'); return JSON.parse(previous.result); }
-        this.capacity();
+        this.capacity(now);
       }
       this.availability(now);
       const result = this.execute(c, actor, now);
       this.availability(now);
-      this.cards.project(now);
+      if (changesCards(c, result) || this.newestSeq() !== evented) this.cards.project(now);
       if (c.method !== 'GET') {
         this.ctx.storage.sql.exec('INSERT INTO idem(actor,key,fingerprint,result,at) VALUES (?,?,?,?,?)', `${actor.kind}:${actor.id}`, c.key!, fingerprint, JSON.stringify(result), now);
         this.trimIdem(now);
@@ -757,6 +787,7 @@ export class Account extends DurableObject<Env> {
       requireThat(b.boat === undefined, 400, 'boat credentials cannot select another boat');
       this.ctx.storage.sql.exec(w.target ? 'UPDATE configured_workers SET seen=? WHERE id=?' : 'UPDATE workers SET seen=? WHERE id=?', now, w.id);
       this.ctx.storage.sql.exec("UPDATE dispatches SET lease=? WHERE worker=? AND boat=? AND state='active'", now + LEASE_MS, w.id, actor.id);
+      if (w.seen + LEASE_MS <= now) this.cards.project(now);
       return ok();
     }
     if (c.path === 'dispatches' && c.method === 'POST') {
@@ -770,7 +801,7 @@ export class Account extends DurableObject<Env> {
         requireThat(['queued', 'active'].includes(parent.state), 409, 'assistance parent has ended');
         requireThat(!origin.grounds || origin.grounds === d.target.grounds, 400, 'assistance parent belongs to another grounds');
       }
-      this.ctx.storage.sql.exec("INSERT INTO dispatches(id,data,state) VALUES (?,?,'queued')", d.id, JSON.stringify(d)); this.event('queued', d.id); return ok(d);
+      this.ctx.storage.sql.exec("INSERT INTO dispatches(id,data,state,parent) VALUES (?,?,'queued',?)", d.id, JSON.stringify(d), d.target?.parentDispatch ?? null); this.event('queued', d.id); return ok(d);
     }
     if (c.path === 'dispatches' && c.method === 'GET') {
       this.requirePermission(actor, 'read');
@@ -857,7 +888,7 @@ export class Account extends DurableObject<Env> {
       }
       if (action === 'files' && c.method === 'GET' && parts[3]) {
         const f = this.ctx.storage.sql.exec<FileRow>(`SELECT f.* FROM files f LEFT JOIN dispatches child ON child.id=f.dispatch WHERE f.id=? AND f.ready=1
-          AND (f.dispatch=? OR (child.state='done' AND json_extract(child.data,'$.target.parentDispatch')=?))`, identifier(parts[3]), d.id, d.id).toArray()[0];
+          AND (f.dispatch=? OR (child.state='done' AND child.parent=?))`, identifier(parts[3]), d.id, d.id).toArray()[0];
         requireThat(f, 404, 'file not found'); return ok(f);
       }
       if (action === 'files' && c.method === 'POST') {
@@ -889,7 +920,7 @@ export class Account extends DurableObject<Env> {
   }
 
   private stopAssistanceChildren(parent: string): void {
-    for (const child of this.ctx.storage.sql.exec<DispatchRow>(`SELECT * FROM dispatches WHERE state IN ('queued','active') AND json_extract(data,'$.target.parentDispatch')=?`, parent).toArray()) {
+    for (const child of this.ctx.storage.sql.exec<DispatchRow>(`SELECT * FROM dispatches WHERE parent=? AND state IN ('queued','active')`, parent).toArray()) {
       if (child.state === 'queued') { this.ctx.storage.sql.exec("UPDATE dispatches SET state='cancelled' WHERE id=?", child.id); this.event('cancelled', child.id); }
       else if (!this.ctx.storage.sql.exec('SELECT child FROM assistance_stops WHERE child=?', child.id).toArray().length) {
         this.ctx.storage.sql.exec('INSERT INTO assistance_stops VALUES (?)', child.id);
@@ -1026,6 +1057,7 @@ export class Account extends DurableObject<Env> {
     return this.serialFile(() => this.mirrorRoute(c, bytes, meta, credentialHash, throttled)).finally(() => this.afterChange());
   }
   private async mirrorRoute(c: Command, bytes: Uint8Array | undefined, meta: { status?: number; contentType?: string; name?: string; boat?: string }, credentialHash?: string, throttled = false): Promise<string> {
+    this.meter.begin(callLabel(c.method, c.path));
     {
       try {
         requireThat(!c.token.startsWith('d.'), 403, 'mirror routes take a mirror boat credential or a signed-in person');
@@ -1122,6 +1154,7 @@ export class Account extends DurableObject<Env> {
   }
   async upload(command: string, bytes: Uint8Array): Promise<string> {
     return this.serialFile(async () => {
+      this.meter.begin('POST upload');
       try {
         const c: Command = JSON.parse(command);
         if (c.path.startsWith('threads/')) { const name = object(c.body).name; requireThat(typeof name === 'string' && messageFileType(name, bytes), 415, 'File content does not match an accepted type'); }
@@ -1185,6 +1218,22 @@ function closeUnavailableSocket(socket: WebSocket) {
 }
 
 function isGlass(c: Command): boolean { return c.token.startsWith('browser:'); }
+
+function socketLabel(data: string | ArrayBuffer): string {
+  if (typeof data !== 'string') return 'socket frame';
+  if (data === PING_TEXT) return 'socket ping';
+  const message = parseClientMessage(data);
+  if ('invalid' in message) return 'socket invalid';
+  return message.t === 'command' ? `socket ${callLabel(message.method, message.path)}` : `socket ${message.t}`;
+}
+
+const KEEPALIVE = /^(workers\/renew|helm\/renew|helm\/take|dispatches\/[^/]+\/heartbeat)$/;
+const BOAT_CARDS = /^cards(\/answers\/[^/]+)?$/;
+
+function changesCards(c: Command, result: StoredResult): boolean {
+  if (c.method === 'GET' || KEEPALIVE.test(c.path) || BOAT_CARDS.test(c.path)) return false;
+  return !(c.path === '_claim' && result.value === null);
+}
 
 function socketTags(actor: Actor, c: Command): string[] {
   if (actor.kind === 'boat') return ['boat', `boat:${actor.id}`];

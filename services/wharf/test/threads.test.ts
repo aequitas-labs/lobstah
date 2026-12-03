@@ -4,7 +4,7 @@ import type { Account } from '../src/account.js';
 import type { ThreadView, ThreadSummary } from '../../../packages/core/src/thread-model.js';
 import { glassTables } from '../src/glass-state.js';
 import { authFixtures } from './auth-fixture.js';
-import { rowsWritten } from './rows-written.js';
+import { rowsWritten } from './rows.js';
 let sequence = 0;
 const ID = 'abcdef01-1234-4000-8000-abcdef012345';
 const token = 'test-helm-a';

@@ -1,0 +1,23 @@
+export const INDEXED_LOOKUPS_SCHEMA = 'indexed-lookups-1';
+
+export function hasColumn(sql: SqlStorage, table: string, column: string): boolean {
+  return sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray().some((c) => c.name === column);
+}
+
+export function migrateToIndexedLookups(sql: SqlStorage): void {
+  if (!hasColumn(sql, 'dispatches', 'parent')) {
+    sql.exec('ALTER TABLE dispatches ADD COLUMN parent TEXT');
+    sql.exec("UPDATE dispatches SET parent=json_extract(data,'$.target.parentDispatch') WHERE json_extract(data,'$.target.parentDispatch') IS NOT NULL");
+  }
+  sql.exec('CREATE INDEX IF NOT EXISTS dispatch_parent ON dispatches(parent)');
+  if (!hasColumn(sql, 'card_answers', 'state')) {
+    sql.exec('ALTER TABLE card_answers ADD COLUMN state TEXT');
+    sql.exec('ALTER TABLE card_answers ADD COLUMN at TEXT');
+    sql.exec("UPDATE card_answers SET state=json_extract(data,'$.state'), at=json_extract(data,'$.at')");
+  }
+  sql.exec(`
+    CREATE INDEX IF NOT EXISTS card_answer_source ON card_answers(source, state, at);
+    CREATE INDEX IF NOT EXISTS card_answer_state ON card_answers(state, at);
+    CREATE INDEX IF NOT EXISTS card_answer_card ON card_answers(card);
+  `);
+}

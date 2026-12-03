@@ -4,7 +4,7 @@ import { digest } from '../src/protocol.js';
 import { boatPermissions } from '../src/permissions.js';
 import type { Account } from '../src/account.js';
 import { IDEM_WINDOW_MS } from '../src/account.js';
-import { rowsWritten } from './rows-written.js';
+import { rowsWritten } from './rows.js';
 import { WharfBackend } from '../../../packages/core/src/wharf-backend.js';
 import { authFixtures } from './auth-fixture.js';
 let key = 0;
