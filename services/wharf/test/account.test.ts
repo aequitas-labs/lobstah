@@ -420,7 +420,7 @@ describe('idem records', () => {
   const sql = <T extends Record<string, SqlStorageValue>>(statement: string, ...bindings: SqlStorageValue[]) =>
     runInDurableObject(stub(), (_instance: Account, state) => state.storage.sql.exec<T>(statement, ...bindings).toArray());
   const keys = async () => (await sql<{ key: string }>('SELECT key FROM idem ORDER BY rowid')).map((r) => r.key);
-  const renew = (k: string) => call('helm/renew', {}, pat, k);
+  const retake = (k: string) => call('helm/take', { session: 'helm' }, pat, k);
   const expired = Date.now() - IDEM_WINDOW_MS - 1;
 
   it('replays a retry inside the window: one dispatch, the first result', async () => {
@@ -435,21 +435,27 @@ describe('idem records', () => {
   it('drops a record past the window, and one from before records had a time, on the next commands', async () => {
     await sql('DELETE FROM idem');
     await sql("INSERT INTO idem(actor,key,fingerprint,result) VALUES ('person:a','legacy','f','{}')");
-    expect((await renew('first')).status).toBe(200);
+    expect((await retake('first')).status).toBe(200);
     expect(await keys()).toEqual(['first']);
     await sql("UPDATE idem SET at=? WHERE key='first'", expired);
-    expect((await renew('second')).status).toBe(200);
+    expect((await retake('second')).status).toBe(200);
     expect(await keys()).toEqual(['second']);
-    expect((await renew('third')).status).toBe(200);
+    expect((await retake('third')).status).toBe(200);
     expect(await keys()).toEqual(['second', 'third']);
     await sql("UPDATE idem SET at=? WHERE key='second'", expired);
-    expect((await renew('fourth')).status).toBe(200);
+    expect((await retake('fourth')).status).toBe(200);
     expect(await keys()).toEqual(['third', 'fourth']);
+  });
+
+  it('records no idempotency row for keepalive renewals', async () => {
+    await sql('DELETE FROM idem');
+    expect((await call('helm/renew', {}, pat, 'renewal')).status).toBe(200);
+    expect(await keys()).toEqual([]);
   });
 
   it('trims a backlog one record per command, each costing at most one more row written', async () => {
     const burst = async (prefix: string) => rowsWritten(stub(), async () => {
-      for (let i = 0; i < 10; i++) expect((await renew(`${prefix}-${i}`)).status).toBe(200);
+      for (let i = 0; i < 10; i++) expect((await retake(`${prefix}-${i}`)).status).toBe(200);
     });
     await sql('DELETE FROM idem');
     const fresh = await burst('fresh');

@@ -18,6 +18,7 @@ import { MirrorState, attentionJson, mirrorAnswerKey, mirrorFileKey, mirrorSchem
 import type { MirrorCleanup } from './mirror-state.js';
 import { INDEXED_LOOKUPS_SCHEMA, migrateToIndexedLookups } from './schema.js';
 import { RowMeter, callLabel } from './row-meter.js';
+import { Retention } from './retention.js';
 import { MIRROR_SNAPSHOT_MAX_JSON_BYTES } from '../../../packages/core/src/backend-model.js';
 import { ANSWER_INLINE_MAX_BYTES, MINIMUM_SOCKET_CLIENT, PING_TEXT, PONG_TEXT, SOCKET_EVENTS_PER_MESSAGE, WHARF_SOCKET_PROTOCOL, decodeFrame, encodeFrame, offersSocketProtocol, parseClientMessage } from '../../../packages/core/src/wharf-socket.js';
 import type { CallMessage, CommandMessage, NudgeMessage, ServerSocketMessage, SocketFrame } from '../../../packages/core/src/wharf-socket.js';
@@ -54,6 +55,7 @@ export class Account extends DurableObject<Env> {
   private outbox: SlackOutbox;
   private mirrorState: MirrorState;
   private meter: RowMeter;
+  private retention: Retention;
   private pushedSeq = 0;
   private pushPending = false;
   private readonly answerWaiters = new Map<string, Array<() => void>>();
@@ -262,6 +264,7 @@ export class Account extends DurableObject<Env> {
       this.expire(now); this.threads.maintain(now); this.availability(now);
       const keys = this.mirrorState.expire(account ?? '', now);
       this.cards.project(now);
+      this.retention.pruneWhenDue(now);
       return keys;
     });
     if (account) this.dropMirrorFiles(cleanup);
@@ -421,6 +424,7 @@ export class Account extends DurableObject<Env> {
     this.meter = new RowMeter({ load: () => JSON.parse(this.get('rows-today') ?? 'null') ?? undefined, save: (day) => this.set('rows-today', JSON.stringify(day)) },
       (line) => console.log(JSON.stringify(line)));
     this.meter.watch(ctx.storage.sql);
+    this.retention = new Retention(ctx.storage.sql, { idempotencyWindowMs: IDEM_WINDOW_MS, dropFiles: (fileIds) => this.dropDispatchFiles(fileIds) });
     if (!ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(idem)').toArray().some((c) => c.name === 'at')) ctx.storage.sql.exec('ALTER TABLE idem ADD COLUMN at INTEGER');
     ctx.storage.sql.exec("DELETE FROM meta WHERE key IN ('budget','mirror-budget','mirror-watched')");
     if (this.get('schema') !== INDEXED_LOOKUPS_SCHEMA) {
@@ -652,8 +656,9 @@ export class Account extends DurableObject<Env> {
       if (c.method === 'GET' && (c.path === 'glass' || c.path === 'threads' || c.path.startsWith('threads/'))) return this.execute(c, actor, now);
       const evented = this.newestSeq();
       this.expire(now);
-      if (c.method !== 'GET') {
-        requireThat(c.key && /^[A-Za-z0-9_-]{1,128}$/.test(c.key), 400, 'Idempotency-Key required');
+      if (c.method !== 'GET') requireThat(c.key && /^[A-Za-z0-9_-]{1,128}$/.test(c.key), 400, 'Idempotency-Key required');
+      const recorded = c.method !== 'GET' && recordsIdempotency(c);
+      if (recorded) {
         const previous = this.ctx.storage.sql.exec<{ fingerprint: string; result: string }>('SELECT * FROM idem WHERE actor=? AND key=?', `${actor.kind}:${actor.id}`, c.key).toArray()[0];
         if (previous) { requireThat(previous.fingerprint === fingerprint, 409, 'idempotency key reused with different request'); return JSON.parse(previous.result); }
         this.capacity(now);
@@ -662,10 +667,11 @@ export class Account extends DurableObject<Env> {
       const result = this.execute(c, actor, now);
       this.availability(now);
       if (changesCards(c, result) || this.newestSeq() !== evented) this.cards.project(now);
-      if (c.method !== 'GET') {
+      if (recorded) {
         this.ctx.storage.sql.exec('INSERT INTO idem(actor,key,fingerprint,result,at) VALUES (?,?,?,?,?)', `${actor.kind}:${actor.id}`, c.key!, fingerprint, JSON.stringify(result), now);
         this.trimIdem(now);
       }
+      this.retention.pruneWhenDue(now);
       return result;
     });
   }
@@ -852,6 +858,7 @@ export class Account extends DurableObject<Env> {
         for (const file of report.evidence?.files ?? []) requireThat(this.ctx.storage.sql.exec('SELECT id FROM files WHERE id=? AND dispatch=? AND ready=1', file, d.id).toArray().length, 400, 'evidence file not uploaded to this dispatch');
         if (report.verb === 'paused' && !report.until) report.until = new Date(now + 86400_000).toISOString();
         this.ctx.storage.sql.exec('INSERT INTO reports(dispatch,data) VALUES (?,?)', d.id, JSON.stringify({ ...report, at: new Date(now).toISOString() }));
+        this.retention.trimReports(d.id);
         this.ctx.storage.sql.exec('UPDATE dispatches SET state=?,lease=? WHERE id=?', ['done', 'failed'].includes(report.verb) ? 'done' : 'active', this.boatCanWork(d.boat) ? now + LEASE_MS : d.lease, d.id);
         this.event(report.verb, d.id);
         if (['done', 'failed'].includes(report.verb)) { this.relayAssistanceResult(d, report); this.stopAssistanceChildren(d.id); }
@@ -953,6 +960,10 @@ export class Account extends DurableObject<Env> {
     if (!result.value) return result;
     const r = object(result.value); const token = `d.${c.account}.${r.id}.${r.epoch}.${secret}`;
     return { ...result, value: { dispatch: r.dispatch, epoch: r.epoch, token, leaseUntil: r.leaseUntil } };
+  }
+  private dropDispatchFiles(fileIds: string[]) {
+    const account = this.ctx.id.name;
+    if (account) this.ctx.waitUntil(this.serialFile(() => this.env.FILES.delete(fileIds.map((id) => `${account}/${id}`))).catch(() => {}));
   }
   private dropMirrorFiles(cleanup: MirrorCleanup) {
     if (cleanup.keys.length) this.ctx.waitUntil(this.serialFile(() => this.env.FILES.delete(cleanup.keys)).catch(() => {}));
@@ -1229,6 +1240,14 @@ function socketLabel(data: string | ArrayBuffer): string {
 
 const KEEPALIVE = /^(workers\/renew|helm\/renew|helm\/take|dispatches\/[^/]+\/heartbeat)$/;
 const BOAT_CARDS = /^cards(\/answers\/[^/]+)?$/;
+
+const RENEWALS = /^(workers\/renew|helm\/renew|dispatches\/[^/]+\/heartbeat)$/;
+
+function recordsIdempotency(c: Command): boolean {
+  if (RENEWALS.test(c.path)) return false;
+  const body = typeof c.body === 'object' && c.body !== null ? c.body as { mirror?: unknown } : {};
+  return !(c.path === 'helm/take' && body.mirror === true);
+}
 
 function changesCards(c: Command, result: StoredResult): boolean {
   if (c.method === 'GET' || KEEPALIVE.test(c.path) || BOAT_CARDS.test(c.path)) return false;

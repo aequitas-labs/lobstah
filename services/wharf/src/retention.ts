@@ -1,0 +1,105 @@
+const DAY_MS = 86400_000;
+
+export const RETENTION = {
+  eventsMs: 7 * DAY_MS,
+  eventsMax: 1000,
+  dispatchesKept: 150,
+  reportsPerDispatch: 50,
+  closedRequestsMs: 7 * DAY_MS,
+  settledAnswersMs: 7 * DAY_MS,
+  pruneEveryMs: 15 * 60_000,
+  rowsPerPass: 200,
+  dispatchesPerPass: 25,
+} as const;
+
+export type PrunedRows = { events: number; dispatches: number; requests: number; answers: number; idempotency: number };
+
+const RECORDS_OF_A_DISPATCH: ReadonlyArray<string> = [
+  'DELETE FROM reports WHERE dispatch=?',
+  'DELETE FROM claims WHERE dispatch=?',
+  'DELETE FROM catch_context WHERE dispatch=?',
+  'DELETE FROM unservable WHERE dispatch=?',
+  'DELETE FROM recoveries WHERE dispatch=?',
+  'DELETE FROM messages WHERE dispatch=?',
+  'DELETE FROM dispatch_acks WHERE id=?',
+  'DELETE FROM assistance_results WHERE child=?',
+  'DELETE FROM assistance_stops WHERE child=?',
+  'DELETE FROM files WHERE dispatch=?',
+  'DELETE FROM dispatches WHERE id=?',
+];
+
+type RetentionHooks = { dropFiles: (fileIds: string[]) => void; idempotencyWindowMs: number };
+
+export class Retention {
+  private prunedAt: number | undefined;
+  constructor(private sql: SqlStorage, private hooks: RetentionHooks) {}
+
+  pruneWhenDue(now: number): PrunedRows | undefined {
+    this.prunedAt ??= Number(this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='pruned-at'").toArray()[0]?.value ?? 0);
+    if (now - this.prunedAt < RETENTION.pruneEveryMs) return undefined;
+    this.prunedAt = now;
+    this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('pruned-at',?)", String(now));
+    return this.prune(now);
+  }
+
+  prune(now: number): PrunedRows {
+    return {
+      events: this.pruneEvents(now),
+      dispatches: this.pruneDispatches(),
+      requests: this.pruneClosedRequests(now),
+      answers: this.pruneSettledAnswers(now),
+      idempotency: this.pruneIdempotency(now),
+    };
+  }
+
+  trimReports(dispatch: string): void {
+    const oldestKept = this.sql.exec<{ seq: number }>('SELECT seq FROM reports WHERE dispatch=? ORDER BY seq DESC LIMIT 1 OFFSET ?', dispatch, RETENTION.reportsPerDispatch - 1).toArray()[0];
+    if (oldestKept) this.sql.exec('DELETE FROM reports WHERE dispatch=? AND seq<?', dispatch, oldestKept.seq);
+  }
+
+  private pruneEvents(now: number): number {
+    const oldest = this.sql.exec<{ seq: number; at: string }>('SELECT seq,at FROM events ORDER BY seq LIMIT 1').toArray()[0];
+    if (!oldest) return 0;
+    const newest = this.sql.exec<{ seq: number }>('SELECT max(seq) AS seq FROM events').one().seq;
+    const firstKeptSeq = newest - RETENTION.eventsMax + 1;
+    const keptSince = new Date(now - RETENTION.eventsMs).toISOString();
+    if (oldest.seq >= firstKeptSeq && oldest.at >= keptSince) return 0;
+    const deleted = this.sql.exec('DELETE FROM events WHERE seq IN (SELECT seq FROM events ORDER BY seq LIMIT ?) AND (seq<? OR at<?) RETURNING seq', RETENTION.rowsPerPass, firstKeptSeq, keptSince).toArray().length;
+    const remaining = this.sql.exec<{ seq: number | null }>('SELECT min(seq) AS seq FROM events').one().seq ?? newest + 1;
+    this.sql.exec('DELETE FROM event_details WHERE seq<?', remaining);
+    return deleted;
+  }
+
+  private pruneDispatches(): number {
+    const newest = this.sql.exec<{ rowid: number | null }>('SELECT max(rowid) AS rowid FROM dispatches').one().rowid ?? 0;
+    const prunable = this.sql.exec<{ id: string }>(`SELECT d.id FROM dispatches d NOT INDEXED WHERE d.rowid<=? AND d.state IN ('done','cancelled')
+      AND NOT EXISTS (SELECT 1 FROM dispatches p WHERE p.id=d.parent AND p.state IN ('queued','active'))
+      AND NOT EXISTS (SELECT 1 FROM dispatches c WHERE c.parent=d.id AND c.state IN ('queued','active')) ORDER BY d.rowid LIMIT ?`,
+    newest - RETENTION.dispatchesKept, RETENTION.dispatchesPerPass).toArray();
+    for (const { id } of prunable) {
+      const files = this.sql.exec<{ id: string }>('SELECT id FROM files WHERE dispatch=?', id).toArray().map((f) => f.id);
+      for (const statement of RECORDS_OF_A_DISPATCH) this.sql.exec(statement, id);
+      if (files.length) this.hooks.dropFiles(files);
+    }
+    return prunable.length;
+  }
+
+  private pruneClosedRequests(now: number): number {
+    return this.sql.exec(`DELETE FROM human_requests WHERE id IN (SELECT id FROM human_requests
+      WHERE json_extract(data,'$.state') IN ('fulfilled','expired') AND json_extract(data,'$.expiresAt')<? LIMIT ?) RETURNING id`,
+    new Date(now - RETENTION.closedRequestsMs).toISOString(), RETENTION.rowsPerPass).toArray().length;
+  }
+
+  private pruneSettledAnswers(now: number): number {
+    return this.sql.exec("DELETE FROM card_answers WHERE id IN (SELECT id FROM card_answers WHERE state IN ('applied','refused','expired') AND at<? LIMIT ?) RETURNING id",
+      new Date(now - RETENTION.settledAnswersMs).toISOString(), RETENTION.rowsPerPass).toArray().length;
+  }
+
+  private pruneIdempotency(now: number): number {
+    const expiredBefore = now - this.hooks.idempotencyWindowMs;
+    const oldest = this.sql.exec<{ at: number | null }>('SELECT at FROM idem ORDER BY rowid LIMIT 1').toArray()[0];
+    if (!oldest || (oldest.at !== null && oldest.at > expiredBefore)) return 0;
+    return this.sql.exec('DELETE FROM idem WHERE rowid IN (SELECT rowid FROM idem ORDER BY rowid LIMIT ?) AND (at IS NULL OR at<=?) RETURNING key',
+      RETENTION.rowsPerPass, expiredBefore).toArray().length;
+  }
+}
