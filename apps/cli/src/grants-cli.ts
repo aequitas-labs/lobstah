@@ -331,7 +331,9 @@ export function checkCall(call: CallInput, cwd: string, sessionOnly = false): st
       { harness: signedOnHarness, tool: call.tool, input: call.input, cwd, trap: trap.name ?? trap.trapId },
       { ...(call.session ? { session: call.session } : {}), ...(call.callId ? { callId: call.callId } : {}) },
     );
-    return g?.mode === 'always' && g.tools !== undefined ? [g.id] : undefined;
+    const grantsThisExactToolCall = g?.command !== undefined;
+    const grantsThisToolFamily = g?.mode === 'always' && g.tools !== undefined;
+    return g && (grantsThisExactToolCall || grantsThisToolFamily) ? [g.id] : undefined;
   }
   const { grants, intact } = listGrants();
   const roots = checkoutRoots();

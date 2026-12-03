@@ -357,6 +357,58 @@ describe('lobstah hook permission-request', () => {
   });
 });
 
+describe('a glass grant for a Codex connector call', () => {
+  const session = 'connector-trap';
+  const dispatch = 'connector-job';
+  const issue = { team: 'BAS', title: 'Track the fixture', priority: 3, labels: ['chore'], assignee: null, links: [{ title: 'PR #1', url: 'https://example.com/pr/1' }] };
+  const askedCall = `mcp__codex_apps__linear_save_issue(${JSON.stringify(issue, null, 1).replace(/\n\s*/g, ' ')})`;
+
+  function grantedInGlass(option: 'Allow once' | 'Allow always'): { worktree: string } {
+    const t = trap(session, 'codex');
+    enqueue({ id: dispatch, repo: 'web', brief: 'File the tracking issue' });
+    claimBait(trapBySession(session)!);
+    const card = askPermission({ dispatch, lane: 'work', ask: { command: askedCall, harness: 'codex', trap: t.name, session, tool: 'Bash' } });
+    answerKey(card.key, { option, by: 'glass' });
+    return t;
+  }
+
+  function codexHook(event: 'pre-tool-use' | 'permission-request', cwd: string, tool: string, toolInput: Record<string, unknown>) {
+    const result = run(['hook', event], {
+      session_id: session, turn_id: 'codex-turn', hook_event_name: event === 'pre-tool-use' ? 'PreToolUse' : 'PermissionRequest',
+      cwd, transcript_path: null, model: 'fixture-model', permission_mode: 'default', tool_name: tool, tool_input: toolInput,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  }
+
+  it('Allow once approves the retried call through the PermissionRequest hook, once', () => {
+    const { worktree } = grantedInGlass('Allow once');
+    const [grant] = listGrants().grants;
+    expect(codexHook('pre-tool-use', worktree, 'mcp__codex_apps__linear__save_issue', { ...issue })).toBe('');
+    expect(listGrants().grants[0]?.uses).toBe(0);
+    expect(JSON.parse(codexHook('permission-request', worktree, 'mcp__codex_apps__linear__save_issue', { ...issue }))).toEqual(ALLOW);
+    expect(listGrants({ all: true }).grants.find((g) => g.id === grant!.id)?.uses).toBe(1);
+    expect(codexHook('permission-request', worktree, 'mcp__codex_apps__linear__save_issue', { ...issue })).toBe('');
+  });
+
+  it('leaves other connector calls to the Codex reviewer', () => {
+    const { worktree } = grantedInGlass('Allow once');
+    expect(codexHook('permission-request', worktree, 'mcp__codex_apps__linear__save_issue', { ...issue, title: 'Another issue' })).toBe('');
+    expect(codexHook('permission-request', worktree, 'mcp__codex_apps__linear__save_issue', { ...issue, state: 'Done' })).toBe('');
+    expect(codexHook('permission-request', worktree, 'mcp__codex_apps__linear__delete_issue', { ...issue })).toBe('');
+    expect(codexHook('permission-request', worktree, 'mcp__codex_apps__github__save_issue', { ...issue })).toBe('');
+    expect(codexHook('permission-request', worktree, 'Bash', { command: 'gh issue create --title "Track the fixture"' })).toBe('');
+    expect(listGrants().grants[0]?.uses).toBe(0);
+  });
+
+  it('Allow always approves the same exact call again and nothing wider', () => {
+    const { worktree } = grantedInGlass('Allow always');
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(JSON.parse(codexHook('permission-request', worktree, 'mcp__codex_apps__linear__save_issue', { ...issue }))).toEqual(ALLOW);
+    expect(codexHook('permission-request', worktree, 'mcp__codex_apps__linear__save_issue', { ...issue, priority: 1 })).toBe('');
+  });
+});
+
 describe('lobstah hook grant-check (the Claude Code mod)', () => {
   it('names the grants that cover a call, for a command and for a write', () => {
     const { worktree } = trap('claude-trap', 'claude');
