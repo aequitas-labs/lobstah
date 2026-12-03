@@ -12,7 +12,6 @@
     <link rel="icon" type="image/png" href="assets/favicon.png" />
     <link rel="apple-touch-icon" href="assets/icon-192.png" />
     <!-- head:meta -->
-    <!-- Motion is opt-in: without this class the scene stands still. -->
     <script>
       (function () {
         var still = false;
@@ -22,13 +21,11 @@
         if (!still && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('motion');
       })();
     </script>
-    <!-- scripts/build-site.mjs inlines site.css here, after the glass's tokens and card rules -->
     <link rel="stylesheet" href="./site.css" />
   </head>
   <body>
     <svg width="0" height="0" class="defs" aria-hidden="true" focusable="false">
       <defs>
-        <!-- One wave, 24 crests in 1200 units: the line alone, and the same line closed below for the fill. Shifting either by half its width joins without a seam. -->
         <path
           id="wave-line"
           d="M0 7q12.5-7 25 0t25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0 25 0"
@@ -40,7 +37,6 @@
       </defs>
     </svg>
 
-    <!-- The bar: see-through at the top of the page; the script fixes it to the screen, with the install button, once the story has passed. -->
     <header class="top">
       <div class="bar">
         <span class="brand"><img class="mark" src="assets/favicon.png" width="22" height="22" alt="" />lobstah</span>
@@ -53,10 +49,6 @@
       </div>
     </header>
 
-    <!--
-      The story: one scene, pinned behind the copy, that the scroll plays from
-      sunrise to the haul. Five beats. The captions sit in the sky, clear of the water.
-    -->
     <section class="story" id="story" data-beat="0">
       <div class="pin">
         <div
@@ -131,7 +123,6 @@
             <svg class="wave drift" viewBox="0 0 1200 15" preserveAspectRatio="none"><use href="#wave-fill" /></svg>
           </div>
 
-          <!-- In front of the water: the lobster in each hauled trap, with its star. -->
           <div class="drop riders d1">
             <div class="sink">
               <span class="pet-art small"><span class="sprite"></span><img class="star" src="assets/star.png" alt="" /></span>
@@ -149,13 +140,11 @@
           </div>
         </div>
 
-        <!-- Labels and notes sit outside the world, so the zoom does not scale their text. -->
         <div class="notes" aria-hidden="true">
           <span class="badge tag d1">fix the flaky login test</span>
           <span class="badge tag d2">add a session cache</span>
           <span class="badge tag d3">answer the review on #212</span>
 
-          <!-- The middle buoy's note: working, then a question with an answer picked, then answered. -->
           <div class="card note mid work">
             <span class="badge">working</span><span class="dots"><i></i><i></i><i></i></span>
           </div>
@@ -169,13 +158,11 @@
             </ul>
           </div>
 
-          <!-- At the haul each trap says something different. -->
           <div class="card note end d1"><span class="badge ok">catch</span><b>PR #212 · 8/8</b><span class="by">Claude Code</span></div>
           <div class="card note end d2"><span class="badge ok">answered</span><b>Redis · PR #214</b><span class="by">Codex</span></div>
           <div class="card note end d3"><span class="badge ok">catch</span><b>review answered</b><span class="by">Claude Code</span></div>
         </div>
 
-        <!-- Captions: fixed in the sky, one at a time. -->
         <div class="caps">
           <div class="cap c1">
             <h2>Set the traps.</h2>
@@ -218,7 +205,6 @@
     </section>
 
     <main>
-      <!-- How it works: the daemon, then the two ways to run it -->
       <section class="sec" id="how">
         <h2>How it works</h2>
         <p class="lead">A daemon does the watching, with no model in the loop.</p>
@@ -244,7 +230,6 @@
         <p class="fine">Both run on the same daemon. Start with the router and add a helm when you like.</p>
       </section>
 
-      <!-- Harness -->
       <section class="sec harness" id="harness">
         <div class="trap-pic">
           <img data-art="trap" data-sizes="(min-width: 720px) 300px, 180px" alt="" />
@@ -260,7 +245,6 @@
         </div>
       </section>
 
-      <!-- Integrations: one row of groups that scrolls sideways -->
       <section class="sec" id="integrations">
         <h2>Integrations</h2>
         <div class="scroller" tabindex="0" role="group" aria-label="Integrations">
@@ -304,11 +288,10 @@
         </div>
       </section>
 
-      <!-- wharf:start (held out of the page until the wharf ships; `--wharf` includes it) -->
+      <!-- wharf:start -->
       <section class="sec" id="wharf">
         <h2>The wharf</h2>
         <p class="lead">A wharf manages a fleet of machines, each working its own traps.</p>
-        <!-- The fleet, from a little above the water: three boats at three distances, each working its own buoys. The view never moves; the boats do. -->
         <figure
           class="fleet"
           role="img"
@@ -454,7 +437,6 @@
       </section>
       <!-- wharf:end -->
 
-      <!-- Get started -->
       <section class="sec start" id="start">
         <h2>Get started</h2>
         <p class="lead">One paste, then go do something else.</p>
@@ -479,7 +461,6 @@
       </p>
     </footer>
 
-    <!-- The lobster strip: the glass's own lobster, each with its star. It sits at the very bottom of the page. -->
     <div class="strip">
       <span class="lob l1" aria-hidden="true"
         ><span class="pet-art"><span class="sprite"></span><img class="star" src="assets/star.png" alt="" /></span
@@ -492,7 +473,6 @@
       ></span>
     </div>
 
-    <!-- scripts/build-site.mjs bundles src/main.ts and inlines it here -->
     <script src="./src/main.ts"></script>
   </body>
 </html>

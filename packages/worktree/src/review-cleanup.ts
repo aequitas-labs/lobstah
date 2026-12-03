@@ -15,7 +15,6 @@ const real = (p: string) => {
 const same = (a: string, b: string) => process.platform === 'win32'
   ? real(a).toLowerCase() === real(b).toLowerCase() : real(a) === real(b);
 
-/** Release only a finished review's own disposable checkout; its records and branch stay. */
 export async function releaseReviewWorktree(id: string, lane: Lane, log: (m: string) => void): Promise<boolean> {
   try {
     return await releaseFinishedReview(id, lane, log);

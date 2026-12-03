@@ -4,11 +4,6 @@ import { html } from '../html.js';
 import { LinkedText } from './links.js';
 import { buttonClass } from './button.js';
 
-/**
- * A full-page sheet over the glass, as a report and a conversation open: a bar
- * with Back and the title, then the page, scrolling on its own so the tab
- * underneath keeps its place. Back takes focus each time `page` changes.
- */
 export function Sheet({
   page,
   title,

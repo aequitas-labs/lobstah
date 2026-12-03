@@ -3,19 +3,16 @@ import { postNotice } from '@lobstah/core';
 import type { MergePolicy, MergeSource, PrCandidate } from './types.js';
 import type { PickupState } from './state.js';
 
-/** Review identity and dedup key after the existing merge policy qualifies it. */
 export interface StackApproval {
   key: string;
   author: string;
 }
-/** One tick's stack boundaries and durable successor transitions. */
 export interface StackMergeContext {
   handled: Set<number>;
   members: Set<number>;
   children: Map<number, PrCandidate>;
 }
 
-/** Native membership and branch ancestry have separate merge paths; neither rewrites a local branch. */
 export async function prepareStackMerges(
   source: MergeSource,
   candidates: readonly PrCandidate[],

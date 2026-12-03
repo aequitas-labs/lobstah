@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Publish evidence without switching or staging anything in the caller's checkout.
 set -euo pipefail
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -7,7 +6,6 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 pr=$1
 shift
 root=$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)
-# Keep the declared GitHub name for links; Git still applies insteadOf on clone/push.
 remote=$(git -C "$root" config --get remote.origin.url)
 case "$remote" in
   https://github.com/*) repo=${remote#https://github.com/} ;;
@@ -32,7 +30,6 @@ done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/lobstah-pr-assets.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 git clone --quiet --single-branch --branch pr-evidence -- "$remote" "$scratch/repo"
-# Honor identity configured in this checkout as well as global Git settings.
 for key in user.name user.email; do
   if value=$(git -C "$root" config --get "$key"); then
     git -C "$scratch/repo" config "$key" "$value"

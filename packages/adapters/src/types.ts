@@ -16,9 +16,7 @@ export interface AdapterStartOpts {
 
 export interface AdapterRun {
   events: AsyncIterable<NormalizedEvent>;
-  /** Queue a user message for the next turn. */
   send(text: string): void;
-  /** No more input — finish after the current turn. */
   end(): void;
   done: Promise<{ sessionId?: string; error?: string }>;
   kill(): void;
@@ -29,7 +27,6 @@ export interface Adapter {
   start(opts: AdapterStartOpts): Promise<AdapterRun>;
 }
 
-/** Small async channel: push from the SDK pump, iterate from the runner. */
 export class AsyncQueue<T> implements AsyncIterable<T> {
   private buffer: T[] = [];
   private waiters: Array<(r: IteratorResult<T>) => void> = [];
@@ -59,7 +56,6 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   }
 }
 
-/** Await-able input gate shared by both adapters for between-turn delivery. */
 export class InputGate {
   private queue: string[] = [];
   private waiter: (() => void) | null = null;
@@ -75,7 +71,6 @@ export class InputGate {
     this.waiter?.();
   }
 
-  /** Resolves with the next message, or undefined once ended and drained. */
   async next(): Promise<string | undefined> {
     while (true) {
       const msg = this.queue.shift();

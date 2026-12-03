@@ -6,11 +6,9 @@ import type { WharfMirrorCall } from '../../../packages/core/src/backend-model.j
 import { mirrorAnswerKey } from './mirror-state.js';
 import type { MirrorListing } from './mirror-state.js';
 
-/** Both HTTP hosts share scoped file/download and account-deletion behavior. */
 export async function accountResponse(request: Request, env: Env, c: Command): Promise<Response> {
   const stub = env.ACCOUNTS.getByName(c.account);
   if (c.path === 'wake' && c.method === 'GET') {
-    // Never forward a caller-supplied internal header or a bearer in the URL. The subprotocol says which socket protocol the client speaks.
     return stub.fetch('https://internal/wake', { headers: { Upgrade: request.headers.get('Upgrade') ?? '', 'Sec-WebSocket-Protocol': request.headers.get('Sec-WebSocket-Protocol') ?? '', 'X-Wharf-Command': JSON.stringify(c) } });
   }
   if (c.path === 'mirror' || c.path.startsWith('mirror/')) return mirrorResponse(request, env, c);
@@ -37,21 +35,13 @@ export async function accountResponse(request: Request, env: Env, c: Command): P
 
 const noStore = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 
-/** Whether a mirror route carries raw bytes, not JSON: a snapshot put, a call's answer, or an uploaded file. */
 export function mirrorRawBody(path: string, method: string): boolean {
   return path === 'mirror/snapshot' && method === 'PUT' || /^mirror\/calls\/[A-Za-z0-9_-]+\/answer$/.test(path) && method === 'POST'
     || path === 'mirror/files' && method === 'POST';
 }
 
-/**
- * The mirror routes. The account object authorizes each and keeps their
- * state; this side moves the bytes. The hosted glass's list unpacks each
- * boat's snapshot the page does not already hold (`?known=<boat>:<etag>,…`);
- * a call's answer comes back as the boat's own response, status and type.
- */
 async function mirrorResponse(request: Request, env: Env, c: Command): Promise<Response> {
   const stub = env.ACCOUNTS.getByName(c.account);
-  // The hosted glass's relay: post one call and wait for its boat's answer, so a read is one request (an image's src too).
   if (c.path === 'mirror/read' && c.method === 'GET') {
     const query = new URL(request.url).searchParams;
     return relayAndWait(request, env, c, { id: crypto.randomUUID(), boat: query.get('boat') ?? '', read: query.get('path') ?? '' });
@@ -75,8 +65,6 @@ async function mirrorResponse(request: Request, env: Env, c: Command): Promise<R
   if (c.path === 'mirror' && c.method === 'GET') {
     const known = new Map((new URL(request.url).searchParams.get('known') ?? '').split(',').filter(Boolean).map((pair) => pair.split(':') as [string, string]));
     const boats = (object(result.value).boats as MirrorListing[]);
-    // Each snapshot is spliced in as the JSON the boat put, never parsed again here,
-    // but a lapsed boat's: its standing items lapsed with its cards, so they leave its deck. Its own etag says so.
     const parts = await Promise.all(boats.map(async ({ key, lapsed, ...listed }) => {
       const boat = lapsed ? { ...listed, etag: `${listed.etag}-lapsed` } : listed;
       if (known.get(boat.boat) === boat.etag) return JSON.stringify({ ...boat, unchanged: true });
@@ -94,7 +82,6 @@ async function mirrorResponse(request: Request, env: Env, c: Command): Promise<R
     if (call.state !== 'answered' || !call.answer) return Response.json({ id: call.id, state: call.state }, { status: 202, headers: noStore });
     const stored = await env.FILES.get(mirrorAnswerKey(c.account, call.id));
     if (!stored) return Response.json({ id: call.id, state: 'expired', error: 'the answer is gone' }, { status: 410, headers: noStore });
-    // The boat's own answer: its status and type, sandboxed as the boat's glass serves its files.
     return new Response(stored.body, { status: call.answer.status, headers: { ...noStore, 'Content-Type': call.answer.contentType,
       'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Lobstah-Mirror-Call': 'answered' } });
   }
@@ -107,18 +94,8 @@ async function mirrorResponse(request: Request, env: Env, c: Command): Promise<R
   return Response.json(result.value, { status: 200, headers: noStore });
 }
 
-/** How long the relay waits for a boat before it answers 202: the page then says the boat did not answer. */
 const MIRROR_RELAY_WAIT_MS = 20_000;
 
-/**
- * Post one call and wait for its boat's answer, then answer with it: the
- * boat's status, type and body. The account holds the request until the
- * call is answered or the wait is up (no polling); a boat that has not
- * answered in time gives 202. Posting the same id again waits for that call,
- * so a retry never runs a write twice. A glass tab with its socket open
- * relays over the socket instead; this serves an image's `src` and a tab
- * whose socket is down.
- */
 async function relayAndWait(request: Request, env: Env, c: Command, call: unknown): Promise<Response> {
   const stub = env.ACCOUNTS.getByName(c.account);
   const created = object(JSON.parse(await stub.mirror(JSON.stringify({ ...c, method: 'POST', path: 'mirror/calls', body: call }))));

@@ -1,22 +1,3 @@
-/**
- * Bare URLs in the glass's free text. Both glasses (the local spyglass and
- * the hosted wharf glass) and the shared markdown parser find links here, so
- * one set of rules decides what becomes a link:
- *
- * - only `http://` and `https://` with a host; no other scheme is ever a link
- * - a URL ends at whitespace, a quote, `<`, `>`, or a backtick
- * - trailing sentence punctuation (`.`, `,`, `;`, `:`, `!`, `?`, `*`) and an
- *   unbalanced closing `)`, `]`, or `}` stay text: `(see http://x/a)` links
- *   `http://x/a`, while `http://x/wiki/A_(b)` keeps its own parentheses
- * - a URL glued to a word (`xhttp://…`) is not a link
- * - text in a backtick code span stays text (`linkParts` only)
- *
- * The result is plain strings and URLs, never markup: the pages turn it into
- * text nodes and `<a>` elements, so text is escaped before anything is linked.
- * Keep this module free of Node imports: it is bundled into both pages.
- */
-
-/** A run of plain text, or a URL the page may link. */
 export type LinkPart = string | { url: string };
 
 const START = /https?:\/\//iy;
@@ -24,7 +5,6 @@ const STOP = /[\s<>"'`\u0000-\u001f\u007f]/;
 const TRAILING = /[.,;:!?*]/;
 const CLOSERS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
-/** The URL that starts at `s[i]`, if one does: its text, already trimmed. */
 export function urlAt(s: string, i: number): string | undefined {
   START.lastIndex = i;
   if (!START.test(s)) return undefined;
@@ -43,7 +23,6 @@ export function urlAt(s: string, i: number): string | undefined {
 
 const count = (s: string, ch: string) => s.split(ch).length - 1;
 
-/** An http(s) URL with a host, or undefined. */
 export function safeUrl(url: string): string | undefined {
   if (!/^https?:\/\/[^/?#\s]/i.test(url)) return undefined;
   try {
@@ -54,10 +33,6 @@ export function safeUrl(url: string): string | undefined {
   }
 }
 
-/**
- * Plain text split into text and URLs, for the page to render as text nodes
- * and links. A backtick code span (`` `…` ``) stays text, URL and all.
- */
 export function linkParts(text: string): LinkPart[] {
   const out: LinkPart[] = [];
   let plain = '';
@@ -88,13 +63,6 @@ export function linkParts(text: string): LinkPart[] {
   return out;
 }
 
-/**
- * Whether a link's `href` leaves the glass served at `origin`: an http(s)
- * URL on another origin (GitHub, Linear, ume, the Mac's own glass seen from
- * the hosted one). A hash route, a relative path and a URL on `origin`
- * itself stay in the glass. Another scheme (`claude://`, `vscode://`,
- * `mailto:`) opens an app, not a page, so it is not external either.
- */
 export function isExternalHref(href: string, origin: string): boolean {
   let url: URL;
   try {

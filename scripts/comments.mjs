@@ -14,34 +14,6 @@ export const EXCLUDED_PATHS = [
   { glob: 'docs/**', reason: 'documentation' },
 ];
 
-export const NOT_YET_STRIPPED = [
-  'apps/node/',
-  'apps/pet/',
-  'apps/pick/',
-  'apps/site/',
-  'packages/adapters/',
-  'packages/glass-ui/',
-  'packages/supervisor/',
-  'packages/worktree/',
-  'services/',
-  'plugins/',
-  'scripts/',
-  'test/fixtures/',
-  'test/child-process.ts',
-  'test/process-test.ts',
-  'test/review-decisions.ts',
-  'test/stale-build.ts',
-  'test/stub-gh.ts',
-  'test/temp-dir.ts',
-  'bin/',
-  '.github/',
-  '.ume/',
-  '.gitattributes',
-  '.gitignore',
-  'pnpm-workspace.yaml',
-  'vitest.config.ts',
-];
-
 export const ALLOWED_COMMENTS = [
   { pattern: /^eslint(-disable|-enable|-env)?(-next-line|-line)?\b/, reason: 'lint directive' },
   { pattern: /^@ts-(expect-error|ignore|nocheck|check)\b/, reason: 'type-checker directive' },
@@ -91,7 +63,28 @@ function scriptKindFor(file) {
   return ts.ScriptKind.JS;
 }
 
+function commentOpenerPositions(text) {
+  const positions = [];
+  for (let slash = text.indexOf('/'); slash !== -1 && slash < text.length - 1; slash = text.indexOf('/', slash + 1)) {
+    if (text[slash + 1] === '/' || text[slash + 1] === '*') positions.push(slash);
+  }
+  return positions;
+}
+
+function anyPositionWithin(sortedPositions, start, end) {
+  let low = 0;
+  let high = sortedPositions.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sortedPositions[middle] < start) low = middle + 1;
+    else high = middle;
+  }
+  return low < sortedPositions.length && sortedPositions[low] < end;
+}
+
 function scriptComments(text, file) {
+  const openers = commentOpenerPositions(text);
+  if (openers.length === 0) return [];
   const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindFor(file));
   const diagnostics = sourceFile.parseDiagnostics ?? [];
   if (diagnostics.length > 0) {
@@ -101,7 +94,7 @@ function scriptComments(text, file) {
   const commentsByStart = new Map();
   const isJsDocNode = (node) => node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode;
   const visit = (node) => {
-    if (isJsDocNode(node)) return;
+    if (isJsDocNode(node) || !anyPositionWithin(openers, node.pos, node.end)) return;
     const children = node.getChildren(sourceFile);
     if (children.length > 0) {
       children.forEach(visit);
@@ -619,12 +612,11 @@ const trackedFiles = (root) =>
     .split('\0')
     .filter(Boolean);
 
-export function filesToCheck(root = repositoryRoot, { scopes = [], includeNotYetStripped = false } = {}) {
+export function filesToCheck(root = repositoryRoot, { scopes = [] } = {}) {
   return trackedFiles(root).filter(
     (file) =>
       (scopes.length === 0 || scopes.some((scope) => file === scope || file.startsWith(scope.endsWith('/') ? scope : `${scope}/`))) &&
       !exclusionFor(file) &&
-      (includeNotYetStripped || !NOT_YET_STRIPPED.some((pending) => file === pending || file.startsWith(pending))) &&
       fs.existsSync(path.join(root, file)),
   );
 }
@@ -648,7 +640,7 @@ const packageOf = (file) => {
 
 function stripFiles(root, scopes) {
   const removedByPackage = new Map();
-  for (const file of filesToCheck(root, { scopes, includeNotYetStripped: true })) {
+  for (const file of filesToCheck(root, { scopes })) {
     const absolute = path.join(root, file);
     const original = fs.readFileSync(absolute, 'utf8');
     const { text, removed } = stripExtraneousComments(file, original);

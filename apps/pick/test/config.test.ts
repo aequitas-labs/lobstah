@@ -18,14 +18,13 @@ describe('token sources', () => {
   it('tokenCommand execs and caches', () => {
     const counter = path.join(dir, 'count');
     const script = path.join(dir, 'mint.cjs');
-    // a script file sidesteps sh-vs-cmd quoting entirely
     fs.writeFileSync(
       script,
       `require('fs').appendFileSync(${JSON.stringify(counter)}, 'x');\nconsole.log('minted-token');\n`,
     );
     const src = resolveTokenSource({ tokenCommand: `node "${script}"` }, 'test');
     expect(src()).toBe('minted-token');
-    expect(src()).toBe('minted-token'); // cached — command ran once
+    expect(src()).toBe('minted-token');
     expect(fs.readFileSync(counter, 'utf8')).toBe('x');
   });
 

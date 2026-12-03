@@ -8,7 +8,6 @@ const api = (path: string, body?: unknown, token = 'test-helm-a', account = 'wak
   method: body === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': `wake-${++sequence}`, 'X-Lobstah-Helm': 'helm' },
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 });
-// Fresh named account per test; person authority is only a private fixture.
 const stub = () => env.ACCOUNTS.getByName('wake');
 const command = async (path: string, body?: unknown) => JSON.parse(await stub().handle(JSON.stringify({ account: 'wake', helm: true, personId: 'a', token: 'test-helm-a',
   method: body === undefined ? 'GET' : 'POST', path, body: body ?? {}, key: `wake-${++sequence}`, session: 'helm' })));
@@ -31,7 +30,6 @@ beforeEach(async () => {
     for (const socket of state.getWebSockets()) socket.close();
     for (const table of ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'claims']) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key!='generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
 });
@@ -39,7 +37,6 @@ it('hibernates an idle connected account, restores its socket, and catches up af
   const b = await boat(); const r = await connect(b.token); expect(r.status).toBe(101);
   const socket = r.webSocket!; socket.accept();
   const before = await runInDurableObject(stub(), (instance: Account, state) => {
-    // A transient marker proves the actual instance was destroyed, not simulated.
     Object.assign(instance, { evictionMarker: 'old instance' });
     expect(state.getWebSockets()).toHaveLength(1);
     return state.storage.getAlarm();
@@ -64,11 +61,9 @@ it('hibernates an idle connected account, restores its socket, and catches up af
   expect(await runInDurableObject(stub(), (_instance: Account, state) => state.storage.getAlarm())).toBeNull();
 });
 it('rejects wrong-account, unreadable and dispatch tokens; never trusts a supplied internal command', async () => {
-  // A work-only boat listens for work to claim; a boat with neither read nor work has no socket.
   const b = await boat(['work']);
   const listening = await connect(b.token); expect(listening.status).toBe(101); listening.webSocket!.accept(); listening.webSocket!.close();
   expect((await connect(b.token, 'b')).status).toBe(403);
-  // A supplied internal command is ignored: the socket is the boat's, never a helm's or a person's.
   const forged = await connect(b.token, 'wake', { 'X-Wharf-Command': JSON.stringify({ helm: true }) });
   expect(forged.status).toBe(101); forged.webSocket!.accept();
   const tags = await runInDurableObject(stub(), (_instance: Account, state) => state.getWebSockets().map((socket) => state.getTags(socket)));

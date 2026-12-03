@@ -82,7 +82,6 @@ describe('base-only re-approval', () => {
     expect(JSON.parse(posts(f)[0]![1].body!)).toMatchObject({ commit_id: h.merged, event: 'APPROVE', body: expect.stringContaining(`my approval at ${h.approved}`) });
     expect(latestRound(readReview(KEY)!)).toMatchObject({ state: 'posted', by: 'auto re-approval', postedReviewId: '20', autoReapprovals: [{ headSha: h.merged, approvedHeadSha: h.approved, reviewId: '20' }] });
     expect(latestRound(readReview(KEY)!).reReview).toBeUndefined();
-    // A stale read cannot duplicate the GitHub write.
     await attempt(h.approved, h.merged, h.nextBase, f);
     expect(posts(f)).toHaveLength(1);
   });

@@ -6,11 +6,6 @@ import type { GlassState } from '../store.js';
 import { Button } from './button.js';
 import { TAB_ICON } from './icons.js';
 
-/**
- * A repo's traps in use beside its cap, `3 of 5 traps in use`, then the stowed
- * and ghosted ones the cap doesn't count, and any ghosted trap whose session
- * is still open. A count past its cap says so.
- */
 export function trapCountText(traps: { used: number; limit?: number; idle?: number; held?: string[] }): string {
   const used =
     traps.limit === undefined
@@ -29,10 +24,6 @@ const rowsOf = (rows: SettingRow[]) =>
       html`<div key=${row.key} class="cfgrow"><span class="cfgkey">${row.key}</span><span class="cfgvalue">${row.value}</span><span class=${'cfgsource' + (row.source === 'config' ? ' set' : '')}>${row.source === 'config' ? 'Set' : 'Default'}</span></div>`,
   )}</div>`;
 
-/**
- * Run cards' passkey: how many are registered, and Register. A passkey is
- * made for `localhost`, so the 127.0.0.1 page links there instead.
- */
 export function RunPasskeySettings({
   passkeys,
   passkey,
@@ -41,7 +32,6 @@ export function RunPasskeySettings({
   passkey?: GlassState['runPasskey'];
 }) {
   if (!can('run')) return null;
-  // The hosted glass (a mirror boat's, with no daemon of its own): a phone pairs its passkey from the Mac.
   if (!capabilities().daemon) {
     const phones = passkeys?.hosted ?? 0;
     return html`<section class="runpasskeys"><h2>Run cards</h2>
@@ -62,12 +52,6 @@ export function RunPasskeySettings({
   </section>`;
 }
 
-/**
- * Configuration (the `settings` tab): lobstah's own settings, apart from the
- * glass's (this device and this view, in the Settings dialog). The run
- * passkeys, each helm's chat, then the effective configuration, read-only
- * and already masked by the server.
- */
 export function Settings({
   page,
   error,

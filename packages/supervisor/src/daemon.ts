@@ -68,9 +68,12 @@ import { DEFAULT_NOTIFY_VERBS, execNotify, notifiableIds, pendingNotifications }
 
 const require_ = createRequire(import.meta.url);
 
+const CRASHED_CLAIM_STALE_MS = 5 * 60_000;
+const DEFAULT_EXIT_GRACE_SECS = 30;
+const DEFAULT_QUESTION_WAIT_SECS = 24 * 60 * 60;
+const QUEUE_WRITE_BURST_SETTLE_MS = 50;
+
 function runnerEntry(): string {
-  // Workspace layout resolves the package; the published bundle ships
-  // runner.js next to this file instead.
   try {
     return require_.resolve('@lobstah/runner');
   } catch {
@@ -105,33 +108,28 @@ function listActive(lane: Lane): ActiveState[] {
 }
 
 function finalize(st: ActiveState): void {
-  // A finished dispatch releases its worktree's lock, so a follow-up can
-  // reuse the checkout. (A lock whose dispatch is finished is stale anyway.)
   try {
     releaseDispatchLock(st.dir, st.id);
   } catch {
-    // no record, or the worktree is gone
   }
   try {
     fs.renameSync(st.dir, path.join(laneDirs(st.lane).done, st.id));
   } catch {
-    // runner may have moved it already
   }
 }
 
-export function spawnRunner(st: ActiveState, opts: { attempts: number; resume?: string; nudge?: string; wake?: string }): void {
-  // A handoff note (written by `lobstah swap`) becomes the nudge for the next
-  // incarnation — consumed exactly once.
-  let nudge = opts.nudge;
+function consumeSwapHandoffNote(st: ActiveState): string | undefined {
   const handoffFile = path.join(st.dir, 'handoff');
-  if (!nudge && fs.existsSync(handoffFile)) {
-    nudge = fs.readFileSync(handoffFile, 'utf8');
-    fs.unlinkSync(handoffFile);
-  }
+  if (!fs.existsSync(handoffFile)) return undefined;
+  const handoffNote = fs.readFileSync(handoffFile, 'utf8');
+  fs.unlinkSync(handoffFile);
+  return handoffNote;
+}
+
+export function spawnRunner(st: ActiveState, opts: { attempts: number; resume?: string; nudge?: string; wake?: string }): void {
+  const nudge = opts.nudge || consumeSwapHandoffNote(st);
   const logPath = path.join(laneDirs(st.lane).state, `${st.id}.runner.log`);
   const log = fs.openSync(logPath, 'a');
-  // A compiled binary carries the runner inside itself: re-exec with the
-  // hidden __runner verb instead of pointing node at a runner.js on disk.
   const runnerArgv = COMPILED_BINARY ? ['__runner', st.dir, st.lane] : [runnerEntry(), st.dir, st.lane];
   const child = spawn(process.execPath, runnerArgv, {
     detached: true,
@@ -169,14 +167,12 @@ export function reconcileOne(
   cfg: Config,
   log: (m: string) => void,
   spawnHeadless: typeof spawnRunner = spawnRunner,
-  /** Just after the machine resumed from sleep: a silent worker is not treated as wedged yet. */
   resumeGrace = false,
 ): void {
   const hasDescriptor = fs.existsSync(path.join(st.dir, 'descriptor.json'));
   if (!hasDescriptor) {
-    // a crashed claim: mkdir happened, rename didn't. Sweep once it is stale.
-    const age = Date.now() - fs.statSync(st.dir).mtimeMs;
-    if (age > 5 * 60_000) fs.rmSync(st.dir, { recursive: true, force: true });
+    const crashedClaimAgeMs = Date.now() - fs.statSync(st.dir).mtimeMs;
+    if (crashedClaimAgeMs > CRASHED_CLAIM_STALE_MS) fs.rmSync(st.dir, { recursive: true, force: true });
     return;
   }
 
@@ -184,17 +180,12 @@ export function reconcileOne(
   const lastVerb = statusLog.at(-1)?.verb;
   const alive = st.runner ? pidAlive(st.runner.pid, st.runner.processStartTime) : undefined;
 
-  // A session-claimed catch has no runner to supervise: an interactive
-  // soaking session works it and proves liveness through its reports. The
-  // ghost-trap sweep owns staleness; this pass only finalizes and cancels.
   const sessionClaim = readSessionClaim(st.id, st.lane);
   if (sessionClaim) {
     if (lastVerb === 'done' || lastVerb === 'failed') {
       finalize(st);
       log(`${st.id}: ${lastVerb} (claimed by ${sessionClaim.by}), finalized`);
     }
-    // A pending cancel reaches the session through its park notice; if the
-    // session never answers, the ghost sweep finalizes the cancelled catch.
     return;
   }
 
@@ -202,10 +193,8 @@ export function reconcileOne(
     if (st.runner && alive) {
       log(`${st.id}: cancel requested, killing group ${st.runner.pid}`);
       killGroup(st.runner.pid);
-      return; // next tick finds the runner dead and finalizes below
+      return;
     }
-    // Dead or never spawned: finalize here — a cancelled dispatch must not
-    // enter the restart ladder or the unclaimed spawn path.
     if (lastVerb !== 'done' && lastVerb !== 'failed') {
       appendStatus(st.id, st.lane, 'failed', 'cancelled by request; work preserved');
     }
@@ -219,19 +208,16 @@ export function reconcileOne(
     hasRunner: st.runner !== undefined,
     alive,
     lastVerb,
-    // Paused on something external (--waiting-on): silence is expected.
-    // So is a command in the heavy line: it may not start for a while.
     pausedWaiting: workClockWaiting(st.id, st.lane, statusLog.at(-1)) || liveHeavyTickets({ dispatch: st.id }).length > 0,
     lastEventAt: lastEventAt(st.id, st.lane),
     startedAt: st.runner ? Date.parse(st.runner.startedAt) : undefined,
     now: Date.now(),
     wedgeThresholdMs: cfg.limits.wedgeThresholdSecs * 1000,
   });
-  // A runner woken from a pause that died before its first report is dead,
-  // not parked: it restarts like any dead runner.
-  const cls = seen === 'parked' && !isParked(st.id, st.lane) ? 'dead' : seen;
+  const wokenRunnerDiedBeforeReporting = seen === 'parked' && !isParked(st.id, st.lane);
+  const classification = wokenRunnerDiedBeforeReporting ? 'dead' : seen;
 
-  switch (cls) {
+  switch (classification) {
     case 'unclaimed':
       spawnHeadless(st, { attempts: 1 });
       log(`${st.id}: spawned runner`);
@@ -241,14 +227,12 @@ export function reconcileOne(
         finalize(st);
         break;
       }
-      // The worker's report is final and the runner should be gone: it gets
-      // the exit grace, then as long as a wedge. Past that it is stopped, with
-      // everything in its process group. The result stands; nothing restarts.
       const finishedAt = Date.parse(statusLog.at(-1)?.at ?? '') || 0;
-      const limitMs = ((cfg.limits.exitGraceSecs ?? 30) + cfg.limits.wedgeThresholdSecs) * 1000;
+      const exitGraceThenWedgeMs = ((cfg.limits.exitGraceSecs ?? DEFAULT_EXIT_GRACE_SECS) + cfg.limits.wedgeThresholdSecs) * 1000;
       const lateMs = Date.now() - finishedAt;
-      if (st.runner && finishedAt > 0 && lateMs > limitMs) {
-        killGroup(st.runner.pid, lateMs > 2 * limitMs ? 'SIGKILL' : 'SIGTERM');
+      if (st.runner && finishedAt > 0 && lateMs > exitGraceThenWedgeMs) {
+        const outlivedSigterm = lateMs > 2 * exitGraceThenWedgeMs;
+        killGroup(st.runner.pid, outlivedSigterm ? 'SIGKILL' : 'SIGTERM');
         log(`${st.id}: ${lastVerb} ${Math.round(lateMs / 1000)}s ago but its runner is alive — stopping group ${st.runner.pid}`);
       }
       break;
@@ -256,10 +240,8 @@ export function reconcileOne(
     case 'busy':
       break;
     case 'parked':
-      // No harness runs and no slot is held. wakeParked resumes it.
       break;
     case 'dead': {
-      // Positively agent-free (pid verified dead). Auto-restart within bounds.
       const attempts = (st.runner?.attempts ?? 0) + 1;
       if (attempts <= cfg.limits.maxRestartAttempts + 1) {
         log(`${st.id}: runner died, respawning (attempt ${attempts})`);
@@ -272,10 +254,7 @@ export function reconcileOne(
       break;
     }
     case 'wedged': {
-      // Just after the machine resumed, every worker looks silent: its events
-      // resume within the grace. Only a worker still silent after it is wedged.
       if (resumeGrace) break;
-      // Never restart a wedge blindly: bound it, then ladder.
       const attempts = (st.runner?.attempts ?? 0) + 1;
       if (st.runner) killGroup(st.runner.pid, 'SIGKILL');
       if (attempts <= cfg.limits.maxRestartAttempts + 1) {
@@ -299,10 +278,6 @@ export function reconcileOne(
   }
 }
 
-/**
- * Why a parked dispatch wakes now, or undefined while it keeps waiting: an
- * operator message in its inbox, or the end of its `--until`.
- */
 export function wakeReason(id: string, lane: Lane, now = Date.now()): string | undefined {
   const messages = unhandled(id, lane).length;
   if (messages > 0) return `${messages} operator message(s) arrived`;
@@ -311,14 +286,9 @@ export function wakeReason(id: string, lane: Lane, now = Date.now()): string | u
   return undefined;
 }
 
-/**
- * Resume parked headless dispatches that have a reason to wake, while the
- * lane has a free slot: the same session, the same attempt count. Returns
- * how many it woke. A wake spends a slot, as a claim does.
- */
 export function wakeParked(
   lane: Lane,
-  free: number,
+  freeSlots: number,
   log: (m: string) => void,
   spawnHeadless: typeof spawnRunner = spawnRunner,
   now = Date.now(),
@@ -329,7 +299,7 @@ export function wakeParked(
       !pidAlive(st.runner.pid, st.runner.processStartTime),
   );
   for (const st of parked) {
-    if (woke >= free) break;
+    if (woke >= freeSlots) break;
     const why = wakeReason(st.id, lane, now);
     if (!why) continue;
     spawnHeadless(st, { attempts: st.runner?.attempts ?? 1, resume: sessionOf(st), wake: why });
@@ -354,36 +324,14 @@ function writeHeartbeat(cfg: Config): void {
   fs.renameSync(tmp, executorPath());
 }
 
-/**
- * Culling lives in the CLI (it shares code with `lobstah cull`), so the CLI
- * hands the daemon a culler. Without one the daemon never deletes anything.
- */
 export interface DaemonCuller {
-  /** Production schedules a detached worker; the claim loop performs no removals. */
   start?(log: (m: string) => void): boolean;
-  /** A chore finalized by reconciliation may need its checkout released. */
   finished?(id: string, log: (m: string) => void): void;
-  /**
-   * Remove finished worktrees older than `days`; independently archive
-   * metadata at recordRetentionDays. Keeps branches, open-PR dispatches,
-   * and all queued and active work. Worktrees precede metadata.
-   * Returns how many dispatches it culled.
-   */
   retention(days: number, now: number, log: (m: string) => void): number;
-  /**
-   * `[limits].releaseOnMerge`: remove the worktrees of finished dispatch
-   * chains whose PR merged, when clean and pushed.
-   * Returns the released worktree ids.
-   */
   release?(now: number, log: (m: string) => void): string[];
-  /**
-   * Remove finished worktrees oldest first until `enough()` is true or none
-   * are left. Returns how many it removed.
-   */
   pressure(enough: () => boolean, now: number, log: (m: string) => void): number;
 }
 
-/** Start one detached warm-up pass for a pool (see warmPool). */
 export function spawnPoolWarm(name: string): void {
   const dir = poolDir(name);
   fs.mkdirSync(dir, { recursive: true });
@@ -394,16 +342,9 @@ export function spawnPoolWarm(name: string): void {
   child.unref();
 }
 
-/** At most one warm-up start per pool per this interval, whatever is due. */
 export const POOL_WARM_SPAWN_MS = 30_000;
 const warmSpawnedAt = new Map<string, number>();
 
-/**
- * Start a warm-up for each pool that has something due (poolWarmDue): a
- * missing slot, a released one to check, an out-of-rotation one to
- * re-check, or a stale fetch. The warm-up runs in its own process, never in
- * the tick. Returns the pools it started.
- */
 export function poolPass(cfg: Config, hooks: DaemonHooks, log: (m: string) => void): string[] {
   const now = hooks.now?.() ?? Date.now();
   const started: string[] = [];
@@ -427,57 +368,31 @@ export function poolPass(cfg: Config, hooks: DaemonHooks, log: (m: string) => vo
 }
 
 export interface DaemonHooks {
-  /** Posts durable PR questions and delivers PR answers without starting feedback rounds. */
   prQuestions?: (now: number, log: (message: string) => void) => void;
-  /** Detects provider limits before ghost sweeping and delivers due reset wakes without holding the tick. */
   usageLimits?: (now: number, log: (message: string) => void) => void;
   culler?: DaemonCuller;
-  /** Free-space reader; tests inject a fake so they never read the real disk. */
   freeBytes?: FreeBytesReader;
   now?: () => number;
-  /** Test seam for process spawning; production uses spawnRunner. */
   spawnRunner?: typeof spawnRunner;
-  /** Test seam for the pool warm-up process; production uses spawnPoolWarm. */
   spawnPoolWarm?: (name: string) => void;
-  /** Dispatch-owned PR observer and repairer, provided by the CLI daemon entry. */
   prWatches?: (now: number, log: (message: string) => void) => void;
-  /** Records todo firings, provided by the CLI daemon entry. Runs after `prWatches`, so PR records are fresh. */
   todoFiring?: (now: number, log: (message: string) => void) => void;
-  /** Withdraws finished run cards past their grace period and prunes old run history (see run-cleanup). */
   runCleanup?: (now: number, log: (message: string) => void) => void;
-  /** Wakes traps on Codex's shared app-server after it restarts; provided by the CLI daemon entry. */
   codexServerWatch?: (now: number, log: (message: string) => void) => void;
-  /** Delivers unread sends and attempts one recovery before idle-working attention. */
   codexTrapWatch?: (now: number, log: (message: string) => void) => void;
-  /** Wakes a Codex trap that claimed work and never read it, then releases the claim (see codex-claim-watch). */
   codexClaimWatch?: (now: number, log: (message: string) => void) => void;
-  /** Refreshes Codex hook trust when lobstah's Codex plugin changes (see codex-hook-watch). */
   codexHookWatch?: (now: number, log: (message: string) => void) => void;
-  /** Runs the waits other tools registered with a trap's turn end (see turn-waits). */
   turnWaits?: (now: number, log: (message: string) => void) => void;
-  /** Stows continuously idle traps and stops their own harness; provided by the CLI daemon entry. */
   idleTraps?: (cfg: Config, now: number, log: (message: string) => void) => void;
-  /** Archives and reaps dead terminal panes; provided by the CLI daemon entry. */
   trapPanes?: (now: number, log: (message: string) => void) => void;
-  /** CLI-owned asynchronous trap startup; never waits for sign-on in the tick. */
   trapStarts?: (cfg: Config, now: number, log: (message: string) => void) => void;
-  /** CLI-owned boat broker: starts after the daemon lock, polls on this cadence. */
   hostedStart?: () => Promise<void>;
   hostedPoll?: () => Promise<void>;
-  /** Refresh the hosted views; the CLI's reads only what its socket to each wharf heard changed. Default: read every tick. */
   hostedRefresh?: () => Promise<void>;
 }
 
-/** The retention cull runs at most once per this interval. */
 export const CULL_INTERVAL_MS = 3_600_000;
 
-/**
- * The retention cull, throttled to once per CULL_INTERVAL_MS. The stamp is
- * written before the pass, so a pass that throws is not retried every tick.
- * With `[limits].releaseOnMerge` the pass first releases merged PRs'
- * worktrees (one `worktree-released` notice lists them), then culls the
- * retention backlog. Production schedules this work outside the claim loop.
- */
 export function retentionPass(cfg: Config, hooks: DaemonHooks, log: (m: string) => void): boolean {
   const days = cfg.limits.retentionDays;
   const release = cfg.limits.releaseOnMerge === true && hooks.culler?.release !== undefined;
@@ -518,14 +433,6 @@ function liftHold(log: (m: string) => void, text: string): void {
   log(text);
 }
 
-/**
- * The free-space guard, run before the daemon claims work that creates a
- * worktree. Below `[limits].minFreeGB` it first removes finished worktrees
- * (oldest first); if space is still short it records a hold and returns
- * false, and the work stays queued. One notice when a hold starts, one when
- * it clears. A failed read never blocks claiming.
- */
-/** A continuing disk hold asks for attention again every thirty minutes. */
 export const DISK_HOLD_NOTICE_INTERVAL_MS = 30 * 60_000;
 
 export function spaceGuard(cfg: Config, hooks: DaemonHooks, log: (m: string) => void): boolean {
@@ -535,7 +442,7 @@ export function spaceGuard(cfg: Config, hooks: DaemonHooks, log: (m: string) => 
   if (!(need > 0)) {
     if (cacheThreshold > 0 && hooks.culler?.start) {
       try { if ((hooks.freeBytes ?? statfsFreeBytes)(worktreesDir()) < cacheThreshold) hooks.culler.start(log); }
-      catch { /* A failed read never blocks claiming. */ }
+      catch { }
     }
     liftHold(log, 'free-space hold cleared: [limits].minFreeGB is off');
     return true;
@@ -581,7 +488,6 @@ export function spaceGuard(cfg: Config, hooks: DaemonHooks, log: (m: string) => 
   return false;
 }
 
-/** Whether the daemon would claim anything from this lane right now. */
 function claimable(lane: Lane, skip?: (d: Descriptor) => boolean): boolean {
   return pendingIds(lane).some((id) => {
     const d = queuedDescriptor(id, lane);
@@ -590,7 +496,6 @@ function claimable(lane: Lane, skip?: (d: Descriptor) => boolean): boolean {
 }
 
 const daemonStartedAt = Date.now();
-// Keep the observation per grounds; a delayed tick starts a full resume grace.
 const tickTimes = new Map<string, { last: number; resumed?: number }>();
 
 export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {}): void {
@@ -603,14 +508,12 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   const wedgeMs = cfg.limits.wedgeThresholdSecs * 1000;
   const home = lobstahHome();
   const timing = tickTimes.get(home);
-  // A tick delayed past a liveness limit means the machine slept (or the
-  // daemon was stopped): every heartbeat and event is old for that reason.
-  const resumed = timing && now - timing.last > Math.min(ttl, wedgeMs) ? now : timing?.resumed;
-  tickTimes.set(home, { last: now, resumed });
-  // Wedge handling waits one wedge threshold after a resume for events to flow again.
-  const wedgeGrace = resumed !== undefined && now - resumed <= wedgeMs;
+  const tickDelayedPastLivenessLimit = timing && now - timing.last > Math.min(ttl, wedgeMs);
+  const machineResumedAt = tickDelayedPastLivenessLimit ? now : timing?.resumed;
+  tickTimes.set(home, { last: now, resumed: machineResumedAt });
+  const inWedgeGraceAfterResume = machineResumedAt !== undefined && now - machineResumedAt <= wedgeMs;
   writeHeartbeat(cfg);
-  try { reconcileTrapQuestions(now, cfg.limits.questionWaitSecs ?? 86400); }
+  try { reconcileTrapQuestions(now, cfg.limits.questionWaitSecs ?? DEFAULT_QUESTION_WAIT_SECS); }
   catch (error) { log(`person questions: ${error instanceof Error ? error.message : String(error)}`); }
   try { hooks.prQuestions?.(now, log); }
   catch (error) { log(`PR questions: ${error instanceof Error ? error.message : String(error)}`); }
@@ -619,13 +522,11 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   try {
     hooks.prWatches?.(hooks.now?.() ?? Date.now(), log);
   } catch (err) {
-    // A failed PR poll must not skip the rest of the tick (ghost sweeps, claims).
     log(`pr watches: ${err instanceof Error ? err.message : String(err)}`);
   }
   try {
     hooks.todoFiring?.(hooks.now?.() ?? Date.now(), log);
   } catch (err) {
-    // A failure here must not skip the rest of the tick either.
     log(`todo firing: ${err instanceof Error ? err.message : String(err)}`);
   }
   try {
@@ -657,7 +558,7 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   try { hooks.idleTraps?.(cfg, now, log); }
   catch (err) { log(`idle traps: ${err instanceof Error ? err.message : String(err)}`); }
 
-  for (const action of sweepGhostTraps(ttl, now, cfg.soak.pausedTtlSecs * 1000, { deadOnly: resumed !== undefined && now - resumed <= ttl })) {
+  for (const action of sweepGhostTraps(ttl, now, cfg.soak.pausedTtlSecs * 1000, { deadOnly: machineResumedAt !== undefined && now - machineResumedAt <= ttl })) {
     const label = trapLabel({ trapId: action.trapId, name: trapNameForId(action.trapId) });
     log(
       action.defective
@@ -669,24 +570,15 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
             (action.worktree ? ` — worktree ${action.worktree}` : ''),
     );
     const proc = action.codexProcess;
-    // Only the process still holding the ghost's own thread: verified, not guessed from a pid alone.
     if (proc && codexThreadHolders(proc.threadId).includes(proc.pid)) {
       void endHarnessProcess(proc).then((ending) => log(`ghost trap ${label}: its Codex process ${proc.pid} ${ending}`));
     }
   }
   try { hooks.trapPanes?.(now, log); }
   catch (error) { log(`trap panes: ${error instanceof Error ? error.message : String(error)}`); }
-  // A reserved trap whose session never signed on by its deadline fails
-  // with a notice; its addressed work stays queued.
   for (const r of expireReservations(now)) log(`trap ${trapLabel(r)} did not start — ${r.reason}`);
   try { hooks.trapStarts?.(cfg, now, log); }
   catch (err) { log(`trap starts: ${err instanceof Error ? err.message : String(err)}`); }
-  // Addressed bait is sticky — never the daemon's; orphans surface as helm
-  // notices instead of headless spawns. Unaddressed work defers briefly to a
-  // trap that is parked right now. Daemon repairs are the sole addressed
-  // exception: after their bounded wait, the chore may run headless.
-  // A trap that signed off moments ago (a restart) keeps its address for
-  // [soak].signOffGraceSecs: its messages wait and its bait is not orphaned.
   const signOffGraceMs = cfg.soak.signOffGraceSecs * 1000;
   for (const t of bounceExpiredSignOffs(signOffGraceMs)) log(`trap wt:${t} did not re-soak within the sign-off grace — its messages bounced to the helm`);
   noticeOrphanedBait(Date.now(), signOffGraceMs);
@@ -697,42 +589,31 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
     log(`heavy line: ${err instanceof Error ? err.message : String(err)}`);
   }
   const trapSkip = daemonSkip(listTraps(), cfg.soak.deferSecs * 1000);
-  // A queue-mode pool dispatch stays queued while its pool has no free worktree.
   const workSkip = (d: Descriptor) => trapSkip(d) || poolWaits(d, cfg);
   const choreSkip = (d: Descriptor) => d.trapAny === true || (d.for !== undefined &&
     (!d.systemRepair?.trapWaitUntil || Date.now() < Date.parse(d.systemRepair.trapWaitUntil))) || poolWaits(d, cfg);
   const skipFor = (lane: Lane) => (lane === 'work' ? workSkip : choreSkip);
   for (const lane of ['chore', 'work'] as Lane[]) {
     for (const st of listActive(lane)) {
-      reconcileOne(st, cfg, log, hooks.spawnRunner, wedgeGrace);
+      reconcileOne(st, cfg, log, hooks.spawnRunner, inWedgeGraceAfterResume);
       if (lane === 'chore' && fs.existsSync(path.join(laneDirs(lane).done, st.id))) hooks.culler?.finished?.(st.id, log);
     }
   }
-  // After reconcile: a dispatch the PR pass finished is in done/ before a
-  // merged PR's worktree release looks at its chain.
   retentionPass(cfg, hooks, log);
-  // Pools: create missing worktrees, check released ones, keep idle ones fetched.
   poolPass(cfg, hooks, log);
-  // Only a headless claim creates a worktree. Trap catches do not spend slots
-  // or require space, so avoid a disk hold when no headless slot is open.
   const hasHeadlessSlot = (lane: Lane) =>
     slotUsage(lane).headless < (lane === 'work' ? cfg.limits.maxConcurrent : cfg.limits.choreConcurrent);
-  const roomy = (['chore', 'work'] as Lane[]).some((lane) => hasHeadlessSlot(lane) && claimable(lane, skipFor(lane)))
+  const spaceToClaimHeadless = (['chore', 'work'] as Lane[]).some((lane) => hasHeadlessSlot(lane) && claimable(lane, skipFor(lane)))
     ? spaceGuard(cfg, hooks, log)
     : (recoverTrapCaches(cfg, worktreesDir(), hooks.freeBytes ?? statfsFreeBytes, log),
       liftHold(log, 'free-space hold cleared: no headless slot has claimable work'), true);
 
   for (const lane of ['chore', 'work'] as Lane[]) {
     const ceiling = lane === 'work' ? cfg.limits.maxConcurrent : cfg.limits.choreConcurrent;
-    // A finished dispatch whose runner is still exiting holds no slot, and
-    // neither does a parked one.
-    let inFlight = listActive(lane).filter(
-      (st) => !isTrapCatch(st.id, lane) && !isFinished(st.id, lane) && !isParked(st.id, lane),
-    ).length;
-    // A parked dispatch with a reason to wake goes before new work. Its
-    // worktree exists already, so the free-space guard does not hold it.
+    const holdsHeadlessSlot = (st: ActiveState) => !isTrapCatch(st.id, lane) && !isFinished(st.id, lane) && !isParked(st.id, lane);
+    let inFlight = listActive(lane).filter(holdsHeadlessSlot).length;
     if (inFlight < ceiling) inFlight += wakeParked(lane, ceiling - inFlight, log, hooks.spawnRunner, hooks.now?.() ?? Date.now());
-    if (!roomy) continue;
+    if (!spaceToClaimHeadless) continue;
     while (inFlight < ceiling) {
       const id = claimNext(lane, skipFor(lane));
       if (!id) break;
@@ -747,9 +628,8 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
       }
       log(`${id}: claimed (${lane})`);
       inFlight++;
-      // next reconcile pass spawns it; spawn now to avoid a tick of latency
       const st = listActive(lane).find((s) => s.id === id);
-      if (st) reconcileOne(st, cfg, log, hooks.spawnRunner, wedgeGrace);
+      if (st) reconcileOne(st, cfg, log, hooks.spawnRunner, inWedgeGraceAfterResume);
     }
   }
 
@@ -771,10 +651,6 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   }
 }
 
-/**
- * One daemon per home: claiming is atomic under contention, but reconcile is
- * not — two supervisors would both observe a dead runner and both respawn it.
- */
 function acquireDaemonLock(): void {
   const lockPath = path.join(lobstahHome(), 'daemon.lock');
   try {
@@ -787,7 +663,6 @@ function acquireDaemonLock(): void {
     }
   } catch (err) {
     if (err instanceof Error && err.message.includes('already supervises')) throw err;
-    // no lock, stale lock, or unreadable lock — take over
   }
   fs.writeFileSync(
     lockPath,
@@ -797,12 +672,9 @@ function acquireDaemonLock(): void {
     try {
       fs.unlinkSync(lockPath);
     } catch {
-      // already gone
     }
   };
   process.on('exit', release);
-  // Node skips exit hooks on unhandled signals; a stale lock is recoverable
-  // (the pid check takes over), but release cleanly when we can.
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.on(sig, () => {
       release();
@@ -811,19 +683,12 @@ function acquireDaemonLock(): void {
   }
 }
 
-/**
- * fs.watch on the queue directories, so an enqueue triggers a tick in
- * milliseconds instead of waiting out the interval. Watch as an optimization,
- * poll as the guarantee: fs.watch is unreliable across platforms, so the
- * interval tick stays, and a failed watcher just means cadence-only.
- */
 export function watchQueues(onChange: () => void): () => void {
   const watchers: fs.FSWatcher[] = [];
   for (const lane of ['work', 'chore'] as Lane[]) {
     try {
       watchers.push(fs.watch(laneDirs(lane).queue, onChange));
     } catch {
-      // cadence covers it
     }
   }
   return () => {
@@ -846,8 +711,6 @@ export async function daemon(intervalMs = 5000, log: (m: string) => void = conso
     } catch (err) {
       log(`tick error: ${err instanceof Error ? err.message : String(err)}`);
     }
-    // Each grounds has its own backend. A slow/unreachable server never holds
-    // the local tick or turns cached observations into local authoritative work.
     if (!remoteRead) remoteRead = Promise.resolve().then(async () => {
       await (hooks.hostedRefresh ?? (() => refreshHostedViews(loadConfig())))();
       await hooks.hostedPoll?.();
@@ -857,13 +720,10 @@ export async function daemon(intervalMs = 5000, log: (m: string) => void = conso
         wake = undefined;
         resolve();
       }, intervalMs);
-      // One nudge per sleep: the first queue event ends the wait (after a
-      // short settle so a burst of writes lands in one tick); the rest of the
-      // burst is picked up by that tick.
       wake = () => {
         wake = undefined;
         clearTimeout(timer);
-        setTimeout(resolve, 50);
+        setTimeout(resolve, QUEUE_WRITE_BURST_SETTLE_MS);
       };
     });
   }

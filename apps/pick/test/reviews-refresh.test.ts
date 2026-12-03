@@ -31,7 +31,6 @@ beforeEach(() => {
 afterEach(() => { removeTempDir(home); delete process.env.LOBSTAH_HOME; });
 const round = () => latestRound(readReview(KEY)!)!;
 
-/** Complete the queued job without launching a harness or contacting GitHub. */
 function finish(verdict: 'approve' | 'request_changes' = 'approve'): void {
   const id = claimNext('chore')!;
   const directory = reviewRoundDir(KEY, round().id)!;
@@ -142,7 +141,6 @@ it('ends the quiet update when a fresh draft needs a product decision, without s
   expect(refreshReviewNotifications(NOW + 1000)).toHaveLength(1);
 });
 
-/** Write the files a completed review job leaves for the daemon. */
 function completedDraft(verdict: 'approve' | 'comment', inline: boolean): void {
   const directory = reviewRoundDir(KEY, round().id)!;
   fs.mkdirSync(directory, { recursive: true });

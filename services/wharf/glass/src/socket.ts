@@ -2,43 +2,24 @@ import { PING_TEXT, PONG_TEXT, SOCKET_PING_MS, WHARF_SOCKET_PROTOCOL, decodeFram
 import type { ServerSocketMessage } from '../../../../packages/core/src/wharf-socket.js';
 import type { MirrorAnswer, MirrorCall, PushedSnapshot } from '../../../../packages/glass-ui/ui/backends/mirror.js';
 
-/**
- * The page's socket to its account (lobstah.2), cookie scoped: the page's
- * only live channel. Pushed events make the page read again; a boat's new
- * snapshot arrives as its gzip bytes and shows with no request; relayed
- * calls go out on it and their answers come back on it. While it is open the
- * page polls on no timer (`live`). A ping every SOCKET_PING_MS keeps it open;
- * the wharf's runtime answers it without waking the account. A tab hidden
- * for HIDDEN_CLOSE_MS closes its socket, so a forgotten tab stops watching,
- * and opens it again when shown.
- */
-
-/** How long a hidden tab keeps its socket. */
 export const HIDDEN_CLOSE_MS = 60_000;
 
-/** What the page does with what the socket brings. */
 export interface GlassSocketHandlers {
-  /** The socket opened (true) or closed (false). */
   live(open: boolean): void;
-  /** Events were pushed, or the socket opened after a gap: read the page again. */
   refresh(): void;
-  /** A boat's new snapshot. */
   snapshot(pushed: PushedSnapshot): void;
 }
 
 export interface GlassSocket {
-  /** Open the socket, unless it is open, closed for good, or the tab is hidden. */
   connect(): void;
-  /** Close it for good: the person signed out. */
   close(): void;
-  /** Whether it is open now. */
   connected(): boolean;
-  /** Send one relayed call; the boat's answer, or undefined when none came within `waitMs`. */
   call(call: MirrorCall, waitMs: number): Promise<MirrorAnswer | undefined>;
 }
 
-/** WebSocket.OPEN, as a number: the page reads it before any socket class is loaded. */
-const OPEN = 1;
+const WEBSOCKET_OPEN_READY_STATE = 1;
+const CLOSE_NORMAL = 1000;
+const leaveItToOncloseWhichResumesPolling = (): void => {};
 
 export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
   let socket: WebSocket | undefined;
@@ -46,7 +27,6 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
   let cursor: string | undefined;
   let pinger: ReturnType<typeof setInterval> | undefined;
   let hiding: ReturnType<typeof setTimeout> | undefined;
-  /** Calls sent and not yet answered, by id. */
   const waiting = new Map<string, (answer: MirrorAnswer | undefined) => void>();
 
   const settle = (id: string, answer: MirrorAnswer | undefined) => {
@@ -79,7 +59,6 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
       handlers.refresh();
     } else if (message.t === 'hello') cursor = message.cursor;
     else if (message.t === 'result' && message.status !== 202 && waiting.has(message.id)) {
-      // The wharf refused the call before any boat saw it.
       settle(message.id, { status: message.status, contentType: 'application/json', body: new TextEncoder().encode(JSON.stringify(message.value)) });
     }
   };
@@ -106,21 +85,17 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
     current.onopen = () => {
       current.send(JSON.stringify(cursor ? { t: 'resume', after: cursor } : { t: 'resume' }));
       handlers.live(true);
-      // Read once: whatever changed while the socket was down shows now.
       handlers.refresh();
       stopPing();
       pinger = setInterval(() => {
-        if (current.readyState === OPEN) current.send(PING_TEXT);
+        if (current.readyState === WEBSOCKET_OPEN_READY_STATE) current.send(PING_TEXT);
       }, SOCKET_PING_MS);
     };
     current.onmessage = (e) => {
-      // Binary frames come as ArrayBuffers (binaryType above); anything not text is a frame.
       if (typeof e.data === 'string') onText(e.data);
       else void onBinary(e.data as ArrayBuffer);
     };
-    current.onerror = () => {
-      /* onclose follows: the page polls again until the socket is back. */
-    };
+    current.onerror = leaveItToOncloseWhichResumesPolling;
     current.onclose = () => dropped(current);
   };
 
@@ -132,7 +107,7 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
       hiding = setTimeout(() => {
         const current = socket;
         if (current && document.hidden) {
-          current.close(1000, 'tab hidden');
+          current.close(CLOSE_NORMAL, 'tab hidden');
           dropped(current);
         }
       }, HIDDEN_CLOSE_MS);
@@ -152,10 +127,10 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
         dropped(current);
       }
     },
-    connected: () => socket?.readyState === OPEN,
+    connected: () => socket?.readyState === WEBSOCKET_OPEN_READY_STATE,
     call(call, waitMs) {
       const current = socket;
-      if (!current || current.readyState !== OPEN) return Promise.resolve(undefined);
+      if (!current || current.readyState !== WEBSOCKET_OPEN_READY_STATE) return Promise.resolve(undefined);
       return new Promise((resolve) => {
         const timer = setTimeout(() => settle(call.id, undefined), waitMs);
         waiting.set(call.id, (answer) => {

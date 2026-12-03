@@ -25,11 +25,6 @@ export { draftReviewOnDemand, requestNewReview } from './loops/reviews.js';
 export type { PostBy, PostResult } from './reviews-post.js';
 export type { PickupConfig } from './config.js';
 
-/**
- * Generic notification hook: exec the configured command with LOBSTAH_* env
- * vars on every verb transition. Fire-and-forget — a failing notifier never
- * blocks the loop, and lobstah stays free of any messaging vendor.
- */
 function makeNotifier(command: string | undefined, log: (m: string) => void): (n: ReportNotification) => void {
   if (!command) return () => {};
   return (n) => {
@@ -51,31 +46,17 @@ function makeNotifier(command: string | undefined, log: (m: string) => void): (n
   };
 }
 
-/**
- * Serialize work from two feeders — the cadence timer and held streams — so
- * pick's state stays single-writer without locks. Jobs run one at a time in
- * arrival order; a failed job never breaks the chain.
- */
 export class SingleFlight {
   private chain: Promise<unknown> = Promise.resolve();
   run<T>(job: () => T | Promise<T>): Promise<T> {
     const next = this.chain.then(job, job);
-    this.chain = next.then(
-      () => {},
-      () => {},
-    );
+    const keepChainAliveWhetherJobSucceedsOrFails = (): void => {};
+    this.chain = next.then(keepChainAliveWhetherJobSucceedsOrFails, keepChainAliveWhetherJobSucceedsOrFails);
     return next;
   }
 }
 
-/**
- * Held streams: one long-lived child per watch that declares a stream
- * command, emitting NDJSON event lines that deliver the moment they arrive.
- * A latency optimization over the cadence check — the cursor poll remains
- * the guarantee, so a dead stream just means cadence-only until the next
- * sync respawns it (the poll interval doubles as the reconnect backoff).
- */
-function syncStreams(
+function syncHeldStreams(
   children: Map<string, ChildProcess>,
   flight: SingleFlight,
   log: (m: string) => void,
@@ -120,13 +101,10 @@ export async function cycle(
   notify: (n: ReportNotification) => void,
   liveComment = true,
   pools: string[] = [],
-  /** The review-request search (`[reviews]`), when [pickup.github] gives it an identity. */
   reviews?: () => Promise<void>,
   watches = true,
 ): Promise<void> {
   for (const source of sources) {
-    // A guard per loop: reconcile is the safety net for a report that never
-    // lands, so a throw in one loop must not skip the loops after it.
     for (const loop of [
       () => dispatchLoop(source, state, log, pools),
       () => reportLoop(source, state, log, notify, liveComment),
@@ -175,7 +153,6 @@ export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { revi
   }
   if (cfg.linear) sources.push(new LinearSource(cfg.linear));
   if (sources.length === 0) {
-    // Registered watches are also a reason to run — watch-only mode.
     if ((!cfg.watches || listWatches().length === 0) && !cfg.reviews && merges.length === 0) {
       throw new Error('no [pickup.github], [pickup.linear], or registered watches — nothing to poll');
     }
@@ -183,22 +160,19 @@ export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { revi
   }
 
   const notify = makeNotifier(cfg.notifyCommand, log);
-  // Review requests search as [pickup.github]'s identity, with its token.
-  const gh = cfg.reviews;
-  const reviews = gh ? () => reviewsLoop(gh.identity, gh.token, log, { run: opts.reviewRun }) : undefined;
+  const reviewSearcher = cfg.reviews;
+  const reviews = reviewSearcher ? () => reviewsLoop(reviewSearcher.identity, reviewSearcher.token, log, { run: opts.reviewRun }) : undefined;
   if (mode === 'once') {
     await cycle(sources, merges, state, cfg.pollSecs, log, notify, cfg.liveComment, cfg.pools, reviews, cfg.watches);
     return;
   }
   log(`polling every ${cfg.pollSecs}s — no webhooks, no inbound surface`);
-  // Streams and the cadence feed one serialized executor: stream events
-  // deliver in milliseconds, the full cycle stays the reconciling guarantee.
   const flight = new SingleFlight();
   const streamChildren = new Map<string, ChildProcess>();
   while (true) {
     fs.writeFileSync(path.join(lobstahHome(), 'pick.json'), JSON.stringify({ pid: process.pid, heartbeat: new Date().toISOString(), pollSecs: cfg.pollSecs }));
     await flight.run(() => cycle(sources, merges, state, cfg.pollSecs, log, notify, cfg.liveComment, cfg.pools, reviews, cfg.watches));
-    if (cfg.watches) syncStreams(streamChildren, flight, log, notify);
+    if (cfg.watches) syncHeldStreams(streamChildren, flight, log, notify);
     await new Promise((r) => setTimeout(r, cfg.pollSecs * 1000));
   }
 }

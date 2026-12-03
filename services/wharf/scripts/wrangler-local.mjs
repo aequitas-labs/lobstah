@@ -1,16 +1,3 @@
-// Runs wrangler for the deployed wharf with this machine's own ids, which stay
-// out of git. wrangler.jsonc keeps a placeholder database_id; the real one is
-// in the git-ignored wrangler.local.jsonc (copy wrangler.local.example.jsonc).
-// This merges the two into a git-ignored wrangler.deploy.jsonc beside them,
-// runs wrangler with it, and removes it again.
-//
-//   pnpm --filter @lobstah/wharf run deploy                  build, check, deploy
-//   pnpm --filter @lobstah/wharf run wrangler <command>   any wrangler command (d1 migrations apply …)
-//
-// It fails loudly, before wrangler runs, when the local file is missing or
-// still holds a placeholder, and before a deploy when the live Worker has no
-// GITHUB_CLIENT_ID (a variable set once on the Worker, kept by keep_vars).
-// It prints no id.
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -23,7 +10,6 @@ export const MERGED = path.join(here, 'wrangler.deploy.jsonc');
 const ZERO_ID = '00000000-0000-0000-0000-000000000000';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** JSON with // and /* comments and trailing commas, as wrangler reads it. Comment markers inside strings are text. */
 export function parseJsonc(text) {
   let out = '';
   for (let i = 0; i < text.length; i++) {
@@ -45,7 +31,6 @@ export function parseJsonc(text) {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
-/** Why this machine's local file can't be used, or undefined when it can. Never names the id itself. */
 export function localProblem(local) {
   if (!local || typeof local !== 'object') return 'it is not a JSON object';
   const id = local.database_id;
@@ -55,7 +40,6 @@ export function localProblem(local) {
   return undefined;
 }
 
-/** The committed config with this machine's database id in the deployed binding (env.local keeps its placeholder). */
 export function mergeLocal(config, local) {
   const databases = config.d1_databases ?? [];
   if (databases.length !== 1) throw new Error(`wrangler.jsonc has ${databases.length} D1 bindings; expected one`);
@@ -67,7 +51,6 @@ function fail(message) {
   process.exit(1);
 }
 
-/** Wrangler with the merged config; its exit code. */
 function wrangler(args) {
   const run = spawnSync('npx', ['--no-install', 'wrangler', ...args, '--config', MERGED], {
     cwd: here,
@@ -77,7 +60,6 @@ function wrangler(args) {
   return run.status ?? 1;
 }
 
-/** Whether the live Worker's newest version has GITHUB_CLIENT_ID, as a variable or a secret. Reads only binding names. */
 export function liveHasClientId() {
   const read = (args) =>
     spawnSync('npx', ['--no-install', 'wrangler', ...args, '--config', MERGED, '--json'], { cwd: here, encoding: 'utf8', shell: process.platform === 'win32' });
@@ -118,5 +100,4 @@ function main(args) {
   }
 }
 
-// Real paths on both sides: a script run through a symlink (macOS's /var → /private/var) is still this one.
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) main(process.argv.slice(2));

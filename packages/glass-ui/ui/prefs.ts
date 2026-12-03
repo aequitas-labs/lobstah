@@ -1,12 +1,5 @@
 import type { GlassPrefs } from '../src/glass-diff.js';
 
-/**
- * This browser's preferences and filters, kept in localStorage — the
- * server has nothing to write. `spyglass` holds the view, the lobs preference,
- * and the filters; `spyglass-lob-hidden` holds the lobs this browser
- * clicked (item key → the state hash hidden).
- */
-
 export function loadPrefs(): GlassPrefs {
   const st: GlassPrefs = {
     view: 'table',
@@ -22,7 +15,6 @@ export function loadPrefs(): GlassPrefs {
   try {
     Object.assign(st, JSON.parse(localStorage.getItem('spyglass') || '{}'));
   } catch (e) {}
-  // A stored value this page doesn't understand falls back to the default.
   if (st.view !== 'table' && st.view !== 'cards') st.view = 'table';
   st.lobs = st.lobs !== false;
   if (st.trapGroup !== 'repo' && st.trapGroup !== 'harness' && st.trapGroup !== 'status') st.trapGroup = 'repo';

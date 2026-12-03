@@ -17,8 +17,6 @@ import { Dialog } from './dialog.js';
 import { Button } from './button.js';
 import { ITEM_ICON, TAB_ICON } from './icons.js';
 
-/** The header: the title and ⚙, the daemon and helm chips and clock, the tabs, and the filter controls. */
-
 const TAB_LABEL: Record<GlassTab, string> = {
   deck: 'On deck',
   helm: 'Threads',
@@ -32,12 +30,10 @@ const TAB_LABEL: Record<GlassTab, string> = {
   todos: 'Todos',
   notices: 'Notices',
   stats: 'Stats',
-  // lobstah's own settings; Settings is the glass's (this device and this view, behind the gear).
   settings: 'Configuration',
 };
 const VERBS = ['working', 'needs-decision', 'blocked', 'paused', 'limited', 'done', 'failed', 'unknown'];
 
-/** An emoji standing in for a word: screen readers and hover still say the word. */
 const icon = (glyph: string, word: string) => html`<span role="img" aria-label=${word} title=${word}>${glyph}</span>`;
 
 function chips(d: GlassSnapshot, inp: SectionInputs['chips']) {
@@ -50,7 +46,6 @@ function chips(d: GlassSnapshot, inp: SectionInputs['chips']) {
       ]
     : html`<span class="bad">down</span>`;
   return [
-    // A daemon on this machine: its heartbeat. A wharf has none, so it shows none.
     capabilities().daemon && html`<span class="chip">daemon ${daemon}</span>`,
     (inp.backends?.some((b) => b.kind === 'wharf') ? inp.backends : []).map(
       (b) =>
@@ -70,7 +65,6 @@ function chips(d: GlassSnapshot, inp: SectionInputs['chips']) {
   ];
 }
 
-/** Configured repos remain selectable even with no dispatches or PR work. */
 function repoList(d: GlassSnapshot): string[] {
   return [
     ...new Set(
@@ -98,7 +92,6 @@ function controls(d: GlassSnapshot | undefined, tab: GlassTab, st: GlassPrefs) {
   const only = (t: GlassTab) => (tab === t ? '' : 'display:none');
   const repos = d ? repoList(d) : [];
   const kinds = d ? kindList(d) : [];
-  // These tabs have nothing to filter.
   return html`<div class=${'controls tab-' + tab} style=${tab === 'stats' || tab === 'grants' || tab === 'settings' ? 'display:none' : undefined}>
     <select id="f-lane" style=${d && only('dispatches')} value=${st.lane} onChange=${(e: Event) => setPrefs({ lane: value(e) })}>
       <option value="">all dispatches</option>
@@ -122,7 +115,6 @@ function controls(d: GlassSnapshot | undefined, tab: GlassTab, st: GlassPrefs) {
   </div>`;
 }
 
-/** What a tab's count says to a screen reader: the same words on the tab bar and the phone bar. */
 function badgeLabel(t: GlassTab, n: number): string {
   if (t === 'deck') return `${n} new decision${n === 1 ? '' : 's'}`;
   if (t === 'helm') return `${n} unread thread response${n === 1 ? '' : 's'}`;
@@ -130,19 +122,9 @@ function badgeLabel(t: GlassTab, n: number): string {
   return `${n} unread review${n === 1 ? '' : 's'}`;
 }
 
-/**
- * Always in the bar, in the phone bar's order. The other tabs join them where
- * the screen fits every tab on one line (glass.css), else sit behind More.
- */
 const PINNED: readonly GlassTab[] = ['deck', 'reviews', 'helm', 'prs'];
-/** glass.css's breakpoint: from this width every tab is inline and More is hidden. */
 const ALL_TABS_FIT = '(min-width: 1200px)';
 
-/**
- * Whether every tab fits on one line. Below that width (a narrow desktop
- * window) the bar is the pinned tabs alone, in PINNED's order, so the order
- * you read is the order Tab moves through.
- */
 function useAllTabsFit(): boolean {
   const query = typeof window.matchMedia === 'function' ? window.matchMedia(ALL_TABS_FIT) : undefined;
   const [fit, setFit] = useState(query ? query.matches : true);
@@ -156,7 +138,6 @@ function useAllTabsFit(): boolean {
   return fit;
 }
 
-/** The tab bar, and More: a disclosure with ordinary navigation links, so Tab works without menu-specific keys. */
 function Navigation({ d, tab, unread, reviewCount }: { d?: GlassSnapshot; tab: GlassTab; unread: number; reviewCount: number }) {
   const [open, setOpen] = useState(false);
   const tabs = visibleTabs();
@@ -221,7 +202,6 @@ function Navigation({ d, tab, unread, reviewCount }: { d?: GlassSnapshot; tab: G
       navigateTab(event, t);
       if (inMenu) close();
     }}>${TAB_ICON[t]}${TAB_LABEL[t]}${badge(t)}</a>`;
-  // With the active tab behind More, More carries the active tab's underline.
   const here = moreTabs.includes(tab);
   return html`<div class="navbar" ref=${root}>
     <nav class="tabs" id="tabs" aria-label="Spyglass views">${barTabs.map((t) => link(t))}</nav>
@@ -230,14 +210,6 @@ function Navigation({ d, tab, unread, reviewCount }: { d?: GlassSnapshot; tab: G
   </div>`;
 }
 
-/**
- * On a phone (glass.css, under 700px) the header is the name and the helm
- * pill, then one strip of the fleet's numbers; the tabs, chips and filters
- * give way to a bar at the bottom: On deck, Reviews, PRs, Search and Menu. Wider
- * screens never show these parts.
- */
-
-/** The helm as a pill: a dot (amber when its heartbeat is stale or a mirror boat is asleep), its name and its age. */
 function HelmPill({ inp }: { inp: SectionInputs['chips'] }) {
   const asleep = host().asleep?.() ?? false;
   return inp.helms.map(
@@ -246,7 +218,6 @@ function HelmPill({ inp }: { inp: SectionInputs['chips'] }) {
   );
 }
 
-/** One line of the fleet's numbers: catches today, traps, slots in use, the heavy line. */
 function Strip({ d, inp }: { d: GlassSnapshot; inp: SectionInputs['chips'] }) {
   const parts = [
     inp.stats && html`<span title="catches today">🦞 ${inp.stats.catchesToday}</span>`,
@@ -260,7 +231,6 @@ function Strip({ d, inp }: { d: GlassSnapshot; inp: SectionInputs['chips'] }) {
   return html`<div class="phone-strip">${parts.flatMap((p, i) => (i ? [html`<span class="dim" aria-hidden="true"> · </span>`, p] : [p]))}</div>`;
 }
 
-/** The bar at the bottom of a phone: On deck, Reviews and PRs with labels, then Search and Menu as icons. */
 function BottomBar({ d, inp, tab, st, unread }: { d?: GlassSnapshot; inp?: SectionInputs; tab: GlassTab; st: GlassPrefs; unread: number }) {
   const [mode, setMode] = useState<'bar' | 'search' | 'menu'>('bar');
   const root = useRef<HTMLDivElement>(null);
@@ -282,7 +252,6 @@ function BottomBar({ d, inp, tab, st, unread }: { d?: GlassSnapshot; inp?: Secti
       window.removeEventListener('hashchange', away);
     };
   }, [mode]);
-  // A decision or run card takes the bottom edge with its own dock.
   if (getState().decisionModal) return null;
   const reviews = (inp?.reviews.list ?? []).filter(reviewNeedsAttention).length;
   const prsWaiting = prsNeedingYou(d?.prs ?? []);
@@ -304,7 +273,6 @@ function BottomBar({ d, inp, tab, st, unread }: { d?: GlassSnapshot; inp?: Secti
   const navigate = (event: MouseEvent, target: GlassTab): void => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button > 0) return;
     event.preventDefault();
-    // Replace the sheet entry before routing, so closing it keeps the selected page.
     if (history.state?.glassOverlay) {
       const { glassOverlay: _overlay, ...state } = history.state;
       history.replaceState(state, '', location.href);
@@ -349,7 +317,6 @@ export function Header({
   tab: GlassTab;
   st: GlassPrefs;
   stale: boolean;
-  /** Unread decisions: a red badge on the deck tab, where they are listed. */
   unread?: number;
 }) {
   return [

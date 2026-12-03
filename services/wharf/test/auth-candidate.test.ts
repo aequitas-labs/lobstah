@@ -250,14 +250,12 @@ it('uses the branded glass shell for auth entry and errors while callbacks keep 
 it('a device login keeps polling and its approval pages keep opening past Better Auth’s default limits', async () => {
   await authFixtures();
   const code = await device('patient-boat', 'helm');
-  // 40 polls, each after the code's interval: more than Better Auth's 30-per-minute default allows.
   for (let poll = 0; poll < 40; poll++) {
     await env.AUTH_DB.prepare('UPDATE deviceCode SET lastPolledAt=NULL WHERE userCode=?').bind(code.user_code).run();
     const response = await redeem(code);
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: 'authorization_pending' });
   }
-  // Six approval pages in a row: more than the device plugin's 5-per-30-minutes default allows.
   for (let page = 0; page < 5; page++) expect((await inspect(await device(`page-boat-${page}`))).status).toBe(200);
   expect((await inspect(code)).status).toBe(200);
   expect((await approve(code, 'patient-boat', ['work', 'helm'], ['work', 'helm'])).status).toBe(200);
