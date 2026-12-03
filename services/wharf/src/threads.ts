@@ -5,7 +5,8 @@ import type { ThreadAttachment as Attachment } from '../../../packages/core/src/
 import type { WharfDocument } from '../../../packages/core/src/backend-model.js';
 import type { Actor, Command } from './account.js';
 import { ApiError, identifier, object, requireThat } from './protocol.js';
-export const threadSchema = 'CREATE TABLE IF NOT EXISTS helm_threads (id TEXT PRIMARY KEY, data TEXT NOT NULL);';
+export const threadSchema = `CREATE TABLE IF NOT EXISTS helm_threads (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS helm_thread_state ON helm_threads(json_extract(data,'$.state'));`;
 type Hooks = { person: () => string; remindMs: () => number; helm: (c: Command, a: Actor, now: number) => void; event: (kind: string, dispatch?: string, note?: string) => void };
 export class Threads {
   constructor(private sql: SqlStorage, private hooks: Hooks) {}
@@ -60,9 +61,11 @@ export class Threads {
     const item = this.checkCard(id), at = this.at(item, now);
     this.put(recordThreadResponse({ ...appendThreadEntry(item, { card: key }), updatedAt: at, lastHelmAt: at }, at, 'A card is ready for you'));
   }
+  private openThreads(): HelmThread[] {
+    return this.sql.exec<{data: string}>("SELECT data FROM helm_threads WHERE json_extract(data,'$.state')='open' ORDER BY json_extract(data,'$.updatedAt') DESC,rowid DESC").toArray().map(r => JSON.parse(r.data));
+  }
   maintain(now: number) {
-    for (const item of this.list()) {
-      if (item.state !== 'open') continue;
+    for (const item of this.openThreads()) {
       const at = this.at(item, now), personAt = this.personAt(item);
       if (item.kind === 'thread' && now - Date.parse(personAt) >= THREAD_IDLE_MS && !this.view(item).cards.some(c => c.standing)) {
         this.put({ ...item, state: 'resolved', outcome: threadOutcome('dropped', 'No new message for seven days', at), updatedAt: at, lastHelmAt: at });
@@ -71,7 +74,7 @@ export class Threads {
     }
   }
   nextDue(now: number): number | undefined {
-    const times = this.list().filter(t => t.state === 'open').flatMap(t => {
+    const times = this.openThreads().flatMap(t => {
       const result: number[] = [], personAt = this.personAt(t);
       if (!t.lastHelmAt || personAt > t.lastHelmAt) result.push(t.notifiedAt ? Date.parse(t.notifiedAt) + this.hooks.remindMs() : now);
       if (t.kind === 'thread' && !this.view(t).cards.some(c => c.standing)) result.push(Date.parse(personAt) + THREAD_IDLE_MS);

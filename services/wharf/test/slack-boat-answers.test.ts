@@ -104,7 +104,7 @@ it('a refused or expired answer says why, and the card can be answered again', a
   expect(context()).toContain('Allow once refused: This boat takes Allow only in its own glass');
   expect(Object.keys(buttons())).toEqual(['Allow once', 'Allow always', 'No', 'Open in glass']);
   await press(buttons().No!.value!);
-  await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec("UPDATE card_answers SET data=json_set(data,'$.at','2000-01-01T00:00:00.000Z') WHERE json_extract(data,'$.state')='pending'"));
+  await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec("UPDATE card_answers SET data=json_set(data,'$.at','2000-01-01T00:00:00.000Z'), at='2000-01-01T00:00:00.000Z' WHERE state='pending'"));
   expect(await (await call('cards/answers', undefined, fisher.token)).json()).toEqual([]);
   await deliver();
   expect(context()).toContain('No expired: its boat did not take it in time; answer again');

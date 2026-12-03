@@ -8,7 +8,7 @@ import type { Actor, Command } from './account.js';
 
 export const cardSchema = `
   CREATE TABLE IF NOT EXISTS cards (seq INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, family TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(source,family,key));
-  CREATE TABLE IF NOT EXISTS card_answers (id TEXT PRIMARY KEY, card INTEGER NOT NULL, source TEXT NOT NULL, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS card_answers (id TEXT PRIMARY KEY, card INTEGER NOT NULL, source TEXT NOT NULL, data TEXT NOT NULL, state TEXT, at TEXT);
   CREATE TABLE IF NOT EXISTS card_sources (source TEXT PRIMARY KEY, at INTEGER NOT NULL);
 `;
 export const cardTables = ['cards', 'card_answers', 'card_sources'];
@@ -242,7 +242,9 @@ export class CardStore {
     return this.sql.exec<CardRow>('SELECT seq,data FROM cards WHERE source=? AND family=? AND key=?', source, family, key).toArray()[0];
   }
   upsert(source: GlassCardSource, input: ProjectedCard, now: number): GlassCard | undefined {
-    const row = this.row(source, input.family, input.key);
+    return this.write(source, input, now, this.row(source, input.family, input.key));
+  }
+  private write(source: GlassCardSource, input: ProjectedCard, now: number, row: CardRow | undefined): GlassCard | undefined {
     const before = row ? (JSON.parse(row.data) as GlassCard) : undefined;
     const wharfSawItNow = new Date(now).toISOString();
     const endAtFirstSeen = !input.terminal ? undefined
@@ -269,9 +271,11 @@ export class CardStore {
   replace(source: GlassCardSource, cards: ProjectedCard[], now: number): GlassCard[] {
     const changed: GlassCard[] = [];
     const stated = new Set(cards.map((c) => `${c.family}\n${c.key}`));
-    for (const card of cards) { const c = this.upsert(source, card, now); if (c) changed.push(c); }
-    for (const row of this.sql.exec<CardRow & { family: string; key: string }>('SELECT seq,family,key,data FROM cards WHERE source=?', source).toArray()) {
-      if (stated.has(`${row.family}\n${row.key}`)) continue;
+    const stored = new Map(this.sql.exec<CardRow & { family: string; key: string }>('SELECT seq,family,key,data FROM cards WHERE source=?', source).toArray()
+      .map((row) => [`${row.family}\n${row.key}`, row]));
+    for (const card of cards) { const c = this.write(source, card, now, stored.get(`${card.family}\n${card.key}`)); if (c) changed.push(c); }
+    for (const [key, row] of stored) {
+      if (stated.has(key)) continue;
       const card = JSON.parse(row.data) as GlassCard;
       if (card.terminal) {
         if (now - Date.parse(card.terminal.at) > ENDED_CARD_MS || !Number.isFinite(Date.parse(card.terminal.at))) this.sql.exec('DELETE FROM cards WHERE seq=?', row.seq);
@@ -318,7 +322,7 @@ export class Cards {
     return changed;
   }
   nextExpiry(now: number): number | undefined {
-    const row = this.sql.exec<{ at: string | null }>("SELECT min(json_extract(data,'$.at')) AS at FROM card_answers WHERE json_extract(data,'$.state')='pending'").toArray()[0];
+    const row = this.sql.exec<{ at: string | null }>("SELECT min(at) AS at FROM card_answers WHERE state='pending'").toArray()[0];
     const times = [...(row?.at ? [Date.parse(row.at) + ANSWER_RECEIPT_MS] : []), ...this.lapses(now)];
     return times.length ? Math.max(Math.min(...times), now) : undefined;
   }
@@ -355,15 +359,14 @@ export class Cards {
     if (forgotten.length) this.hooks.forgotten?.(forgotten);
   }
   private expireAnswers(now: number, changed: GlassCard[]) {
-    for (const row of this.sql.exec<{ id: string; card: number; data: string }>("SELECT id,card,data FROM card_answers WHERE json_extract(data,'$.state')='pending'").toArray()) {
-      const r = JSON.parse(row.data) as CardAnswerReceipt;
-      if (now - Date.parse(r.at) < ANSWER_RECEIPT_MS) continue;
-      this.settleReceipt(r, row.card, 'expired', 'its boat did not take it in time; answer again', now, changed);
+    const lapsedBefore = new Date(now - ANSWER_RECEIPT_MS).toISOString();
+    for (const row of this.sql.exec<{ card: number; data: string }>("SELECT card,data FROM card_answers WHERE state='pending' AND at<=?", lapsedBefore).toArray()) {
+      this.settleReceipt(JSON.parse(row.data) as CardAnswerReceipt, row.card, 'expired', 'its boat did not take it in time; answer again', now, changed);
     }
   }
   answerForBoat(card: GlassCard, action: GlassCardAction, words: string | undefined, person: string, now: number): { done: true } | { refused: string } {
     const seq = Number(card.id.slice(1));
-    const prior = this.sql.exec<{ data: string }>("SELECT data FROM card_answers WHERE card=? AND json_extract(data,'$.revision')=? AND json_extract(data,'$.state') IN ('pending','applied')",
+    const prior = this.sql.exec<{ data: string }>("SELECT data FROM card_answers WHERE card=? AND state IN ('pending','applied') AND json_extract(data,'$.revision')=?",
       seq, card.revision).toArray()[0];
     if (prior) {
       const r = JSON.parse(prior.data) as CardAnswerReceipt;
@@ -372,14 +375,14 @@ export class Cards {
     const at = new Date(now).toISOString();
     const receipt: CardAnswerReceipt = { id: crypto.randomUUID(), family: card.family, key: card.key, stateHash: card.stateHash, revision: card.revision,
       action, ...(words ? { text: words } : {}), by: person, at, state: 'pending' };
-    this.sql.exec('INSERT INTO card_answers VALUES (?,?,?,?)', receipt.id, seq, card.source, JSON.stringify(receipt));
+    this.sql.exec('INSERT INTO card_answers(id,card,source,data,state,at) VALUES (?,?,?,?,?,?)', receipt.id, seq, card.source, JSON.stringify(receipt), receipt.state, receipt.at);
     this.hooks.changed([this.store.setRelay(card, { state: 'awaiting boat', answer: answerLabel(action, words), at })], now);
     this.hooks.answered?.(card.source);
     return { done: true };
   }
   private settleReceipt(r: CardAnswerReceipt, seq: number, state: 'applied' | 'refused' | 'expired', outcome: string | undefined, now: number, changed: GlassCard[]) {
     const settled: CardAnswerReceipt = { ...r, state, ...(outcome ? { outcome } : {}) };
-    this.sql.exec('UPDATE card_answers SET data=? WHERE id=?', JSON.stringify(settled), r.id);
+    this.sql.exec('UPDATE card_answers SET data=?, state=? WHERE id=?', JSON.stringify(settled), state, r.id);
     const card = this.store.get(`c${seq}`);
     if (card?.relay && card.relay.state === 'awaiting boat' && card.stateHash.startsWith(r.stateHash)) {
       changed.push(this.store.setRelay(card, { ...card.relay, state: state === 'applied' ? 'applied' : state, at: new Date(now).toISOString(), ...(outcome ? { outcome } : {}) }));
@@ -387,7 +390,7 @@ export class Cards {
   }
   refuseSlackAnswers(person: string, now: number): void {
     const changed: GlassCard[] = [];
-    for (const row of this.sql.exec<{ card: number; data: string }>("SELECT card,data FROM card_answers WHERE json_extract(data,'$.state')='pending' AND json_extract(data,'$.by')=?", person).toArray()) {
+    for (const row of this.sql.exec<{ card: number; data: string }>("SELECT card,data FROM card_answers WHERE state='pending' AND json_extract(data,'$.by')=?", person).toArray()) {
       this.settleReceipt(JSON.parse(row.data) as CardAnswerReceipt, row.card, 'refused', 'Slack was disconnected', now, changed);
     }
     if (changed.length) this.hooks.changed(changed, now);
@@ -421,7 +424,7 @@ export class Cards {
     this.expireAnswers(now, expired);
     if (expired.length) this.hooks.changed(expired, now);
     if (parts.length === 2 && c.method === 'GET') {
-      return { status: 200, value: this.sql.exec<{ data: string }>("SELECT data FROM card_answers WHERE source=? AND json_extract(data,'$.state')='pending' ORDER BY json_extract(data,'$.at') LIMIT 50", source)
+      return { status: 200, value: this.sql.exec<{ data: string }>("SELECT data FROM card_answers WHERE source=? AND state='pending' ORDER BY at LIMIT 50", source)
         .toArray().map((r) => JSON.parse(r.data) as CardAnswerReceipt) };
     }
     requireThat(parts.length === 3 && c.method === 'POST', 404, 'route not found');

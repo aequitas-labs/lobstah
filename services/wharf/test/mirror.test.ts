@@ -5,7 +5,7 @@ import type { Account } from '../src/account.js';
 import { glassTables } from '../src/glass-state.js';
 import { mirrorTables } from '../src/mirror-state.js';
 import { authFixtures } from './auth-fixture.js';
-import { rowsWritten } from './rows-written.js';
+import { rowsWritten } from './rows.js';
 import type { WharfMirrorCall } from '../../../packages/core/src/backend-model.js';
 import { MINIMUM_SOCKET_CLIENT, decodeFrame, encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import type { AnswerFrame, ServerSocketMessage, SnapshotFrame } from '../../../packages/core/src/wharf-socket.js';
