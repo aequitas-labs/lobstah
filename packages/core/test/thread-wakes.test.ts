@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { answerDecision, askDecision, ensureLayout, listNotices, loadConfig, noticeFilterForGrounds, noticeStands, postNotice, postThread, readThread, remindThreads, reopenThread, resolveThread, startHelmThread, startThread, unseenNotices } from '../src/index.js';
+import { ackDecision, answerDecision, appendStatus, askDecision, claimNext, enqueue, ensureLayout, listNotices, loadConfig, noticeFilterForGrounds, noticeStands, postNotice, postThread, prepareRunCard, readThread, remindThreads, reopenThread, resolveThread, startHelmThread, startThread, takeHelm, unseenNotices } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 let home: string;
@@ -26,9 +26,17 @@ afterEach(() => {
 it('does not re-notify an empty helm thread when a linked card has a newer answer', () => {
   const thread = startHelmThread({ grounds: 'home', title: 'Agent email', detail: 'Test the inbox on staging.' });
   const answered = askDecision({ title: 'Skip the inspection inbox test?', thread: thread.id, grounds: 'fleet', askedBy: 'helm', options: ['Skip'], maxBytes: 100 }).meta;
-  const pending = askDecision({ title: 'Set the staging jobs inbox settings?', thread: thread.id, grounds: 'fleet', askedBy: 'helm', maxBytes: 100 }).meta;
+  enqueue({ id: 'inbox-test', repo: 'web', brief: 'Test the staging inbox' });
+  claimNext('work');
+  appendStatus('inbox-test', 'work', 'paused', 'Waiting for the settings card', undefined, { waitingOn: 'external' });
+  const scriptFile = path.join(home, 'settings.sh');
+  fs.writeFileSync(scriptFile, 'true\n');
+  const run = prepareRunCard({ scriptFile, cwd: home });
+  const pending = askDecision({ title: 'Set the staging jobs inbox settings?', thread: thread.id, grounds: 'fleet', dispatch: 'inbox-test', lane: 'work', repo: 'web', run, askedBy: 'helm', maxBytes: 100 }).meta;
   vi.setSystemTime(later(900));
+  takeHelm({ sessionId: 'home-helm', grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000 });
   answerDecision({ key: answered.key, option: 'Skip', by: 'glass', maxBytes: 100 });
+  ackDecision(answered.key, { note: 'Sent the answer to the inbox test worker' });
   expect(readThread(thread.id)!.rounds.flatMap((round) => round.entries).some((entry) => 'by' in entry && entry.by === 'person')).toBe(false);
   expect(Date.parse(readThread(thread.id)!.lastHelmAt!)).toBeLessThan(later(900));
   for (const minutes of [1020, 1035, 1050]) {
