@@ -4,10 +4,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { ensureLayout, listNotices, loadConfig, pendingIds, prMergeStatus, prMergeStep, queuedDescriptor, readPr, readWatch, upsertPr, writePr } from '@lobstah/core';
 import type { PrEvidence, PrMergeMethod, PrRecord } from '@lobstah/core';
-import type { GithubApi } from '../src/pr-merge.js';
-import { PrMergeRefused, cancelPrMerge, mergeRequestedPrs, openPrBelow, prMergeMethod, repoKeyForForge, requestPrMerge } from '../src/pr-merge.js';
+import type { GithubApi, PrMergeDeps } from '../src/pr-merge.js';
+import { PrMergeRefused, cancelPrMerge, mergeRequestedPrs as runMergeLoop, prMergeMethod, repoKeyForForge, requestPrMerge } from '../src/pr-merge.js';
 import { deriveGlassPrs } from '../src/glass-prs.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+import { githubAgreesWithRecords } from './live-heads.js';
+
+const mergeRequestedPrs = (log: (message: string) => void, deps: PrMergeDeps = {}) =>
+  runMergeLoop(log, { heads: githubAgreesWithRecords(), ...deps });
 
 let home: string;
 const config = (extra = '') =>
@@ -168,13 +172,17 @@ describe('mergeRequestedPrs', () => {
     expect(retargets).toEqual([`${key(2)}:main`]);
     expect(merges.map(([k]) => k)).toEqual([key(1)]);
     expect(readPr(key(2))!.mergeRequest).toBeDefined();
-    expect(openPrBelow(readPr(key(2))!, [readPr(key(1))!, readPr(key(2))!])).toBe(false);
     expect(readPr(key(2))!.checks.unknown).toBe('latest run');
+    mergeRequestedPrs(log, { merge });
     mergeRequestedPrs(log, { merge });
     expect(merges).toHaveLength(1);
     upsertPr(obs(2, { baseRefName: 'main' }));
     mergeRequestedPrs(log, { merge });
     expect(merges.map(([k]) => k)).toEqual([key(1), key(2)]);
+    mergeRequestedPrs(log, { merge });
+    expect(readPr(key(2))!.mergeRequest).toMatchObject({ status: 'merged', stack: { numbers: [1, 2] } });
+    mergeRequestedPrs(log, { merge });
+    expect(readPr(key(1))!.mergeRequest).toMatchObject({ status: 'merged' });
   });
 
   it('files one repair dispatch per head for a PR no dispatch owns, on its branch', () => {
@@ -257,11 +265,13 @@ describe('merge authorization holds and failure notices', () => {
     requestPrMerge(key(2), 'chat', { authorized: true });
     let calls = 0;
     const merge = () => { calls++; return { ok: true as const, sha: 'done' }; };
-    mergeRequestedPrs(() => {}, { merge, retarget: () => ({ ok: false, why: 'network down' }) });
-    expect(readPr(key(1))!.mergeRequest!.retargetPending).toBe(true);
-    mergeRequestedPrs(() => {}, { merge, retarget: () => ({ ok: true }) });
+    const api: GithubApi = () => ({ ok: true, json: { status: 'diverged' } });
+    mergeRequestedPrs(() => {}, { merge, api, retarget: () => ({ ok: false, why: 'network down' }) });
+    expect(listNotices(50).some((n) => n.text === `Could not retarget ${key(2)}: network down`)).toBe(true);
+    expect(readPr(key(2))!.baseRefName).toBe('branch-1');
+    mergeRequestedPrs(() => {}, { merge, api, retarget: () => ({ ok: true }) });
+    mergeRequestedPrs(() => {}, { merge, api, retarget: () => ({ ok: true }) });
     expect(calls).toBe(1);
-    expect(readPr(key(1))!.mergeRequest!.retargetPending).toBe(false);
     expect(readPr(key(2))!.baseRefName).toBe('main');
     expect(readPr(key(2))!.checks.unknown).toBe('latest run');
   });

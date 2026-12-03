@@ -1,4 +1,5 @@
 import type { PrRecord } from './prs.js';
+import type { LatestCheckOutcome, PrEvidence } from './pr.js';
 
 export type PrMergeMethod = 'merge' | 'squash' | 'rebase';
 export const PR_MERGE_METHODS: readonly PrMergeMethod[] = ['merge', 'squash', 'rebase'];
@@ -21,6 +22,26 @@ export interface PrMergeRequest {
   retargetPending?: boolean;
   repair?: { dispatchId: string; headSha: string };
   stuckHeadSha?: string;
+  stack?: ChainedStackRun;
+}
+
+export interface ChainedStackRun {
+  defaultBranch: string;
+  numbers: number[];
+  merging?: { number: number; headSha: string; asyncId?: string };
+  stopped?: { number: number; why: string };
+}
+
+export function headCheckGate(outcomes: readonly LatestCheckOutcome[], readInFull: boolean): PrEvidence['checks'] {
+  const count = (outcome: LatestCheckOutcome['outcome']) => outcomes.filter((c) => c.outcome === outcome).length;
+  const requiredOutcomeUnsettled = outcomes.some((c) => c.outcome === 'unknown' && c.required !== false);
+  return {
+    total: outcomes.length,
+    passed: count('passed'),
+    failed: count('failed'),
+    pending: count('pending'),
+    ...(!readInFull || requiredOutcomeUnsettled ? { unknown: 'latest run' as const } : {}),
+  };
 }
 
 export interface StackMergeRequest {
@@ -63,6 +84,8 @@ export type PrMergeStep =
   | { kind: 'wait'; why: string }
   | { kind: 'done' };
 
+export const STACK_BELOW_MERGES_FIRST = 'a PR below it in its stack merges first';
+
 export function prMergeStep(pr: PrRecord, belowOpen: boolean): PrMergeStep {
   if (pr.state !== 'OPEN') return { kind: 'done' };
   if (pr.mergeRequest?.hold) return { kind: 'wait', why: `held: ${pr.mergeRequest.hold}` };
@@ -74,7 +97,7 @@ export function prMergeStep(pr: PrRecord, belowOpen: boolean): PrMergeStep {
   if ((pr.checks?.failed ?? 0) > 0) return { kind: 'repair', why: 'checks' };
   if (pr.draft) return { kind: 'wait', why: 'a draft' };
   if ((pr.checks?.pending ?? 0) > 0) return { kind: 'wait', why: 'checks running' };
-  if (belowOpen) return { kind: 'wait', why: 'a PR below it in its stack merges first' };
+  if (belowOpen) return { kind: 'wait', why: STACK_BELOW_MERGES_FIRST };
   if (pr.mergeStateStatus !== 'CLEAN') return { kind: 'wait', why: `GitHub says ${pr.mergeStateStatus.toLowerCase().replace(/_/g, ' ')}` };
   return { kind: 'merge' };
 }
@@ -83,9 +106,11 @@ export function prMergeStatus(pr: PrRecord): string {
   const request = pr.mergeRequest;
   if (!request) return '';
   if (pr.state === 'MERGED' || request.status === 'merged') return 'Merged';
+  if (request.stack?.stopped) return `Stack merge stopped at #${request.stack.stopped.number}: ${request.stack.stopped.why}`;
   if (pr.mergeStateStatus === 'DIRTY') return 'Conflict';
   if ((pr.checks?.failed ?? 0) > 0) return 'CI failed';
   if (request.status === 'merging') return 'Merging';
+  if (request.stack) return 'Merging the stack';
   if (request.error) return `Merge failed: ${request.error}`;
   return 'Waiting on CI';
 }

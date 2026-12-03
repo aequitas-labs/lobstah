@@ -80,6 +80,7 @@ export interface GhRollupItem {
   createdAt?: string;
   workflowName?: string;
   app?: { name?: string; slug?: string };
+  isRequired?: boolean;
 }
 
 export interface GhReview {
@@ -120,14 +121,21 @@ interface Check {
   conclusion: string;
   outcome: Outcome;
   detailsUrl?: string;
+  required?: boolean;
 }
 
 const PASSED = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 const PENDING = new Set(['', 'PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED']);
 const FAILED = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR']);
 
-export function latestCheckOutcomes(rollup: GhRollupItem[] | null | undefined): Array<{ name: string; outcome: Outcome }> {
-  return normalizeChecks(rollup).map((c) => ({ name: c.name, outcome: c.outcome }));
+export interface LatestCheckOutcome {
+  name: string;
+  outcome: Outcome;
+  required?: boolean;
+}
+
+export function latestCheckOutcomes(rollup: GhRollupItem[] | null | undefined): LatestCheckOutcome[] {
+  return normalizeChecks(rollup).map((c) => ({ name: c.name, outcome: c.outcome, ...(c.required !== undefined ? { required: c.required } : {}) }));
 }
 
 function normalizeChecks(rollup: GhRollupItem[] | null | undefined): Check[] {
@@ -156,7 +164,10 @@ function normalizeChecks(rollup: GhRollupItem[] | null | undefined): Check[] {
     const old = latest.get(key);
     if (!old || at > old.at || (at === old.at && (startedAt > old.startedAt || (startedAt === old.startedAt && index > old.index)))) {
       latest.set(key, {
-        check: { key, name, conclusion: outcome === 'pending' ? '' : conclusion, outcome, detailsUrl: c.detailsUrl ?? c.targetUrl },
+        check: {
+          key, name, conclusion: outcome === 'pending' ? '' : conclusion, outcome, detailsUrl: c.detailsUrl ?? c.targetUrl,
+          ...(c.isRequired !== undefined ? { required: c.isRequired } : {}),
+        },
         at,
         startedAt,
         index,
