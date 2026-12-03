@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as detector from '../../../packages/glass-ui/src/glass-diff.js';
 
-// The pure section selectors, imported exactly as the page's bundle imports
-// them (the tests feed them partial snapshots: each section reads only its slice).
 type Ui = { st: Record<string, string>; open: Set<string>; modal: { type: string; key: string } | null };
 const diff = detector as unknown as {
   sectionInputs: (d: unknown, ui: Ui, now: number) => Record<string, any>;
@@ -145,13 +143,11 @@ describe('glass section selectors', () => {
 
   it('On deck lands the newest five catches of the last 24h, whatever the order on the wire', () => {
     const HOUR = 3600_000;
-    // Ten catches in the last 24h (c0 newest, c9 oldest), one older.
     const catches = Array.from({ length: 10 }, (_, i) => ({
       key: `work:c${i}`, id: `c${i}`, lane: 'work', verb: i === 2 ? 'failed' : 'done', at: iso((i + 1) * HOUR),
       note: `catch ${i}`, repo: 'web', unreported: i < 4,
     }));
     const old = { key: 'work:old', id: 'old', lane: 'work', verb: 'done', at: iso(25 * HOUR), note: 'yesterday', repo: 'web', unreported: false };
-    // Shuffled on the wire: the page orders newest first itself.
     const d = { ...snapshot(), landed: [old, ...catches.slice().reverse()] };
     const deck = diff.sectionInputs(d, ui(), NOW).deck;
     expect(deck.landed.map((c: { id: string }) => c.id)).toEqual(['c0', 'c1', 'c2', 'c3', 'c4']);

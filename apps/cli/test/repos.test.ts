@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it as baseIt } from 'vitest';
 
-// Real `git init`/`commit` per test — generous timeout so parallel-suite
-// machine load can't flake it.
 const it = (name: string, fn: () => void) => baseIt(name, { timeout: 30_000 }, fn);
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -35,7 +33,7 @@ describe('detectRepo', () => {
     const d = detectRepo(repo)!;
     expect(d.key).toBe('widgets');
     expect(d.origin).toBe('git@github.com:acme/widgets.git');
-    expect(d.trunk).toBe('trunk-branch'); // no origin/HEAD in a fresh init — falls back to the checked-out branch
+    expect(d.trunk).toBe('trunk-branch');
     expect(d.setup).toEqual(['pnpm install']);
   });
 

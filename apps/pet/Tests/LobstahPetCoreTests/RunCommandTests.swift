@@ -6,8 +6,6 @@ final class RunCommandTests: XCTestCase {
   private let sh = "/bin/sh"
 
   func testReturnsAllOfOutputLargerThanThePipe() {
-    // About 230 KB: more than three times what a pipe holds. Numbered
-    // lines also check that nothing is lost or out of order.
     let expected = (1...40_000).map { "\($0)\n" }.joined()
     XCTAssertGreaterThan(expected.utf8.count, 200 * 1024)
     let out = runCommand(sh, ["-c", "seq 1 40000"], timeout: 10)
@@ -21,7 +19,6 @@ final class RunCommandTests: XCTestCase {
     XCTAssertEqual(result.outcome, .timedOut)
     XCTAssertLessThan(Date().timeIntervalSince(started), 5)
     XCTAssertGreaterThan(result.pid, 0)
-    // kill(pid, 0) fails with ESRCH once the child is gone and reaped.
     XCTAssertEqual(kill(result.pid, 0), -1)
     XCTAssertEqual(errno, ESRCH)
     XCTAssertNil(runCommand(sh, ["-c", "sleep 30"], timeout: 0.5))

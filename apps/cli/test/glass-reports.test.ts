@@ -18,13 +18,6 @@ import type { GlassDom, GlassDomOptions } from './glass-dom.js';
 import { NOW, ago, emptyFleet, everyAttentionFleet } from './fixtures/glass-snapshots.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Reports in the spyglass: the deck's reports block, the report's own page
- * (rendered once, never polled), the link to it from a dispatch's modal, the
- * sanitized markdown, and the read-only endpoints that serve a report's page,
- * row, markdown, and images.
- */
-
 const TRAP_KEY = 'report:work:cccccccc-0000-4000-8000-000000000003';
 const HELM_KEY = 'report:helm:fleet:0a1b2c3d';
 const md = (key: string) => `/report/${encodeURIComponent(key)}/md`;
@@ -63,7 +56,6 @@ afterEach(async () => {
   delete process.env.LOBSTAH_HOME;
 });
 async function page(d: GlassSnapshot, opts: Partial<GlassDomOptions> = {}): Promise<GlassDom> {
-  // Each report's row, as its /meta serves it: the sheet and the report's page read it first.
   const rows = Object.fromEntries((d.reports ?? []).map((r) => [`/report/${encodeURIComponent(r.key)}/meta`, JSON.stringify(r)]));
   const g = await loadGlass(GLASS_PAGE, d, { now: NOW, files: { ...rows, [md(TRAP_KEY)]: TRAP_MD, [md(HELM_KEY)]: HELM_MD }, ...opts });
   open.push(g);
@@ -88,7 +80,6 @@ describe('glass: the deck reports block', () => {
       expect(rows.map((r) => text(r.querySelector('b')))).toEqual(['Old fleet notes', 'Fleet notes', 'Tray findings', 'Build timings']);
       expect(reportsSection(g).querySelectorAll('.badge')).toHaveLength(0);
       const metas = rows.map((r) => text(view === 'cards' ? r.querySelector('.gcontext .gtext') : r.querySelector('.dim')));
-      // A card says no "acked": it is greyed instead.
       expect(metas).toEqual(
         view === 'cards'
           ? ['60s ago', '5m ago', 'web · 🪤 kind-crab · 20m ago', 'web · aaaaaaaa · 40m ago']
@@ -98,7 +89,6 @@ describe('glass: the deck reports block', () => {
       if (view === 'cards') {
         expect(rows[0]!.className).toContain('quiet');
         expect(rows[1]!.className).not.toContain('quiet');
-        // No Open button: the arrow at each card's top right opens the report.
         expect(rows.map((r) => r.querySelector('.gtop a.gopen')?.getAttribute('aria-label'))).toEqual(Array(4).fill('Open the report'));
         expect(rows.some((r) => r.querySelector('.gopenbtn'))).toBe(false);
       }
@@ -157,7 +147,6 @@ describe('glass: a report page', () => {
     const fleet = everyAttentionFleet();
     const base = (fleet.reports ?? []).find((r) => r.key === TRAP_KEY)!;
     const file = (name: string, type: string) => ({ name, path: `/tmp/lobstah/attachments/${name}`, bytes: 10, type });
-    // shot.png was stored as shot-2.png: a link by its first name still shows it.
     const row = {
       ...base,
       attachments: [
@@ -207,8 +196,6 @@ describe('glass: a report page', () => {
     ]);
     expect(text(g.$('.reportview'))).toContain('lobstah attention ack ' + TRAP_KEY);
     expect(g.document.title).toBe('Tray findings · lobstah glass');
-    // It never polls: no /data fetch, so nothing re-renders while someone reads.
-    // Its one interval reports its presence, so the pet can show an item here.
     expect(g.fetches()).toBe(0);
     expect(g.intervals()).toEqual([2000]);
     expect(g.presence()[0]).toMatch(/^\/api\/presence\?page=[A-Za-z0-9_-]{8,64}&vis=visible$/);
@@ -230,7 +217,6 @@ describe('glass: a report page', () => {
     expect(p!.headers['x-lobstah-token']).toBe('page-token');
     expect(JSON.parse(p!.body)).toEqual({ kind: 'report-viewed', payload: { key: TRAP_KEY } });
     expect(text(g.$('.reportview .sub'))).toBe('kind-crab · 20m ago');
-    // Still the one page: no poll.
     expect(g.fetches()).toBe(0);
   });
 
@@ -287,9 +273,7 @@ describe('glass: a report page', () => {
     expect(text(sheet.querySelector('.rbartitle'))).toBe('Tray findings');
     expect(text(sheet.querySelector('.reportview'))).toContain('The tray fits the base plate.');
     expect(g.reportFetches()).toContain(md(TRAP_KEY));
-    // The deck is underneath, as it was.
     expect(g.$('#page-deck')!.className).toBe('tabpage on');
-    // A link opened it, so Back replaces its hash with the tab's: nothing leaves the glass.
     await click(g, sheet.querySelector('.rback'));
     expect(g.$('.rsheet')).toBeNull();
     expect(g.window.location.hash).toBe('#deck');
@@ -364,10 +348,8 @@ describe('glass: the Reports tab', () => {
     expect(g.opened()).toEqual([]);
     expect(g.window.location.hash).toBe('#report/' + encodeURIComponent(TRAP_KEY));
     expect(text(g.$('.rsheet .rbartitle'))).toBe('Tray findings');
-    // The tab stays underneath: still Reports, with no modal.
     expect(g.$('#page-reports')!.className).toBe('tabpage on');
     expect(g.$('#overlay')!.className).toBe('');
-    // The title link keeps its page for a ⌘-click; a plain click opens the sheet too.
     const title = g.$$('#reports tr.rowhead td a').find((a) => text(a) === 'Fleet notes')!;
     expect([title.getAttribute('href'), title.getAttribute('target'), title.getAttribute('rel')]).toEqual([
       `/report/${encodeURIComponent(HELM_KEY)}`,
@@ -379,7 +361,6 @@ describe('glass: the Reports tab', () => {
     await click(cards, card);
     expect(text(cards.$('.rsheet .rbartitle'))).toBe('Tray findings');
     expect(cards.opened()).toEqual([]);
-    // The desktop card retains its external-link glyph, but opens the sheet.
     const arrows = await page(everyAttentionFleet(), { hash: '#reports', prefs: { view: 'cards' } });
     const arrow = arrows
       .$$('#reports .card')
@@ -393,7 +374,6 @@ describe('glass: the Reports tab', () => {
     expect(arrow.querySelector('svg.openicon')).not.toBeNull();
     expect(arrow.querySelector('.report-chevron')).toBeNull();
     expect(arrow.getAttribute('target')).toBe('_blank');
-    // A ⌘-click still follows the link to a new tab.
     const meta = new arrows.window.MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
     arrow.dispatchEvent(meta as never);
     expect(meta.defaultPrevented).toBe(false);
@@ -458,9 +438,7 @@ describe('glass: the Reports tab', () => {
     g.window.scrollTo(0, 400);
     await open();
     expect(g.$('.rsheet')).toBeTruthy();
-    // Back has focus, so Enter or Space closes it.
     expect(g.$(':focus')?.className).toContain('rback');
-    // Back returns to the entry before it, scrolled where it was.
     g.window.scrollTo(0, 0);
     await click(g, g.$('.rsheet .rback'));
     await new Promise((r) => setTimeout(r, 20));
@@ -468,13 +446,11 @@ describe('glass: the Reports tab', () => {
     expect(g.$('.rsheet')).toBeNull();
     expect(g.window.location.hash).toBe('#reports');
     expect(g.window.scrollY).toBe(400);
-    // Escape closes it too.
     await open();
     g.window.document.dispatchEvent(new g.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await new Promise((r) => setTimeout(r, 20));
     await g.settle();
     expect(g.$('.rsheet')).toBeNull();
-    // The back gesture is a hash change back to the tab.
     await open();
     g.window.location.hash = '#reports';
     g.window.dispatchEvent(new g.window.HashChangeEvent('hashchange'));
@@ -485,7 +461,7 @@ describe('glass: the Reports tab', () => {
 });
 
 describe('glass: cards keep their text inside', () => {
-  const longBadge = 'repairing: conflict (attempt 1 of 2) now'; // 40 characters
+  const longBadge = 'repairing: conflict (attempt 1 of 2) now';
   const longMeta = 'implemented: migration_0136_form_outreach_reply_identity,submit/attribution/approval/outbound '.repeat(4).slice(0, 300);
 
   it('a 40-character badge truncates with its text in the title; a 300-character meta clamps to two lines with its text in the title', async () => {
@@ -496,7 +472,6 @@ describe('glass: cards keep their text inside', () => {
     x.note = longMeta;
     const g = await page(d, { prefs: { view: 'cards' } });
     const card = g.$$('#deck .card').find((c) => c.querySelector('b')?.getAttribute('title')?.startsWith(x.id.slice(0, 8)))!;
-    // A long status word truncates with its text in the title; the note is in the dispatch's modal, not on its card.
     const badge = card.querySelector('.gchip')!;
     expect(badge.getAttribute('title')).toBe(longBadge.replace(/-/g, ' '));
     expect(text(card)).not.toContain(longMeta.slice(0, 40));
@@ -509,10 +484,7 @@ describe('glass: cards keep their text inside', () => {
     expect(style(badge).getPropertyValue('max-width').replace(/\s/g, '')).toBe('min(26ch,100%)');
     expect(style(badge).getPropertyValue('min-width').replace(/\s/g, '')).toBe('min(12ch,100%)');
     expect(style(badge).getPropertyValue('flex')).toMatch(/^0 1 auto$/);
-    // happy-dom does not compute line clamping: read the rule itself.
-    // A Windows checkout may end lines with CRLF.
     const css = fs.readFileSync(new URL('../../../packages/glass-ui/ui/glass.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-    // The shared card's title and text lines wrap to two lines, then clamp (components/card.ts).
     const rule = css.slice(css.indexOf('.gtitle,\n.gtext {'), css.indexOf('}', css.indexOf('.gtitle,\n.gtext {')));
     expect(rule).toMatch(/-webkit-line-clamp: 2;/);
     expect(rule).toMatch(/overflow: hidden;/);
@@ -527,7 +499,6 @@ describe('glass: a PR card with a long badge', () => {
     p.number = 1826;
     p.badge = { ...p.badge, tone: 'warn', text: 'repairing: checks (attempt 1 of 2)' };
     const g = await page(d, { hash: '#prs', prefs: { view: 'cards' } });
-    // A stack shows its PRs' cards once open.
     for (const s of g.$$('#prs .stackcard[aria-expanded="false"]')) (s as HTMLElement).click();
     await g.settle();
     const card = g.$$('#prs .card:not(.stackcard)').find((c) => text(c.querySelector('.gcontext')).includes('#1826'))!;
@@ -555,11 +526,9 @@ describe('glass: short card badges stay whole', () => {
     expect(style(title).getPropertyValue('flex-shrink')).toBe('1000000');
     const traps = await page(d, { hash: '#traps', prefs: { view: 'cards' } });
     const trap = traps.$$('#traps .card').find((c) => text(c.querySelector('b')).includes('wt:t1'))!;
-    // A trap card's harness is the icon after its name (components/card.ts); it never shrinks either.
     const claude = trap.querySelector('.gicon')!;
     expect(claude.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Claude');
     expect(style(claude).getPropertyValue('flex')).toBe('0 0 auto');
-    // Twelve characters is still whole; thirteen is long.
     for (const [verb, long] of [
       ['twelve-chars', false],
       ['thirteen-char', true],
@@ -581,7 +550,6 @@ describe('glass: the open-window button', () => {
     for (const view of ['cards', 'table'] as const) {
       const g = await page(d, { hash: '#traps', prefs: { view } });
       const button = g.$(view === 'cards' ? '#traps .card .gfoot .gopenbtn button' : '#traps tr.rowhead td:last-child button')!;
-      // A card shows the icon alone, named; the table keeps its words.
       if (view === 'cards') expect([text(button), !!button.querySelector('svg.openicon')]).toEqual(['', true]);
       else expect(text(button)).toBe('↗ Open');
       expect(button.className).toBe('btn btn-secondary open');
@@ -704,7 +672,6 @@ describe('glass: the report page route', () => {
   const get = (base: string, url: string, host?: string): Promise<{ status?: number; type?: string; body: string }> =>
     new Promise((resolve, reject) => {
       const req = httpRequest(`${base}${url}`, { headers: host ? { Host: host } : {} }, (res) => {
-        // Decode across chunks: a multi-byte character can straddle a network boundary.
         res.setEncoding('utf8');
         let body = '';
         res.on('data', (chunk: string) => (body += chunk));
@@ -730,7 +697,6 @@ describe('glass: the report page route', () => {
     expect(pageRes.status).toBe(200);
     expect(pageRes.type).toBe('text/html; charset=utf-8');
     expect(pageRes.body).toBe(GLASS_PAGE);
-    // The page's CSP runs its one inline script by hash and lets a card load https images.
     const csp = (await fetch(`${base}/report/${k}`)).headers.get('content-security-policy')!;
     const script = /<script>([\s\S]*?)<\/script>/.exec(GLASS_PAGE)![1]!;
     expect(GLASS_PAGE.match(/<script\b/g)).toHaveLength(1);
@@ -743,14 +709,11 @@ describe('glass: the report page route', () => {
     expect(JSON.parse(metaRes.body)).toMatchObject({ key, title: 'Findings', author: 'headless' });
     expect((await get(base, `/report/${k}/md`)).body).toContain('> quoted');
 
-    // A name rebound to this machine is refused.
     expect((await get(base, `/report/${k}`, 'evil.example')).status).toBe(403);
     expect((await get(base, `/report/${k}/meta`, 'evil.example')).status).toBe(403);
-    // An unknown key is a 404.
     expect((await get(base, `/report/${encodeURIComponent('report:helm:fleet:ffffffff')}`)).status).toBe(404);
     expect((await get(base, `/report/${encodeURIComponent('report:helm:fleet:ffffffff')}/meta`)).status).toBe(404);
 
-    // Fetching assets alone does not ack. The loaded page posts its view with the own-host token.
     expect(listReports().find((r) => r.key === key)).toBeDefined();
     expect(JSON.parse((await get(base, `/report/${k}/meta`)).body).acked).toBeUndefined();
     expect(fs.existsSync(path.join(home, 'acks')) ? fs.readdirSync(path.join(home, 'acks')) : []).toEqual([]);
@@ -822,7 +785,6 @@ describe('glass: the report endpoint', () => {
     expect(img.headers['content-type']).toBe('image/png');
     expect(String(img.body)).toBe('PNG');
 
-    // Paths, traversal, unknown names, other types, and unknown keys are refused.
     for (const url of [
       `/report/${k}/files/..%2F..%2Fsecret.png`,
       `/report/${k}/files/..%2Fattachments%2Fp.png`,

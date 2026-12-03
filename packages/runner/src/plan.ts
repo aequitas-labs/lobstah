@@ -8,19 +8,10 @@ import {
 } from '@lobstah/core';
 import type { Config, Descriptor, Lane } from '@lobstah/core';
 
-/**
- * How a runner starts its session: which harness, whether it resumes one,
- * and — when it starts cold in place of a resume — what the replacement
- * session is told about the work so far.
- */
 export interface StartPlan {
-  /** The harness this run uses. */
   harness: string;
-  /** Session to resume, and whose it is (this dispatch's own, or the follow-up origin's). */
   resume?: { sessionId: string; own: boolean; origin?: { id: string; lane: Lane } };
-  /** Cold start standing in for a session that could not come along. */
   cold?: { why: string; fromHarness?: string; origin?: { id: string; lane: Lane } };
-  /** What happened, for the dispatch's first status note. */
   note?: string;
 }
 
@@ -29,50 +20,59 @@ export interface PlanInput {
   lane: Lane;
   descriptor: Descriptor;
   cfg: Config;
-  /** The harness the descriptor resolves to through config defaults. */
   resolvedHarness: string;
-  /** LOBSTAH_RESUME: the daemon restarting this dispatch's own session. */
   envResume?: string;
 }
 
 const short = (s: string) => s.slice(0, 8);
 
-/** What the origin's dispatch was asked to run on — descriptor, then config defaults. */
-function askedHarness(id: string, lane: Lane, cfg: Config): string {
-  const d = storedDescriptor(id, lane);
-  return d?.harness ?? (d?.repo ? cfg.repos[d.repo]?.harness?.default : undefined) ?? cfg.harness.default ?? 'claude';
+function harnessOriginWasAskedFor(id: string, lane: Lane, cfg: Config): string {
+  const originDescriptor = storedDescriptor(id, lane);
+  return originDescriptor?.harness
+    ?? (originDescriptor?.repo ? cfg.repos[originDescriptor.repo]?.harness?.default : undefined)
+    ?? cfg.harness.default
+    ?? 'claude';
+}
+
+function requestsHarnessSwap(
+  requested: string | undefined,
+  originHarness: string,
+  harnessExplicit: boolean | undefined,
+  chainAskedHarness: () => string,
+): requested is string {
+  if (requested === undefined || requested === originHarness) return false;
+  const descriptorPredatesExplicitRecord = harnessExplicit === undefined;
+  if (!descriptorPredatesExplicitRecord) return harnessExplicit;
+  const inheritedHabit = requested === chainAskedHarness();
+  return !inheritedHabit;
 }
 
 export function planStart(input: PlanInput): StartPlan {
-  const { id, lane, descriptor, cfg, resolvedHarness, envResume } = input;
+  const { id, lane, descriptor, cfg, resolvedHarness, envResume: daemonRestartSessionId } = input;
 
-  // Daemon restart (dead or wedged runner): resume this dispatch's own
-  // session under the harness that wrote it.
-  if (envResume) {
+  if (daemonRestartSessionId) {
     const own = resolveSessionHarness(id, cfg, lane);
-    const harness = (own.sessionId === envResume ? own.harness : harnessFromSessionId(envResume)) ?? resolvedHarness;
-    if (harness === 'codex' && codexDesktopThread(envResume)) {
+    const harness = (own.sessionId === daemonRestartSessionId ? own.harness : harnessFromSessionId(daemonRestartSessionId)) ?? resolvedHarness;
+    if (harness === 'codex' && codexDesktopThread(daemonRestartSessionId)) {
       return {
         harness: resolvedHarness,
         cold: { why: CODEX_DESKTOP_THREAD, fromHarness: harness },
-        note: `restart: ${CODEX_DESKTOP_THREAD} (${short(envResume)}), starting cold on ${resolvedHarness}`,
+        note: `restart: ${CODEX_DESKTOP_THREAD} (${short(daemonRestartSessionId)}), starting cold on ${resolvedHarness}`,
       };
     }
     return {
       harness,
-      resume: { sessionId: envResume, own: true },
-      note: harness !== resolvedHarness ? `resuming own ${harness} session ${short(envResume)}` : undefined,
+      resume: { sessionId: daemonRestartSessionId, own: true },
+      note: harness !== resolvedHarness ? `resuming own ${harness} session ${short(daemonRestartSessionId)}` : undefined,
     };
   }
 
-  // Already ran once (a swap respawn, or a catch a trap released back to the
-  // queue): never re-resume the origin over this dispatch's own work.
-  const prior = readEvidence(id, lane).sessionId;
-  if (prior) {
+  const sessionFromEarlierRun = readEvidence(id, lane).sessionId;
+  if (sessionFromEarlierRun) {
     const from = resolveSessionHarness(id, cfg, lane).harness;
     return {
       harness: resolvedHarness,
-      cold: { why: `session ${short(prior)} is not resumed on a respawn`, fromHarness: from },
+      cold: { why: `session ${short(sessionFromEarlierRun)} is not resumed on a respawn`, fromHarness: from },
       note: `respawn: starting cold on ${resolvedHarness}${from ? ` (previous session: ${from})` : ''}`,
     };
   }
@@ -103,19 +103,9 @@ export function planStart(input: PlanInput): StartPlan {
     };
   }
 
-  // An explicit --harness (recorded as harnessExplicit) that differs from
-  // the origin session's is a swap. Without the record — a descriptor
-  // written before it existed — a --harness naming what the chain already
-  // asked for is inherited habit, not a request, and only one naming
-  // something the chain never asked for is a swap. An unspecified harness
-  // follows the origin.
   const requested = descriptor.harness;
-  const swap =
-    requested !== undefined &&
-    requested !== origin.harness &&
-    (descriptor.harnessExplicit === true ||
-      (descriptor.harnessExplicit === undefined && requested !== askedHarness(originId, originLane, cfg)));
-  if (swap) {
+  const chainAskedHarness = () => harnessOriginWasAskedFor(originId, originLane, cfg);
+  if (requestsHarnessSwap(requested, origin.harness, descriptor.harnessExplicit, chainAskedHarness)) {
     return {
       harness: requested,
       cold: { why: `swap from ${origin.harness} to ${requested}`, fromHarness: origin.harness, origin: originRef },
@@ -125,8 +115,6 @@ export function planStart(input: PlanInput): StartPlan {
     };
   }
 
-  // A Codex desktop thread is not a CLI rollout: `codex exec resume` refuses
-  // it, so don't try — start cold on the harness this dispatch asked for.
   if (origin.harness === 'codex' && codexDesktopThread(origin.sessionId)) {
     return {
       harness: resolvedHarness,

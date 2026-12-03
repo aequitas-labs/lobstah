@@ -16,23 +16,13 @@ import { channelFor, type ChannelTopic } from './wharf-channel.js';
 type Scope = Extract<BackendScope, { kind: 'wharf' }>;
 type Remote = Pick<WharfBackend, 'request' | 'claim'>;
 type Ticket = { token: string; scope: Scope; repo?: string; configured?: ConfiguredTrapLocation; trap: string; name: string; request: string; until: number; used: boolean; worktree: string; origin?: string };
-/** A one-use boat-local sign-on ticket; configured tickets carry no repository. */
 export interface BrokerTicket { ticket: string; trap: string; name: string; grounds: string; worktree: string; request: string; expiresAt: string; repo?: string; configured?: ConfiguredTrapLocation }
 type Session = { agent: BrokerAgent; scope: Scope; name: string; pid: number; seen: number; current: ClaimReceipt | null; reported: boolean; tail: Promise<unknown>; renewedAt: number };
 export const BROKER_LIVENESS_MS = 30_000;
-/** With the boat's socket, a live session's worker is renewed this often: well inside the wharf's 90 s lease. */
 export const RENEW_EVERY_MS = 30_000;
-/**
- * What the boat's socket heard, for the broker: it claims when there is new
- * work, reads a job's inbox when a message came, checks a claim when its job
- * was cancelled or lost, takes trap starts when one was authorized, and
- * renews on the socket. Without signals it reads on every poll, as a boat
- * with no socket must.
- */
 export interface BrokerSignals {
   due(scope: Scope, topic: ChannelTopic, reader: string): boolean;
   forget(scope: Scope, topic: ChannelTopic, reader: string): void;
-  /** Renew one worker on the socket; false when the socket could not, and the broker renews over HTTP. */
   renew(scope: Scope, worker: string): Promise<boolean>;
 }
 const secret = () => randomBytes(32).toString('hex');
@@ -50,7 +40,6 @@ export interface BrokerOptions {
   validateClaim?: (scope: Scope, claim: ClaimReceipt) => Promise<void>;
   signals?: BrokerSignals;
 }
-/** Boat authority lives here, never in the trap's session or local response. */
 export class WharfTrapBroker {
   private tickets = new Map<string, Ticket>();
   private sessions = new Map<string, Session>();
@@ -81,7 +70,6 @@ export class WharfTrapBroker {
     this.tickets.set(token, t);
     return { ticket: token, trap, name, grounds: selected.scope.grounds, repo: selected.repo, worktree, request: t.request, expiresAt: new Date(until).toISOString() };
   }
-  /** Reserve the configured profile's durable plain-folder slot without preparing a repo. */
   private configuredTicket(grounds: unknown, name: string, request: string, cwd: string | undefined, until: number): BrokerTicket {
     const config = this.options.config(), scope = backendScope(config, id(grounds)), profile = config.traps?.[id(name)];
     if (scope.kind !== 'wharf' || !profile || profile.grounds !== scope.grounds) throw new Error('configured profile is not served by this boat and grounds');
@@ -106,7 +94,7 @@ export class WharfTrapBroker {
     if (!Number.isSafeInteger(pid) || pid < 1 || !this.alive(pid)) throw new Error('trap session process is gone');
     const ownershipKey = t.configured ? t.trap : t.worktree;
     if (this.signingOn.has(ownershipKey) || [...this.sessions.values()].some((s) => this.live(s) && (t.configured && s.agent.configured ? trapBySession(s.agent.session)?.trapId === t.trap : s.agent.worktree === t.worktree))) throw new Error('another hosted trap is live in this worktree');
-    t.used = true; // Consume before the await: concurrent sign-ons cannot both win.
+    t.used = true;
     const cfg = this.options.config(), profile = t.configured ? { harness: cfg.traps![t.configured.profile]!.harness } : freshProfile(cfg, t.repo!);
     const harness = body.harness ?? profile.harness;
     if (harness !== 'claude' && harness !== 'codex') throw new Error('unknown trap harness');
@@ -138,23 +126,20 @@ export class WharfTrapBroker {
     const result = s.tail.catch(() => {}).then(work); s.tail = result; return result;
   }
   private live(s: Session) { return this.sessions.get(s.agent.capability) === s && this.alive(s.pid) && this.now() - s.seen < BROKER_LIVENESS_MS; }
-  /** Whether a topic is due for this session; always, without signals. */
   private due(s: Session, topic: ChannelTopic): boolean {
     return this.options.signals?.due(s.scope, topic, s.agent.capability) ?? true;
   }
-  /** A job this session no longer holds: its topics are read fresh if it ever comes back. */
   private release(s: Session, job: string) {
     for (const topic of [`job:${job}`, `messages:${job}`] as const) this.options.signals?.forget(s.scope, topic, s.agent.capability);
   }
   private async renew(s: Session) {
     if (!this.live(s)) throw new Error('trap session is gone');
-    // A held claim is checked when its job was cancelled, lost or claimed elsewhere (or the socket reopened), not on every poll.
     if (s.current && this.due(s, `job:${s.current.dispatch.id}`)) {
       const validate = this.options.validateClaim ?? ((scope: Scope, claim: ClaimReceipt) => new WharfBackend(scope.location, claim.token!).heartbeat(claim.dispatch.id, randomUUID()));
       try { await validate(s.scope, s.current); }
       catch (e) {
         if (!(e instanceof BackendError) || ![401, 403, 409].includes(e.status)) throw e;
-        this.release(s, s.current.dispatch.id); s.current = null; s.reported = false; // Never hand a stale epoch back to the session.
+        this.release(s, s.current.dispatch.id); s.current = null; s.reported = false;
       }
     }
     const registration = s.agent.configured ? trapBySession(s.agent.session) : undefined;
@@ -198,17 +183,14 @@ export class WharfTrapBroker {
       await this.renew(s);
       const registration = s.agent.configured ? trapBySession(s.agent.session) : undefined;
       if (registration && route === 'poll') heartbeatTrap(registration.trapId, { parked: true });
-      // A claim is tried when the socket says there is work (queued, requeued or servable), or on a socket's reopen.
       if (route === 'poll' && !s.current && this.live(s) && this.due(s, 'claim') && (!registration || acquireDesktopLease(registration))) {
         try { s.current = await backend.claim(randomUUID()); }
         catch (error) { this.options.signals?.forget(s.scope, 'claim', s.agent.capability); throw error; }
-        // A fresh claim is known good: its job's first check waits for news of it.
         if (s.current) this.due(s, `job:${s.current.dispatch.id}`);
         if (registration) { if (s.current) heartbeatTrap(registration.trapId, { claimed: s.current.dispatch.id, hostedCatch: s.current.dispatch.id }); else releaseDesktopLease(registration.trapId); }
       }
       if (route === 'poll' && s.current && s.reported) {
         const job = s.current.dispatch.id;
-        // The inbox is read when a message came for this job, not on every poll.
         if (!this.due(s, `messages:${job}`)) return { claim: null, dispatch: job, messages: [] };
         const inbox = this.options.inbox ?? ((scope: Scope, claim: ClaimReceipt) => new WharfBackend(scope.location, claim.token!).messages(claim.dispatch.id));
         try { return { claim: null, dispatch: job, messages: (await inbox(s.scope, s.current)).filter((m) => !m.received) }; }
@@ -217,7 +199,6 @@ export class WharfTrapBroker {
       return { claim: s.current };
     });
   }
-  /** The daemon's tick: renew live sessions (on the socket, each RENEW_EVERY_MS), and take authorized trap starts; a vanished session receives no further renewals. */
   async poll(): Promise<void> {
     const cfg = this.options.config();
     for (const [key, t] of this.tickets) if (t.until <= this.now()) this.tickets.delete(key);
@@ -228,7 +209,6 @@ export class WharfTrapBroker {
     if (!cfg.soak.acceptWharfStarts) return;
     for (const scope of backendScopes(cfg)) {
       if (scope.kind !== 'wharf') continue;
-      // Starts are read when the glass authorized one (or the socket reopened).
       if (this.options.signals && !this.options.signals.due(scope, 'starts', `broker:${scope.grounds}`)) continue;
       const backend = this.remote(scope);
       let requests: Array<{ id: string; repo: string; expiresAt: string }>;
@@ -253,7 +233,6 @@ export class WharfTrapBroker {
   }
 }
 
-/** One bounded loopback interface for every hosted trap; never a credential proxy. */
 export async function startWharfBroker(options: BrokerOptions) {
   const broker = new WharfTrapBroker(options), nonce = secret();
   const server = createServer(async (req, res) => {
@@ -269,14 +248,12 @@ export async function startWharfBroker(options: BrokerOptions) {
   const file = brokerAddressFile(), tmp = uniqueTempPath(file), address = { pid: process.pid, port: (server.address() as { port: number }).port, nonce };
   fs.writeFileSync(tmp, JSON.stringify(address), { mode: 0o600, flag: 'wx' }); fs.renameSync(tmp, file);
   return { broker, close: async () => {
-    try { if (JSON.parse(fs.readFileSync(file, 'utf8')).nonce === nonce) fs.rmSync(file, { force: true }); } catch { /* replaced or removed */ }
+    try { if (JSON.parse(fs.readFileSync(file, 'utf8')).nonce === nonce) fs.rmSync(file, { force: true }); } catch { }
     await new Promise<void>((resolve) => server.close(() => resolve()));
   } };
 }
 
-/** How often a grounds with no socket open reads a topic, in place of the socket's news. */
 const UNSOCKETED_READ_MS = 5_000;
-/** The broker's signals from the daemon's channels; a grounds without one reads every UNSOCKETED_READ_MS. */
 export function channelSignals(now: () => number = Date.now): BrokerSignals {
   const last = new Map<string, number>();
   return {

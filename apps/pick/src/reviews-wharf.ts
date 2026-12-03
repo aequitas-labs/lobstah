@@ -3,21 +3,9 @@ import { BackendError, backendScopes, latestRound, listReviews, loadConfig, mute
 import type { BackendScope, ReviewItem, ReviewRound, WharfHumanRequest } from '@lobstah/core';
 import { dismissReviewRound } from './reviews-post.js';
 
-/**
- * Review requests on wharf grounds. The boat that finds a request keeps it:
- * it creates the round's review document (the id is derived from the item
- * and round, so a second boat that found the same round gets a 409 and
- * leaves the round to the first), and publishes every state change to it
- * with the link that opens the PR in the repo's review tool, where the
- * staged draft is sent. The one thing a person asks of it from the hosted
- * glass is Dismiss, which the boat carries out with its own token (it
- * deletes the pending draft). The wharf never calls GitHub.
- */
-
 export type ReviewWharf = { request(path: string, body?: unknown, key?: string, method?: string): Promise<unknown>; uploadDocument(id: string, name: string, bytes: Uint8Array, key: string): Promise<string> };
 export interface ReviewWharfOptions {
   backend?: (scope: BackendScope) => ReviewWharf;
-  /** Dismiss a round (deleting its pending review); pick's dismissReviewRound by default. */
   dismiss?: (key: string) => Promise<string | undefined>;
   mute?: (key: string) => Promise<string | undefined>;
   unmute?: (key: string) => Promise<string | undefined>;
@@ -26,12 +14,10 @@ export interface ReviewWharfOptions {
 
 const sha = (s: string, n = 32) => createHash('sha1').update(s).digest('hex').slice(0, n);
 
-/** The round's review document id: the same on every boat that finds the round. */
 export function reviewDocId(key: string, roundId: string): string {
   return `rv-${sha(`${key}\n${roundId}`)}`;
 }
 
-/** The wharf grounds a review item belongs to: the one whose repos hold its repo. Local grounds and unconfigured repos have none. */
 export function reviewScope(item: ReviewItem, scopes: BackendScope[] = backendScopes(loadConfig())): BackendScope | undefined {
   const repo = item.pr.repoKey;
   return repo ? scopes.find((s) => s.kind === 'wharf' && s.repos.includes(repo)) : undefined;
@@ -42,11 +28,6 @@ function saveRound(item: ReviewItem, round: ReviewRound, patch: Partial<ReviewRo
   writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 }
 
-/**
- * Claim each new round on wharf grounds by creating its document. A 409
- * means another boat created it first: this boat drafts nothing and posts
- * nothing for that round.
- */
 export async function claimReviewDocs(log: (m: string) => void = () => {}, opts: ReviewWharfOptions = {}): Promise<void> {
   const now = opts.now ?? Date.now();
   const scopes = backendScopes(loadConfig());
@@ -60,7 +41,8 @@ export async function claimReviewDocs(log: (m: string) => void = () => {}, opts:
       saveRound(item, r, { wharf: { doc, mine: true } }, now);
       log(`${item.key}: review document ${doc} on ${scope.wharf}`);
     } catch (err) {
-      if (err instanceof BackendError && err.status === 409) {
+      const anotherBoatCreatedItFirst = err instanceof BackendError && err.status === 409;
+      if (anotherBoatCreatedItFirst) {
         saveRound(item, r, { wharf: { doc, mine: false }, reason: `another boat on ${scope.wharf} has this review (document ${doc})` }, now);
         log(`${item.key}: another boat has this round's review`);
       } else log(`${item.key}: review document not created: ${err instanceof Error ? err.message : String(err)}`);
@@ -70,7 +52,6 @@ export async function claimReviewDocs(log: (m: string) => void = () => {}, opts:
 
 const title = (item: ReviewItem) => `${item.pr.owner}/${item.pr.repo}#${item.pr.number} ${item.pr.title}`.slice(0, 200);
 
-/** The PR in the repo's review tool ([repos.<key>].reviewTool): where the hosted glass sends a person. */
 function reviewLink(item: ReviewItem): string {
   const tool = item.pr.repoKey ? loadConfig().repos[item.pr.repoKey]?.reviewTool : undefined;
   return tool ? prReviewUrl(item.pr.url, { [`${item.pr.owner}/${item.pr.repo}`.toLowerCase()]: tool }) : item.pr.url;
@@ -90,17 +71,12 @@ function meta(item: ReviewItem, r: ReviewRound) {
   };
 }
 
-/** What the document shows: where the round is. The draft itself waits on the PR, as the person's pending review. */
 function content(item: ReviewItem, r: ReviewRound): { markdown: string } {
   const asked = `${reviewAsker(item, r).login} asked for this review.`;
   const where = r.staged ? 'The draft is your pending review on the PR: open it in your review tool to edit and send it.' : `It is ${r.state}${r.reason ? `: ${r.reason}` : ''}.`;
   return { markdown: `${asked} ${where}\n\n${reviewLink(item)}\n` };
 }
 
-/**
- * Publish each of this boat's review documents whose round changed since it
- * was last published: its state, and the link to the review tool.
- */
 export async function publishReviewDocs(log: (m: string) => void = () => {}, opts: ReviewWharfOptions = {}): Promise<void> {
   const now = opts.now ?? Date.now();
   const scopes = backendScopes(loadConfig());
@@ -125,19 +101,14 @@ export async function publishReviewDocs(log: (m: string) => void = () => {}, opt
   }
 }
 
-/**
- * Carry out what people asked of this boat's reviews on the hosted glass,
- * then mark each request done (or refused, with why). The one request is
- * Dismiss: the review is sent from the review tool, never from the wharf.
- */
 export async function runReviewRequests(log: (m: string) => void = () => {}, opts: ReviewWharfOptions = {}): Promise<void> {
   const dismiss = opts.dismiss ?? ((key: string) => dismissReviewRound(key, 'hosted', { ...(opts.now ? { now: opts.now } : {}) }));
   const scopes = backendScopes(loadConfig()).filter((s) => s.kind === 'wharf');
-  const seen = new Set<string>();
+  const wharfAccountsRead = new Set<string>();
   for (const scope of scopes) {
-    const key = `${scope.location!.url}\n${scope.location!.account}`;
-    if (seen.has(key)) continue; // grounds on one wharf account share its requests
-    seen.add(key);
+    const wharfAccount = `${scope.location!.url}\n${scope.location!.account}`;
+    if (wharfAccountsRead.has(wharfAccount)) continue;
+    wharfAccountsRead.add(wharfAccount);
     const backend = (opts.backend ?? wharfFor)(scope);
     let requests: WharfHumanRequest[];
     try {

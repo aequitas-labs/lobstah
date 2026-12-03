@@ -1,4 +1,3 @@
-// The hosted glass uses the same CSS and safe Markdown elements as local glass.
 import * as esbuild from 'esbuild';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -12,7 +11,6 @@ export async function buildWharfGlass() {
   const css = await esbuild.transform(styles, { loader: 'css', minifyWhitespace: true, legalComments: 'none' });
   const script = js.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
   const style = css.code.replace(/<\/style/gi, '<\\/style');
-  // The install icons ride in the Worker too: the glass host serves no separate assets.
   const iconDir = resolve(root, 'services/wharf/glass/icons');
   const icons = Object.fromEntries(readdirSync(iconDir).filter((f) => f.endsWith('.png')).sort()
     .map((f) => [f, readFileSync(resolve(iconDir, f)).toString('base64')]));

@@ -12,9 +12,9 @@ jobs:
     outputs:
       windows: ${{ steps.decide.outputs.windows }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the merge commit and its first parent, the base
+        uses: actions/checkout@v4
         with:
-          # A pull request checks out its merge commit: its first parent is the base it merges into.
           fetch-depth: 2
       - name: Check the changed paths (scripts/ci-windows.mjs)
         id: decide
@@ -26,7 +26,6 @@ jobs:
             exit 0
           fi
           git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-          # Anything unexpected runs Windows.
           node scripts/ci-windows.mjs "$RUNNER_TEMP/changed.txt" >> "$GITHUB_OUTPUT" || echo "windows=true" >> "$GITHUB_OUTPUT"
 
   test:
@@ -35,8 +34,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # The main ruleset requires `test (windows-latest)`, so Windows always runs this job:
-    # when nothing changed can affect Windows, its steps skip and it passes in seconds.
     env:
       RUN_TESTS: ${{ matrix.os != 'windows-latest' || needs.changes.outputs.windows == 'true' }}
     steps:
@@ -61,9 +58,7 @@ jobs:
         if: env.RUN_TESTS == 'true'
       - run: pnpm build
         if: env.RUN_TESTS == 'true'
-      # The fast run first. A failed Windows run is retried once on one worker
-      # (vitest.config.ts), which is slower but keeps the worker RPC channel up.
-      - name: pnpm test
+      - name: pnpm test (a failed Windows run retries once on one worker)
         if: env.RUN_TESTS == 'true'
         shell: bash
         run: |
@@ -71,8 +66,8 @@ jobs:
           if [ "$RUNNER_OS" != "Windows" ]; then exit 1; fi
           echo "::warning::pnpm test failed on Windows with 2 workers; retrying once on 1 worker"
           LOBSTAH_TEST_WORKERS=1 pnpm test
-      # Exercise the Worker's SQL tests on both OSes (Node 20 has no node:sqlite).
-      - uses: actions/setup-node@v4
+      - name: Node 24 for the Worker SQL tests (Node 20 has no node:sqlite)
+        uses: actions/setup-node@v4
         if: env.RUN_TESTS == 'true'
         with:
           node-version: 24

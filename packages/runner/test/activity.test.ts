@@ -22,7 +22,6 @@ afterEach(() => {
 
 const TOKEN = 'sk-ant-api03-Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe';
 
-/** A stubbed event stream: the given events, then a done report and a turn end. */
 function stubRun(id: string, evs: NormalizedEvent[]): AdapterRun {
   const events = new AsyncQueue<NormalizedEvent>();
   let resolveDone!: (v: { sessionId?: string }) => void;
@@ -66,7 +65,6 @@ describe('drive derives activity from the event stream', () => {
       { at: at(), type: 'tool-start', data: { name: 'Glob' } },
     ]);
     await drive(run, { id: 'a2', lane: 'work', pollMs: 10, activityThrottleMs: 60_000 });
-    // First write, then the held record flushed when the run ends.
     expect(readActivity('a2', 'work')?.summary).toBe('Glob');
   });
 });

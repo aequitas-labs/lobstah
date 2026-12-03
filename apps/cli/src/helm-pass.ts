@@ -2,7 +2,6 @@ import { backendScopes, readHelmPass, readHelmPassRequest, recordHelmPass, stora
 import { renderTodoList } from './todo.js';
 import { renderGoals } from './goals.js';
 
-/** Full todo/goals details when a pass is due; previewing never records delivery. */
 export function helmPassNotice(grounds: string, config: Config, now = Date.now()): string | undefined {
   const status = helmPassStatus(grounds, config.helm, now);
   if (status.reasons.length === 0) return undefined;
@@ -16,7 +15,6 @@ export function helmPassNotice(grounds: string, config: Config, now = Date.now()
   ].join('\n');
 }
 
-/** Record a pass only after its details are emitted to the helm; no extra command or acknowledgment. */
 export function deliverHelmPass(grounds: string, config: Config, emit: (details: string) => void, now = Date.now()): boolean {
   const details = helmPassNotice(grounds, config, now);
   if (!details) return false;
@@ -25,7 +23,6 @@ export function deliverHelmPass(grounds: string, config: Config, emit: (details:
   return true;
 }
 
-/** Pass metadata stays visible in glass even when a grounds has no todos or goals. */
 export function helmPassViews(config: Config): HelmPassView[] {
   return backendScopes(config).map((scope) => ({
     grounds: scope.grounds,

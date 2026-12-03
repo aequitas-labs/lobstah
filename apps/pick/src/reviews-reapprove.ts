@@ -10,7 +10,6 @@ import type { FetchLike } from './reviews-post.js';
 const exec = promisify(execFile);
 const sha = /^[a-f0-9]{40,64}$/;
 
-/** Verify the update against Git's merge result, including changes that have landed in the base. */
 export function onlyBaseUpdate(cwd: string, approved: string, head: string, base: string): boolean {
   if (![approved, head, base].every(value => sha.test(value)) || approved === head) return false;
   const git = (...args: string[]) => {
@@ -20,33 +19,31 @@ export function onlyBaseUpdate(cwd: string, approved: string, head: string, base
   };
   try {
     const incorporatedBase = git('merge-base', base, head);
-    // A base must actually have advanced since the approved head.
-    if (git('merge-base', approved, incorporatedBase) === incorporatedBase) return false;
-    const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', approved, head], { cwd, windowsHide: true });
-    if (ancestor.status === 0) {
-      // Walk the PR's first-parent chain: every intervening commit must
-      // merge a base ancestor. An edit followed by a revert is not eligible.
+    const baseAdvancedSinceApproval = git('merge-base', approved, incorporatedBase) !== incorporatedBase;
+    if (!baseAdvancedSinceApproval) return false;
+    const approvedIsAncestor = spawnSync('git', ['merge-base', '--is-ancestor', approved, head], { cwd, windowsHide: true });
+    const baseMergedIn = approvedIsAncestor.status === 0;
+    const rebasedOntoBase = approvedIsAncestor.status === 1;
+    if (baseMergedIn) {
       let cursor = head;
       while (cursor !== approved) {
         const parents = git('show', '-s', '--format=%P', cursor).split(' ');
         if (parents.length !== 2) return false;
-        if (spawnSync('git', ['merge-base', '--is-ancestor', parents[1]!, base], { cwd, windowsHide: true }).status !== 0) return false;
-        cursor = parents[0]!;
+        const [prParent, mergedParent] = parents as [string, string];
+        const mergesBaseAncestor = spawnSync('git', ['merge-base', '--is-ancestor', mergedParent, base], { cwd, windowsHide: true }).status === 0;
+        if (!mergesBaseAncestor) return false;
+        cursor = prParent;
       }
-    } else if (ancestor.status === 1) {
-      // A rebase rewrites the PR commits on the newer base, without merges.
+    } else if (rebasedOntoBase) {
       if (git('rev-list', '--merges', `${incorporatedBase}..${head}`)) return false;
     } else return false;
-    // Equal trees give equal base..head patches, including binary and
-    // whitespace changes. A clean merge proves disappearing changes are
-    // supplied by base (for example, a stacked parent that landed);
-    // conflict resolutions or new edits cannot match this tree.
     const expectedTree = git('-c', 'core.hooksPath=', 'merge-tree', '--write-tree', approved, incorporatedBase).split('\n')[0];
     return expectedTree === git('rev-parse', `${head}^{tree}`);
   } catch { return false; }
 }
 
 const verifiedUpdates = new Map<string, boolean>();
+const VERIFIED_UPDATES_KEPT = 100;
 
 export async function verifiedBaseUpdate(item: ReviewItem, approved: string, token: string): Promise<boolean> {
   if (![approved, item.pr.headSha, item.pr.baseSha ?? ''].every(value => sha.test(value))) return false;
@@ -54,7 +51,7 @@ export async function verifiedBaseUpdate(item: ReviewItem, approved: string, tok
   const cached = verifiedUpdates.get(key);
   if (cached !== undefined) return cached;
   const remember = (result: boolean) => {
-    if (verifiedUpdates.size >= 100) verifiedUpdates.delete(verifiedUpdates.keys().next().value!);
+    if (verifiedUpdates.size >= VERIFIED_UPDATES_KEPT) verifiedUpdates.delete(verifiedUpdates.keys().next().value!);
     verifiedUpdates.set(key, result);
     return result;
   };
@@ -64,8 +61,6 @@ export async function verifiedBaseUpdate(item: ReviewItem, approved: string, tok
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-reapprove-'));
   try {
     await exec('git', ['init', '--bare', dir], { timeout: 10_000, windowsHide: true });
-    // Fetch into a disposable object store: no checkout, hooks, or changes
-    // to the person's repo. Pass credentials in the environment only.
     await exec('git', ['-C', dir, 'fetch', '--no-tags', `https://github.com/${item.pr.owner}/${item.pr.repo}.git`, approved, item.pr.headSha, item.pr.baseSha!], {
       timeout: 45_000, windowsHide: true, maxBuffer: 1024 * 1024,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1',
@@ -85,7 +80,6 @@ interface Options {
   verify?: (item: ReviewItem, approved: string, token: string) => Promise<boolean>;
 }
 
-/** Reuse only this identity's approval, with fresh complete feedback and head checks before posting. */
 export async function reapproveBaseUpdate(item: ReviewItem, identity: string, opts: Options): Promise<void> {
   const round = latestRound(item);
   if (!round || (round.wharf && !round.wharf.mine) || item.mutedAt || !item.pr.baseSha || !sha.test(item.pr.headSha) || githubBlockedUntil(opts.now)) return;
@@ -166,16 +160,15 @@ export async function reapproveBaseUpdate(item: ReviewItem, identity: string, op
     if ((await api<{ login: string }>('https://api.github.com/user')).login?.toLowerCase() !== identity.toLowerCase()) return;
     if (!await (opts.verify ?? verifiedBaseUpdate)(item, mine.commit_id, accessToken)) return;
     if (!await feedbackClear() || !ready(await api<Pull>(root))) return;
-    // Recheck policy and round ownership after network awaits.
     const current = readReview(item.key);
     const settings = loadConfig();
     if (!Object.values(settings.grounds).some(grounds => grounds.repos.includes(repoKey!)) || !settings.reviews.enabled || !reviewSettings(settings.reviews, repoKey).autoReapproveBaseOnly || current?.mutedAt ||
         current?.pr.headSha !== item.pr.headSha || latestRound(current)?.id !== round.id) return;
     const dir = reviewRoundDir(item.key, round.id)!;
     fs.mkdirSync(dir, { recursive: true });
-    const receipt = path.join(dir, `reapprove-${item.pr.headSha}.json`);
-    try { fs.writeFileSync(receipt, JSON.stringify({ startedAt: new Date(opts.now).toISOString() }), { flag: 'wx' }); }
-    catch { return; } // An uncertain write is never repeated automatically.
+    const onceOnlyReceipt = path.join(dir, `reapprove-${item.pr.headSha}.json`);
+    try { fs.writeFileSync(onceOnlyReceipt, JSON.stringify({ startedAt: new Date(opts.now).toISOString() }), { flag: 'wx' }); }
+    catch { return; }
     const result = await api<{ id: number; html_url: string; submitted_at: string }>(`${root}/reviews`, {
       commit_id: item.pr.headSha, event: 'APPROVE',
       body: `Re-approving: only the base branch was merged in since my approval at ${mine.commit_id}; the PR's changes are unchanged.\n\n${reviewMarker(round.id)}\n<!-- lobstah -->`,
@@ -186,7 +179,7 @@ export async function reapproveBaseUpdate(item: ReviewItem, identity: string, op
     freshRound.autoReapprovals = [...(freshRound.autoReapprovals ?? []), { headSha: item.pr.headSha, approvedHeadSha: mine.commit_id, reviewId: String(result.id), at }];
     writeReview(freshItem);
     markReviewPosted(item.key, round.id, { reviewId: String(result.id), by: 'auto re-approval', at, verdict: 'approve', event: 'APPROVE' });
-    fs.writeFileSync(receipt, JSON.stringify({ reviewId: result.id, at }));
+    fs.writeFileSync(onceOnlyReceipt, JSON.stringify({ reviewId: result.id, at }));
     opts.log(`${item.key}: automatically re-approved unchanged PR changes (${result.id})`);
   } catch (error) {
     needsReview();

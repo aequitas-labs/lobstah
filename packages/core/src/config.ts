@@ -13,7 +13,6 @@ import { validIgnoreDirtyPath } from './cleanup-paths.js';
 import type { ReviewsConfig } from './reviews.js';
 
 export interface HarnessPermissionDefaults {
-  /** A trap's starting mode; roster profile settings and man throw --bypass take precedence. */
   permissionMode?: string;
 }
 
@@ -29,21 +28,17 @@ export interface HarnessDefaults extends HarnessPermissionDefaults {
   default?: string;
   model?: string;
   effort?: string;
-  /** Permission defaults for traps launched with this harness. */
   claude?: HarnessPermissionDefaults;
   codex?: CodexHarnessDefaults;
 }
 
-/** Permission modes a throw can start a trap in; `bypass` is `bypassPermissions`. */
 export const TRAP_PERMISSION_MODES = ['auto', 'bypass', 'bypassPermissions', 'default', 'acceptEdits', 'plan', 'dontAsk'] as const;
 
-/** A permission mode as a throw names it: `bypass` is `bypassPermissions`; empty is none. */
 export function normalizePermissionMode(mode: string | undefined | null): string | undefined {
   if (!mode) return undefined;
   return mode === 'bypass' ? 'bypassPermissions' : mode;
 }
 
-/** Every permission default uses the same supported mode names, at global and repo scopes. */
 function parsePermissionDefaults(raw: unknown, where: string): HarnessPermissionDefaults | undefined {
   if (raw === undefined) return undefined;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${where} must be a table`);
@@ -72,7 +67,6 @@ function parseHarness(raw: unknown, where: string): HarnessDefaults | undefined 
   return defaults;
 }
 
-/** Repo+harness, repo, global+harness, then global; the caller supplies auto when all are unset. */
 export function configPermissionMode(cfg: Pick<Config, 'repos' | 'harness'>, repoKey: string | undefined, harness?: string): string | undefined {
   const repo = repoKey ? cfg.repos[repoKey]?.harness : undefined;
   const name = harness === 'claude' || harness === 'codex' ? harness : undefined;
@@ -82,69 +76,34 @@ export function configPermissionMode(cfg: Pick<Config, 'repos' | 'harness'>, rep
 
 export interface RepoConfig {
   path: string;
-  /** Maximum traps in use for this repo (signed on, free or busy, or starting); stowed and ghosted don't count. Absent means unlimited. */
   traps?: number;
-  /** PR click destination (`reviewTool`): a preset or HTTPS template. */
   reviewTool?: string;
   origin?: string;
   trunk: string;
   setup?: string[];
-  /** Disposable build-cache globs relative to each trap worktree; absent disables cache cleanup. */
   cacheDirs?: string[];
   env?: Record<string, string>;
   harness?: HarnessDefaults;
-  /** Opt this repo into tracker pickup (multi-repo [pickup.github] mode). */
   pickup?: boolean;
-  /**
-   * Repo-relative paths whose untracked files do not make a worktree dirty
-   * for reuse by a follow-up (build output, caches, scratch notes).
-   */
   scratch?: string[];
-  /** Regenerated files or directories whose tracked and untracked changes do not prevent cleanup. */
   ignoreDirty?: string[];
-  /** Override the headless runner's remote-preservation policies. */
   pushEarly?: boolean;
   draftPr?: boolean;
   checkpointOnStop?: boolean;
-  /** How "Merge when green" merges this repo's PRs: merge, squash or rebase. Else `[pickup.github].merge.method`, else squash. */
   mergeMethod?: 'merge' | 'squash' | 'rebase';
-  /**
-   * Check names that fail until a person approves. They never start a PR
-   * repair or a CI-fix continuation. `*` matches any run of characters.
-   */
   humanGateChecks?: string[];
-  /** This repo's hooks (`[repos.<key>.hooks]`). */
   hooks?: RepoHooks;
-  /**
-   * Extra gitignore-style patterns a pool reset keeps (`[repos.<key>].poolKeep`),
-   * on top of DEFAULT_POOL_KEEP. Untracked files that match no pattern are
-   * removed when a pool worktree is reset for a new dispatch.
-   */
   poolKeep?: string[];
 }
 
-/** What a pool dispatch does when every pool worktree is taken. */
 export type PoolOverflow = 'headless' | 'queue';
 
-/**
- * A pool (`[pools.<name>]`): pre-warmed worktrees for one repo, with no
- * session attached. A dispatch with `pool` takes a free one, resets it to a
- * fresh branch from trunk, and starts a new headless session there.
- */
 export interface PoolConfig {
-  /** The repo key the pool's worktrees check out. */
   repo: string;
-  /** How many worktrees the daemon keeps warm. */
   size: number;
-  /**
-   * `headless` (default): a dispatch that finds the pool full runs in a
-   * normal cold worktree. `queue`: it stays queued until a pool worktree is
-   * free.
-   */
   overflow: PoolOverflow;
 }
 
-/** Pool names name directories: letters, digits, `-` and `_`. */
 const POOL_NAME = /^[A-Za-z0-9_-]+$/;
 
 function parsePools(raw: unknown, repos: Record<string, RepoConfig>): Record<string, PoolConfig> {
@@ -165,7 +124,6 @@ function parsePools(raw: unknown, repos: Record<string, RepoConfig>): Record<str
   return out;
 }
 
-/** The kinds of brief lobstah writes itself, and `all` for every one of them. */
 export const BRIEF_KINDS = ['conflict', 'checks', 'review', 'ciFix', 'rebase', 'prReview'] as const;
 export type BriefKind = (typeof BRIEF_KINDS)[number];
 export type BriefHooks = Partial<Record<BriefKind | 'all', string>>;
@@ -180,37 +138,22 @@ function parseBriefHooks(raw: unknown): BriefHooks | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/**
- * A repo's hooks: markdown appended to the briefs lobstah writes for it, per
- * kind (`[repos.<key>.hooks.brief]`). The text is the repo's own; lobstah
- * does not read it.
- */
 export interface RepoHooks {
   brief?: BriefHooks;
 }
 
-/** The global hooks (`[hooks]`): what lobstah runs or appends for every repo. */
 export interface HooksConfig {
-  /** `[hooks.notify]`: exec'd by the daemon on wake-worthy status transitions with LOBSTAH_* env vars. */
   notify?: { command: string; verbs?: string[] };
-  /** `[hooks.pickupNotify]`: exec'd by pick on tracker-report transitions with LOBSTAH_* env vars. */
   pickupNotify?: { command: string };
-  /** `[hooks.brief]`: markdown appended to every brief of a kind, before the repo's own. */
   brief: BriefHooks;
 }
 
-/**
- * A generated brief with its hooks appended: the global `[hooks.brief]`
- * text for its kind, then the global `all`, then the repo's
- * `[repos.<key>.hooks.brief]` kind and `all`. Unchanged when there are none.
- */
 export function withBriefHooks(brief: string, cfg: Pick<Config, 'hooks' | 'repos'>, repoKey: string | undefined, kind: BriefKind): string {
   const repo = repoKey ? cfg.repos[repoKey]?.hooks?.brief : undefined;
   const hooks = [cfg.hooks.brief[kind], cfg.hooks.brief.all, repo?.[kind], repo?.all].filter((t): t is string => !!t);
   return hooks.length ? `${brief}\n\n${hooks.join('\n\n')}` : brief;
 }
 
-/** Keys that moved: the loader refuses each, naming its new place. No aliases, no fallback. */
 function refuseMoved(raw: Record<string, unknown>, reposRaw: Record<string, Record<string, unknown>>): void {
   const moved: Array<[boolean, string]> = [
     [raw.notifyCommand !== undefined, 'notifyCommand moved to [hooks.notify].command'],
@@ -249,190 +192,83 @@ function parseHooks(raw: unknown): HooksConfig {
 }
 
 export interface LimitsConfig {
-  /** Maximum daemon-spawned work runners; trap catches use their own sessions. */
   maxConcurrent: number;
-  /** Maximum daemon-spawned chore runners; trap catches use no slots. */
   choreConcurrent: number;
   wedgeThresholdSecs: number;
   maxRestartAttempts: number;
   wallClockSecs: number;
-  /** Unanswered person waits park after this many seconds, without failing (default 24 hours). */
   questionWaitSecs?: number;
-  /** Hard ceiling for progress-extended wall-clock time (default 4× wallClockSecs). */
   maxWallClockSecs?: number;
-  /** A live headless slot holder this old with no note or activity in that time raises one alert (default 45 minutes); 0 disables. */
   slotMaxAgeSecs?: number;
   pushEarly: boolean;
   draftPr: boolean;
   checkpointOnStop: boolean;
-  /**
-   * How long a turn that ends without a report is held open while background
-   * work the worker started is still running. The harness wakes the worker
-   * when that work settles; past this window the worker is asked to report.
-   */
   backgroundWaitSecs: number;
-  /**
-   * After the worker reports `done` or `failed` at turn end, how long the
-   * runner waits for the harness to close its event stream. Past this, the
-   * runner stops the harness and its process group, and finishes.
-   */
   exitGraceSecs: number;
-  /** Deprecated; recordRetentionDays governs completed chore history. */
   choreRetentionDays: number;
-  /**
-   * Deprecated; recordRetentionDays governs run history.
-   */
   runRetentionDays: number;
-  /** Days to keep finished records online before archiving them. 0 keeps them online. */
   recordRetentionDays: number;
   attachmentMaxBytes: number;
-  /**
-   * The daemon removes finished worktrees older than this many days. 0 turns it off.
-   */
   retentionDays: number;
-  /**
-   * Free space, in GB, the worktrees volume must have before the daemon
-   * claims work that creates a worktree. 0 turns the guard off.
-   */
   minFreeGB: number;
-  /** Clear idle trap caches below this free-space threshold in GB; 0 disables pressure cleanup. */
   cacheMinFreeGB: number;
-  /**
-   * A follow-up reuses the worktree of the newest dispatch in its chain when
-   * that worktree is clean and no other dispatch is using it. false
-   * allocates a fresh worktree for every dispatch.
-   */
   reuseWorktree: boolean;
-  /**
-   * When a PR watch records a merge, the daemon's next cull pass removes the
-   * worktree of the dispatch chain that owns the PR, if every dispatch in it
-   * is finished, the worktree is clean, and its HEAD is on the remote.
-   */
   releaseOnMerge: boolean;
 }
 
-/** The machine's heavy-check line (`lobstah heavy`). */
 export interface HeavyConfig {
-  /** Commands that run at once, across all repos. auto: 1 below 14 cores, otherwise 2. */
   slots: number | 'auto';
-  /** Test workers per run. auto: a third of the cores, at least 2. */
   workers: number | 'auto';
-  /** Active minutes a command keeps its slot. Past this it keeps running without one. */
   holdLimitMins: number;
-  /** How long the oldest waiter waits before a quiet notice. */
   lineNoticeMins: number;
-  /** Pushes a repo's hook handles cheaply, which take no slot. */
   repos: Record<string, HeavyRepoConfig>;
 }
 
 export interface HeavyRepoConfig {
-  /** Remote refs whose pushes are light, such as `refs/heads/pr-evidence`. */
   lightRefs: string[];
-  /** Path prefixes: a push changing only files under these is light. */
   lightPaths: string[];
-  /** This repo's own heavy commands, which get the reminder: `pnpm test:e2e`. */
   reminders: string[];
 }
 
 export interface SoakConfig {
-  /** Minutes without a catch or activity before normal sign-off and harness shutdown; 0 disables. */
   idleStowMins: number;
-  /** Move limited CLI catches to the other available harness; never enabled implicitly. */
   swapOnLimit: boolean;
-  /** Sign-on and first-park window for Codex throws; --timeout overrides it. */
   codexStartSecs: number;
-  /** This boat may fulfill helm-approved wharf trap-start requests. Default off. */
   acceptWharfStarts?: boolean;
-  /** How long a fresh park heartbeat holds unaddressed matching bait for a soaking session. */
   deferSecs: number;
-  /** Grace after a claim before an absent worker report raises a helm notice. */
   claimIdleNoticeSecs: number;
-  /** After a Codex trap claims work and doesn't report, how long before lobstah wakes its session with the brief. */
   codexClaimWakeSecs: number;
-  /** After that wake, how long a still-silent Codex trap keeps the claim before it goes back to the queue. */
   codexClaimReleaseSecs: number;
-  /** Heartbeat age past which a registration is a ghost trap and gets swept. */
   ttlSecs: number;
-  /**
-   * The post-tool hook (`lobstah soak beat`) refreshes a trap's liveness and
-   * writes its catch's activity. False makes the hook do nothing.
-   */
   beat: boolean;
-  /**
-   * How long a trap whose catch last reported `paused` is kept out of the
-   * ghost sweep, from the report. `report paused --until` overrides it.
-   */
   pausedTtlSecs: number;
-  /**
-   * How long after a trap signs off its address is held: messages to it wait
-   * for a re-soak of the same worktree instead of bouncing, and addressed
-   * work raises no bait-orphaned notice.
-   */
   signOffGraceSecs: number;
-  /**
-   * The terminal app a thrown trap opens in: `terminal` (Terminal.app),
-   * `iterm` (iTerm2), or `tmux` (a pane in lobstah's own tmux server,
-   * `tmux -L lobstah`). A trap's roster profile overrides it. Unset, a throw
-   * uses the app the trap last signed on from, else Terminal.app.
-   */
   terminal?: 'terminal' | 'iterm' | 'tmux';
-  /**
-   * With `terminal = "tmux"`, which window a trap's pane joins: one per
-   * repo (`repo`, the default), one per grounds (`grounds`), or numbered
-   * windows of `tmuxPageSize` panes each (`fixed`).
-   */
   tmuxPages: TmuxPages;
-  /** Panes per window when `tmuxPages = "fixed"`. */
   tmuxPageSize: number;
-  /**
-   * Start every Codex trap on Codex's shared app-server, as `man throw
-   * --remote-control` does for one: scheduled and batch throws too.
-   */
   codexRemoteControl: boolean;
-  /**
-   * What a Codex trap does when another plugin's hooks are new or changed
-   * and Codex stops at "Hooks need review": `skip` presses Esc there, so the
-   * trap starts without those hooks; `ask` leaves the review to a person;
-   * `trust` trusts them at their current hash. Every choice posts a notice
-   * that names the plugin.
-   */
   codexPluginHooks: CodexPluginHooks;
 }
 
-/** How lobstah's tmux server groups trap panes into windows. */
 export type TmuxPages = 'repo' | 'grounds' | 'fixed';
 export const TMUX_PAGES: readonly TmuxPages[] = ['repo', 'grounds', 'fixed'];
 
 export type HelmChat = 'full' | 'brief';
 
 export interface HelmConfig {
-  /** Default chat detail; a grounds' helm seat may override it at runtime. */
   chat: HelmChat;
-  /** IANA timezone for the 04:00-local daily goals boundary; absent uses the system zone. */
   timezone?: string;
-  /** Queued age with no running capacity before attention; 0 disables. */
   queuedNoticeSecs: number;
-  /** Legacy setting, accepted for compatibility; running chore queues stay quiet. */
   choreQueuedNoticeSecs: number;
-  /** Silence since both activity and note before stalled attention; 0 disables. */
   stalledNoticeSecs: number;
-  /** Explicit idle transition with a working report before attention; 0 disables. */
   idleWorkingNoticeSecs: number;
-  /** Heartbeat age past which a helm registration is stale and claimable without --take. */
   ttlSecs: number;
-  /** Minimum seconds between haul-delivered digests for a helm session. */
   reportSecs: number;
-  /** Stop hook behavior: arm a background watcher or block in the hook. */
   park?: 'arm' | 'block';
-  /** Arm mode: seconds the Stop hook polls for a watcher that is still starting before it blocks. */
   armGraceSecs: number;
-  /** Open helm todos older than this many days are stale and require a pass; 0 disables staleness. */
   todoStaleDays: number;
-  /** Maximum seconds between delivered todo/goals passes; 0 disables the interval, not daily or stale passes. */
   passIntervalSecs: number;
-  /** Maximum open todos listed in the session-start brief; 0 lists only the remainder count. */
   briefTodoLimit: number;
-  /** Minimum seconds between quiet-timeout goals reminders per helm session; 0 disables. */
   goalsNudgeSecs: number;
 }
 
@@ -443,44 +279,19 @@ export interface WaitConfig {
 }
 
 export interface WatchConfig {
-  /**
-   * The most CI-fix (continuation) dispatches one watch cycle may fork.
-   * Watches over the cap are held, listed in tend, and fork nothing until
-   * `lobstah watch release`.
-   */
   maxForksPerCycle: number;
-  /** Repair dispatch-owned PRs before raising check or conflict attention. */
   autoRepair: boolean;
-  /** Repair PR merge conflicts when autoRepair is on. */
   conflicts: boolean;
-  /** Repair failed PR checks when autoRepair is on. */
   checks: boolean;
-  /** Maximum repair follow-ups on one PR head sha. */
   maxRepairsPerPr: number;
-  /**
-   * Consecutive repairs of one PR that made no merge progress (the PR needs
-   * a repair again after one finished, with no other push between) before
-   * lobstah stops repairing it and raises attention. Default 2.
-   */
   maxRepairsWithoutProgress: number;
-  /**
-   * Seconds the PR's head, its base branch's head, and its failing checks
-   * must stay unchanged before a repair is queued.
-   */
   repairSettleSecs: number;
-  /** Minimum time between daemon repairs of one PR, from the previous repair's end, across heads. */
   repairCooldownSecs: number;
-  /** Maximum time a daemon repair waits for its owning trap. */
   repairTrapWaitSecs: number;
 }
 
 export interface GlassConfig {
   port: number;
-  /**
-   * A wharf in `[wharves]` that shows this machine's glass on its hosted
-   * glass: the daemon puts the glass snapshot there and carries out what a
-   * person does there. Omitted, the glass stays on this machine.
-   */
   mirror?: string;
 }
 
@@ -489,17 +300,13 @@ export interface PetConfig {
   open: PetOpen;
 }
 
-/** A named territory: the subset of configured repos one helm oversees. */
 export interface GroundsConfig {
   repos: string[];
-  /** Omitted: local files. Otherwise an entry in wharves, never a global mode. */
   wharf?: string;
 }
 
 export interface Config {
-  /** Additional parent directories containing agent worktrees for manual server cleanup. */
   cull?: { worktreeRoots: string[] };
-  /** Named repo-less profiles; absent leaves repo traps unchanged. */
   traps?: Record<string, ConfiguredTrapProfile>;
   repos: Record<string, RepoConfig>;
   harness: HarnessDefaults;
@@ -513,43 +320,23 @@ export interface Config {
   watch: WatchConfig;
   grounds: Record<string, GroundsConfig>;
   wharves?: Record<string, import('./backend-model.js').BackendLocation>;
-  /**
-   * `[wharves.<name>] remoteAnswers = false`: this boat takes Allow once and
-   * Allow always only in its own glass, not from that wharf's verified
-   * answers (Slack, the hosted glass). Listed wharves only; each is on
-   * unless set false.
-   */
   wharfRemoteAnswers?: Record<string, boolean>;
-  /** Worktree pools for headless dispatches (`[pools.<name>]`). */
   pools: Record<string, PoolConfig>;
-  /** `[hooks]`: the notify commands and the global brief hooks. */
   hooks: HooksConfig;
-  /** Re-fire an unanswered attention state every this many seconds (0 disables). Default 900. */
   remindSecs?: number;
-  /** Continuous-ready seconds before pr:ready stands; 0 disables settling. Default 600. */
   readySettleSecs: number;
-  /** Which attention kinds tend (and so the pet and the glass) walk. Default DEFAULT_ATTENTION_KINDS. */
   attentionKinds: AttentionKind[];
-  /** Review requests (`[reviews]`, with `[repos.<key>.reviews]` overrides). Off by default. */
   reviews: ReviewsConfig;
-  /** `[permissions]`: additions to lobstah's Claude Code auto-mode profile. */
   permissions: PermissionsConfig;
 }
 
-/**
- * What `lobstah permissions apply` adds to the user's Claude Code settings
- * beyond lobstah's base profile: classifier context (`autoMode.environment`)
- * and permission rules (`permissions.allow` / `deny`).
- */
 export interface PermissionsConfig {
   environment: string[];
   allow: string[];
   deny: string[];
-  /** `[permissions.codex]`: Codex command rules, each an argv prefix. */
   codex: CodexRulesConfig;
 }
 
-/** Codex execpolicy decisions. An `allow` runs the command outside Codex's sandbox. */
 export interface CodexRulesConfig {
   forbidden: string[][];
   prompt: string[][];
@@ -572,7 +359,6 @@ function parseCodexRules(raw: unknown): CodexRulesConfig {
   return out;
 }
 
-/** `Tool` or `Tool(specifier)`, as Claude Code's permission rules are written. */
 const PERMISSION_RULE = /^[A-Za-z][\w-]*(\(.+\))?$/;
 
 function parsePermissions(raw: unknown): PermissionsConfig {
@@ -595,14 +381,8 @@ function parsePermissions(raw: unknown): PermissionsConfig {
   return out;
 }
 
-/**
- * The configurable attention kinds (docs/vocabulary.md, "Attention contract").
- * Level-triggered: each stands until its clear condition, unlike [hooks.notify].verbs,
- * which fire once per transition.
- */
 export const ATTENTION_KINDS = ['question', 'decision', 'landed', 'pr:draft', 'pr:review', 'pr:checks', 'pr:conflict', 'pr:ready', 'report', 'stack-ready', 'review', 'dispatch-progress'] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
-/** Human-actionable conditions; drafts, landed catches and review requests are opt-in. */
 export const DEFAULT_ATTENTION_KINDS: AttentionKind[] = ['question', 'decision', 'pr:ready', 'pr:review', 'pr:conflict', 'pr:checks'];
 
 function parseAttentionKinds(raw: unknown): AttentionKind[] {
@@ -618,7 +398,6 @@ function parseAttentionKinds(raw: unknown): AttentionKind[] {
   return [...new Set(raw as AttentionKind[])];
 }
 
-/** `[soak].codexPluginHooks`: see SoakConfig. */
 export const CODEX_PLUGIN_HOOKS = ['skip', 'ask', 'trust'] as const;
 export type CodexPluginHooks = (typeof CODEX_PLUGIN_HOOKS)[number];
 
@@ -710,7 +489,6 @@ export const DEFAULT_HELM: HelmConfig = {
 
 export const DEFAULT_GLASS: GlassConfig = { port: 4949 };
 
-/** `[glass]`: its port, and the wharf it mirrors to, which must be one in `[wharves]`. */
 function glassConfig(raw: unknown, wharves: Record<string, unknown>): GlassConfig {
   const glass: GlassConfig = { ...DEFAULT_GLASS, ...((raw as Partial<GlassConfig>) ?? {}) };
   if (glass.mirror !== undefined && (typeof glass.mirror !== 'string' || !Object.hasOwn(wharves, glass.mirror))) {
@@ -746,7 +524,10 @@ export const DEFAULT_LIMITS: LimitsConfig = {
   releaseOnMerge: false,
 };
 
-/** A parse error, named with the config file it came from. */
+function safeDeletionGlobs(cacheDirs: unknown): cacheDirs is string[] {
+  return Array.isArray(cacheDirs) && cacheDirs.every((glob) => typeof glob === 'string' && validCacheGlob(glob));
+}
+
 function withConfigPath<T>(parse: () => T): T {
   try {
     return parse();
@@ -819,8 +600,7 @@ export function loadConfig(): Config {
   refuseMoved(raw, reposRaw);
   const repos: Record<string, RepoConfig> = {};
   for (const [key, r] of Object.entries(reposRaw)) {
-    // Cache globs are deletion inputs: reject traversal and non-string lists before loading the repo.
-    if (r.cacheDirs !== undefined && (!Array.isArray(r.cacheDirs) || r.cacheDirs.some((glob) => typeof glob !== 'string' || !validCacheGlob(glob))))
+    if (r.cacheDirs !== undefined && !safeDeletionGlobs(r.cacheDirs))
       throw new Error(`[repos.${key}].cacheDirs must be relative globs inside the worktree, without .. or absolute paths`);
     if (r.ignoreDirty !== undefined && (!Array.isArray(r.ignoreDirty) || r.ignoreDirty.some((file) => typeof file !== 'string' || !validIgnoreDirtyPath(file))))
       throw new Error(`[repos.${key}].ignoreDirty must be a list of repo-relative files or directories, without globs, .. or Git metadata`);
@@ -902,7 +682,6 @@ export interface ResolvedDispatch {
   flags: string[];
 }
 
-/** Precedence chain: descriptor > repo config > global config > adapter default. */
 export function resolveDispatch(d: Descriptor, cfg: Config): ResolvedDispatch {
   if (d.target || !d.repo) throw new Error('configured trap work cannot launch headless');
   const repo = cfg.repos[d.repo];

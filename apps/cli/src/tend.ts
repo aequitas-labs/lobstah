@@ -125,10 +125,7 @@ import { decisionHash } from '@lobstah/glass-ui';
 import { glassPort, glassUrl } from './glass-lifecycle.js';
 import { todoOverdueLine, todoStaleLine, todoTable, todoViews, type TodoView } from './todo.js';
 
-/** Heartbeats are written every daemon tick; well past that means down. */
-/** A daemon heartbeat older than this means the daemon isn't running. */
 export const HEARTBEAT_STALE_MS = 90_000;
-/** A queued item this old with capacity free means claiming is broken. */
 const CLAIM_STALE_MS = 120_000;
 const DAY_MS = 24 * 3600_000;
 
@@ -137,26 +134,18 @@ export interface TendDispatch {
   lane: Lane;
   bucket: 'queued' | 'active' | 'done';
   state: string;
-  /** Conversation choice stored on the dispatch. */
   sessionMode?: Descriptor['sessionMode'];
-  /** Budget exhaustion is work saved for continuation, not a worker error. */
   outOfTimeWorkSaved?: boolean;
   note?: string;
   queueReason?: string;
   at?: string;
-  /** A needs-decision / blocked the helm (or anyone) has answered but the worker hasn't acted on yet. */
   answeredAt?: string;
   prUrl?: string;
-  /** Every PR of a dispatch that has more than one, `prUrl` first. */
   prUrls?: string[];
   prPositions?: import('@lobstah/core').Evidence['prPositions'];
-  /** PR state as last observed by the chain's pr: watch. */
   pr?: PrEvidence;
-  /** The checkout it ran in (the origin's, for a follow-up that reused it). */
   worktree?: string;
-  /** The dispatch whose worktree it reused. */
   worktreeOf?: string;
-  /** Why releaseOnMerge kept its worktree after the PR merged. */
   worktreeKept?: string;
   elapsed?: string;
   attempt?: number;
@@ -165,26 +154,18 @@ export interface TendDispatch {
   aheadTrunk?: string;
   draftPr?: string;
   updated?: string;
-  /** What the worker is doing now (active dispatches only). Stale past wedgeThresholdSecs. */
   activity?: ActivityView;
-  /** What a paused (or questioning) worker waits on outside lobstah (`report --waiting-on`). */
   waiting?: WaitingView;
-  /** A send to it still waiting on the worker's next note. */
   awaitingReply?: { sentAt: string; from: string; line: string };
 }
 
 export interface TendStory {
-  /** Tracker key ("linear:BAS-12", "gh:owner/repo#3") or "(direct)". */
   key: string;
   dispatches: TendDispatch[];
   prUrl?: string;
-  /** Every PR of the chain when it has more than one, each `<state> <url>` when observed. */
   prs?: string[];
-  /** Short PR state (prBadge) from evidence, when the chain's pr: watch observed it. */
   prState?: string;
-  /** Merge-gate verdict from the pick snapshot, when one matches. */
   gate?: string;
-  /** External source watched by a dispatch in this chain (e.g. a ume review). */
   watch?: string;
 }
 
@@ -193,9 +174,7 @@ export interface TendWatch {
   owner: string;
   cursor: string;
   pendingEvents: number;
-  /** Set when the watch is held (fork cap, `watch hold`, a cancelled repair); `lobstah watch release` ends it. */
   heldAt?: string;
-  /** Why the watch is held. */
   heldReason?: string;
   lastSummary?: string;
   lastAt?: string;
@@ -209,7 +188,6 @@ export interface TendRepairWaiting {
   kind: string;
   heldBy: string;
   reason: string;
-  /** A settle wait: the earliest time the repair can be queued. */
   until?: string;
 }
 
@@ -223,9 +201,7 @@ export interface TendTrap {
   worktree: string;
   claimed?: string;
   availability?: string;
-  /** never | now (parked) | <age>s ago | starting (due in <n>s) | start failed */
   listening: string;
-  /** Set for a reserved trap no session has signed on as yet. */
   state?: 'limited' | 'starting' | 'start-failed' | 'stowed' | 'ghosted';
 }
 
@@ -242,21 +218,6 @@ export interface TendNotice {
   url?: string;
 }
 
-/**
- * One thing awaiting a human (docs/vocabulary.md, "Attention contract").
- * Each kind stands while its condition holds and clears on its own:
- * - `question`: the dispatch's last status is needs-decision / blocked.
- * - `landed`: the dispatch is done / failed after the grounds' reported-through cursor.
- * - `pr:draft`: evidence pr open and draft.
- * - `pr:review`: open, with unresolved review threads or changes requested.
- * - `pr:checks`: open, with failed checks on the observed head.
- * - `pr:conflict`: open, and GitHub reports it conflicting with its base (mergeStateStatus DIRTY).
- * - `pr:ready`: open, not draft, no pr:review standing, merge state mergeable (CLEAN / HAS_HOOKS /
- *   UNSTABLE), check results readable, and approved or all checks passed with none pending,
- *   continuously for readySettleSecs on the same head.
- * - `watch`: an unconsumed man-owned watch event — machinery, always on.
- * Only `question` and `watch` drive the verdict; the rest are things to look at.
- */
 export type { TendAttention, TendAttentionKind } from '@lobstah/core';
 
 export interface ChainMember {
@@ -264,15 +225,6 @@ export interface ChainMember {
   bucket: TendDispatch['bucket'];
 }
 
-/**
- * The on-the-hook rule, pure: a pr:review or pr:checks item is suppressed
- * while a worker owns the problem — a queued or active dispatch in the PR's
- * chain that is a pickup feedback round (pickup's own map records it as
- * kind `review`) or the pr: watch's fix continuation (the watch records it
- * as lastFollowUpId). Returns the owning dispatch id, or undefined. When
- * that dispatch finishes without clearing the condition, the item stands
- * again. Every other kind is never suppressed.
- */
 export function onTheHook(
   kind: TendAttentionKind,
   chain: ChainMember[],
@@ -282,7 +234,6 @@ export function onTheHook(
   return chain.find((m) => m.bucket !== 'done' && (owners.reviewRounds.has(m.id) || m.id === owners.watchFollowUp))?.id;
 }
 
-/** Which pr:* kinds a PR's evidence stands on right now. Pure. */
 export const prKinds = prStandingKinds;
 
 const PR_KIND_NOTE: Record<string, (pr: PrEvidence) => string> = {
@@ -299,10 +250,8 @@ const PR_KIND_NOTE: Record<string, (pr: PrEvidence) => string> = {
   'pr:ready': (pr) => prNote(pr, 'ready to merge'),
 };
 
-/** How long a stack's title runs in its headline: the count and state must still fit a pet's bubble. */
 const STACK_HEADLINE_TITLE_MAX = 40;
 
-/** The merge view with each PR's title from its record: pickup's own state keeps none. */
 function mergeViewWithTitles(view: MergeView, records: readonly PrEvidence[]): MergeView {
   const titles = new Map(records.map((pr) => [pr.url, pr.title]));
   const titled = <T extends { url: string }>(p: T): T => {
@@ -312,7 +261,6 @@ function mergeViewWithTitles(view: MergeView, records: readonly PrEvidence[]): M
   return { ...view, open: view.open.map(titled), recent: view.recent.map(titled) };
 }
 
-/** Hide a repairable problem only after a live repairer has claimed safe work. */
 export function humanPrAttention(
   pr: PrEvidence,
   kind: TendAttentionKind,
@@ -322,7 +270,8 @@ export function humanPrAttention(
 ): { show: boolean; reason?: string } {
   if (kind !== 'pr:conflict' && kind !== 'pr:checks' && kind !== 'pr:review') return { show: true };
   const repairableReview = kind === 'pr:review' && pr.review?.changesRequested === true;
-  if (kind === 'pr:review' && !repairableReview) return { show: true }; // unresolved question for a person
+  const unresolvedQuestionForPerson = kind === 'pr:review' && !repairableReview;
+  if (unresolvedQuestionForPerson) return { show: true };
   if (pr.repair?.status === 'gave-up' && pr.repair.headSha === pr.headSha) return { show: true, reason: pr.repair.reason };
   const enabled = cfg.watch.autoRepair && (kind !== 'pr:conflict' || cfg.watch.conflicts) && (kind !== 'pr:checks' || cfg.watch.checks);
   if (!enabled) return { show: true, reason: 'auto-repair is off' };
@@ -335,10 +284,10 @@ export function humanPrAttention(
     return { show: true, reason: pr.repair!.reason };
   if (!watchAvailable) return { show: true, reason: 'no active PR watch' };
   if (!liveRepairer(now)) return { show: true, reason: 'no repairer is running' };
-  // A check that had its round at this head and still fails needs a person.
-  if (matchingRepair && pr.repair!.status === 'waiting' && pr.repair!.heldBy === 'repaired') return { show: true, reason: pr.repair!.reason };
-  // A waiting repair needs no person: it is shown in the repairs-waiting table instead.
-  if (matchingRepair && pr.repair!.status === 'waiting') return { show: false, reason: `repair waits: ${pr.repair!.reason ?? ''}` };
+  const stillFailsAfterItsRound = matchingRepair && pr.repair!.status === 'waiting' && pr.repair!.heldBy === 'repaired';
+  if (stillFailsAfterItsRound) return { show: true, reason: pr.repair!.reason };
+  const shownInRepairsWaiting = matchingRepair && pr.repair!.status === 'waiting';
+  if (shownInRepairsWaiting) return { show: false, reason: `repair waits: ${pr.repair!.reason ?? ''}` };
   if (!matchingRepair || pr.repair?.status !== 'repairing' || !pr.repair.dispatchId)
     return { show: true, reason: 'repair not yet claimed' };
   const queued = queuedDescriptor(pr.repair.dispatchId, 'work');
@@ -354,7 +303,6 @@ export function humanPrAttention(
   return { show: false };
 }
 
-/** A dispatch and every follow-up descending from it (work lane), with buckets. */
 function chainOf(root: string): ChainMember[] {
   const out: ChainMember[] = [];
   const seen = new Set<string>();
@@ -368,13 +316,11 @@ function chainOf(root: string): ChainMember[] {
   return out;
 }
 
-/** The grounds whose cursor covers a repo: the one listing it, else the implicit `fleet`. */
 function groundsCursorFor(cfg: Config, repo: string | undefined): string {
   if (repo === undefined) return 'fleet';
   return Object.entries(cfg.grounds).find(([, g]) => g.repos.includes(repo))?.[0] ?? 'fleet';
 }
 
-/** Dispatch evidence `pr` objects, newest per PR url — the legacy source. */
 function evidencePrs(): Array<{ id: string; lane: Lane; pr: PrEvidence }> {
   const newest = new Map<string, { id: string; lane: Lane; pr: PrEvidence }>();
   for (const lane of ['work', 'chore'] as Lane[]) {
@@ -400,25 +346,14 @@ function evidencePrs(): Array<{ id: string; lane: Lane; pr: PrEvidence }> {
 const dispatchLane = (id: string): Lane | undefined =>
   (['work', 'chore'] as Lane[]).find((l) => fs.existsSync(path.join(laneDirs(l).state, `${id}.status`)));
 
-/** One observed PR and the dispatch it attaches to (its own key when none). */
 interface ObservedPr {
   id: string;
   lane: Lane;
   pr: PrEvidence;
-  /** A dispatch on disk owns it. */
   dispatch: boolean;
-  /** The PR record it came from; absent for older dispatch evidence with no record. */
   record?: PrRecord;
 }
 
-/**
- * Observed PRs — the pr: watch's observations, never a forge call. Read
- * order: PR records first (core prs.ts: every observation, man-owned or
- * dispatch-owned), then dispatch evidence for a PR with no record yet. A
- * record attaches to its newest dispatch still on disk; one with none (a
- * human's PR, or a culled chain) is keyed by the PR itself: no chain, so
- * nothing puts it on the hook.
- */
 function observedPrs(records = readPrs(), legacy = evidencePrs()): ObservedPr[] {
   const out: ObservedPr[] = [];
   const seen = new Set<string>();
@@ -448,7 +383,6 @@ function prAttention(now: number, observed = observedPrs(), cfg = loadConfig()):
   const epochs = readStackEpochs();
   const waited = currentlyWaitedPrKeys();
   for (const { id, lane, pr, dispatch, record } of observed) {
-    // A record a finished wait left behind is read by nothing: its last state is not standing evidence.
     if (record && isAbandonedWaitRecord(record, waited)) continue;
     const kinds = prKinds(pr, { readySettleSecs: cfg.readySettleSecs, now });
     if (kinds.length === 0) continue;
@@ -461,7 +395,6 @@ function prAttention(now: number, observed = observedPrs(), cfg = loadConfig()):
         const gates = ['Approval Gate', ...humanGatesFor(readPr(pr.url), ref ? forgeRepoKey(cfg, `${ref.owner}/${ref.repo}`) : undefined)];
         if (pr.failingChecks?.length === pr.checks.failed && pr.failingChecks.every((c) => matchesGate(c.name, gates))) continue;
       }
-      // Pickup claims review rounds without creating a watch repair record.
       const stopped = pr.repair?.status === 'gave-up' && pr.repair.headSha === pr.headSha;
       if (!stopped && kind === 'pr:review' && onTheHook(kind, chain, { reviewRounds })) continue;
       const human = humanPrAttention(pr, kind, cfg, !!prWatch && !prWatch.done, now);
@@ -469,8 +402,6 @@ function prAttention(now: number, observed = observedPrs(), cfg = loadConfig()):
       const repairCannotAct =
         human.reason !== undefined && !['auto-repair is off', 'not owned by lobstah', 'no active PR watch'].includes(human.reason);
       if (!repairCannotAct && onTheHook(kind, chain, { reviewRounds, watchFollowUp })) continue;
-      // Older dispatch evidence has no record; its observation is the best
-      // available approximation until a PR record is written.
       const conditionSince = pr.standingSince?.[kind] ?? pr.observedAt;
       const standingSince = kind === 'pr:ready'
         ? new Date(Date.parse(conditionSince) + cfg.readySettleSecs * 1000).toISOString()
@@ -506,8 +437,6 @@ function prAttention(now: number, observed = observedPrs(), cfg = loadConfig()):
         note: items.map((a) => a.note).join('; ') || prNote(pr, prBadge(pr).text),
         kinds: items.map((a) => a.kind) };
     });
-    // Member readiness lives only in the stack item. A member's own problem
-    // (conflicts, checks, review, draft) keeps standing as its own pr:* item.
     for (let i = out.length - 1; i >= 0; i--) if (out[i]!.kind === 'pr:ready' && s.members.some((p) => p.url === out[i]!.prUrl)) out.splice(i, 1);
     const top = s.members.at(-1)!, source = observed.find((x) => x.pr.url === top.url)!;
     const at = epochs[s.id]?.at ?? s.members[0]!.observedAt;
@@ -516,8 +445,6 @@ function prAttention(now: number, observed = observedPrs(), cfg = loadConfig()):
       id: source.id, lane: source.lane, verb: 'stack-ready', at, standingSince: at,
       ageSecs: Math.max(0, Math.round((now - Date.parse(at)) / 1000)), note: s.text,
       ...(s.title ? { headline: `${cutPrTitle(s.title, STACK_HEADLINE_TITLE_MAX)} (${s.allReady ? `${members.length} PRs, all green` : `${s.ready} of ${members.length} ready`})` } : {}),
-      // Only an all-ready stack (every member past its settle window) walks;
-      // a partly ready one is a quiet standing row in tend and the glass.
       quiet: !s.allReady || !!epochs[s.id]?.silent || !!s.legacy,
       stack: { ...(s.title ? { title: s.title } : {}), ready: s.ready, total: members.length, allReady: s.allReady, members },
       repo: forgeRepoKey(cfg, s.repo), prUrl: top.url });
@@ -525,15 +452,10 @@ function prAttention(now: number, observed = observedPrs(), cfg = loadConfig()):
   return out;
 }
 
-/**
- * The kind as a person reads it. The stack item keeps its `stack-ready` kind
- * (config and acks use it), but it is only "ready" when every member is.
- */
 export function attentionKindLabel(a: Pick<TendAttention, 'kind' | 'stack'>): string {
   return a.kind === 'stack-ready' && a.stack && !a.stack.allReady ? 'stack-waiting' : a.kind;
 }
 
-/** Terminal catches the helm hasn't been reported yet: past its grounds' cursor. */
 export function landedAttention(cfg: Config, now: number): TendAttention[] {
   const out: TendAttention[] = [];
   for (const lane of ['work', 'chore'] as Lane[]) {
@@ -563,15 +485,8 @@ export function landedAttention(cfg: Config, now: number): TendAttention[] {
   return out.sort((a, b) => b.ageSecs - a.ageSecs);
 }
 
-/** One terminal catch for the glass's On deck "Landed" section. */
 export type { LandedCatch } from '@lobstah/core';
 
-/**
- * Every catch whose last verb is `done` or `failed`, newest first, each
- * marked against its grounds' reported-through cursor. Unlike
- * `landedAttention` this does not drop reported catches: the glass shows a
- * rolling window and only badges what the helm has not acknowledged.
- */
 export function landedCatches(cfg: Config): LandedCatch[] {
   const out: LandedCatch[] = [];
   const cursors = new Map<string, number>();
@@ -602,7 +517,6 @@ export function landedCatches(cfg: Config): LandedCatch[] {
   return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-/** The repo key a dispatch belongs to, from whichever bucket holds its descriptor. */
 export function repoOf(id: string, lane: Lane): string | undefined {
   const dirs = laneDirs(lane);
   for (const file of [
@@ -616,7 +530,6 @@ export function repoOf(id: string, lane: Lane): string | undefined {
   return undefined;
 }
 
-/** One row per pool: size, free, who holds each claimed worktree, and why any is out. */
 export function poolRows(pools: PoolView[]): Array<Record<string, string | number>> {
   const list = (p: PoolView, state: PoolView['slots'][number]['state'], text: (s: PoolView['slots'][number]) => string) =>
     p.slots.filter((s) => s.state === state).map((s) => `${s.slot}: ${text(s)}`).join('; ');
@@ -639,7 +552,6 @@ export interface TendReport {
   goals?: ReturnType<typeof visibleGoals>;
   backends?: ReturnType<typeof backendViews>;
   verdict: 'daemon-down' | 'stalled' | 'needs-attention' | 'working' | 'idle';
-  /** The machine's heavy line, when anything is in it. */
   heavy?: HeavyView;
   daemon: { up: boolean; lastHeartbeat?: string };
   counts: {
@@ -648,87 +560,58 @@ export interface TendReport {
     headlessActive: number;
     trapActive: number;
     headlessLimit: number;
-    /** Dispatches parked on `paused`: they hold no slot. */
     parked?: number;
     choresActive: number;
     done24h: number;
     failed24h: number;
   };
   queueWait?: string;
-  /** Queued chores and their current turn or delivery reason, without attention. */
   queuedChores?: Array<{ id: string; reason: string }>;
   attention: TendAttention[];
   stories: TendStory[];
   watches: TendWatch[];
   traps: TendTrap[];
   repoTraps?: Array<{ repo: string; traps: string }>;
-  /** Addressed bait waiting for its trap — sticky, never the daemon's. */
   awaiting: TendAwaiting[];
   notices: TendNotice[];
   helms: Array<{ grounds: string; man: string; session: string; heartbeatAgeSecs: number; worker?: string; chat: 'full' | 'brief' }>;
   merge?: MergeView;
   stacks: GlassStack[];
-  /** Standing authorizations and their latest merge result. */
   mergeWhenGreen?: Array<{ pr: string; by: string; at: string; method: string; status: string; hold?: string; note?: string; sha?: string }>;
-  /** Dispatches parked on `paused`, oldest first: what each waits on, and for how long. They hold no slot. */
   parked?: Array<{ id: string; lane: Lane; trap: boolean; since: string; parkedSecs: number; note?: string; waiting?: WaitingView }>;
-  /** PR repairs that are due but wait: who holds each and why. Not attention. */
   repairsWaiting: TendRepairWaiting[];
-  /** Queued or active daemon repairs in the chore lane. */
   repairChores?: RepairChore[];
-  /** A free-space hold: the daemon leaves unaddressed queued work in the queue. */
   hold?: DiskHold & { reason: string };
-  /** Worktree pools (`[pools.<name>]`): each slot free, claimed, out of rotation, or warming. */
   pools?: PoolView[];
-  /** The helms' open to-dos, every grounds, oldest first within each. */
   todos?: TodoView[];
-  /** A short note when to-dos sit past `[helm].todoStaleDays`; the helm decides what to do. */
   todoNote?: string;
-  /** Every unanswered helm card and run card, oldest first: never paced, never acked away. */
   openCards?: TendOpenCard[];
-  /** Answered cards the helm has not acked, oldest answer first: they block the helm's turn end until `man ack`. */
   answeredCards?: TendAnsweredCard[];
 }
 
-/** One answered card awaiting the helm's ack, in tend's "Answered cards" section. */
 export interface TendAnsweredCard {
-  /** `decision:<rid>`. */
   key: string;
   title: string;
   grounds?: string;
   dispatch?: string;
-  /** What the person answered: the option, the text, and how many files. */
   answer: string;
   answeredAt: string;
   ageSecs: number;
-  /** The discussion advice for an answer with text and no chosen option. */
   discussionNext?: string;
 }
 
-/** One unanswered card in tend's "Open cards" section. */
 export interface TendOpenCard {
-  /** `run` for a run card the glass runs once confirmed; `card` for any other card. */
   kind: 'card' | 'run';
-  /** Active questions already handed to the human on this card. */
   waitingDispatches?: string[];
-  /** `decision:<rid>`. */
   key: string;
   title: string;
-  /** The grounds the card belongs to, as people name it; absent when no rule places it. */
   grounds?: string;
   askedAt: string;
   ageSecs: number;
-  /** The card in the local glass. */
   link: string;
-  /** Changes with every ask; the Stop hook re-lists a card when it changes. */
   stateHash: string;
 }
 
-/**
- * The storage grounds a card belongs to. Explicit card ownership wins; older
- * cards fall back to their dispatch's grounds, then their repo's grounds,
- * then the only grounds there is. Undefined when none of those places it.
- */
 export function cardGrounds(card: DecisionMeta, cfg: Config): string | undefined {
   const descriptor = card.dispatch ? storedDescriptor(card.dispatch, card.lane ?? 'work') : undefined;
   const grounds = card.grounds ?? descriptor?.target?.grounds;
@@ -739,7 +622,6 @@ export function cardGrounds(card: DecisionMeta, cfg: Config): string | undefined
   return scopes.length === 1 ? scopes[0]!.name : undefined;
 }
 
-/** Every standing card on this machine, oldest first, as tend lists it. */
 export function openCardRows(cfg: Config, now: number = Date.now()): TendOpenCard[] {
   const base = glassUrl(glassPort());
   const cards = standingDecisions(now);
@@ -769,7 +651,6 @@ export function openCardRows(cfg: Config, now: number = Date.now()): TendOpenCar
     .sort((a, b) => a.askedAt.localeCompare(b.askedAt));
 }
 
-/** Every answered card awaiting the helm's ack on this machine, oldest answer first. */
 export function answeredCardRows(cfg: Config, now: number = Date.now()): TendAnsweredCard[] {
   return awaitingAckDecisions().flatMap((card): TendAnsweredCard[] => {
     const answer = readDecisionAnswer(card.key);
@@ -789,7 +670,6 @@ export function answeredCardRows(cfg: Config, now: number = Date.now()): TendAns
   });
 }
 
-/** The answered cards, each with its answer and the ack that clears it. */
 export function renderAnsweredCards(cards: readonly TendAnsweredCard[]): string {
   if (!cards.length) return '';
   return [
@@ -803,14 +683,12 @@ export function renderAnsweredCards(cards: readonly TendAnsweredCard[]): string 
   ].join('\n');
 }
 
-/** One human-wait line per dispatch, even when several cards cover its question. */
 export function renderWaitingCards(cards: readonly TendOpenCard[]): string {
   const waiting = new Map<string, string>();
   for (const card of cards) for (const id of card.waitingDispatches ?? []) waiting.set(id, card.key);
   return [...waiting].map(([id, key]) => `- ${id} · waiting on human · card ${key}`).join('\n');
 }
 
-/** Tend lists every open card; covered questions use the human-wait line. */
 export function renderOpenCards(cards: readonly TendOpenCard[]): string {
   const waiting = renderWaitingCards(cards);
   cards = cards.filter(card => !card.waitingDispatches?.length);
@@ -846,10 +724,6 @@ function doneIds(lane: Lane): string[] {
   }
 }
 
-/**
- * The free-space hold reason for a queued dispatch the daemon would claim,
- * or undefined. Addressed bait waits for its trap, not for disk space.
- */
 export function heldReason(id: string, lane: Lane, hold = readHold()): string | undefined {
   if (!hold) return undefined;
   const d = queuedDescriptor(id, lane);
@@ -860,7 +734,6 @@ function describeDispatch(id: string, lane: Lane, bucket: TendDispatch['bucket']
   const descriptor = storedDescriptor(id, lane);
   const log = readStatusLog(id, lane);
   const last = log.at(-1);
-  // A trap's claim with no report yet is `working`, dated from the claim.
   const claimedAt = bucket === 'active' ? readSessionClaim(id, lane)?.at : undefined;
   const held = bucket === 'queued' ? heldReason(id, lane) : undefined;
   const limited = dispatchUsageLimit(id, lane);
@@ -870,7 +743,6 @@ function describeDispatch(id: string, lane: Lane, bucket: TendDispatch['bucket']
       ? 'queued'
       : displayState({ log, lastEventAt: lastEventAt(id, lane), queued: false, claimedAt });
   const evidence = readEvidence(id, lane);
-  // The row's answered mark follows its question; a lone permission request is marked by its card's answer.
   const asked = questionEntry(log);
   const answered = asked
     ? answeredAt(id, lane, asked.at)
@@ -886,7 +758,6 @@ function describeDispatch(id: string, lane: Lane, bucket: TendDispatch['bucket']
     ...(last?.verb === 'failed' && last.note?.startsWith('budget:') ? { outOfTimeWorkSaved: true } : {}),
     note: limited ? `${limited.account} usage limit${limited.resetAt ? ` · resets ${limited.resetAt}` : ''}` : held ?? questionParkNote(id, lane, last) ?? last?.note,
     ...(bucket === 'queued' && descriptor ? { queueReason: dispatchQueueReason(descriptor, lane) } : {}),
-    // Queued work has no log yet; its time is when it entered the queue.
     at: last?.at ?? (bucket === 'queued' ? queuedAt(id, lane) : claimedAt),
     ...(answered ? { answeredAt: answered } : {}),
     prUrl: evidence.prUrl,
@@ -906,7 +777,6 @@ function awaitingView(id: string): Pick<TendDispatch, 'awaitingReply'> {
   return e ? { awaitingReply: { sentAt: e.sentAt, from: e.from, line: e.line } } : {};
 }
 
-/** Each PR of a chain with more than one, `<state> <url>` when its record exists. */
 function prsOf(chain: TendDispatch[]): string[] | undefined {
   const urls = [...new Set(chain.flatMap((d) => d.prUrls ?? []))]
     .filter((url) => readPr(parsePrRef(url)?.key ?? url)?.state !== 'CLOSED');
@@ -921,10 +791,6 @@ function prsOf(chain: TendDispatch[]): string[] | undefined {
   });
 }
 
-/**
- * The chain's PR state as a badge — the one derivation tend, catch, and glass
- * share. A chain with several PRs shows the one first seen last.
- */
 function prStateOf(chain: TendDispatch[]): string | undefined {
   const records = chain
     .map((d) => parsePrRef(d.prUrl ?? d.pr?.url ?? ''))
@@ -941,7 +807,6 @@ function prStateOf(chain: TendDispatch[]): string | undefined {
   return observed ? prBadge(observed).text : undefined;
 }
 
-/** followUp chains: every dispatch whose descriptor points back at `uuid`. */
 function followUps(uuid: string): Array<{ id: string; bucket: TendDispatch['bucket'] }> {
   const out: Array<{ id: string; bucket: TendDispatch['bucket'] }> = [];
   const d = laneDirs('work');
@@ -963,18 +828,6 @@ function bucketOf(uuid: string): TendDispatch['bucket'] | undefined {
   return undefined;
 }
 
-/**
- * What the person's lobsters walk: the macOS pet (`lobstah attention --json`)
- * and the glass's lobs (`/data`) both read this one list, so they show the
- * same items. It is tend's attention without the questions held on the helm's
- * turn, plus the completed-review notifications when [reviews] is on (those
- * never stand in tend: the helm has nothing to do for them).
- *
- * `boats` adds the other mirror boats' items read from the wharf
- * (wharf-attention.ts), as the hosted glass shows them: the pet asks for
- * them. This glass's `/data` does not, since its snapshot is what this boat
- * mirrors, and the hosted glass already shows every boat.
- */
 export function walkingAttention(report: TendReport, now: number = Date.now(), opts: { boats?: boolean } = {}): TendAttention[] {
   const cfg = loadConfig();
   const reviews = cfg.reviews.enabled ? reviewAttention(now) : [];
@@ -982,7 +835,6 @@ export function walkingAttention(report: TendReport, now: number = Date.now(), o
   return opts.boats ? [...own, ...otherBoatsAttention(cfg, own, now)] : own;
 }
 
-/** Fleet state with a one-time refresh for unrecorded multi-PR observations. */
 export function buildTendReport(now: number = Date.now()): TendReport {
   const cfg = loadConfig();
   refreshMissingDispatchPrs();
@@ -992,10 +844,8 @@ export function buildTendReport(now: number = Date.now()): TendReport {
 
   const queued = pendingIds('work');
   const active = activeIds('work');
-  // A finished dispatch whose runner is still exiting is done, not in flight.
   const inFlight = active.filter((id) => !isFinished(id, 'work'));
   const slots = slotUsage('work');
-  // Parked on `paused`: listed with what they wait on, and they hold no slot.
   const parked = parkedDispatches(now);
   const choresActive = activeIds('chore').length + pendingIds('chore').length;
 
@@ -1010,19 +860,11 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     }
   }
 
-  // Attention is standing state, read straight from the status logs — not
-  // the wake cursor. Consuming a wake (a park, a wait) must not make an
-  // unanswered question drop out of the status view; remindSecs paces
-  // re-WAKES, never visibility.
   const attention: TendReport['attention'] = [];
   for (const lane of ['work', 'chore'] as Lane[]) {
     for (const id of [...pendingIds(lane), ...activeIds(lane)]) {
-      // A permission request filed after the question has its own card; the question stands.
       const last = questionEntry(readStatusLog(id, lane));
       if (!last) continue;
-      // Answered (a message newer than the question) is not standing, even
-      // before the worker reads it and reports; the dispatch row carries
-      // the marker instead.
       if (answeredAt(id, lane, last.at) !== undefined) continue;
       const key = `${lane}:${id}`;
       const stateHash = statusStateHash(last.verb, last.at);
@@ -1040,14 +882,11 @@ export function buildTendReport(now: number = Date.now()): TendReport {
         note: last.note,
         ...(last.link ? { link: last.link } : {}),
         ...(repo ? { repo } : {}),
-        // On the helm's turn: listed here, kept from the pet and the glass.
         ...(questionHeld({ key, stateHash, repo }, now) ? { held: true } : {}),
       });
     }
   }
 
-  // Watches join from disk, same observational stance as the merge view: an
-  // unconsumed man-owned event is a standing wake nobody has answered yet.
   const watches: TendWatch[] = [];
   const watchByDispatch = new Map<string, string>();
   for (const w of listWatches()) {
@@ -1087,10 +926,6 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     }
   }
 
-  // Stalled means claiming is broken, not that the queue is deep: work is
-  // waiting, capacity is free, the daemon heartbeats, and nothing claims.
-  // Addressed (sticky) bait is excluded — it waits for its trap by design
-  // and shows in its own `awaiting` table instead of crying wolf here.
   const awaiting: TendAwaiting[] = [];
   const unaddressedQueued: string[] = [];
   const poolQueued = new Set<string>();
@@ -1099,7 +934,6 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     const st = fs.statSync(path.join(laneDirs('work').queue, `${id}.json`), { throwIfNoEntry: false });
     const ageMins = st ? Math.max(0, Math.round((now - st.mtimeMs) / 60_000)) : 0;
     if (d?.for) awaiting.push({ id, for: d.for, ageMins });
-    // Waiting for a queue-mode pool worktree is by design, not a stall.
     else if (d && poolWaits(d, cfg)) poolQueued.add(d.pool!);
     else unaddressedQueued.push(id);
   }
@@ -1108,7 +942,6 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     return st ? Math.max(max, now - st.mtimeMs) : max;
   }, 0);
   const hold = readHold();
-  // A hold is the daemon choosing not to claim, not claiming broken.
   const stalled =
     !hold && daemonUp && unaddressedQueued.length > 0 && slots.headless === 0 && oldestQueuedAge > CLAIM_STALE_MS;
 
@@ -1141,12 +974,10 @@ export function buildTendReport(now: number = Date.now()): TendReport {
   const stories: TendStory[] = [];
   for (const [key, entry] of Object.entries(readPickupMap())) {
     const bucket = bucketOf(entry.uuid);
-    if (!bucket) continue; // culled or never landed locally
+    if (!bucket) continue;
     const chain = [describeDispatch(entry.uuid, 'work', bucket, staleSecs)];
     for (const f of followUps(entry.uuid)) chain.push(describeDispatch(f.id, 'work', f.bucket, staleSecs));
     for (const d of chain) storied.add(d.id);
-    // A story ages out once every dispatch in it is terminal and stale — the
-    // mapping is forever, the tend view is about now and the last day.
     const fresh = chain.some((d) => d.bucket !== 'done' || (d.at !== undefined && now - Date.parse(d.at) < DAY_MS));
     if (!fresh) continue;
     const prUrl = chain.map((d) => d.prUrl).find((u) => u !== undefined);
@@ -1167,8 +998,6 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     if (storied.has(id)) continue;
     stories.push(direct(describeDispatch(id, 'work', bucketOf(id) ?? 'active', staleSecs)));
   }
-  // A direct dispatch that landed a PR in the last day stays a story: its PR
-  // is still moving (CI, review, merge) after the dispatch reported done.
   for (const id of doneIds('work')) {
     if (storied.has(id)) continue;
     const d = describeDispatch(id, 'work', 'done', staleSecs);
@@ -1178,8 +1007,6 @@ export function buildTendReport(now: number = Date.now()): TendReport {
   const records = readPrs();
   const legacy = evidencePrs();
   const observed = observedPrs(records, legacy);
-  // Stories with a PR take the shared PR order (first seen, newest first) in
-  // the slots PR stories hold; a story whose PR has no observation goes last.
   const byPrUrl = new Map(observed.map(({ pr }) => [pr.url, pr]));
   const newestFirst = prNewestFirst(observed.map(({ pr }) => pr));
   const prStories = stories.filter((s) => s.prUrl).sort((a, b) => {
@@ -1201,35 +1028,23 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     kind: 'dispatch-progress', key: `progress:${p.lane}:${p.id}`, stateHash: p.stateHash,
     id: p.id, lane: p.lane, verb: p.state, ageSecs: p.ageSecs, at: p.since,
     note: p.text, repo: p.repo,
-    // The helm always gets it (man tend, its verdict); it walks on the pet and the glass only when attentionKinds names it.
     ...(cfg.attentionKinds.includes('dispatch-progress') ? {} : { quiet: true }),
   })));
-  // Man-owned member events are represented by the same current stack item,
-  // not an independent watch lobster (including obsolete Approval Gate events).
   const stackKeys = new Set(attention.flatMap((a) => a.stack?.members.map((m) => `watch:${m.key}`) ?? []));
   for (let i = attention.length - 1; i >= 0; i--) if (attention[i]!.kind === 'watch' && stackKeys.has(attention[i]!.key)) attention.splice(i, 1);
-  // attentionKinds (config.toml) picks what walks; watch events are
-  // machinery wakes and always stand. Dispatch progress stands for the helm
-  // too, and is quiet (never walks) unless attentionKinds names it.
   const enabled = new Set<string>(cfg.attentionKinds);
   const walking = attention.filter((a) => a.kind === 'watch' || a.kind === 'dispatch-progress' ||
     (a.kind === 'stack-ready' ? stackReadyEnabled(cfg) : enabled.has(a.kind)));
-  // A question the helm framed as a decision shows as that decision.
   const shown = enabled.has('decision') ? hideFramedQuestions(walking, [...listDecisions(), ...hostedDecisionFrames(cfg)]) : walking;
   attention.length = 0;
-  // Acks are display-only: they annotate, never remove. The verdict below
-  // and every wake path ignore them.
   attention.push(
     ...shown.map((a) => {
       const ack = currentAck(a.key, a.stateHash);
-      // A raw question's first view in the glass, scoped to when it was asked.
       const viewedAt = a.kind === 'question' && a.at ? questionViewedAt(a.key, a.at) : undefined;
       const seen = viewedAt ? { ...a, viewedAt } : a;
       return ack ? { ...seen, acked: { at: ack.at, by: ack.by } } : seen;
     }),
   );
-  // Attention is a queue of standing conditions. Observation recency only
-  // orders the separate PR views, never the pets or this queue.
   attention.sort((a, b) => (a.standingSince ?? a.at ?? '').localeCompare(b.standingSince ?? b.at ?? '') || a.key.localeCompare(b.key));
 
   const verdict: TendReport['verdict'] = !daemonUp
@@ -1261,7 +1076,6 @@ export function buildTendReport(now: number = Date.now()): TendReport {
   try {
     todos = todoViews(now);
   } catch {
-    // an unreadable to-do file never fails tend
   }
   const todoNote = [todoOverdueLine(todos), todoStaleLine(todos)].filter(Boolean).join('\n') || undefined;
   let openCards: TendOpenCard[] = [];
@@ -1270,7 +1084,6 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     openCards = openCardRows(cfg, now);
     answeredCards = answeredCardRows(cfg, now);
   } catch {
-    // an unreadable card never fails tend
   }
   const helms = listHelms().map((h) => ({
     chat: helmChat(h, cfg),
@@ -1285,7 +1098,7 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     try {
       return heavyView(now, cfg);
     } catch {
-      return undefined; // the line is never worth a failed tend
+      return undefined;
     }
   })();
   return {
@@ -1357,7 +1170,6 @@ export function renderTend(r: TendReport): string {
   const lines: string[] = [];
   for (const g of r.goals ?? []) lines.push(`goals — ${g.grounds} · ${g.date}\n${g.lines.map((s) => `- ${s}`).join('\n')}`);
   for (const b of r.backends ?? []) lines.push(toonKV({ grounds: b.grounds, backend: b.wharf ?? 'local', ...(b.unavailable ? { state: 'unknown', note: b.unavailable } : {}) }));
-  // Tables show each trap by name alone; `wt:<id>` only where no name is known.
   const names = trapNamer();
   const named = (text: string) => nameTrapsIn(text, 'name', names);
   lines.push(
@@ -1393,8 +1205,6 @@ export function renderTend(r: TendReport): string {
           verb: a.kind === 'question' || a.kind === 'watch' ? a.verb : a.kind === 'landed' ? `landed (${a.verb})` : attentionKindLabel(a),
           waitingMins: Math.round(a.ageSecs / 60),
           held: a.held ? 'yes' : '',
-          // Whether the human has opened it in the glass's decision modal,
-          // or acked a report (opening its page acks it).
           viewed:
             a.kind === 'decision' || a.kind === 'question'
               ? a.viewedAt ? `yes ${a.viewedAt}` : 'no'
@@ -1430,7 +1240,6 @@ export function renderTend(r: TendReport): string {
           pr: s.prs ? s.prs.join('; ') : s.prState ? `${s.prState} ${s.prUrl ?? ''}`.trim() : (s.prUrl ?? ''),
           gate: s.gate ?? '',
           watch: s.watch ?? '',
-          // Under the verb and note: what the live dispatch is doing now.
           activity: s.dispatches
             .filter((d) => d.activity)
             .map((d) => (s.dispatches.length > 1 ? `${d.id.slice(0, 8)}: ` : '') + activityLine(d.activity!))

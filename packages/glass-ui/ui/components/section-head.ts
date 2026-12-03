@@ -1,7 +1,6 @@
 import { html } from '../html.js';
 import type { Children } from '../html.js';
 
-/** A shared deck section heading or page title, with an optional list link, count, and trailing action. */
 export function SectionHead({
   title,
   count,
@@ -23,7 +22,6 @@ export function SectionHead({
   const details = [
     title,
     badge,
-    // Keep these gaps visible at inline and flex item boundaries.
     count !== undefined && html`<span class="section-count">${'\u00a0· '}${count}</span>`,
     href && html`<span aria-hidden="true">${'\u00a0→'}</span>`,
   ];

@@ -4,10 +4,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { ensureLayout, listNotices, loadConfig, pendingIds, prMergeStatus, prMergeStep, queuedDescriptor, readPr, readWatch, upsertPr, writePr } from '@lobstah/core';
 import type { PrEvidence, PrMergeMethod, PrRecord } from '@lobstah/core';
-import type { GithubApi } from '../src/pr-merge.js';
-import { PrMergeRefused, cancelPrMerge, mergeRequestedPrs, openPrBelow, prMergeMethod, repoKeyForForge, requestPrMerge } from '../src/pr-merge.js';
+import type { GithubApi, PrMergeDeps } from '../src/pr-merge.js';
+import { PrMergeRefused, cancelPrMerge, mergeRequestedPrs as runMergeLoop, prMergeMethod, repoKeyForForge, requestPrMerge } from '../src/pr-merge.js';
 import { deriveGlassPrs } from '../src/glass-prs.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+import { githubAgreesWithRecords } from './live-heads.js';
+
+const mergeRequestedPrs = (log: (message: string) => void, deps: PrMergeDeps = {}) =>
+  runMergeLoop(log, { heads: githubAgreesWithRecords(), ...deps });
 
 let home: string;
 const config = (extra = '') =>
@@ -59,7 +63,6 @@ describe('prMergeStep', () => {
     expect(prMergeStep(record({ checks: { total: 2, passed: 1, failed: 1, pending: 0 } }), false)).toEqual({ kind: 'repair', why: 'checks' });
     const gaveUp = { kind: 'checks' as const, attempts: 3, status: 'gave-up' as const, reason: 'three rounds', headSha: 'sha1' };
     expect(prMergeStep(record({ mergeStateStatus: 'DIRTY', repair: gaveUp }), false)).toEqual({ kind: 'stuck', why: 'three rounds' });
-    // A new head is a new chance.
     expect(prMergeStep(record({ mergeStateStatus: 'DIRTY', repair: { ...gaveUp, headSha: 'older' } }), false)).toMatchObject({ kind: 'repair' });
   });
 
@@ -112,7 +115,6 @@ describe('requestPrMerge', () => {
     expect(request).toEqual({ at: '2026-11-11T10:00:00.000Z', by: 'wharf', method: 'merge' });
     expect(readPr(key(4))!.mergeRequest).toEqual(request);
     expect(readWatch(key(4))).toBeDefined();
-    // Asking again keeps the first request.
     expect(requestPrMerge(key(4), 'glass', { viewer: me })).toEqual(request);
     expect(cancelPrMerge(key(4))).toBe(true);
     expect(readPr(key(4))!.mergeRequest).toBeUndefined();
@@ -148,7 +150,6 @@ describe('mergeRequestedPrs', () => {
     expect(readPr(key(1))!.mergeRequest).toMatchObject({ status: 'merged', mergeSha: 'merged-sha1' });
     mergeRequestedPrs(log, { merge });
     expect(merges).toHaveLength(1);
-    // A stale poll batch must not submit the merge again or discard its SHA.
     upsertPr(obs(1));
     mergeRequestedPrs(log, { merge });
     expect(merges).toHaveLength(1);
@@ -171,13 +172,17 @@ describe('mergeRequestedPrs', () => {
     expect(retargets).toEqual([`${key(2)}:main`]);
     expect(merges.map(([k]) => k)).toEqual([key(1)]);
     expect(readPr(key(2))!.mergeRequest).toBeDefined();
-    expect(openPrBelow(readPr(key(2))!, [readPr(key(1))!, readPr(key(2))!])).toBe(false);
     expect(readPr(key(2))!.checks.unknown).toBe('latest run');
+    mergeRequestedPrs(log, { merge });
     mergeRequestedPrs(log, { merge });
     expect(merges).toHaveLength(1);
     upsertPr(obs(2, { baseRefName: 'main' }));
     mergeRequestedPrs(log, { merge });
     expect(merges.map(([k]) => k)).toEqual([key(1), key(2)]);
+    mergeRequestedPrs(log, { merge });
+    expect(readPr(key(2))!.mergeRequest).toMatchObject({ status: 'merged', stack: { numbers: [1, 2] } });
+    mergeRequestedPrs(log, { merge });
+    expect(readPr(key(1))!.mergeRequest).toMatchObject({ status: 'merged' });
   });
 
   it('files one repair dispatch per head for a PR no dispatch owns, on its branch', () => {
@@ -193,7 +198,6 @@ describe('mergeRequestedPrs', () => {
     expect(readPr(key(1))!.mergeRequest!.repair).toEqual({ dispatchId: queued[0], headSha: 'sha1' });
     expect(merges).toEqual([]);
 
-    // A new head that still conflicts gets its own.
     upsertPr(obs(1, { mergeStateStatus: 'DIRTY', headSha: 'sha1b' }));
     mergeRequestedPrs(log, { merge });
     expect(pendingIds('work')).toHaveLength(2);
@@ -261,11 +265,13 @@ describe('merge authorization holds and failure notices', () => {
     requestPrMerge(key(2), 'chat', { authorized: true });
     let calls = 0;
     const merge = () => { calls++; return { ok: true as const, sha: 'done' }; };
-    mergeRequestedPrs(() => {}, { merge, retarget: () => ({ ok: false, why: 'network down' }) });
-    expect(readPr(key(1))!.mergeRequest!.retargetPending).toBe(true);
-    mergeRequestedPrs(() => {}, { merge, retarget: () => ({ ok: true }) });
+    const api: GithubApi = () => ({ ok: true, json: { status: 'diverged' } });
+    mergeRequestedPrs(() => {}, { merge, api, retarget: () => ({ ok: false, why: 'network down' }) });
+    expect(listNotices(50).some((n) => n.text === `Could not retarget ${key(2)}: network down`)).toBe(true);
+    expect(readPr(key(2))!.baseRefName).toBe('branch-1');
+    mergeRequestedPrs(() => {}, { merge, api, retarget: () => ({ ok: true }) });
+    mergeRequestedPrs(() => {}, { merge, api, retarget: () => ({ ok: true }) });
     expect(calls).toBe(1);
-    expect(readPr(key(1))!.mergeRequest!.retargetPending).toBe(false);
     expect(readPr(key(2))!.baseRefName).toBe('main');
     expect(readPr(key(2))!.checks.unknown).toBe('latest run');
   });
@@ -326,13 +332,11 @@ it.each(['pending', 'enqueued', 'merged'])('falls back for stacked PRs and waits
   expect(readPr(key(2))!.baseRefName).toBe('branch-1');
   expect(logs.some((line) => line.startsWith('merged '))).toBe(false);
   expect(listNotices(50).filter((n) => n.kind === 'pr-merged')).toHaveLength(0);
-  // A restart or a new push must not submit a second merge or clear the queued status.
   upsertPr(obs(1, { headSha: 'new-head', mergeStateStatus: 'BLOCKED' }));
   mergeRequestedPrs(() => {}, { api });
   if (requestId) expect(calls.at(-1)).toEqual(['GET', 'repos/acme/web/pulls/1/merge-async/request%2F1', undefined]);
   expect(calls).toHaveLength(requestId ? 3 : 2);
   expect(readPr(key(1))!.mergeRequest!.status).toBe('merging');
-  // Only the existing PR watch's observation completes it.
   upsertPr(obs(1, { state: 'MERGED', mergedAt: '2026-11-30T20:00:00Z' }));
   mergeRequestedPrs(() => {}, { api });
   expect(calls).toHaveLength(requestId ? 3 : 2);

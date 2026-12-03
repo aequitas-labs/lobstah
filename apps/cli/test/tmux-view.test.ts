@@ -27,7 +27,6 @@ const config = (toml: string): Config => {
   return loadConfig();
 };
 
-/** A tmux server holding these windows, or none, that records what it is asked. */
 const server = (windows?: { id: string; name: string; panes?: string[] }[]) => {
   const seen: string[][] = [];
   const run: TmuxRunner = async (args) => {
@@ -40,7 +39,6 @@ const server = (windows?: { id: string; name: string; panes?: string[] }[]) => {
   return { seen, run };
 };
 const WINDOWS = [{ id: '@4', name: 'api' }, { id: '@7', name: 'web' }];
-/** Opens a view on this macOS machine and records the shell text its Terminal window runs. */
 const onMac = () => {
   const opened: string[] = [];
   return { opened, options: { platform: 'darwin' as const, env: {}, openWindow: async (text: string) => { opened.push(text); } } };
@@ -110,7 +108,6 @@ const hasTmux = (() => {
   }
 })();
 
-/** Whether the installed tmux is older than major.minor. A build without a number (`tmux master`) is newer. */
 function tmuxBefore(major: number, minor: number): boolean {
   if (!hasTmux) return true;
   const [, a, b] = /(\d+)\.(\d+)/.exec(execFileSync('tmux', ['-V'], { encoding: 'utf8' })) ?? [];
@@ -119,7 +116,6 @@ function tmuxBefore(major: number, minor: number): boolean {
 
 describe.skipIf(!hasTmux)('views on a real tmux server', () => {
   const socket = `lobstah-view-test-${process.pid}`;
-  /** One control client, including the protocol milestones the fixture waits for. */
   interface ViewClient {
     process: ChildProcess;
     ready: Promise<boolean>;
@@ -134,17 +130,11 @@ describe.skipIf(!hasTmux)('views on a real tmux server', () => {
     try {
       execFileSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'ignore' });
     } catch {
-      // already gone
     }
     await Promise.all(closing.map((client) => client.closed));
     if (socketPath) fs.rmSync(socketPath, { force: true });
   });
 
-  /**
-   * Wait for the command chain's reply before starting another control client:
-   * tmux 3.4 can send notifications to a peer before its control state exists.
-   * Keep consuming output so the control protocol cannot block on a full pipe.
-   */
   const attach = (view: string, windowId: string): ViewClient => {
     const [tmux, ...args] = tmuxViewCommand(view, windowId, socket);
     const clientProcess = spawn(tmux!, ['-C', ...args, ';', 'display-message', '-p', readyLine], { stdio: ['pipe', 'pipe', 'ignore'] });
@@ -163,14 +153,6 @@ describe.skipIf(!hasTmux)('views on a real tmux server', () => {
     return client;
   };
 
-  /**
-   * Close a view the way closing its Terminal window does: a hangup, which the
-   * control client handles and exits 0. Not `detach-client` or a stdin EOF:
-   * those leave the client exiting while it drains output, and when another
-   * client disconnects in that window, destroy-unattached reaps the view
-   * session under it. tmux 3.4 and 3.5a then use the freed session and the
-   * server dies with SIGSEGV (the client exits 1, "server exited unexpectedly").
-   */
   const detach = async (client: ViewClient): Promise<void> => {
     client.process.kill('SIGHUP');
     await client.closed;
@@ -202,9 +184,6 @@ describe.skipIf(!hasTmux)('views on a real tmux server', () => {
     expect(lines(await run(['list-sessions', '-F', '#{session_name}']))).toEqual(['other']);
   }, 30_000);
 
-  // tmux 3.4 (Ubuntu 24.04's, so CI's) can segfault while reaping a closed
-  // view's destroy-unattached session, however the view closes. Loaded loops
-  // of this test crashed 3.4 in 3 of 8 runs, and never crashed 3.5a or 3.8.
   it.skipIf(tmuxBefore(3, 5))('keeps each view on its own window, shows every window in each, and closing a view stops no trap', async () => {
     const cfg = config(REPOS);
     const run = tmuxRunner(socket);

@@ -43,7 +43,6 @@ export class Threads {
     });
     return { ...item, ...responseState(item, this.hooks.person(), cards), cards };
   }
-  /** A dispatch's title from its brief, for a thread started on its page. */
   private dispatchTitle(id: string | undefined): string | undefined {
     if (!id) return undefined;
     const row = this.sql.exec<{data: string}>('SELECT data FROM dispatches WHERE id=?', id.replace(/^(work|chore):/, '')).toArray()[0];
@@ -61,7 +60,6 @@ export class Threads {
     const item = this.checkCard(id), at = this.at(item, now);
     this.put(recordThreadResponse({ ...appendThreadEntry(item, { card: key }), updatedAt: at, lastHelmAt: at }, at, 'A card is ready for you'));
   }
-  /** Called only by the alarm; reads never perform maintenance. */
   maintain(now: number) {
     for (const item of this.list()) {
       if (item.state !== 'open') continue;
@@ -86,7 +84,6 @@ export class Threads {
     this.put({ ...item, notifiedAt: new Date(now).toISOString() });
   }
   event(id: string) { const item = this.read(id); return item ? { id, grounds: item.grounds, kind: item.kind, title: item.title, text: personWords(item.rounds.at(-1)) } : undefined; }
-  /** The person attaches to a message; the helm attaches to what it says. */
   uploadScope(c: Command, actor: Actor, now: number): string {
     if (actor.kind === 'person') this.person(actor); else this.hooks.helm(c, actor, now);
     const id = c.path.split('/')[1]!;

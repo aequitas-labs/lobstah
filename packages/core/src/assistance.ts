@@ -11,7 +11,6 @@ import { dispatchReportKey, readReport, reportMarkdownPath } from './reports.js'
 import { postNotice } from './notices.js';
 import type { Descriptor, Lane } from './types.js';
 
-/** A durable child-result outbox; retries retain the same inbox delivery identity. */
 export interface AssistanceDelivery {
   child: string;
   childLane: Lane;
@@ -29,7 +28,6 @@ function saveAssistanceDelivery(delivery: AssistanceDelivery): void {
   fs.writeFileSync(temporary, JSON.stringify(delivery)); atomicRenameSync(temporary, file);
 }
 
-/** A parent must still be open and belong to the configured profile's own grounds. */
 export function validateAssistanceParent(descriptor: Descriptor): { id: string; lane: Lane } | undefined {
   const target = descriptor.target, parent = target?.parentDispatch;
   if (!parent) return undefined;
@@ -42,21 +40,18 @@ export function validateAssistanceParent(descriptor: Descriptor): { id: string; 
   return { id: parent, lane };
 }
 
-/** Record the relation before publishing queued assistance; no general send privilege is granted. */
 export function stageAssistance(descriptor: Descriptor, lane: Lane): void {
   const parent = validateAssistanceParent(descriptor);
   if (!parent) return;
   saveAssistanceDelivery({ child: descriptor.id, childLane: lane, parent: parent.id, parentLane: parent.lane, grounds: descriptor.target!.grounds, state: 'waiting', deliveryId: `assistance-${createHash('sha256').update(descriptor.id).digest('hex')}` });
 }
 
-/** Cancellation and terminal reports end a parent without reopening it for late child results. */
 function parentEnded(id: string, lane: Lane): boolean {
   return cancelRequested(id, lane) || ['done', 'failed'].includes(readStatusLog(id, lane).at(-1)?.verb ?? '');
 }
 
 let reconcilingAssistance = false;
 
-/** Replay pending outboxes without allowing one pending filesystem write to fail unrelated reports. */
 export function reconcileAssistance(): void {
   if (reconcilingAssistance) return;
   reconcilingAssistance = true;
@@ -87,7 +82,7 @@ export function reconcileAssistance(): void {
       `dispatch:${delivery.child}`, report?.attachments ?? []);
     saveAssistanceDelivery({ ...delivery, state: 'sent' });
     } catch (error) {
-      try { postNotice({ kind: 'assistance-result', refId: file.slice(0, -5), text: `Assistance result delivery is pending for ${file.slice(0, -5)}; it will retry: ${error instanceof Error ? error.message : String(error)}`, dedupeKey: `assistance-retry-${file}` }); } catch { /* The outbox remains waiting if storage itself is unavailable. */ }
+      try { postNotice({ kind: 'assistance-result', refId: file.slice(0, -5), text: `Assistance result delivery is pending for ${file.slice(0, -5)}; it will retry: ${error instanceof Error ? error.message : String(error)}`, dedupeKey: `assistance-retry-${file}` }); } catch { }
     }
   }
   } finally { reconcilingAssistance = false; }

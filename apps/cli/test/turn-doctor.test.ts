@@ -7,12 +7,6 @@ import { otherStopHooks, turnWaitsRow } from '../src/turn-doctor.js';
 import { readTurnWaitRecords, syncTurnWaitRecords, turnWaitsDir } from '../src/turn-waits.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Doctor's `turn waits` row: every Stop hook that isn't lobstah's, whether its
- * tool has registered a wait with a trap, and the waits lobstah runs. It
- * names no tool.
- */
-
 let dir: string;
 let home: string;
 const opts = () => ({ home, env: {} as NodeJS.ProcessEnv });
@@ -32,7 +26,6 @@ afterEach(() => {
 
 const stop = (command: string, timeout?: number) => ({ hooks: { Stop: [{ hooks: [{ type: 'command', command, ...(timeout ? { timeout } : {}) }] }] } });
 
-/** A Claude Code home with lobstah and one other plugin whose Stop hook runs `command`. */
 function claudeHome(command: string, timeout?: number): void {
   const claude = path.join(home, '.claude');
   const plugin = (name: string, hooks: object) => {
@@ -54,7 +47,6 @@ function claudeHome(command: string, timeout?: number): void {
   fs.writeFileSync(path.join(claude, 'settings.json'), '{}');
 }
 
-/** What the other tool's Stop hook writes in a trap's session, once lobstah has picked it up. */
 function registeredBy(tool: string): void {
   const worktree = path.join(dir, 'wt');
   fs.mkdirSync(worktree, { recursive: true });

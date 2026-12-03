@@ -20,12 +20,6 @@ import { glassPort, glassUrl, probeGlass } from './glass-lifecycle.js';
 
 const SOAK_WHERE = '(in a linked worktree; from a primary checkout it creates one)';
 
-/**
- * The sign-on offer for a session that holds no helm and is not soaking:
- * the two copy-paste commands with the id filled in. With a live helm on
- * the session's grounds, taking it is displacement, so only the deliberate
- * `--take` path is offered, labelled as such. At most four lines.
- */
 export function signOnHelp(sessionId: string, opts: { holder?: HelmRegistration; groundsFlag?: string } = {}): string {
   const soak = `to work as a trap:   lobstah soak --session ${sessionId}     ${SOAK_WHERE}`;
   const cfg = loadConfig();
@@ -40,11 +34,6 @@ export function signOnHelp(sessionId: string, opts: { holder?: HelmRegistration;
   return [`to take the helm:    lobstah man helm --session ${sessionId}${g}`, soak].join('\n');
 }
 
-/**
- * Which grounds a fresh session belongs to: the only one configured, else
- * the one owning the repo its cwd sits in. Undefined when ambiguous — the
- * helm line then names the choices as a --grounds placeholder.
- */
 function sessionGrounds(cwd: string | undefined): { grounds?: Grounds; placeholder?: string } {
   const cfg = loadConfig();
   const all = groundsList(cfg);
@@ -55,13 +44,6 @@ function sessionGrounds(cwd: string | undefined): { grounds?: Grounds; placehold
   return { placeholder: `<${all.map((g) => g.name).join('|')}>` };
 }
 
-/**
- * The SessionStart brief's additionalContext: the session id, a one-line
- * fleet state, and what this session is — a helm (charter and open to-dos
- * re-injected, so both survive restarts and compaction; the start counts as a
- * heartbeat), a trap, or neither (offered the two sign-ons).
- */
-/** The reminder SessionStart and Stop give a trap that has not confirmed its sign-on title. */
 export function titleReminder(title: string, last = false): string {
   return (
     `lobstah: sign-on is not complete. Apply this title: ${title} (skip this if you have no tool that sets the session title). ` +
@@ -83,19 +65,16 @@ export async function buildBriefContext(sessionId: string, cwd?: string): Promis
       (toLook > 0 ? `, ${toLook} to look at` : '') +
       ') — `lobstah` for the live view.';
   } catch {
-    // a brief must never fail the session start
   }
   try {
     const port = glassPort();
     if (await probeGlass(port)) glass = ` Glass: ${glassUrl(port)}.`;
   } catch {
-    // a brief must never fail the session start
   }
   fleet += glass;
   const helmReg = helmOf(sessionId);
   if (helmReg) {
     heartbeatHelm(helmReg.sessionId);
-    // Goals and capped to-dos ride with the charter through restart or compaction.
     const todos = todoContext(helmReg.grounds);
     const goals = goalsContext(helmReg.grounds);
     return (

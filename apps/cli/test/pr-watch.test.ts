@@ -30,8 +30,6 @@ import {
 } from '../src/pr-watch.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end against the built CLI (`pnpm build` runs before `pnpm test`):
-// registration rides the report write path in main.ts.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 
 let home: string;
@@ -176,7 +174,7 @@ describe('evidence and routing', () => {
     expect(readEvidence(ID, 'work')).toMatchObject({ prUrl: URL_, pr: { state: 'OPEN', number: 7, checks: { failed: 1 } } });
     expect(listNotices(50).filter((n) => n.kind === 'pr-merged')).toHaveLength(0);
     stampPrEvidence(ID, ref, view('MERGED'));
-    stampPrEvidence(ID, ref, view('MERGED')); // already merged: no second notice
+    stampPrEvidence(ID, ref, view('MERGED'));
     const merged = listNotices(50).filter((n) => n.kind === 'pr-merged');
     expect(merged).toHaveLength(1);
     expect(merged[0]).toMatchObject({ refId: ID, repo: 'web' });
@@ -212,7 +210,7 @@ describe('evidence and routing', () => {
 
   it('pickup owns review feedback only for a repo [pickup.github] covers (docs/pickup.md "Feedback pickup")', () => {
     const cfg = path.join(home, 'config.toml');
-    expect(pickupOwnsReviewFeedback('acme/web')).toBe(false); // no config at all
+    expect(pickupOwnsReviewFeedback('acme/web')).toBe(false);
     fs.writeFileSync(cfg, '[pickup.github]\nrepo = "acme/web"\nkey = "web"\nidentity = "bot"\n');
     expect(pickupOwnsReviewFeedback('acme/web')).toBe(true);
     expect(pickupOwnsReviewFeedback('acme/other')).toBe(false);
@@ -225,7 +223,6 @@ describe('evidence and routing', () => {
   });
 });
 
-// A `#!/bin/sh` gh stub on PATH: POSIX only.
 describe.skipIf(process.platform === 'win32')('a PR watch without permission to read checks (stubbed gh)', () => {
   const VIEW = {
     state: 'OPEN',
@@ -293,7 +290,6 @@ ${mode === 'all-forbidden' ? `echo 'GraphQL: Resource not accessible by integrat
 
 describe("man wait's poll", () => {
   it('logs a poller failure and returns, so the wait keeps waiting', () => {
-    // The batch cannot make its folder: every poll throws inside.
     fs.rmSync(path.join(home, 'pr-polls'), { recursive: true, force: true });
     fs.writeFileSync(path.join(home, 'pr-polls'), '');
     const logged: string[] = [];

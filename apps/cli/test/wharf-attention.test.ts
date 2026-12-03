@@ -15,13 +15,6 @@ import type { MirrorChannel, MirrorWharf } from '../src/wharf-mirror.js';
 import { otherBoatsAttention, otherBoatsPath, readOtherBoats, writeOtherBoats } from '../src/wharf-attention.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Every boat's items on this Mac's pet: the mirror sends this boat's walking
- * list on its socket when it changes and keeps the other boats' lists the
- * wharf pushes to it, `attention --json` walks them with their boat's name,
- * and an ack of one goes through the wharf to the boat that owns it.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 let home: string;
 let server: Server | undefined;
@@ -29,11 +22,9 @@ let wharfServer: Server | undefined;
 let port: number;
 let now: number;
 
-/** A wharf and its socket: the lists the mirror sends, and the calls it answers. */
 class FakeWharf implements MirrorWharf, MirrorChannel {
   attentionSends: unknown[][] = [];
   answered: string[] = [];
-  /** Whether the socket is open: a closed one sends nothing. */
   open = true;
   connected() { return this.open; }
   send(message: ClientSocketMessage) {
@@ -105,7 +96,6 @@ describe("the mirror sends this boat's list", () => {
     wharf.open = true;
     await m.read();
     expect(wharf.attentionSends).toHaveLength(1);
-    // A reconnect may have lost what the wharf held: the next read sends it again.
     m.onReconnect();
     await m.read();
     expect(wharf.attentionSends).toHaveLength(2);
@@ -119,7 +109,6 @@ describe('a list that cannot go out', () => {
     const m = mirror(wharf);
     await m.read();
     await m.onCall({ id: 'call-1', boat: 'me', read: '/data/stats', at: new Date(now).toISOString(), expiresAt: new Date(now + 600_000).toISOString(), state: 'queued', by: 'person' } as WharfMirrorCall);
-    // With the socket down the answer goes over HTTP.
     expect(wharf.answered).toEqual(['call-1']);
   });
 });
@@ -161,7 +150,6 @@ describe('the pet walks every boat', () => {
     fs.appendFileSync(path.join(home, 'config.toml'), MIRRORED);
     const hosted = (key: string, grounds: string) => item(key, { grounds, wharf: 'lobstah', note: `[${grounds}@lobstah] Which base?` });
     cache([list('boat-n', 'north', [hosted('work:srv-viewed', 'shared'), hosted('work:srv-other', 'theirs')])]);
-    // This boat's own view of the shared grounds already walks its items (hostedAttention).
     const mine = [{ key: `work:srv-${'a'.repeat(40)}`, grounds: 'shared', wharf: 'lobstah' }];
     const others = otherBoatsAttention(loadConfig(), mine);
     expect(others.map((a) => a.key)).toEqual(['@boat-n/work:srv-other']);
@@ -188,7 +176,6 @@ describe('the pet walks every boat', () => {
     const url = `http://127.0.0.1:${(wharfServer.address() as AddressInfo).port}`;
     fs.appendFileSync(path.join(home, 'config.toml'), MIRRORED.replace('http://127.0.0.1:1', url));
     cache([list('boat-n', 'north', [item('work:n')])]);
-    // The pet's ack runs in the background (spawnSync would hold the event loop this fake wharf answers on).
     const result = await new Promise<{ status: number | null; stderr: string }>((resolve) => {
       const child = spawn(process.execPath, [cli, 'attention', 'ack', '@boat-n/work:n', '--by', 'pet'],
         { env: { ...process.env, LOBSTAH_HOME: home, TEST_WHARF_TOKEN: 'b.acct.boat-me.secret' } });

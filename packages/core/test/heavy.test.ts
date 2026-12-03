@@ -29,7 +29,6 @@ const editTicket = (seq: number, change: Record<string, unknown>) =>
 const join = (extra: Partial<Parameters<typeof joinHeavyLine>[0]> = {}) =>
   joinHeavyLine({ pid: process.pid, command: 'git push', repo: 'r', ...extra });
 
-/** A pid that has already exited. */
 function deadPid(): number {
   return spawnSync(process.execPath, ['-e', '']).pid;
 }
@@ -110,7 +109,6 @@ describe('the line', () => {
     const b = join();
     expect(checkHeavyLine(a.seq).kind).toBe('run');
     editTicket(a.seq, { startedAt: 'Mon Jan  1 00:00:00 2001' });
-    // The start time is cached per pid, so this needs a pid not yet read.
     const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
     try {
       editTicket(a.seq, { pid: other.pid });
@@ -140,7 +138,6 @@ describe('the line', () => {
       try {
         process.kill(-cmd.pid!, 'SIGKILL');
       } catch {
-        /* already gone */
       }
     }
   });
@@ -183,7 +180,6 @@ describe('the line', () => {
     const a = join();
     const b = join();
     expect(checkHeavyLine(a.seq, now).kind).toBe('run');
-    // A night's sleep is one capped tick, not hours of active time.
     expect(tickHeavyTicket(a.seq, now + 8 * 3600_000)).toBe(false);
     expect(JSON.parse(fs.readFileSync(ticketPath(a.seq), 'utf8')).activeMs).toBe(30_000);
     expect(checkHeavyLine(b.seq, now + 8 * 3600_000).kind).toBe('wait');

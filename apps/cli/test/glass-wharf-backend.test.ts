@@ -3,12 +3,6 @@ import { createWharfBackend, WHARF_CAPABILITIES } from '../../../packages/glass-
 import { dispatchDetail, dispatchSummary, trapOf, wharfSnapshot } from '../../../packages/glass-ui/ui/wharf-snapshot.js';
 import { detail, jobs, markdown, snapshot } from './fixtures/wharf-glass.js';
 
-/**
- * The wharf backend: the hosted glass's account projected onto the snapshot
- * the local glass renders, and the glass's writes mapped onto the wharf's
- * cookie-only routes. The fixture is the one the hosted glass's own tests use.
- */
-
 const NOW = Date.parse('2026-10-10T17:05:00Z');
 
 describe('the wharf account as a glass snapshot', () => {
@@ -96,7 +90,6 @@ describe('the wharf account as a glass snapshot', () => {
 describe('the wharf backend', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  /** The wharf's browser API, from the fixture; every request is recorded. */
   function wharf() {
     const calls: Array<{ path: string; init: RequestInit }> = [];
     vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
@@ -177,7 +170,6 @@ describe('the wharf backend', () => {
     expect(question).toMatchObject({ key: 'work:job', stateHash: 'job:2026-10-10T17:04:00Z' });
     const ack = (key: string, stateHash: string) => b.request('attention-ack', { items: [{ key, stateHash }] }, 'token');
     expect((await ack('work:job', question!.stateHash)).body).toMatchObject({ ok: true, acked: [{ key: 'work:job', stateHash: question!.stateHash, by: 'glass' }] });
-    // A page that read an older status acks nothing.
     expect((await ack('work:job', 'job:2026-10-10T17:00:00Z')).ok).toBe(false);
     expect((await ack('card', 'any')).ok).toBe(true);
     expect(posts).toEqual([

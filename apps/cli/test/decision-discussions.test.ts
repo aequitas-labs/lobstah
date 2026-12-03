@@ -28,7 +28,6 @@ afterEach(() => {
   removeTempDir(home);
 });
 
-/** Invoke a helm command against this test's isolated store. */
 function run(args: string[], input?: string): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CLAUDE') && !key.startsWith('CODEX') && key !== 'LOBSTAH_GROUNDS'));
   const result = spawnSync(process.execPath, [cli, 'man', ...args, ...(args[0] === 'haul' ? [] : ['--session', session])], { env, input, encoding: 'utf8', timeout: 15_000 });

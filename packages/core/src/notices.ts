@@ -16,15 +16,6 @@ import { threadNoticeStands } from './threads.js';
 import { standingDecisions } from './decisions.js';
 import { staleThreadNoticeStands } from './stale-threads.js';
 
-/**
- * Helm notices: the attention channel for events that are not status-log
- * entries — a trap signing on or going defective, addressed bait orphaned,
- * a message bounced. Anything the machinery decides NOT to act on by itself
- * lands here for the lobstah man to decide, instead of being silently
- * dropped or rerouted. Same observational stance as watch events: files on
- * disk, a consume cursor, and tend always shows the recent tail regardless
- * of consumption so nothing is ever invisible.
- */
 export type NoticeKind =
   | 'usage-limit'
   | 'usage-limit-warning'
@@ -75,38 +66,19 @@ export type NoticeKind =
   | 'wharf-mirror-stale'
   | 'heavy-over-limit';
 
-/**
- * Notices that never wake a helm on their own: they show in tend, the
- * digest, and the glass. A listening trap gives one `trap-available` wake
- * per free period; its reservation (`trap-starting`), sign-on
- * (`trap-signed-on`), and first park (`trap-listening`, older homes) ask
- * nothing of the helm, and neither does a sign-off (`trap-stowed`). A notice
- * can also be posted `quiet` on its own (a trap that ghosted while idle, a
- * trap available as part of a batch).
- */
 export const QUIET_NOTICE_KINDS: readonly NoticeKind[] = ['trap-listening', 'trap-starting', 'trap-signed-on', 'trap-stowed', 'pool-returned', 'heavy-line-long'];
 
 export interface Notice {
-  /** Lexicographically ordered id — the filename stem. */
   seq: string;
   kind: NoticeKind;
   at: string;
   text: string;
-  /** The dispatch, trap, or message this is about, when one exists. */
   refId?: string;
-  /** Current top PR for a stack; its stable refId is not its click target. */
   url?: string;
-  /** Repo key, so a helm can scope notices to its grounds. */
   repo?: string;
-  /** Explicit ownership for repo-less notices. */
   grounds?: string;
-  /** The session whose action caused it — consumed as usual, but never
-   *  woken back at its own author (a helm's stow should not wake the helm
-   *  to announce itself). */
   by?: string;
-  /** Shown in tend, the digest, and the glass; never wakes a helm. */
   quiet?: boolean;
-  /** A stack notice is delivered only while this epoch still stands. */
   stateHash?: string;
 }
 
@@ -118,7 +90,6 @@ function cursorFile(): string {
   return path.join(noticesDir(), '.cursor');
 }
 
-/** Route unconfigured repos through their originating dispatch, then to the first reader. */
 export function noticeFilterForGrounds(grounds: string, cfg: Config): (notice: Notice) => boolean {
   const configured = groundsList(cfg);
   const reader = storageGrounds(grounds, cfg);
@@ -147,7 +118,6 @@ export function noticeFilterForGrounds(grounds: string, cfg: Config): (notice: N
   };
 }
 
-/** Persist acknowledgements before advancing the shared cursor, so an interrupted write cannot replay them. */
 function consumeNotices(filter: ((notice: Notice) => boolean) | undefined, consume: boolean): Notice[] {
   fs.mkdirSync(noticesDir(), { recursive: true });
   return withDirLock(`${cursorFile()}.lock`, () => {
@@ -190,17 +160,10 @@ function consumeNotices(filter: ((notice: Notice) => boolean) | undefined, consu
 
 let counter = 0;
 
-/**
- * How long a notice is kept. Every reader that lists notices reads them all,
- * so an unpruned directory made each CLI call and each glass poll slower as
- * months of notices piled up. Stack-ready notices are kept: pr-stacks
- * rewrites and removes them itself while their stack stands. Dedupe markers
- * are kept, so a once-ever notice still never posts twice.
- */
 export const NOTICE_KEEP_MS = 14 * 86400_000;
 const PRUNE_EVERY_MS = 3600_000;
+const SEQ_POSTED_MS_DIGITS = 15;
 
-/** Remove notices older than keepMs. Returns how many were removed. */
 export function pruneNotices(now = Date.now(), keepMs = NOTICE_KEEP_MS): number {
   const dir = noticesDir();
   let removed = 0;
@@ -212,8 +175,7 @@ export function pruneNotices(now = Date.now(), keepMs = NOTICE_KEEP_MS): number 
   }
   const cutoff = now - keepMs;
   for (const name of names) {
-    // The name starts with the post time in ms, so most notices are judged without being read.
-    const postedMs = Number(name.slice(0, 15));
+    const postedMs = Number(name.slice(0, SEQ_POSTED_MS_DIGITS));
     if (!Number.isFinite(postedMs) || postedMs >= cutoff) continue;
     const file = path.join(dir, name);
     try {
@@ -222,19 +184,25 @@ export function pruneNotices(now = Date.now(), keepMs = NOTICE_KEEP_MS): number 
       forgetNoticeListing(name.slice(0, -'.json'.length));
       removed++;
     } catch {
-      // Unreadable or already gone: leave it for the next pass.
     }
   }
   return removed;
 }
 
-/** Prune at most once an hour, across every process: a marker's mtime records the last pass. */
+function createDedupeMarkerUnlessPosted(marker: string): boolean {
+  try {
+    fs.writeFileSync(marker, '', { flag: 'wx' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function pruneNoticesWhenDue(dir: string, now = Date.now()): void {
   const marker = path.join(dir, '.pruned');
   try {
     if (now - fs.statSync(marker).mtimeMs < PRUNE_EVERY_MS) return;
   } catch {
-    // No marker yet: prune now.
   }
   try {
     fs.writeFileSync(marker, '');
@@ -244,15 +212,6 @@ function pruneNoticesWhenDue(dir: string, now = Date.now()): void {
   pruneNotices(now);
 }
 
-/**
- * Post a notice. A `dedupeKey` makes it once-ever: the same key never posts
- * twice (a standing condition should nag through tend's tail, not by
- * re-posting). Returns undefined when deduped. Only standing conditions that
- * are re-observed on a scan loop take a key — and the key must name the
- * condition's epoch (e.g. an enlistment's signedOnAt), or a recurrence is
- * silently swallowed. A transition event (sign-on, first park, sign-off,
- * ghosting) is gated by the state change itself and takes no key.
- */
 export function postNotice(n: {
   kind: NoticeKind;
   text: string;
@@ -260,10 +219,8 @@ export function postNotice(n: {
   url?: string;
   repo?: string;
   grounds?: string;
-  /** The session whose action caused this — its own wakes skip the echo. */
   by?: string;
   dedupeKey?: string;
-  /** Never wakes a helm (see Notice.quiet). */
   quiet?: boolean;
   stateHash?: string;
 }): Notice | undefined {
@@ -272,13 +229,9 @@ export function postNotice(n: {
   pruneNoticesWhenDue(dir);
   if (n.dedupeKey) {
     const marker = path.join(dir, `.dedupe-${n.dedupeKey.replace(/[^A-Za-z0-9_-]/g, '_')}`);
-    try {
-      fs.writeFileSync(marker, '', { flag: 'wx' });
-    } catch {
-      return undefined; // already posted
-    }
+    if (!createDedupeMarkerUnlessPosted(marker)) return undefined;
   }
-  const seq = `${String(Date.now()).padStart(15, '0')}-${process.pid}-${String(counter++).padStart(8, '0')}`;
+  const seq = `${String(Date.now()).padStart(SEQ_POSTED_MS_DIGITS, '0')}-${process.pid}-${String(counter++).padStart(8, '0')}`;
   const notice: Notice = {
     seq,
     kind: n.kind,
@@ -300,7 +253,6 @@ export function postNotice(n: {
   return notice;
 }
 
-/** Rewrite a standing notice under its own seq, so its delivery position does not move. */
 export function rewriteNotice(notice: Notice): void {
   const file = path.join(noticesDir(), `${notice.seq}.json`);
   const tmp = uniqueTempPath(file);
@@ -314,22 +266,9 @@ export function removeNotice(seq: string): void {
   forgetNoticeListing(seq);
 }
 
-/**
- * Parsed notices, kept for the life of the process: the glass lists every
- * notice on each poll, and re-reading thousands of files each time kept it
- * busy. Every write is a rename into the directory or a removal from it,
- * so an unchanged directory means unchanged notices. When it changes, a
- * file is re-read only if its mtime or size moved (a stack notice is
- * rewritten under the same name).
- */
 const noticeCache: { dir?: string; stamp?: string; names: string[]; files: Map<string, { stamp: string; notice: Notice }> } = { names: [], files: new Map() };
 const dirStamp = (st: fs.Stats) => `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
 
-/**
- * This process just wrote or removed a notice. The directory stamp can miss
- * that: two writes can land inside one timestamp tick, and Windows reports a
- * directory's size as 0. Re-list and re-read on the next call.
- */
 function forgetNoticeListing(seq: string): void {
   noticeCache.stamp = undefined;
   noticeCache.files.delete(`${seq}.json`);
@@ -371,8 +310,6 @@ export function listNotices(limit = 20): Notice[] {
       noticeCache.files.set(f, { stamp: fileStamp, notice });
       return [{ ...notice }];
     } catch (error) {
-      // A stack shape may have been superseded since readdir. Readers
-      // must not fail while the watch atomically updates its current item.
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         noticeCache.files.delete(f);
         return [];
@@ -382,21 +319,10 @@ export function listNotices(limit = 20): Notice[] {
   });
 }
 
-/**
- * Notices past the seen-cursor. `consume` advances the cursor over what is
- * returned. Acknowledgements past a foreign gap prevent repeat delivery
- * while leaving the foreign notice standing for its grounds.
- * `wakes` narrows what is returned among the owned notices: an owned notice
- * it rejects (e.g. one older than the helm's sign-on) is consumed without
- * waking anyone. A quiet kind (QUIET_NOTICE_KINDS) is consumed the same way:
- * it shows in tend and the glass, and it never wakes. `includeQuietKinds`
- * lets a caller include selected quiet state changes in its own summary.
- */
 export function unseenNotices(
   consume: boolean,
   filter?: (n: Notice) => boolean,
   wakes?: (n: Notice) => boolean,
-  /** Quiet notices to return for a non-waking summary, such as a Stop block. */
   includeQuietKinds: readonly NoticeKind[] = [],
 ): Notice[] {
   const owned = consumeNotices(filter, consume);

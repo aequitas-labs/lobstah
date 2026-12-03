@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { canonicalRepoRemote } from '@lobstah/core';
 import type { Config } from '@lobstah/core';
 
-/** Both helm and worker resolve the configured checkout, never its nickname. */
 export function wharfRepoIdentity(config: Config, nickname: string): string {
   const repo = config.repos[nickname];
   try {

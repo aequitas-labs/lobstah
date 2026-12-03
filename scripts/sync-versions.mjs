@@ -1,27 +1,9 @@
-// One version everywhere: the CLI's. Plugins are thin wrappers whose skills
-// and commands describe CLI verbs, so each plugin manifest carries exactly
-// the version of the CLI it was written against.
-//
-//   node scripts/sync-versions.mjs            stamp the CLI's version into every manifest
-//   node scripts/sync-versions.mjs 0.6.0      bump the CLI to 0.6.0, then stamp it everywhere
-//   node scripts/sync-versions.mjs --check    exit 1 listing every manifest that disagrees
-//
-// The source of truth is apps/cli/package.json — the `lobstah` package that
-// `lobstah version` reports and the release publishes (the root
-// package.json is the private workspace and carries no version).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SOURCE = 'apps/cli/package.json';
 
-/**
- * Every manifest that must carry the CLI's version. The OpenClaw plugin's
- * version of record is its npm package (apps/node/package.json, which
- * scripts/build-plugin.mjs publishes); openclaw.plugin.json has no version
- * field, so it has nothing to stamp. The marketplace entry carries no version
- * today; if one is added, it is kept in step too.
- */
 export const TARGETS = [
   'plugins/claude-code/.claude-plugin/plugin.json',
   'plugins/codex/.codex-plugin/plugin.json',
@@ -36,7 +18,6 @@ export function cliVersion(root) {
   return JSON.parse(read(root, SOURCE)).version;
 }
 
-/** The version fields a manifest carries: its own, and any marketplace plugin entries'. */
 function versionsIn(json) {
   const out = [];
   if (typeof json.version === 'string') out.push(['version', json.version]);
@@ -47,25 +28,19 @@ function versionsIn(json) {
   return out;
 }
 
-/** Every manifest field that disagrees with the CLI: [{ file, field, found, want }]. */
 export function checkVersions(root) {
   const want = cliVersion(root);
-  const bad = [];
+  const disagreements = [];
   for (const rel of TARGETS) {
     if (!fs.existsSync(path.join(root, rel))) continue;
     for (const [field, found] of versionsIn(JSON.parse(read(root, rel)))) {
-      if (found !== want) bad.push({ file: rel, field, found, want });
+      if (found !== want) disagreements.push({ file: rel, field, found, want });
     }
   }
-  return bad;
+  return disagreements;
 }
 
-/**
- * Rewrite the top-level "version" in place — the first occurrence, verified
- * by re-parsing — so hand-formatted manifests keep their formatting. Nested
- * marketplace versions (if any) go through a JSON rewrite.
- */
-function stamp(file, version) {
+function stampKeepingHandFormatting(file, version) {
   const before = fs.readFileSync(file, 'utf8');
   const json = JSON.parse(before);
   let text = before;
@@ -90,14 +65,13 @@ function stamp(file, version) {
   return text !== before;
 }
 
-/** Stamp `version` (default: the CLI's own) into the CLI and every manifest. Returns the files changed. */
 export function syncVersions(root, version) {
   const v = version ?? cliVersion(root);
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v)) throw new Error(`not a semver version: ${v}`);
   const changed = [];
   for (const rel of [SOURCE, ...TARGETS]) {
     const file = path.join(root, rel);
-    if (fs.existsSync(file) && stamp(file, v)) changed.push(rel);
+    if (fs.existsSync(file) && stampKeepingHandFormatting(file, v)) changed.push(rel);
   }
   return changed;
 }

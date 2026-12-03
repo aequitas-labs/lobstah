@@ -1,26 +1,13 @@
 import type { GlassSettings, GlassSnapshot, GlassViewer, StatsPage } from '@lobstah/core';
 
-/**
- * Several mirror boats as one fleet. Each boat puts its own glass snapshot;
- * the hosted glass lays them side by side, as the local glass lays a
- * wharf's jobs beside its own. With one boat the snapshot is shown as the
- * boat's glass shows it. With two or more, every row says its boat's name
- * (on its repo or grounds, the field each list already shows), and the
- * router remembers which boat each row came from, so a read or a write
- * goes to that boat and no other.
- */
-
-/** One boat's latest snapshot, as the wharf lists it. */
 export interface MirrorBoatSnapshot {
   boat: string;
   name: string;
-  /** When the boat put it. */
   at: string;
   etag: string;
   snapshot: GlassSnapshot;
 }
 
-/** A boat as the header shows it: its name, how old its snapshot is, and whether that is too old to act on. */
 export interface MirrorBoatView {
   boat: string;
   name: string;
@@ -29,51 +16,35 @@ export interface MirrorBoatView {
   stale: boolean;
 }
 
-/** A boat whose snapshot is older than this is off or asleep: its rows show, read-only. */
 export const MIRROR_STALE_MS = 120_000;
 
-/** What a merge gives: the snapshot the glass renders, the boats it holds, and where each row's calls go. */
 export interface MirrorMerge {
   snapshot: GlassSnapshot;
   boats: MirrorBoatView[];
   router: MirrorRouter;
 }
 
-/** Where a read or write goes, once the labels the merge added are taken back off. */
 export interface MirrorRoute<T> {
-  /** The one boat it names; undefined when it names none, or several. */
   boat?: string;
-  /** It names rows of more than one boat. */
   ambiguous?: boolean;
   value: T;
 }
 
-/**
- * Which boat each row came from. Labels are the strings the merge wrote
- * (`north · lobstah`); ids are the rows' own keys (dispatch ids, decision
- * keys, trap ids), which differ from boat to boat.
- */
 export class MirrorRouter {
   private labels = new Map<string, { boat: string; value: string | undefined }>();
   private ids = new Map<string, Set<string>>();
-  constructor(
-    /** The only boat, when there is one: it takes every call that names none. */
-    readonly only: string | undefined,
-  ) {}
-  /** A row's field, labelled with its boat's name. */
+  constructor(readonly onlyBoatTakesUnnamedCalls: string | undefined) {}
   label(boat: string, name: string, value: string | undefined): string {
     const shown = value === undefined || value === '' ? name : `${name} · ${value}`;
     this.labels.set(shown, { boat, value });
     return shown;
   }
-  /** A row's own key, which a call names to reach it. */
   id(boat: string, value: unknown): void {
     if (typeof value !== 'string' || !value) return;
     const boats = this.ids.get(value) ?? new Set<string>();
     boats.add(boat);
     this.ids.set(value, boats);
   }
-  /** The boat a call names, and the call as its boat knows it: every label taken back to the boat's own value. */
   resolve<T>(value: T): MirrorRoute<T> {
     const named = new Set<string>();
     const walk = (v: unknown): unknown => {
@@ -100,11 +71,10 @@ export class MirrorRouter {
     const mapped = walk(value) as T;
     if (named.size > 1) return { ambiguous: true, value: mapped };
     const [boat] = named;
-    return { boat: boat ?? this.only, value: mapped };
+    return { boat: boat ?? this.onlyBoatTakesUnnamedCalls, value: mapped };
   }
 }
 
-/** The lists whose rows the router learns, by the fields that key them. */
 const KEYED: ReadonlyArray<keyof GlassSnapshot> = [
   'dispatches',
   'traps',
@@ -126,7 +96,6 @@ const KEYED: ReadonlyArray<keyof GlassSnapshot> = [
   'threads',
 ];
 const KEY_FIELDS = ['id', 'key', 'trapId', 'url', 'sessionId', 'dispatch', 'profile'];
-/** The lists concatenated across boats. */
 const LISTS: ReadonlyArray<keyof GlassSnapshot> = [
   'usageLimits',
   'repoTraps',
@@ -152,7 +121,6 @@ const LISTS: ReadonlyArray<keyof GlassSnapshot> = [
   'recentRuns',
   'threads',
 ];
-/** The fields that say a row's place, labelled with its boat when there are several: [list, field, label even when empty]. */
 const LABELLED: ReadonlyArray<[keyof GlassSnapshot, string, boolean]> = [
   ['usageLimits', 'account', true],
   ['dispatches', 'repo', true],
@@ -175,11 +143,6 @@ const LABELLED: ReadonlyArray<[keyof GlassSnapshot, string, boolean]> = [
 type Row = Record<string, unknown>;
 const rows = (snapshot: GlassSnapshot, list: keyof GlassSnapshot): Row[] => (snapshot[list] as unknown as Row[] | undefined) ?? [];
 
-/**
- * Merge every boat's snapshot into the one the glass renders. `probed` is
- * the boat this browser runs on, when the local glass answered the probe:
- * only its traps can raise a window from here. `viewer` is the page's own.
- */
 export function mergeMirror(sources: readonly MirrorBoatSnapshot[], now: number, viewer: GlassViewer, probed?: string): MirrorMerge {
   const boats = sources.map((s): MirrorBoatView => {
     const ageMs = Math.max(0, now - Date.parse(s.at));
@@ -191,7 +154,6 @@ export function mergeMirror(sources: readonly MirrorBoatSnapshot[], now: number,
     const copy = JSON.parse(JSON.stringify(s.snapshot)) as GlassSnapshot & { mirror?: unknown };
     delete copy.mirror;
     delete copy.focusToken;
-    // An asleep boat says so on every row it labels.
     const name = boats[i]!.stale ? `${s.name} (asleep)` : s.name;
     for (const list of KEYED) for (const row of rows(copy, list)) for (const field of KEY_FIELDS) router.id(s.boat, row[field]);
     if (several) {
@@ -204,10 +166,9 @@ export function mergeMirror(sources: readonly MirrorBoatSnapshot[], now: number,
       }
       if (copy.repoKeys) copy.repoKeys = copy.repoKeys.map((k) => router.label(s.boat, name, k));
     }
-    // A run card runs on its own boat: the card names it.
     for (const d of copy.decisions ?? []) if (d.run) d.run.boat = s.name;
-    // Only the boat this browser runs on raises its traps' windows; every other trap runs elsewhere.
-    for (const trap of copy.traps) if (s.boat !== probed && (several || probed !== undefined)) trap.boat ??= s.name;
+    const trapsRunOffThisBrowsersMachine = s.boat !== probed && (several || probed !== undefined);
+    if (trapsRunOffThisBrowsersMachine) for (const trap of copy.traps) trap.boat ??= s.name;
     return copy;
   });
   const first = parts[0];
@@ -237,8 +198,8 @@ export function mergeMirror(sources: readonly MirrorBoatSnapshot[], now: number,
     const merged = parts.flatMap((p) => rows(p, list));
     if (merged.length || parts.some((p) => p[list] !== undefined)) target[list] = merged;
   }
-  // A PR two boats both watch shows once.
-  snapshot.prs = [...new Map(snapshot.prs.map((pr) => [pr.url, pr])).values()];
+  const onePrPerUrlAcrossBoats = new Map(snapshot.prs.map((pr) => [pr.url, pr]));
+  snapshot.prs = [...onePrPerUrlAcrossBoats.values()];
   if (parts.length === 1) return { snapshot: { ...parts[0]!, viewer: snapshot.viewer, now: parts[0]!.now }, boats, router };
   snapshot.trapNames = Object.assign({}, ...parts.map((p) => p.trapNames ?? {}));
   snapshot.reviewTools = Object.assign({}, ...parts.map((p) => p.reviewTools ?? {}));
@@ -267,7 +228,6 @@ export function mergeMirror(sources: readonly MirrorBoatSnapshot[], now: number,
   if (notes.length) snapshot.todoNote = notes.join(' · ');
   const errors = parts.map((p, i) => p.attentionError && `${sources[i]!.name}: ${p.attentionError}`).filter(Boolean);
   if (errors.length) snapshot.attentionError = errors.join(' · ');
-  // Newest first across boats, as each boat lists its own.
   const newest = (a: Row, b: Row, field: string) => String(b[field] ?? '').localeCompare(String(a[field] ?? ''));
   snapshot.notices.sort((a, b) => newest(a as unknown as Row, b as unknown as Row, 'at'));
   snapshot.reports.sort((a, b) => newest(a as unknown as Row, b as unknown as Row, 'at'));
@@ -275,7 +235,6 @@ export function mergeMirror(sources: readonly MirrorBoatSnapshot[], now: number,
   return { snapshot, boats, router };
 }
 
-/** Each boat's settings under its own name: one section per boat, as each boat's glass shows them. */
 export function mergeSettings(pages: ReadonlyArray<{ name: string; settings: GlassSettings }>): GlassSettings {
   if (pages.length === 1) return pages[0]!.settings;
   const at = (name: string, text: string) => `${name} · ${text}`;
@@ -300,11 +259,6 @@ export function mergeSettings(pages: ReadonlyArray<{ name: string; settings: Gla
   };
 }
 
-/**
- * The fleet's catches across boats: the days added up, every trap under its
- * boat's name. The heatmap's levels are drawn again against the new busiest
- * day.
- */
 export function mergeStats(pages: ReadonlyArray<{ name: string; stats: StatsPage }>): StatsPage {
   if (pages.length === 1) return pages[0]!.stats;
   const base = JSON.parse(JSON.stringify(pages[0]!.stats)) as StatsPage;

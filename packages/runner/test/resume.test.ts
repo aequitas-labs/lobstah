@@ -26,23 +26,20 @@ import type { RunnerDeps } from '../src/run.js';
 import { planStart } from '../src/plan.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-const CODEX_SID = '01a0ceb8-b9bd-7d42-927c-c52a334b8e2d'; // UUIDv7
-const CLAUDE_SID = '19a4f6e4-1341-4c3a-9f2e-0123456789ab'; // UUIDv4
+const CODEX_UUID_V7_SESSION_ID = '01a0ceb8-b9bd-7d42-927c-c52a334b8e2d';
+const CLAUDE_UUID_V4_SESSION_ID = '19a4f6e4-1341-4c3a-9f2e-0123456789ab';
 
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-resume-test-'));
   process.env.LOBSTAH_HOME = home;
   ensureLayout();
-  // JSON.stringify, as appendRepoBlock writes it: a Windows temp path's
-  // backslashes would otherwise read as TOML escapes (\U, \R).
   fs.writeFileSync(
     path.join(home, 'config.toml'),
     `[repos.r]\npath = ${JSON.stringify(path.join(home, 'repo'))}\ntrunk = "main"\n`,
   );
   delete process.env.LOBSTAH_RESUME;
   delete process.env.LOBSTAH_NUDGE;
-  // Desktop-thread detection reads Codex rollouts; never the host's.
   process.env.CODEX_HOME = path.join(home, 'codex');
 });
 afterEach(() => {
@@ -56,11 +53,6 @@ interface Start {
   opts: AdapterStartOpts;
 }
 
-/**
- * Mock harnesses. A resume of a session this harness does not own (or one
- * listed as gone) fails the way the real CLIs do — an error result before
- * any work. Anything else: announce a session, do one tool call, report done.
- */
 function mockDeps(opts: { owns: Record<string, string>; gone?: string[] }) {
   const starts: Start[] = [];
   const adapter = (name: string): Adapter => ({
@@ -111,7 +103,6 @@ function mockDeps(opts: { owns: Record<string, string>; gone?: string[] }) {
   return { deps, starts };
 }
 
-/** An origin a trap claimed and finished — the bfa8687a shape. */
 function trapBuiltOrigin(id: string, trapHarness: string, sessionId: string, descriptorHarness = 'claude'): void {
   const wt = fs.mkdtempSync(path.join(home, 'trap-wt-'));
   const res = signOnTrap({ worktree: wt, cwd: wt, repo: 'r', harness: trapHarness, sessionId, ttlMs: 60_000 });
@@ -123,7 +114,6 @@ function trapBuiltOrigin(id: string, trapHarness: string, sessionId: string, des
   complete(id, 'work');
 }
 
-/** An origin a headless runner finished, with evidence as given. */
 function headlessOrigin(id: string, evidence: Parameters<typeof mergeEvidence>[2], descriptor: Partial<Descriptor> = {}): void {
   enqueue({ id, repo: 'r', brief: 'build it', ...descriptor });
   claimNext('work');
@@ -151,13 +141,13 @@ describe('runner — a follow-up resumes with the origin session’s harness', (
     });
   }
   it('a follow-up on a Codex-claimed origin resumes with codex despite a legacy (unrecorded) --harness claude', async () => {
-    trapBuiltOrigin('origin', 'codex', CODEX_SID);
-    expect(readEvidence('origin', 'work').harness).toBe('codex'); // the trap's claim stamps it
+    trapBuiltOrigin('origin', 'codex', CODEX_UUID_V7_SESSION_ID);
+    expect(readEvidence('origin', 'work').harness).toBe('codex');
 
-    const { deps, starts } = mockDeps({ owns: { [CODEX_SID]: 'codex' } });
+    const { deps, starts } = mockDeps({ owns: { [CODEX_UUID_V7_SESSION_ID]: 'codex' } });
     await runFollowUp('fu', { followUp: 'origin', harness: 'claude' }, deps);
 
-    expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['codex', CODEX_SID]]);
+    expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['codex', CODEX_UUID_V7_SESSION_ID]]);
     const log = notes('fu');
     expect(log[0]).toContain('resuming codex session 01a0ceb8');
     expect(log[0]).toContain('--harness claude ignored');
@@ -166,8 +156,8 @@ describe('runner — a follow-up resumes with the origin session’s harness', (
   });
 
   it('an explicit --harness claude on a Codex-claimed origin is a swap: cold on claude (e2de5dd7)', async () => {
-    trapBuiltOrigin('origin', 'codex', CODEX_SID);
-    const { deps, starts } = mockDeps({ owns: { [CODEX_SID]: 'codex' } });
+    trapBuiltOrigin('origin', 'codex', CODEX_UUID_V7_SESSION_ID);
+    const { deps, starts } = mockDeps({ owns: { [CODEX_UUID_V7_SESSION_ID]: 'codex' } });
     await runFollowUp('fu', { followUp: 'origin', harness: 'claude', harnessExplicit: true }, deps);
 
     expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['claude', undefined]]);
@@ -178,27 +168,27 @@ describe('runner — a follow-up resumes with the origin session’s harness', (
   });
 
   it('an explicit --harness equal to the origin session’s resumes it', async () => {
-    trapBuiltOrigin('origin', 'codex', CODEX_SID);
-    const { deps, starts } = mockDeps({ owns: { [CODEX_SID]: 'codex' } });
+    trapBuiltOrigin('origin', 'codex', CODEX_UUID_V7_SESSION_ID);
+    const { deps, starts } = mockDeps({ owns: { [CODEX_UUID_V7_SESSION_ID]: 'codex' } });
     await runFollowUp('fu', { followUp: 'origin', harness: 'codex', harnessExplicit: true }, deps);
-    expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['codex', CODEX_SID]]);
+    expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['codex', CODEX_UUID_V7_SESSION_ID]]);
   });
 
   it('an unspecified harness follows the origin', async () => {
-    trapBuiltOrigin('origin', 'codex', CODEX_SID);
-    const { deps, starts } = mockDeps({ owns: { [CODEX_SID]: 'codex' } });
+    trapBuiltOrigin('origin', 'codex', CODEX_UUID_V7_SESSION_ID);
+    const { deps, starts } = mockDeps({ owns: { [CODEX_UUID_V7_SESSION_ID]: 'codex' } });
     await runFollowUp('fu', { followUp: 'origin' }, deps);
-    expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['codex', CODEX_SID]]);
+    expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['codex', CODEX_UUID_V7_SESSION_ID]]);
     expect(notes('fu')[0]).toContain('resuming codex session 01a0ceb8 (harness from evidence)');
   });
 
   it('a resume failure falls back cold on the descriptor’s harness, not the origin’s', async () => {
-    trapBuiltOrigin('origin', 'codex', CODEX_SID);
-    const { deps, starts } = mockDeps({ owns: { [CODEX_SID]: 'codex' }, gone: [CODEX_SID] });
+    trapBuiltOrigin('origin', 'codex', CODEX_UUID_V7_SESSION_ID);
+    const { deps, starts } = mockDeps({ owns: { [CODEX_UUID_V7_SESSION_ID]: 'codex' }, gone: [CODEX_UUID_V7_SESSION_ID] });
     await runFollowUp('fu', { followUp: 'origin', model: 'claude-opus-5-5' }, deps);
 
     expect(starts.map((s) => [s.harness, s.opts.resumeSession, s.opts.model])).toEqual([
-      ['codex', CODEX_SID, undefined], // the claude model never reaches codex
+      ['codex', CODEX_UUID_V7_SESSION_ID, undefined],
       ['claude', undefined, 'claude-opus-5-5'],
     ]);
     const log = notes('fu');
@@ -209,14 +199,14 @@ describe('runner — a follow-up resumes with the origin session’s harness', (
   });
 
   it('a Codex desktop thread is not handed to the CLI: cold on the descriptor’s harness, no attempt', async () => {
-    trapBuiltOrigin('origin', 'codex', CODEX_SID);
+    trapBuiltOrigin('origin', 'codex', CODEX_UUID_V7_SESSION_ID);
     const day = path.join(process.env.CODEX_HOME!, 'sessions', '2026', '09', '23');
     fs.mkdirSync(day, { recursive: true });
     fs.writeFileSync(
-      path.join(day, `rollout-2026-09-23T10-43-27-${CODEX_SID}.jsonl`),
-      JSON.stringify({ type: 'session_meta', payload: { id: CODEX_SID, originator: 'Codex Desktop', source: 'vscode' } }) + '\n',
+      path.join(day, `rollout-2026-09-23T10-43-27-${CODEX_UUID_V7_SESSION_ID}.jsonl`),
+      JSON.stringify({ type: 'session_meta', payload: { id: CODEX_UUID_V7_SESSION_ID, originator: 'Codex Desktop', source: 'vscode' } }) + '\n',
     );
-    const { deps, starts } = mockDeps({ owns: { [CODEX_SID]: 'codex' } });
+    const { deps, starts } = mockDeps({ owns: { [CODEX_UUID_V7_SESSION_ID]: 'codex' } });
     await runFollowUp('fu', { followUp: 'origin' }, deps);
 
     expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['claude', undefined]]);
@@ -226,20 +216,20 @@ describe('runner — a follow-up resumes with the origin session’s harness', (
   });
 
   it('a CLI rollout (codex_exec) is still resumed', async () => {
-    trapBuiltOrigin('origin', 'codex', CODEX_SID);
+    trapBuiltOrigin('origin', 'codex', CODEX_UUID_V7_SESSION_ID);
     const day = path.join(process.env.CODEX_HOME!, 'sessions', '2026', '09', '23');
     fs.mkdirSync(day, { recursive: true });
     fs.writeFileSync(
-      path.join(day, `rollout-2026-09-23T10-43-27-${CODEX_SID}.jsonl`),
-      JSON.stringify({ type: 'session_meta', payload: { id: CODEX_SID, originator: 'codex_exec' } }) + '\n',
+      path.join(day, `rollout-2026-09-23T10-43-27-${CODEX_UUID_V7_SESSION_ID}.jsonl`),
+      JSON.stringify({ type: 'session_meta', payload: { id: CODEX_UUID_V7_SESSION_ID, originator: 'codex_exec' } }) + '\n',
     );
-    const { deps, starts } = mockDeps({ owns: { [CODEX_SID]: 'codex' } });
+    const { deps, starts } = mockDeps({ owns: { [CODEX_UUID_V7_SESSION_ID]: 'codex' } });
     await runFollowUp('fu', { followUp: 'origin' }, deps);
-    expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['codex', CODEX_SID]]);
+    expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([['codex', CODEX_UUID_V7_SESSION_ID]]);
   });
 
   it('an origin claimed before evidence carried harness still resolves through the trap claim', async () => {
-    trapBuiltOrigin('origin', 'codex', CODEX_SID);
+    trapBuiltOrigin('origin', 'codex', CODEX_UUID_V7_SESSION_ID);
     const ev = readEvidence('origin', 'work');
     delete ev.harness;
     fs.writeFileSync(path.join(laneDirs('work').state, 'origin.evidence'), JSON.stringify(ev));
@@ -247,16 +237,16 @@ describe('runner — a follow-up resumes with the origin session’s harness', (
   });
 
   it('a follow-up that explicitly requests a different harness starts cold with the progress note', async () => {
-    headlessOrigin('origin', { sessionId: CLAUDE_SID, harness: 'claude', branch: 'lobstah/origin', commits: ['abc123 first cut'], prUrl: 'https://x/pr/1' });
+    headlessOrigin('origin', { sessionId: CLAUDE_UUID_V4_SESSION_ID, harness: 'claude', branch: 'lobstah/origin', commits: ['abc123 first cut'], prUrl: 'https://x/pr/1' });
 
-    const { deps, starts } = mockDeps({ owns: { [CLAUDE_SID]: 'claude' } });
+    const { deps, starts } = mockDeps({ owns: { [CLAUDE_UUID_V4_SESSION_ID]: 'claude' } });
     await runFollowUp('fu', { followUp: 'origin', harness: 'codex' }, deps);
 
     expect(starts).toHaveLength(1);
     expect(starts[0]!.harness).toBe('codex');
     expect(starts[0]!.opts.resumeSession).toBeUndefined();
     const prompt = starts[0]!.opts.prompt;
-    expect(prompt).toContain('address review'); // the brief
+    expect(prompt).toContain('address review');
     expect(prompt).toContain('previous agent session (harness: claude)');
     expect(prompt).toContain('Commits so far:');
     expect(prompt).toContain('abc123 first cut');
@@ -266,13 +256,13 @@ describe('runner — a follow-up resumes with the origin session’s harness', (
   });
 
   it('a resume error falls back cold, records the reason, and the dispatch proceeds', async () => {
-    headlessOrigin('origin', { sessionId: CLAUDE_SID, harness: 'claude' });
+    headlessOrigin('origin', { sessionId: CLAUDE_UUID_V4_SESSION_ID, harness: 'claude' });
 
-    const { deps, starts } = mockDeps({ owns: { [CLAUDE_SID]: 'claude' }, gone: [CLAUDE_SID] });
+    const { deps, starts } = mockDeps({ owns: { [CLAUDE_UUID_V4_SESSION_ID]: 'claude' }, gone: [CLAUDE_UUID_V4_SESSION_ID] });
     await runFollowUp('fu', { followUp: 'origin' }, deps);
 
     expect(starts.map((s) => [s.harness, s.opts.resumeSession])).toEqual([
-      ['claude', CLAUDE_SID],
+      ['claude', CLAUDE_UUID_V4_SESSION_ID],
       ['claude', undefined],
     ]);
     expect(starts[1]!.opts.prompt).toContain('Commits so far:');
@@ -286,8 +276,8 @@ describe('runner — a follow-up resumes with the origin session’s harness', (
   });
 
   it('a genuine failure after work began is not mistaken for an unresumable session', async () => {
-    headlessOrigin('origin', { sessionId: CLAUDE_SID, harness: 'claude' });
-    const { deps, starts } = mockDeps({ owns: { [CLAUDE_SID]: 'claude' } });
+    headlessOrigin('origin', { sessionId: CLAUDE_UUID_V4_SESSION_ID, harness: 'claude' });
+    const { deps, starts } = mockDeps({ owns: { [CLAUDE_UUID_V4_SESSION_ID]: 'claude' } });
     await runFollowUp('fu', { followUp: 'origin' }, deps);
     expect(starts).toHaveLength(1);
     expect(readEvidence('fu', 'work').resumeFallback).toBeUndefined();
@@ -326,21 +316,21 @@ describe('runner — evidence records the harness', () => {
   });
 
   it('a trap-claimed catch stamps the trap’s harness', () => {
-    trapBuiltOrigin('caught', 'codex', CODEX_SID);
-    expect(readEvidence('caught', 'work')).toMatchObject({ harness: 'codex', sessionId: CODEX_SID });
+    trapBuiltOrigin('caught', 'codex', CODEX_UUID_V7_SESSION_ID);
+    expect(readEvidence('caught', 'work')).toMatchObject({ harness: 'codex', sessionId: CODEX_UUID_V7_SESSION_ID });
   });
 });
 
 describe('resolveSessionHarness — UUID backfill only when evidence lacks harness', () => {
   it('evidence without harness backfills from the session id version', () => {
-    headlessOrigin('old7', { sessionId: CODEX_SID }, { harness: 'claude' });
-    headlessOrigin('old4', { sessionId: CLAUDE_SID }, { harness: 'codex' });
+    headlessOrigin('old7', { sessionId: CODEX_UUID_V7_SESSION_ID }, { harness: 'claude' });
+    headlessOrigin('old4', { sessionId: CLAUDE_UUID_V4_SESSION_ID }, { harness: 'codex' });
     expect(resolveSessionHarness('old7')).toMatchObject({ harness: 'codex', source: 'session-id' });
     expect(resolveSessionHarness('old4')).toMatchObject({ harness: 'claude', source: 'session-id' });
   });
 
   it('evidence harness wins over the session id version', () => {
-    headlessOrigin('stamped', { sessionId: CODEX_SID, harness: 'claude' });
+    headlessOrigin('stamped', { sessionId: CODEX_UUID_V7_SESSION_ID, harness: 'claude' });
     expect(resolveSessionHarness('stamped')).toMatchObject({ harness: 'claude', source: 'evidence' });
   });
 
@@ -354,16 +344,16 @@ describe('planStart — swap respawns, daemon restarts, and pickup rounds share 
   const cfg = () => loadConfig();
 
   it('a pickup review round (no --harness) on a trap-built PR resumes the trap’s harness', () => {
-    trapBuiltOrigin('impl', 'codex', CODEX_SID);
+    trapBuiltOrigin('impl', 'codex', CODEX_UUID_V7_SESSION_ID);
     const d: Descriptor = { id: 'round', repo: 'r', brief: 'review', followUp: 'impl' };
     expect(planStart({ id: 'round', lane: 'work', descriptor: d, cfg: cfg(), resolvedHarness: 'claude' })).toMatchObject({
       harness: 'codex',
-      resume: { sessionId: CODEX_SID, own: false },
+      resume: { sessionId: CODEX_UUID_V7_SESSION_ID, own: false },
     });
   });
 
   it('a swap respawn of a follow-up starts cold instead of re-resuming the origin', () => {
-    headlessOrigin('origin', { sessionId: CLAUDE_SID, harness: 'claude' });
+    headlessOrigin('origin', { sessionId: CLAUDE_UUID_V4_SESSION_ID, harness: 'claude' });
     enqueue({ id: 'fu', repo: 'r', brief: 'b', followUp: 'origin', harness: 'codex' });
     claimNext('work');
     mergeEvidence('fu', 'work', { sessionId: 'claude-own', harness: 'claude' });
@@ -376,17 +366,17 @@ describe('planStart — swap respawns, daemon restarts, and pickup rounds share 
   it('a daemon restart resumes the dispatch’s own session under the harness that wrote it', () => {
     enqueue({ id: 'r1', repo: 'r', brief: 'b', followUp: 'x' });
     claimNext('work');
-    mergeEvidence('r1', 'work', { sessionId: CODEX_SID, harness: 'codex' });
+    mergeEvidence('r1', 'work', { sessionId: CODEX_UUID_V7_SESSION_ID, harness: 'codex' });
     const d = { id: 'r1', repo: 'r', brief: 'b' };
     expect(
-      planStart({ id: 'r1', lane: 'work', descriptor: d, cfg: cfg(), resolvedHarness: 'claude', envResume: CODEX_SID }),
-    ).toMatchObject({ harness: 'codex', resume: { sessionId: CODEX_SID, own: true } });
+      planStart({ id: 'r1', lane: 'work', descriptor: d, cfg: cfg(), resolvedHarness: 'claude', envResume: CODEX_UUID_V7_SESSION_ID }),
+    ).toMatchObject({ harness: 'codex', resume: { sessionId: CODEX_UUID_V7_SESSION_ID, own: true } });
   });
 });
 
 it('an explicitly fresh headless follow-up keeps progress without resuming the origin', () => {
   enqueue({ id: 'origin', repo: 'r', brief: 'work' });
-  mergeEvidence('origin', 'work', { sessionId: CLAUDE_SID, harness: 'claude' });
+  mergeEvidence('origin', 'work', { sessionId: CLAUDE_UUID_V4_SESSION_ID, harness: 'claude' });
   const descriptor: Descriptor = { id: 'follow', repo: 'r', brief: 'next', followUp: 'origin', sessionMode: 'fresh' };
   const plan = planStart({ id: 'follow', lane: 'work', descriptor, cfg: loadConfig(), resolvedHarness: 'claude' });
   expect(plan.resume).toBeUndefined();

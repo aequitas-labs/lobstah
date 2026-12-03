@@ -20,8 +20,6 @@ import {
 import { applyCull, planPressureCull } from '../src/cull.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end: the roster and the protected ref through the built CLI,
-// against throwaway repos with a bare origin.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SESSION = '11111111-2222-4333-8444-555555555555';
 const OTHER = '99999999-8888-4777-8666-555555555555';
@@ -85,12 +83,10 @@ const only = (): TrapRegistration => {
   expect(traps).toHaveLength(1);
   return traps[0]!;
 };
-/** Paths as registrations store them: native realpath, lowercased on Windows. */
 const canon = (p: string) => (process.platform === 'win32' ? fs.realpathSync.native(p).toLowerCase() : fs.realpathSync.native(p));
 const refOf = (trapId: string) => spawnSync('git', ['-C', primary, 'rev-parse', '--verify', '-q', `refs/lobstah/traps/${trapId}`], { encoding: 'utf8' });
 const hasBranch = (b: string) => spawnSync('git', ['-C', primary, 'rev-parse', '--verify', '-q', `refs/heads/${b}`]).status === 0;
 
-/** Commit on the trap's branch and push it, so stow may remove the checkout and delete the branch. */
 function pushedCommit(reg: TrapRegistration): string {
   fs.writeFileSync(path.join(reg.worktree, 'work.txt'), 'done\n');
   git(reg.worktree, 'add', 'work.txt');
@@ -99,14 +95,12 @@ function pushedCommit(reg: TrapRegistration): string {
   return git(reg.worktree, 'rev-parse', 'HEAD');
 }
 
-/** A saved Claude transcript for a session that started in `cwd`. */
 function claudeTranscript(cwd: string, session: string): void {
   const dir = path.join(claudeHome, 'projects', cwd.replace(/[^A-Za-z0-9-]/g, '-'));
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${session}.jsonl`), '{}\n');
 }
 
-/** `man throw --plan` as JSON rows. */
 function plan(...args: string[]) {
   const res = lobstah(primary, 'man', 'throw', '--plan', '--json', ...args);
   expect(res.status, res.stderr || res.stdout).toBe(0);
@@ -136,7 +130,7 @@ describe('the roster outlives the registration', () => {
     expect(stow.status, stow.stderr).toBe(0);
     expect(readTrap(reg.trapId)).toBeUndefined();
     expect(listSignedOff().map((s) => s.trapId)).toEqual([reg.trapId]);
-    releaseSignedOff(reg.trapId); // the grace ends
+    releaseSignedOff(reg.trapId);
     expect(listSignedOff()).toEqual([]);
     expect(readRoster(reg.trapId)).toMatchObject({ name: 'amber-gull', state: 'stowed', leftReason: 'signed off', harness: 'claude', sessionId: SESSION });
   });
@@ -173,7 +167,6 @@ describe('the roster outlives the registration', () => {
     const reg = only();
     const head = pushedCommit(reg);
     expect(lobstah(reg.worktree, 'stow', '--session', SESSION, '--keep').status).toBe(0);
-    // Point the ref back at trunk: the cull itself must move it to the checkout's HEAD.
     git(primary, 'update-ref', `refs/lobstah/traps/${reg.trapId}`, git(primary, 'rev-parse', 'main'));
     const items = planPressureCull();
     expect(items.map((i) => canon(i.target))).toContain(canon(reg.worktree));
@@ -190,7 +183,6 @@ describe('a returning trap keeps its name', () => {
     expect(soak(primary, SESSION, '--name', 'amber-gull').status).toBe(0);
     const reg = only();
     expect(lobstah(reg.worktree, 'stow', '--session', SESSION, '--keep').status).toBe(0);
-    // The name registry entry is lost: the roster still knows the name.
     fs.rmSync(path.join(home, 'trap-names', 'amber-gull.json'));
     const back = soak(reg.worktree, OTHER);
     expect(back.status, back.stderr).toBe(0);
@@ -203,10 +195,8 @@ describe('a returning trap keeps its name', () => {
 
 describe('man throw --plan', () => {
   processTest('resume, cold start, missing worktree, and live, each with its reason; nothing launches', () => {
-    // live
     expect(soak(primary, SESSION, '--name', 'amber-gull').status).toBe(0);
     const live = only();
-    // resume: kept checkout and a saved transcript
     expect(lobstah(live.worktree, 'stow', '--session', SESSION, '--keep').status).toBe(0);
     claudeTranscript(live.worktree, SESSION);
     let rows = plan('amber-gull');
@@ -215,13 +205,11 @@ describe('man throw --plan', () => {
     ]);
     expect(String(rows[0]!.why)).toContain(`claude --resume ${SESSION.slice(0, 8)}`);
 
-    // cold: no saved history
     fs.rmSync(path.join(claudeHome, 'projects'), { recursive: true });
     rows = plan('--all');
     expect(rows).toEqual([expect.objectContaining({ name: 'amber-gull', action: 'cold', checkout: 'kept' })]);
     expect(String(rows[0]!.why)).toContain(`no saved Claude history for session ${SESSION.slice(0, 8)}`);
 
-    // cold: the profile switches harness
     const set = lobstah(primary, 'man', 'roster', 'set', 'amber-gull', '--harness', 'codex', '--terminal', 'iterm', '--model', 'gpt-5.5', '--config', 'effort=high');
     expect(set.status, set.stderr || set.stdout).toBe(0);
     claudeTranscript(live.worktree, SESSION);
@@ -230,7 +218,6 @@ describe('man throw --plan', () => {
     expect(String(rows[0]!.why)).toContain('a session resumes only under the harness that wrote it');
     expect(lobstah(primary, 'man', 'roster', 'set', 'amber-gull', '--harness', 'default', '--terminal', 'default').status).toBe(0);
 
-    // missing worktree: recreated from the protected ref; without the ref, unresolved
     const reg2 = (() => {
       expect(soak(primary, OTHER, '--name', 'blue-heron').status).toBe(0);
       return listTraps().find((t) => t.name === 'blue-heron')!;
@@ -246,7 +233,6 @@ describe('man throw --plan', () => {
     expect(rows[0]).toMatchObject({ action: 'unresolved' });
     expect(String(rows[0]!.why)).toContain('is gone and no protected ref keeps its revision');
 
-    // live: skipped
     expect(soak(live.worktree, SESSION).status).toBe(0);
     rows = plan('--repo', 'r');
     expect(rows.map((r) => [r.name, r.action])).toEqual([
@@ -255,14 +241,12 @@ describe('man throw --plan', () => {
     ]);
     expect(String(rows[0]!.why)).toContain('live: session');
 
-    // the plan wrote nothing a throw would: no reservation, no new trap
     expect(fs.readdirSync(path.join(home, 'soaking')).filter((f) => f.endsWith('.starting'))).toEqual([]);
     expect(listTraps().map((t) => t.name)).toEqual(['amber-gull']);
   });
 
   processTest('--dry-run (or --plan) names the plan a dry run; a batch of only live traps skips them all', () => {
     expect(soak(primary).status).toBe(0);
-    // Only a live trap: the batch skips it, so no terminal can open.
     const batch = lobstah(primary, 'man', 'throw', '--all');
     expect(batch.status, batch.stderr).toBe(0);
     expect(batch.stdout).toMatch(/^throw\[1\]\{trap,result,seconds,why\}:$/m);

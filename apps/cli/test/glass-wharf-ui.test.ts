@@ -5,13 +5,6 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GLASS_PAGE } from '../src/glass-page.generated.js';
 import { jobs, markdown, snapshot } from './fixtures/wharf-glass.js';
 
-/**
- * The shared glass UI, started on the wharf backend, against the wharf's
- * browser API (the hosted glass's own fixture). It renders the account with
- * the local glass's components, lists only the wharf's tabs, and writes
- * through the wharf's cookie-only routes.
- */
-
 let page = '';
 beforeAll(async () => {
   const result = await build({
@@ -35,7 +28,6 @@ afterEach(async () => {
   windows.length = 0;
 });
 
-/** The page on the glass host, its fetches answered from the fixture, every request recorded. */
 async function open(hash = '#deck') {
   const window = new Window({
     url: 'https://glass.test/' + hash,
@@ -61,7 +53,6 @@ async function open(hash = '#deck') {
     if (init.method === 'POST') return answer(200, { ok: true });
     return answer(404, { error: 'route not found' });
   };
-  // The poll and presence intervals never run on their own here; the first poll is enough.
   w.setInterval = () => 0;
   w.clearInterval = () => {};
   const settle = async () => {

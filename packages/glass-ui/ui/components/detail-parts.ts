@@ -6,7 +6,6 @@ import { LinkedText } from './links.js';
 
 export const Ago = (at: string | undefined): Children => at && html`${Age(at)} ago`;
 
-/** Metadata shares centered items and separators wherever it appears. */
 export function MetaLine({
   items,
   class: cls = 'view-meta',
@@ -23,7 +22,6 @@ export function MetaLine({
   ])}</span>`;
 }
 
-/** Known harness, model and mode; older records omit fields they never observed. */
 export function WorkerLine({ worker }: { worker: Partial<WorkerMetadata> }): Children {
   return html`<${MetaLine} class="view-worker" items=${[
     worker.harness && html`<${HarnessIcon} harness=${worker.harness} /> ${harnessLabel(worker.harness)}`,
@@ -33,7 +31,6 @@ export function WorkerLine({ worker }: { worker: Partial<WorkerMetadata> }): Chi
   ]} />`;
 }
 
-/** Existing mail envelopes, with their delivery receipts and sender, newest first. */
 export function ViewMessages({ messages, file }: { messages: GlassMessage[]; file: (name: string) => string }) {
   if (!messages.length) return null;
   return html`<section class="view-messages"><h4>Messages</h4>${[...messages].reverse().map((message) => html`<article class="msg"><div class="hdr">${message.from !== 'unknown' && `from ${message.from} · `}<span class=${message.state === 'pending' ? 'warn' : 'ok'}>${message.state}</span>${message.at && html` · ${Ago(message.at)}`}</div><div>${LinkedText(message.text)}</div>${message.attachments?.length ? attachmentRows(message.attachments, file) : null}</article>`)}</section>`;

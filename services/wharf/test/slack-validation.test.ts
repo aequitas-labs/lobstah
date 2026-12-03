@@ -8,12 +8,6 @@ import { authFixtures } from './auth-fixture.js';
 import { GLASS_CARD_FAMILIES } from '../../../packages/core/src/backend-model.js';
 import type { GlassCard, GlassCardAction, WharfDocument, WharfHumanRequest } from '../../../packages/core/src/backend-model.js';
 
-/**
- * The plan's step 4 gates, end to end on one account: every family and
- * action, glass/Slack races, wrong-owner and stale callbacks, Slack outages,
- * a sleeping helm, replays, and the same helm wakes whichever surface
- * answered.
- */
 let sequence = 0;
 const person = 'test-helm-a';
 const call = (path: string, body?: unknown, token = person, session = 'helm') => SELF.fetch(`https://state.test/v1/accounts/a/${path}`, {
@@ -42,7 +36,6 @@ beforeEach(async () => {
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   posted = []; slackDown = false;
@@ -52,7 +45,6 @@ beforeEach(async () => {
     const url = input instanceof Request ? input.url : String(input);
     if (!url.startsWith('https://slack.com/api/')) return real(input, init);
     if (slackDown) return new Response('upstream error', { status: 503 });
-    // Each message's star is slack-ingress.test.ts's: these tests count messages.
     if (url.endsWith('/reactions.add')) return Response.json({ ok: true });
     posted.push({ method: url.slice('https://slack.com/api/'.length), body: JSON.parse(String(init?.body)) });
     return Response.json({ ok: true, ts: `1800000000.${String(++n).padStart(6, '0')}` });
@@ -72,7 +64,6 @@ async function helm() {
   expect((await call('helm/take', { session: 'seat', take: true }, b.token, 'seat')).status).toBe(200);
   return b;
 }
-/** A boat's card names the grounds: the wharf knows the grounds, and a DM still goes to the helm. */
 async function knownGrounds(grounds: string) {
   const reader = await boat(`${grounds}-boat`, ['read']);
   const card = { family: 'notice', key: `${grounds}-nightly`, grounds, title: `Nightly build passed on ${grounds}`, stateHash: '1', sourceAt: new Date().toISOString(), quiet: true };
@@ -82,10 +73,8 @@ async function decision(b: { token: string }, id: string) {
   await call('documents', { id, kind: 'decision', grounds: 'away', title: 'Keep the PR cache?', options: ['Keep the cache', 'Drop the cache'] }, b.token, 'seat');
   await call(`documents/${id}/publish`, {}, b.token, 'seat');
 }
-/** The newest message of each card, as Slack last received it, by card id. */
 async function messages(): Promise<Map<string, Posted>> {
   const rows = await sql('SELECT card, ts FROM slack_deliveries WHERE ts IS NOT NULL') as Array<{ card: number; ts: string }>;
-  // The stub answers the k-th Slack call with ts …k: a post is known by that, an edit by the ts it names.
   const latest = new Map<string, Posted>();
   posted.forEach((p, k) => {
     const ts = p.method === 'chat.postMessage' ? `1800000000.${String(k + 1).padStart(6, '0')}` : p.method === 'chat.update' ? p.body.ts : undefined;
@@ -97,7 +86,6 @@ const buttons = (m: Posted) => m.body.blocks.filter((b) => b.type === 'actions')
 const section = (m: Posted) => m.body.blocks.find((b) => b.type === 'section')?.text?.text ?? '';
 const decisionEvents = async () => (await sql("SELECT count(*) AS n FROM events WHERE kind='decision-answer'"))[0]!.n;
 
-// Every card is posted at Slack's pace, about one a second to a conversation.
 it('every family renders within Slack’s limits; each action is a control here or named as the glass’s', { timeout: 60_000 }, async () => {
   const b = await helm(); await decision(b, 'pick');
   const fisher = await boat('fisher', ['work', 'read']);
@@ -118,7 +106,6 @@ it('every family renders within Slack’s limits; each action is a control here 
     expect(m.body.blocks[0]!.text!.text.length).toBeLessThanOrEqual(SLACK_BUDGET.title);
     expect(section(m).length).toBeLessThanOrEqual(SLACK_BUDGET.section);
     expect(m.body.text.length).toBeLessThanOrEqual(SLACK_BUDGET.fallback);
-    // Only plain-text fields carry the raw words; everything Slack parses has them escaped.
     expect(m.body.text).not.toMatch(/<!channel>|<@U9>/);
     expect(JSON.stringify(m.body.blocks.filter((b) => b.type !== 'header'))).not.toMatch(/<!channel>|<@U9>/);
     const labels = buttons(m).map((e) => e.text.text);
@@ -243,7 +230,6 @@ it('disconnecting stops queued deliveries, old buttons and pending boat answers'
   const handle = (await sql("SELECT handle FROM slack_actions WHERE action=?", JSON.stringify({ kind: 'allow-once' })))[0]!.handle as string;
   await press(handle);
   expect(await (await call('cards/answers', undefined, b.token)).json()).toHaveLength(1);
-  // Disconnect, as the glass does it: D1 first, then the account.
   await env.AUTH_DB.prepare('UPDATE slackLink SET revokedAt=? WHERE person=?').bind(new Date().toISOString(), 'a').run();
   await env.ACCOUNTS.getByName('a').linkSlack('a', null);
   await press(handle);

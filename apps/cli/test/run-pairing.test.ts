@@ -13,13 +13,6 @@ import { RunRegistry } from '../src/run-exec.js';
 import { SoftPasskey } from './fixtures/soft-passkey.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Pairing a phone's passkey with a boat (ume 2ec9c88b-193, intent
- * run-access): `lobstah run passkey add --hosted` issues one code, and the
- * boat takes a passkey for the hosted glass only under that code, within
- * five minutes, once, from a ceremony whose origin is the hosted glass.
- */
-
 const GLASS = 'https://glass.test';
 
 let home: string;
@@ -65,7 +58,6 @@ function call(url: string, init: { method?: string; body?: unknown; headers?: Re
   });
 }
 
-/** A relayed request, as the boat's mirror loop posts it to its own glass. */
 async function relayed(kind: string, payload: unknown) {
   const token = (await call('/data')).json.focusToken as string;
   return call('/requests', { method: 'POST', body: { kind, payload }, headers: { Origin: `http://127.0.0.1:${port}`, 'x-lobstah-token': token, 'x-lobstah-relay': 'wharf' } });
@@ -132,9 +124,7 @@ describe('pairing through the relay', () => {
       expect.objectContaining({ credentialId: passkey.credentialId.toString('base64url'), publicKey: passkey.spki.toString('base64url'), origin: GLASS, rpId: 'glass.test' }),
     ]);
     expect(readRunPasskeys(passkeysFile)).toEqual([]);
-    // The snapshot counts it, never shows it.
     expect((await call('/data')).json.runPasskeys).toMatchObject({ count: 0, hosted: 1 });
-    // The code worked once.
     expect((await pair(code)).status).toBe(403);
   });
 
@@ -147,19 +137,16 @@ describe('pairing through the relay', () => {
   });
 
   it('refuses a passkey made anywhere but the hosted glass', async () => {
-    // A ceremony on the local glass (origin localhost) or for another relying party can't pair.
     const code = issuePairing(GLASS, Date.now(), pairFile);
     expect((await pair(code, new SoftPasskey('glass.test'), `http://localhost:${port}`)).status).toBe(403);
     expect((await pair(code, new SoftPasskey('evil.test'))).status).toBe(403);
     expect(readRunPasskeys(hostedFile)).toEqual([]);
-    // A failed attempt doesn't spend the code; a good one still pairs.
     expect((await pair(code)).status).toBe(201);
   });
 
   it('takes no challenge but the pairing’s own', async () => {
     const code = issuePairing(GLASS, Date.now(), pairFile);
     const passkey = new SoftPasskey('glass.test');
-    // A Mac registration challenge, or another pairing's, can't stand in for this pairing's.
     for (const scope of [{ kind: 'register' as const }, { kind: 'pair' as const, code: 'y'.repeat(24) }]) {
       const res = await relayed('run-pair-register', { pair: code, registration: passkey.register(challenges.issue(scope), GLASS) });
       expect(res.status).toBe(403);

@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 
-/** A process identity and its listening TCP ports, from one OS snapshot. */
 export interface ServerProcess {
   pid: number;
   parentPid: number;
@@ -11,7 +10,6 @@ export interface ServerProcess {
   ports: number[];
 }
 
-/** Running container metadata; only host bind mounts establish ownership. */
 export interface WorktreeContainer {
   id: string;
   name: string;
@@ -21,10 +19,8 @@ export interface WorktreeContainer {
   ports: number[];
 }
 
-/** A tmux pane's owning shell, without touching the tmux server process. */
 export interface ServerPane { session: string; pid: number }
 
-/** Inspection failures are visible and never authorize stopping an unknown target. */
 export interface ServerInventory {
   processes: ServerProcess[];
   containers: WorktreeContainer[];
@@ -32,7 +28,6 @@ export interface ServerInventory {
   warnings: string[];
 }
 
-/** All external effects are injected so tests never inspect or signal real processes. */
 export interface ServerRuntime {
   inspect(): ServerInventory;
   signal(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void;
@@ -41,25 +36,25 @@ export interface ServerRuntime {
   wait(ms: number): Promise<void>;
 }
 
-/** Run bounded, read-only inventory commands without a shell. */
-function read(command: string, args: string[], timeout = 10_000): string {
+const INVENTORY_COMMAND_TIMEOUT_MS = 10_000;
+
+function read(command: string, args: string[], timeout = INVENTORY_COMMAND_TIMEOUT_MS): string {
   return execFileSync(command, args, {
     encoding: 'utf8', timeout, maxBuffer: 32 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
   });
 }
 
-/** lsof returns 1 for an empty selection; other failures must remain visible. */
 function lsof(args: string[]): string {
   try { return read('lsof', args); }
   catch (error) {
     const failure = error as { status?: number; stdout?: string; stderr?: string };
-    if (failure.status === 1 && !String(failure.stderr ?? '').trim()) return String(failure.stdout ?? '');
+    const emptySelection = failure.status === 1 && !String(failure.stderr ?? '').trim();
+    if (emptySelection) return String(failure.stdout ?? '');
     throw error;
   }
 }
 
-/** Parse field-mode lsof output, including cwd paths containing spaces. */
 export function parseLsof(output: string): Map<number, string[]> {
   const fields = new Map<number, string[]>();
   let pid = 0;
@@ -70,7 +65,6 @@ export function parseLsof(output: string): Map<number, string[]> {
   return fields;
 }
 
-/** Parse the portable macOS/Linux ps columns; retain the OS start time as identity. */
 export function parseServerProcesses(output: string, cwdOutput: string, listenerOutput: string): ServerProcess[] {
   const directories = parseLsof(cwdOutput);
   const listeners = parseLsof(listenerOutput);
@@ -97,7 +91,6 @@ interface DockerInspection {
   NetworkSettings?: { Ports?: Record<string, { HostPort: string }[] | null> };
 }
 
-/** Convert docker inspect JSON; named volumes and container-internal working dirs prove nothing. */
 export function parseWorktreeContainers(output: string): WorktreeContainer[] {
   return (JSON.parse(output) as DockerInspection[]).filter((item) => item.State.Running).map((item) => ({
     id: item.Id, name: item.Name.replace(/^\//, ''), startedAt: item.State.StartedAt,
@@ -107,7 +100,6 @@ export function parseWorktreeContainers(output: string): WorktreeContainer[] {
   }));
 }
 
-/** Production effects. Windows keeps process cleanup disabled; Docker inspection still works. */
 export const serverRuntime: ServerRuntime = {
   inspect() {
     const inventory: ServerInventory = { processes: [], containers: [], panes: [], warnings: [] };
@@ -125,7 +117,7 @@ export const serverRuntime: ServerRuntime = {
           const match = /^(\$\d+)\t(\d+)$/.exec(line);
           return match ? [{ session: match[1]!, pid: Number(match[2]) }] : [];
         });
-      } catch { /* tmux is optional; process groups can still be stopped safely. */ }
+      } catch { }
     }
     try {
       const ids = read('docker', ['ps', '-q', '--no-trunc']).trim().split(/\s+/).filter(Boolean);

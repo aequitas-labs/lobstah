@@ -20,19 +20,8 @@ import { RUN_KEY, glassRun, runCardFleet } from './fixtures/run-card.js';
 import { SoftPasskey } from './fixtures/soft-passkey.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A line typed into an interactive run on the hosted glass, end to end: the
- * glass page's own code seals and signs it, a relay posts it to a real boat
- * glass as the boat's wharf mirror does (`X-Lobstah-Relay: wharf`), and the
- * boat writes it into the script's terminal. The phone's passkey is a
- * software authenticator for the hosted glass's origin.
- */
-
-/** The hosted glass's origin, which the phone's passkey was paired for. */
 const HOSTED_ORIGIN = 'https://glass.test';
-/** The boat's id on the hosted glass: a card that names it is a hosted run. */
 const BOAT = 'studio';
-/** The script the dispatch names: it waits for one line and prints what it got. */
 const READ_ONE_LINE = '#!/bin/bash\nread -r -p "Continue? " answer\necho "got:$answer"\n';
 
 let home: string;
@@ -41,7 +30,6 @@ let boatPort: number;
 let runs: RunRegistry;
 let phone: SoftPasskey;
 let pages: GlassDom[] = [];
-/** The cards each test made, stopped after it if still running. */
 let cardKeys: string[] = [];
 
 beforeEach(async () => {
@@ -77,7 +65,6 @@ afterEach(async () => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** One HTTP call to the boat's glass. */
 function boatCall(url: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; body: unknown }> {
   return new Promise((resolve, reject) => {
     const host = `127.0.0.1:${boatPort}`;
@@ -91,16 +78,10 @@ function boatCall(url: string, init: { method?: string; body?: string; headers?:
   });
 }
 
-/** The boat's own snapshot, as its mirror reads it. */
 async function boatSnapshot(): Promise<GlassSnapshot> {
   return (await boatCall('/data')).body as GlassSnapshot;
 }
 
-/**
- * The wharf relay as the boat's mirror carries it out (wharf-mirror.ts): the
- * hosted page's request, posted to the boat's glass with the boat's own page
- * token and marked as relayed.
- */
 async function relayToBoat(body: string): Promise<{ status: number; body: unknown }> {
   const token = (await boatSnapshot()).focusToken!;
   const host = `127.0.0.1:${boatPort}`;
@@ -111,7 +92,6 @@ async function relayToBoat(body: string): Promise<{ status: number; body: unknow
   });
 }
 
-/** An interactive run card on the boat, for `script`. */
 function interactiveCard(script: string): { key: string; run: GlassRunCard } {
   const file = path.join(home, 'card.sh');
   fs.writeFileSync(file, script);
@@ -121,12 +101,6 @@ function interactiveCard(script: string): { key: string; run: GlassRunCard } {
   return { key: meta.key, run: glassRun(script, { ...prepared.card, inputs: [], boat: BOAT }) };
 }
 
-/**
- * The hosted glass page showing the boat's card, with the seal key the boat
- * publishes unless `sealKey` names another. Its requests go through the
- * relay; the phone's passkey answers the boat's challenge for the hosted
- * origin. The returned `fleet` is the snapshot the page shows.
- */
 async function hostedPage(card: { key: string; run: GlassRunCard }, options: { sealKey?: string } = {}) {
   const boatCard = (await boatSnapshot()).decisions.find((d) => d.key === card.key)!;
   const sealKey: string | undefined = options.sealKey ?? boatCard.run?.sealKey;
@@ -158,7 +132,6 @@ async function hostedPage(card: { key: string; run: GlassRunCard }, options: { s
   return { g, fleet };
 }
 
-/** Wait, without settling the page: the run's output poll keeps a timer pending while it runs. */
 async function until<T>(what: string, get: () => T | null | undefined | false | Promise<T | null | undefined | false>): Promise<T> {
   for (let i = 0; i < 200; i++) {
     const got = await get();
@@ -168,13 +141,11 @@ async function until<T>(what: string, get: () => T | null | undefined | false | 
   throw new Error(`timed out waiting for ${what}`);
 }
 
-/** The run's output as the boat holds it. */
 async function boatOutput(key: string): Promise<string> {
   const relayed = await relayToBoat(JSON.stringify({ kind: 'run-output', payload: { key, after: 0 } }));
   return String((relayed.body as { text?: string }).text ?? '');
 }
 
-/** Type a line into the card's console and press Enter, as the phone's keyboard does. */
 async function typeLine(g: GlassDom, text: string): Promise<void> {
   const field = await until('the console line', () => g.$('#doverlay .runlinein') as HTMLInputElement | null);
   field.value = text;
@@ -183,7 +154,6 @@ async function typeLine(g: GlassDom, text: string): Promise<void> {
   g.$('#doverlay .runlinein')!.dispatchEvent(new g.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as unknown as Event);
 }
 
-// An interactive card needs expect(1), which macOS ships and CI's Linux runners don't.
 describe.skipIf(process.platform === 'win32' || !fs.existsSync('/usr/bin/expect'))('typing into an interactive run from the hosted glass', () => {
   it('delivers y and Enter from the page to the script, through the relay', async () => {
     const card = interactiveCard(READ_ONE_LINE);
@@ -199,12 +169,10 @@ describe.skipIf(process.platform === 'win32' || !fs.existsSync('/usr/bin/expect'
     const { g, fleet } = await hostedPage(card);
     (g.$('#doverlay .runbtn') as HTMLButtonElement).click();
     await until('the prompt', async () => (await boatOutput(card.key)).includes('Continue?'));
-    // The boat's next snapshot no longer lists the card as standing, while its run still waits.
     g.serve({ ...fleet, attention: [], decisions: [] });
     await g.poll();
     await typeLine(g, 'y');
     await until('the answer', async () => (await boatOutput(card.key)).includes('got:y'));
-    // The line crossed the relay sealed, never in the clear.
     const lines = g.posts().filter((p) => (JSON.parse(p.body) as { kind: string }).kind === 'run-line');
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0]!.body).payload).toMatchObject({ seq: 0, secret: false, sealed: expect.any(Object) });
@@ -214,7 +182,6 @@ describe.skipIf(process.platform === 'win32' || !fs.existsSync('/usr/bin/expect'
   it("says why on the page, keeps the answer to send again, and logs the run id when the boat can't take the line", async () => {
     const logged = vi.spyOn(console, 'info');
     const card = interactiveCard(READ_ONE_LINE);
-    // A seal key that isn't the boat's: the boat can't open the line.
     const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const { g } = await hostedPage(card, { sealKey: (publicKey.export({ format: 'der', type: 'spki' }) as Buffer).toString('base64url') });
     (g.$('#doverlay .runbtn') as HTMLButtonElement).click();

@@ -75,7 +75,7 @@ describe('unacknowledged trap claims', () => {
     const notice = notices()[0]!;
     const future = new Date(Date.now() + 1_000).toISOString();
     const wakes = noticeWakes({ sessionId: 'new-helm', grounds: 'fleet', repos: ['web'], signedOnAt: future, heartbeatAt: future, wakesFrom: future })!;
-    expect(wakes(notice)).toBe(true); // still standing when a new helm signs on
+    expect(wakes(notice)).toBe(true);
     appendStatus('bait', 'work', 'working', 'starting', undefined, undefined, true);
     expect(noticeStands(notice)).toBe(false);
     expect(wakes(notice)).toBe(false);

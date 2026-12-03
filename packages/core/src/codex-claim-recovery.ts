@@ -6,26 +6,11 @@ import { cancelRequested } from './queue.js';
 import { listTraps, needsFreshTrapSession, releaseCatch, trapRepoLabel, unreportedTrapBait, type TrapRegistration } from './soak.js';
 import { postNotice } from './notices.js';
 
-/**
- * A Codex trap can claim work and never read it. Its `soak --wait` claims
- * the dispatch and prints the brief, but when the model ran that listener as
- * a background command and ended its turn, Codex drops the output into the
- * finished turn and starts no new one: the session sits idle with a claim it
- * never saw. Claude starts a turn when a background task ends, so this is
- * Codex's alone.
- *
- * The daemon watches each Codex trap's claim until its worker reports for
- * it. After `wakeAfterMs` it wakes the session once (see the CLI's
- * codex-claim-watch); `releaseAfterMs` after that wake it gives the claim
- * back to the queue and tells the helm. A cancel that arrives before the
- * first report finalizes at once: nobody is reading it.
- */
 export type UnacknowledgedClaimStep =
   | { kind: 'wake'; trap: TrapRegistration; dispatchId: string }
   | { kind: 'release'; trap: TrapRegistration; dispatchId: string }
   | { kind: 'cancel'; trap: TrapRegistration; dispatchId: string };
 
-/** When the daemon woke a trap for one claim. A new claim starts over. */
 interface ClaimWake {
   dispatchId: string;
   claimAt: string;
@@ -42,7 +27,6 @@ function readWake(trapId: string): ClaimWake | undefined {
   }
 }
 
-/** Record that the daemon woke `trap` for its current claim, so it wakes once and releases later. */
 export function recordClaimWake(trap: TrapRegistration, dispatchId: string, claimAt: string, now = Date.now()): void {
   const file = wakeFile(trap.trapId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -51,7 +35,6 @@ export function recordClaimWake(trap: TrapRegistration, dispatchId: string, clai
   atomicRenameSync(tmp, file);
 }
 
-/** The step each Codex trap's unacknowledged claim needs now, if any. */
 export function unacknowledgedCodexClaims(now: number, opts: { wakeAfterMs: number; releaseAfterMs: number }): UnacknowledgedClaimStep[] {
   const steps: UnacknowledgedClaimStep[] = [];
   for (const trap of listTraps()) {
@@ -62,7 +45,8 @@ export function unacknowledgedCodexClaims(now: number, opts: { wakeAfterMs: numb
       steps.push({ kind: 'cancel', trap, dispatchId: bait.id });
       continue;
     }
-    if (needsFreshTrapSession(bait.descriptor) || trapUsageLimit(trap)) continue; // Keep limited claims sticky until reset or an explicit swap.
+    const keepClaimSticky = needsFreshTrapSession(bait.descriptor) || trapUsageLimit(trap);
+    if (keepClaimSticky) continue;
     const claimedAt = Date.parse(bait.claim.at);
     if (!Number.isFinite(claimedAt)) continue;
     const wake = readWake(trap.trapId);
@@ -76,11 +60,6 @@ export function unacknowledgedCodexClaims(now: number, opts: { wakeAfterMs: numb
   return steps;
 }
 
-/**
- * Give an unacknowledged claim back to the queue (or finalize it when a
- * cancel stands) and tell the helm once. The trap stays signed on: it may
- * only have missed this one brief.
- */
 export function releaseUnacknowledgedClaim(step: Extract<UnacknowledgedClaimStep, { kind: 'release' | 'cancel' }>): { requeued?: string; finalized?: string } {
   const result = releaseCatch(step.trap);
   fs.rmSync(wakeFile(step.trap.trapId), { force: true });

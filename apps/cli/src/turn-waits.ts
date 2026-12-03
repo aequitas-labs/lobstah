@@ -33,35 +33,12 @@ import {
 import type { Lane, StatusEntry, TrapRegistration, TurnWait } from '@lobstah/core';
 import { throwTrap } from './throw.js';
 
-/**
- * The owner's half of the turn-end contract (packages/core/src/turn-owner.ts):
- * the daemon runs every wait another tool registered with a lobstah trap.
- *
- * - Each registration becomes a record here, tied to the trap and to the
- *   dispatch it works when it registers. The record outlives the trap, so a
- *   wait for a trap that went away still runs.
- * - Each record's `wait` runs as one child process at a time, with `{cursor}`
- *   filled in. When it prints a line, lobstah wakes the session with a
- *   pointer to `read`, never the content: a live trap through its inbox, a
- *   trap that's gone through a re-throw of its owner, with its recorded park context.
- * - A pointer the trap hasn't read after STALE_MS raises one helm notice:
- *   nobody is listening.
- * - A record ends when its registration file is removed while the trap is
- *   live, or when its dispatch has finished.
- */
-
-/** How long a pointer may sit unread before the helm hears. */
 export const STALE_MS = 15 * 60_000;
-/**
- * How a wait that printed nothing ended: exit 0 or 2 is a quiet timeout (2 is
- * a common "timed out" code), a signal is the daemon
- * stopping it, and any other exit code is a failure, however long it ran.
- */
 const QUIET_EXITS: ReadonlySet<number> = new Set([0, 2]);
-/** Backoff after a failed wait: 5 s, doubling, at most 5 minutes. */
-const backoffMs = (failures: number): number => Math.min(300_000, 5_000 * 2 ** Math.max(0, failures - 1));
+const FAILED_WAIT_FIRST_BACKOFF_MS = 5_000;
+const FAILED_WAIT_MAX_BACKOFF_MS = 300_000;
+const backoffMs = (failures: number): number => Math.min(FAILED_WAIT_MAX_BACKOFF_MS, FAILED_WAIT_FIRST_BACKOFF_MS * 2 ** Math.max(0, failures - 1));
 
-/** Context recorded by the waiting dispatch and tool, replayed as text without interpreting its source. */
 export interface DispatchParkContext {
   report?: StatusEntry;
   instructions?: string;
@@ -71,7 +48,6 @@ export interface TurnWaitRecord {
   key: string;
   session: string;
   trapId: string;
-  /** The dispatch the trap worked when the wait registered. */
   dispatch?: string;
   from: string;
   wait: string;
@@ -79,15 +55,11 @@ export interface TurnWaitRecord {
   cwd: string;
   cursor?: string;
   registeredAt: string;
-  /** The dispatch report and opaque tool instructions captured while it parked. */
   parkContext?: DispatchParkContext;
-  /** Consecutive failed runs, and when the next run may start. */
   failures?: number;
   nextRunAt?: string;
   lastError?: string;
-  /** The last pointer delivered to a live trap: the inbox it went to and its file. */
   pointer?: { inbox: string; lane: Lane; file: string; at: string; staleNoticed?: boolean };
-  /** Failed owner starts back off independently of the wait process. */
   ownerRestart?: { failures: number; nextAttemptAt: string; lastError: string };
 }
 
@@ -124,7 +96,6 @@ function writeRecord(r: TurnWaitRecord): void {
 
 const removeRecord = (key: string): void => fs.rmSync(recordPath(key), { force: true });
 
-/** The tools that have ever registered a wait with a trap, for doctor: one name per line. */
 const seenToolsPath = (): string => path.join(turnWaitsDir(), 'tools.seen');
 
 export function readSeenTurnTools(): Set<string> {
@@ -143,7 +114,6 @@ function noteSeenTool(tool: string): void {
   fs.writeFileSync(seenToolsPath(), [...seen].sort().join('\n') + '\n');
 }
 
-/** A dispatch that has finished, or no longer exists. */
 function dispatchEnded(id: string): boolean {
   const lane = laneOf(id);
   if (!lane) return true;
@@ -151,7 +121,6 @@ function dispatchEnded(id: string): boolean {
   return last !== undefined && TERMINAL_VERBS.includes(last);
 }
 
-/** Resolve the dispatch's current trap claim or sticky address before its original registration. */
 export function turnWaitOwnerId(record: TurnWaitRecord): string {
   const lane = record.dispatch ? laneOf(record.dispatch) : undefined;
   const claim = record.dispatch && lane ? readSessionClaim(record.dispatch, lane) : undefined;
@@ -160,14 +129,12 @@ export function turnWaitOwnerId(record: TurnWaitRecord): string {
   return address?.startsWith('wt:') ? address.slice(3) : record.trapId;
 }
 
-/** A live owner must still hold this dispatch; a later catch never receives an earlier catch's wake. */
 function liveTrap(record: TurnWaitRecord): TrapRegistration | undefined {
   const trap = readTrap(turnWaitOwnerId(record));
   if (record.dispatch) return trap?.claimed === record.dispatch && hasOpenCatch(trap) ? trap : undefined;
   return trap?.sessionId === record.session ? trap : undefined;
 }
 
-/** Capture a dispatch's latest waiting report and any recovery text supplied by the tool. */
 function savedParkContext(dispatch: string | undefined, instructions: string | undefined): DispatchParkContext {
   const lane = dispatch ? laneOf(dispatch) : undefined;
   const report = dispatch && lane ? readStatusLog(dispatch, lane).filter(entry =>
@@ -175,11 +142,6 @@ function savedParkContext(dispatch: string | undefined, instructions: string | u
   return { ...(report ? { report } : {}), ...(instructions !== undefined ? { instructions } : {}) };
 }
 
-/**
- * Bring the records in line with the registrations on disk. A new
- * registration gets a record; one whose file is gone while its trap is live
- * ends; one whose dispatch has finished ends. Returns the keys that ended.
- */
 export function syncTurnWaitRecords(now = Date.now()): string[] {
   const ended: string[] = [];
   const traps = new Map(listTraps().map((t) => [t.sessionId, t]));
@@ -220,7 +182,6 @@ export function syncTurnWaitRecords(now = Date.now()): string[] {
   }
   const records = readTurnWaitRecords();
   for (const r of records) {
-    // Once the new session registers the same wait, only its watcher runs.
     const superseded = records.some((next) => next.key !== r.key &&
       next.dispatch === r.dispatch && next.from === r.from && next.read === r.read &&
       next.session === readTrap(next.trapId)?.sessionId && next.session !== r.session);
@@ -234,17 +195,10 @@ export function syncTurnWaitRecords(now = Date.now()): string[] {
   return ended;
 }
 
-/** The one-line pointer a wake carries. */
 export function pointerText(r: Pick<TurnWaitRecord, 'from' | 'read'>, summary: string | undefined): string {
   return `${r.from} has something new${summary ? `: ${summary}` : ''}. Run \`${r.read}\` to see it.`;
 }
 
-/**
- * One line a wait printed. Records its cursor, then wakes the session:
- * a live trap gets the pointer in its dispatch's inbox (or its own, between
- * dispatches). A missing owner's pointer stays in that dispatch's inbox for
- * its re-thrown trap, with the saved park context. Never creates a new dispatch.
- */
 export function deliverTurnWaitLine(key: string, line: string, now = Date.now()): 'inbox' | 'trap' | 'dropped' {
   const r = readRecord(key);
   if (!r) return 'dropped';
@@ -274,10 +228,6 @@ export function deliverTurnWaitLine(key: string, line: string, now = Date.now())
   return outcome;
 }
 
-/**
- * One helm notice per pointer a live trap hasn't read after STALE_MS: the
- * trap has stopped receiving. Returns the keys it noticed.
- */
 export function noticeUnreadPointers(now = Date.now()): string[] {
   const noticed: string[] = [];
   for (const r of readTurnWaitRecords()) {
@@ -298,7 +248,6 @@ export function noticeUnreadPointers(now = Date.now()): string[] {
   return noticed;
 }
 
-/** The saved waiting report and tool context, shown to the replacement trap as recovery instructions. */
 export function parkContextText(record: Pick<TurnWaitRecord, 'dispatch' | 'cwd' | 'read' | 'parkContext'>): string {
   const report = record.parkContext?.report;
   return [
@@ -313,37 +262,27 @@ export function parkContextText(record: Pick<TurnWaitRecord, 'dispatch' | 'cwd' 
   ].join('\n');
 }
 
-/** Preserve every tool's recorded context when several waits belong to the same dispatch. */
 function dispatchParkContextText(record: Pick<TurnWaitRecord, 'dispatch' | 'cwd' | 'read' | 'parkContext'>): string {
   const otherContexts = readTurnWaitRecords().filter(other => other.dispatch === record.dispatch &&
     (other.cwd !== record.cwd || other.read !== record.read)).map(parkContextText);
   return [...new Set([parkContextText(record), ...otherContexts])].sort().join('\n\n');
 }
 
-/** What starts a wait: injectable for tests. `env` adds to the daemon's environment. */
 export type SpawnWait = (command: string, cwd: string, env: Readonly<Record<string, string>>) => ChildProcess;
 const spawnWait: SpawnWait = (command, cwd, env) => spawn(command, { shell: true, cwd: fs.existsSync(cwd) ? cwd : undefined, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 
-/** Bring back the existing trap through its normal interactive launch path, never a runner fork. */
 export type RethrowTurnWaitTrap = (trapId: string) => Promise<void>;
 const rethrowTurnWaitTrap: RethrowTurnWaitTrap = async (trapId) => {
   await throwTrap({ cfg: loadConfig(), address: `wt:${trapId}` });
 };
 
-/** Dependencies for restarting a missing owner; wait process injection remains separate. */
 export interface TurnWaitOptions {
   rethrow?: RethrowTurnWaitTrap;
 }
 
-/**
- * The daemon's turn-waits pass: sync the records, start each due wait that
- * isn't running, stop the ones whose record ended, and notice unread
- * pointers. `children` lives across passes.
- */
 export function createTurnWaits(start: SpawnWait = spawnWait, options: TurnWaitOptions = {}): { pass: (now: number, log: (m: string) => void) => void; children: Map<string, ChildProcess> } {
   const children = new Map<string, ChildProcess>();
   const restarting = new Set<string>();
-  // A wait outlives no daemon: the next one starts it again.
   process.once('exit', () => {
     for (const child of children.values()) child.kill();
   });
@@ -355,7 +294,6 @@ export function createTurnWaits(start: SpawnWait = spawnWait, options: TurnWaitO
     }
     for (const r of readTurnWaitRecords()) {
       if (children.has(r.key) || (r.nextRunAt && Date.parse(r.nextRunAt) > now)) continue;
-      // Resolve the project on every attempt, including retries of existing failed records.
       const child = start(turnWaitCommand(r.wait, r.cursor), r.cwd, toolProjectEnv(r.session, r.from));
       children.set(r.key, child);
       let buffered = '';

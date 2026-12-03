@@ -9,17 +9,10 @@ import { mirrorReadAllowed } from '../../../packages/core/src/backend-model.js';
 import { acceptanceFleet, NOW } from './fixtures/glass-snapshots.js';
 import { snapshot as wharfAccount } from './fixtures/wharf-glass.js';
 
-/**
- * The hosted glass on several mirror boats: one fleet, with no picker. Each
- * row says its boat; each call goes to the row's boat only; an asleep boat's
- * rows are read-only; ↗ Open shows only for the boat this browser runs on.
- */
-
 const DESKTOP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15';
 const NORTH = { boat: 'boat-north', name: 'north', port: 4949, id: 'mirror-north' };
 const SOUTH = { boat: 'boat-south', name: 'south', port: 4950, id: 'mirror-south' };
 
-/** One boat's glass: the acceptance fleet, its ids and trap made its own. */
 function boatFleet(tag: 'n' | 's'): GlassFullSnapshot {
   const d = acceptanceFleet();
   const swap = (id: string) => `${tag}${id.slice(1)}`;
@@ -37,13 +30,10 @@ function boatFleet(tag: 'n' | 's'): GlassFullSnapshot {
   return d;
 }
 
-/** A report's markdown, as its boat's glass serves it. */
 const reportMarkdown = (tag: 'n' | 's') => `# ${tag} findings\n\nThe ${tag} boat found the cause.\n`;
 
-/** A card's attached draft, as its boat's glass serves it. */
 const draftMarkdown = (tag: 'n' | 's') => `# ${tag} reply\n\nThe ${tag} boat wrote this **draft**.\n`;
 
-/** What a boat puts: its /data body, without the page token, with where its glass listens. */
 const put = (tag: 'n' | 's', boat: typeof NORTH): GlassSnapshot => {
   const { focusToken: _token, ...body } = JSON.parse(pollBody(boatFleet(tag), NOW).body) as GlassSnapshot;
   return { ...body, mirror: { port: boat.port, id: boat.id } };
@@ -54,9 +44,7 @@ interface Hosted {
   settle: () => Promise<void>;
   relayed: Array<{ boat: string; read?: string; write?: { kind: string; payload: Record<string, unknown> } }>;
   focused: string[];
-  /** Every call the page made off the wharf's own origin. */
   offOrigin: string[];
-  /** Run the page's poll timer once, as its 2 s interval would. */
   tick: () => Promise<void>;
 }
 
@@ -68,7 +56,6 @@ afterEach(async () => {
   windows.length = 0;
 });
 
-/** The hosted glass on two mirror boats; `onBoat` is the boat whose glass answers the loopback probe, if any. */
 async function hosted(hash: string, opts: { onBoat?: typeof NORTH; southAt?: number; boats?: Array<[typeof NORTH, 'n' | 's']>; cards?: unknown[]; relay?: (call: Hosted['relayed'][number]) => Response | Promise<Response> | undefined } = {}): Promise<Hosted> {
   const window = new Window({
     url: 'https://glass.test/' + hash,
@@ -101,7 +88,6 @@ async function hosted(hash: string, opts: { onBoat?: typeof NORTH; southAt?: num
     }
     if (path === '/api/glass') return Response.json({ ...wharfAccount, requests: [], documents: [], workers: [] });
     if (path === '/api/glass/dispatches') return Response.json([]);
-    // The wharf's card store, holding what the boats restated.
     if (path === '/api/glass/cards') return Response.json(opts.cards ?? []);
     if (path === '/api/glass/mirror' || path.startsWith('/api/glass/mirror?')) {
       return Response.json({ boats: boats.map(([b, tag]) => ({ boat: b.boat, name: b.name, etag: tag.repeat(64), bytes: 1, at: new Date(b === SOUTH && opts.southAt !== undefined ? opts.southAt : NOW - 5_000).toISOString(), snapshot: put(tag, b) })) });
@@ -127,7 +113,6 @@ async function hosted(hash: string, opts: { onBoat?: typeof NORTH; southAt?: num
       if (call.write) return Response.json({ ok: true, id: 'request-1' }, { status: 201 });
       return Response.json({ error: 'not found' }, { status: 404 });
     }
-    // A read the page makes by URL (an image's src, a card's file): the same relay, as a GET.
     if (path.startsWith('/api/glass/mirror/read?')) {
       const query = new URL(path, 'https://glass.test').searchParams;
       const call = { boat: query.get('boat') ?? '', read: query.get('path') ?? '' };
@@ -168,7 +153,6 @@ describe('two mirror boats in one fleet', () => {
     expect(deck).toContain('n base?');
     expect(deck).toContain('s base?');
     expect(h.doc.querySelector('select[aria-label*="boat" i]')).toBeNull();
-    // The header names each boat and how fresh its snapshot is.
     const chips = Array.from(h.doc.querySelectorAll('.chip')).map(text);
     expect(chips.some((c) => c.startsWith('north · mirrored'))).toBe(true);
     expect(chips.some((c) => c.startsWith('south · mirrored'))).toBe(true);
@@ -188,7 +172,6 @@ describe('two mirror boats in one fleet', () => {
     expect(text(controls())).toContain('Publish: on');
     (h.doc.querySelector('#gearbtn') as HTMLElement).click();
     await h.settle();
-    // Device settings link to the boats' Configuration without showing helm chat here.
     expect(h.doc.querySelector('.settings-dialog')).not.toBeNull();
     expect(h.doc.querySelector('[data-helm-chat]')).toBeNull();
     expect(text(h.doc.querySelector('.settings-config a'))).toBe('Configuration');
@@ -227,7 +210,6 @@ describe('two mirror boats in one fleet', () => {
     const southRow = Array.from(h.doc.querySelectorAll('#dispatches tr.rowhead')).find((r) => text(r).startsWith('s'))!;
     (southRow as unknown as HTMLElement).click();
     await h.settle();
-    // The boat has not answered: polls come and go, and no second read is sent.
     for (let i = 0; i < 5; i++) await h.tick();
     expect(h.relayed.filter((c) => c.read?.startsWith('/data/dispatch/'))).toHaveLength(1);
     busy = true;
@@ -271,11 +253,9 @@ describe('two mirror boats in one fleet', () => {
     expect(south).toMatch(/south · mirrored 3m ago · asleep/);
     const rows = Array.from(h.doc.querySelectorAll('#dispatches tr.rowhead')).map(text);
     expect(rows.some((r) => r.includes('south (asleep) ·'))).toBe(true);
-    // On a phone, the helm pill's dot turns amber while a boat is asleep.
     expect(Array.from(h.doc.querySelectorAll('.helmpill .hdot')).map((dot) => dot.className)).toEqual(['hdot warn', 'hdot warn']);
     const awake = await hosted('#dispatches');
     expect(Array.from(awake.doc.querySelectorAll('.helmpill .hdot')).map((dot) => dot.className)).toEqual(['hdot ok', 'hdot ok']);
-    // Its card refuses an answer before anything is sent.
     const d = await hosted('#decision/' + encodeURIComponent('decision:s0000000'), { southAt: NOW - MIRROR_STALE_MS - 60_000 });
     (Array.from(d.doc.querySelectorAll('.dmodal .dopt'))[0] as unknown as HTMLElement).click();
     await d.settle();
@@ -288,7 +268,6 @@ describe('two mirror boats in one fleet', () => {
 
 describe('a mirrored boat’s standing card', () => {
   it('is listed once on the deck while the wharf’s card store also holds it', async () => {
-    // What the boat restated for the same decision its snapshot shows standing.
     const stored = { id: 'c1', source: 'boat:boat-north', family: 'decision', key: 'decision:n0000000', stateHash: 'n', revision: 1, sourceAt: new Date(NOW - 60_000).toISOString(),
       observedAt: new Date(NOW - 60_000).toISOString(), title: 'n base?', grounds: 'home', links: [], actions: [{ kind: 'answer', option: 'main' }, { kind: 'answer', option: 'feature' }] };
     const h = await hosted('#deck', { boats: [[NORTH, 'n']], cards: [stored] });
@@ -309,7 +288,6 @@ describe('a card attachment on the hosted glass', () => {
     expect(text(h.doc.querySelector('.dmodal .dfile-preview .mdpage h1'))).toBe('s reply');
     expect(text(h.doc.querySelector('.dmodal .dfile-preview .mdpage strong'))).toBe('draft');
     expect(h.relayed.filter((c) => c.read?.startsWith('/decision/'))).toEqual([{ boat: SOUTH.boat, read }]);
-    // The boat relays only the reads it lists: this is one of them.
     expect(mirrorReadAllowed(read)).toBe(true);
   });
 });
@@ -325,9 +303,7 @@ describe('a report on the hosted glass', () => {
       { boat: SOUTH.boat, read: `/report/${encodeURIComponent(key)}/meta` },
       { boat: SOUTH.boat, read: `/report/${encodeURIComponent(key)}/md` },
     ]);
-    // The boat relays only the reads it lists: these are two of them.
     for (const { read } of reads) expect(mirrorReadAllowed(read!), read).toBe(true);
-    // Showing it acks it on its own boat, as the local glass does.
     expect(h.relayed.filter((c) => c.write).map((c) => ({ boat: c.boat, write: c.write }))).toEqual([
       { boat: SOUTH.boat, write: { kind: 'report-viewed', payload: { key } } },
     ]);
@@ -352,8 +328,6 @@ describe('↗ Open from the hosted glass', () => {
     await h.settle();
     expect(h.focused).toHaveLength(1);
     expect(h.focused[0]).toMatch(/^n-/);
-    // The probe and focus are the page's only calls off the wharf, each to a boat's glass port on
-    // 127.0.0.1: the one loopback source the wharf's connect-src allows (services/wharf/src/glass-page.ts).
     expect(h.offOrigin.length).toBeGreaterThan(0);
     for (const url of h.offOrigin) expect(url, url).toMatch(/^http:\/\/127\.0\.0\.1:(4949|4950)\/api\/mirror\/(probe|focus\/[^/]+)$/);
     expect(h.relayed.filter((c) => c.write?.kind === 'focus')).toEqual([]);

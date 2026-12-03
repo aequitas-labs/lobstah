@@ -8,14 +8,12 @@ import { Button } from './button.js';
 
 type ProposalCard = Extract<DecisionCard, { kind: 'decision' }>;
 
-/** One changing rule: its sign, its harness, and the rule itself. */
 const change = (rule: PermissionRuleChange) => [
   html`<span class="psign" aria-label=${rule.action === 'add' ? 'add' : 'remove'}>${rule.action === 'add' ? '+' : '−'}</span>`,
   html`<span class="badge">${rule.harness === 'codex' ? 'Codex' : 'Claude'}</span>`,
   html`<code>${rule.harness === 'codex' ? rule.rule.join(' ') : rule.rule}</code>`,
 ];
 
-/** The person reads only the changing rules, may untick some, then approves or rejects through a dedicated action. */
 export function PermissionsProposalCard({ card, draft }: { card: ProposalCard; draft?: DecisionDraft }): ComponentChildren {
   const proposal = card.permissionsProposal!;
   const selected = draft?.proposalSelection ?? proposal.rules.map((rule) => rule.id);

@@ -25,7 +25,6 @@ afterEach(() => {
   removeTempDir(home);
 });
 
-/** Claude 2.1.329 queues this record before it can deliver the notification. */
 function completion(taskId: string, sessionId = session, status = 'completed', toolUseId = 'bash-task'): string {
   return JSON.stringify({ type: 'queue-operation', operation: 'enqueue', sessionId,
     content: `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>${status}</status>\n<summary>Background command finished</summary>\n</task-notification>` }) + '\n';
@@ -47,7 +46,6 @@ it.each(['completed', 'failed', 'killed'])('a task %s while Claude is parked wak
   expect(await park).toBe('woke');
   expect(JSON.parse(output.mock.calls.at(-1)![0])).toEqual({ decision: 'block', reason: expect.stringContaining('background task') });
   expect(readTrap(trapId)?.idleSince).toBeUndefined();
-  // Starting another park does not redeliver the same completion.
   expect(await soakPark(trapId, '0', false, transcript)).toBe('timeout');
 });
 

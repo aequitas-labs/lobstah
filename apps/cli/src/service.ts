@@ -8,11 +8,8 @@ export type ServiceKind = 'daemon' | 'pick' | 'glass';
 
 export interface ServiceSpec {
   kind: ServiceKind;
-  /** Absolute node binary — launchd/systemd get no shell environment. */
   nodePath: string;
-  /** Absolute path to lobstah's dist/main.js; empty for the compiled binary, which is its own entry. */
   entry: string;
-  /** PATH the service runs with; must reach git and the harness CLIs. */
   pathEnv: string;
   home: string;
   logDir: string;
@@ -72,15 +69,7 @@ WantedBy=default.target
 `;
 }
 
-/**
- * The PATH a service unit needs: node's own directory (nvm installs live
- * nowhere a fresh env can see), the usual user/system bins, and the homebrew
- * prefix. Built from the live environment so a working shell setup carries
- * over instead of being re-guessed on every upgrade.
- */
 export function servicePathEnv(nodePath: string, home = os.homedir()): string {
-  // launchd/systemd units are POSIX targets — build the PATH with POSIX
-  // semantics regardless of where this code happens to run (Windows CI).
   const dirs = [
     path.posix.dirname(nodePath),
     path.posix.join(home, '.local', 'bin'),
@@ -98,23 +87,16 @@ export function serviceFile(kind: ServiceKind): string {
     : path.join(os.homedir(), '.config', 'systemd', 'user', `lobstah-${kind}.service`);
 }
 
-/** True when this host has the service's unit file (launchd plist or systemd unit). */
 export function serviceInstalled(kind: ServiceKind): boolean {
   return fs.existsSync(serviceFile(kind));
 }
 
-/**
- * The service-manager command that restarts an installed service: launchd
- * `kickstart -k` (kill, then start) for the agent's label, or systemd's
- * user-unit restart.
- */
 export function restartCommand(kind: ServiceKind, platform: NodeJS.Platform = process.platform, uid = process.getuid?.() ?? 0): string[] {
   return platform === 'darwin'
     ? ['launchctl', 'kickstart', '-k', `gui/${uid}/lobstah.${kind}`]
     : ['systemctl', '--user', 'restart', `lobstah-${kind}.service`];
 }
 
-/** Restart an installed service through its service manager. */
 export function restartService(kind: ServiceKind): { ok: boolean; command: string; out: string } {
   if (process.platform === 'win32') throw new Error(`no service manager support on Windows`);
   const [cmd, ...args] = restartCommand(kind);
@@ -127,13 +109,10 @@ function run(cmd: string, args: string[]): { ok: boolean; out: string } {
   return { ok: res.status === 0, out: `${res.stdout ?? ''}${res.stderr ?? ''}`.trim() };
 }
 
-/** Write the unit for this platform and load it. Idempotent: reinstalling reloads. */
 export function installService(kind: ServiceKind, port?: number): { file: string; loaded: boolean; detail: string } {
   if (process.platform === 'win32') {
     throw new Error(`no service manager support on Windows — run \`lobstah ${kind}\` under your process manager of choice`);
   }
-  // The compiled binary is its own entry; realpath of argv[1] only exists
-  // for the node layout (dist/main.js).
   const entry = COMPILED_BINARY ? '' : fs.realpathSync(process.argv[1]!);
   const spec: ServiceSpec = {
     kind,

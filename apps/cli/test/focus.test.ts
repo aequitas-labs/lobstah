@@ -35,7 +35,6 @@ const calls = () => {
 const ITERM = 'w0t2p0:11111111-2222-3333-4444-555555555555';
 
 describe('safe window focus ladder', () => {
-  /** A tmux server's answers: which sessions hold the pane's window, and its clients as `session window activity tty`. */
   const tmuxAnswers = (holders: string[], clients: string[]): FileReader => async (_file, args) => (args.includes('list-panes') ? holders : clients).map((l) => `${l}\n`).join('');
   const SELECT = (target: string, pane: string) => ['select-window', '-t', target, ';', 'select-pane', '-t', pane, ';', 'if-shell', '-F', '-t', pane, '#{window_zoomed_flag}', '', `resize-pane -Z -t ${pane}`];
 

@@ -8,13 +8,6 @@ import { installedCodexPlugin } from './plugin-version.js';
 
 const FINGERPRINT_FILE = 'codex-plugin-fingerprint';
 
-/**
- * A hash of every file in the installed lobstah Codex plugin. Since 0.166,
- * Codex ties a plugin hook's trust to the plugin's contents: when they
- * change, a running session refuses lobstah's hooks ("plugin contents
- * changed; hook approval required"), so a trap can't park or beat.
- * Undefined when the plugin isn't installed.
- */
 export function codexPluginFingerprint(opts: { env?: NodeJS.ProcessEnv; home?: string } = {}): string | undefined {
   const plugin = installedCodexPlugin(opts);
   if (!plugin) return undefined;
@@ -30,20 +23,11 @@ export function codexPluginFingerprint(opts: { env?: NodeJS.ProcessEnv; home?: s
   return hash.digest('hex');
 }
 
-/** Test seams; production uses Codex itself and the real config. */
 export interface CodexHookWatchDeps {
   fingerprint?: () => string | undefined;
   refreshServerTrust?: (trap: TrapRegistration) => Promise<void>;
 }
 
-/**
- * The daemon's `codexHookWatch` hook. When the lobstah Codex plugin
- * changes, Codex stops running lobstah's hooks in sessions trusted for the
- * old one. A trap on the shared server takes its trust from Codex's
- * config.toml, which the server re-reads, so lobstah refreshes it there. A
- * trap in its own TUI was trusted by launch flags that can't change while it
- * runs: the helm hears once which traps those are and how to restore them.
- */
 export function createCodexHookWatch(deps: CodexHookWatchDeps = {}): (now: number, log: (message: string) => void) => Promise<void> | undefined {
   let running = false;
   return (now, log) => {
@@ -55,7 +39,6 @@ export function createCodexHookWatch(deps: CodexHookWatchDeps = {}): (now: numbe
     try {
       known = fs.readFileSync(file, 'utf8');
     } catch {
-      // First look: nothing to compare with.
     }
     if (known === current) return undefined;
     if (known === undefined) {
@@ -88,7 +71,6 @@ export function createCodexHookWatch(deps: CodexHookWatchDeps = {}): (now: numbe
         });
         log(`lobstah's Codex plugin changed: ${stuck.length} trap(s) in their own Codex TUI need a re-throw for their hooks to run`);
       }
-      // A refresh that failed is tried again on the next tick.
       if (refreshed) fs.writeFileSync(file, current);
     })().finally(() => {
       running = false;

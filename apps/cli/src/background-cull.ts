@@ -11,7 +11,6 @@ import { cliCuller } from './auto-cull.js';
 let running: ChildProcess | undefined;
 let reviewPending = false;
 
-/** One detached worker drains the backlog; the daemon stays free to claim work. */
 export function startBackgroundCull(log: (m: string) => void, reviewFinished = false): boolean {
   if (running) {
     reviewPending ||= reviewFinished;
@@ -40,7 +39,6 @@ export function startBackgroundCull(log: (m: string) => void, reviewFinished = f
   }
 }
 
-/** The process lock also covers daemon restarts while its old worker is still running. */
 export async function runCullWorker(now = Date.now(), log: (m: string) => void = console.log, freeBytes: FreeBytesReader = statfsFreeBytes): Promise<boolean> {
   const lock = tryDirLock(path.join(lobstahHome(), 'cull-worker.lock'), { staleMs: 1000 });
   if (!lock) return false;

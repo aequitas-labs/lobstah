@@ -3,7 +3,6 @@ import * as path from 'node:path';
 import { randomInt } from 'node:crypto';
 import { lobstahHome } from './paths.js';
 
-/** Short, pronounceable words. Keep both lists lowercase, distinct, and benign. */
 export const TRAP_FIRST_WORDS = [
   'airy', 'amber', 'azure', 'blue', 'bright', 'brisk', 'calm', 'clear',
   'cool', 'coral', 'crisp', 'dawn', 'dune', 'early', 'easy', 'even',
@@ -36,7 +35,6 @@ function nameFile(name: string): string {
   return path.join(namesDir(), `${name}.json`);
 }
 
-/** All names ever assigned in this home, including stowed and swept traps. */
 export function knownTrapNames(): string[] {
   try {
     return fs.readdirSync(namesDir()).filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -5)).filter((name) => TRAP_NAME_RE.test(name)).sort();
@@ -55,10 +53,6 @@ export function trapIdForName(name: string): string | undefined {
   }
 }
 
-/**
- * Trap id to name, rebuilt only when a name is added or removed. A name's
- * file is rewritten in place only to change its provenance, never its trap.
- */
 let nameIndex: { dir: string; stamp: string; byId: Map<string, string> } | undefined;
 export function trapNameForId(trapId: string): string | undefined {
   const dir = namesDir();
@@ -80,7 +74,6 @@ export function trapNameForId(trapId: string): string | undefined {
   return nameIndex.byId.get(trapId);
 }
 
-/** One scan of the reservations; only recorded automatic names are safe to share. */
 export function generatedTrapNames(): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const name of knownTrapNames()) {
@@ -89,7 +82,6 @@ export function generatedTrapNames(): ReadonlyMap<string, string> {
       const [first, last] = name.split('-');
       if (typeof record.trapId === 'string' && record.generated === true && (TRAP_FIRST_WORDS as readonly string[]).includes(first!) && (TRAP_LAST_WORDS as readonly string[]).includes(last!)) names.set(record.trapId, name);
     } catch {
-      /* Missing or older provenance: keep the name local. */
     }
   }
   return names;
@@ -99,7 +91,6 @@ export function generatedTrapNameForId(trapId: string): string | undefined {
   return generatedTrapNames().get(trapId);
 }
 
-/** Reserve a stable name. `requestedByUser=false` restores a prior/anchor name, not --name. */
 export function reserveTrapName(trapId: string, requested?: string, start = randomInt(TRAP_FIRST_WORDS.length * TRAP_LAST_WORDS.length), requestedByUser = true): string {
   fs.mkdirSync(namesDir(), { recursive: true });
   const old = knownTrapNames().find((name) => trapIdForName(name) === trapId);
@@ -116,7 +107,6 @@ export function reserveTrapName(trapId: string, requested?: string, start = rand
     : [requested];
   for (const name of candidates) {
     if (name === old) {
-      // Even choosing the same generated-looking name with --name makes it custom.
       if (requestedByUser && requested !== undefined) fs.writeFileSync(nameFile(name), JSON.stringify({ trapId, generated: false }));
       return name;
     }
@@ -136,7 +126,6 @@ export function reserveTrapName(trapId: string, requested?: string, start = rand
   throw new Error('all trap names in this lobstah home are taken');
 }
 
-/** Free a name (a forgotten trap). Only the registry entry goes. */
 export function releaseTrapName(name: string): void {
   if (TRAP_NAME_RE.test(name)) fs.rmSync(nameFile(name), { force: true });
 }

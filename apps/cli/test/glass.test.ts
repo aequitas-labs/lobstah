@@ -174,7 +174,6 @@ describe('glass snapshot', () => {
     writeActivity(traps[0]!.claimed!, 'work', { at: iso(12_000), kind: 'tool', summary: 'Bash' });
     appendStatus(traps[2]!.claimed!, 'work', 'paused', 'awaiting review', undefined, { waitingOn: 'review' });
     const snap = buildGlassSnapshot();
-    // The snapshot names catches by id; the page resolves them against dispatches.
     const byId = (id: string) => trapView(snap, snap.traps.find((t) => t.trapId === id)!);
     expect(byId('working')).toMatchObject({ live: true, listening: true, claimed: traps[0]!.claimed });
     expect(byId('working').catches.find((c) => c.id === traps[0]!.claimed)).toMatchObject({
@@ -198,7 +197,6 @@ describe('glass snapshot', () => {
     expect(version).toEqual(expect.objectContaining({ service: 'lobstah-glass', pid: process.pid }));
     const html = await page.text();
     expect(html).toBe(GLASS_PAGE);
-    // One self-contained document: styles and script inline, nothing else to fetch but the served assets.
     expect(html.match(/<script>/g)).toHaveLength(1);
     expect(html.match(/<style>/g)).toHaveLength(1);
     expect(html).not.toMatch(/<script[^>]* src=|<link[^>]*stylesheet/);
@@ -221,7 +219,6 @@ describe('glass snapshot', () => {
       const size = Number(icon.sizes.split('x')[0]);
       expect(png.readUInt32BE(16)).toBe(size);
       expect(png.readUInt32BE(20)).toBe(size);
-      // Exact hosted art, not a new or separately maintained local mark.
       expect(png).toEqual(fs.readFileSync(new URL(`../../../services/wharf/glass${icon.src}`, import.meta.url)));
     }
     for (const size of [192, 512]) expect((await fetch(`http://127.0.0.1:${port}/app-icon-${size}.png`)).headers.get('content-type')).toBe('image/png');

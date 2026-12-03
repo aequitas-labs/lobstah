@@ -32,17 +32,9 @@ import { buildGlassSnapshot } from '../src/glass.js';
 import { harnessCommand } from '../src/throw.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Grants as the harnesses meet them: Codex's PermissionRequest hook and the
- * Claude Code mod's question answer for traps' covered calls only; a glass
- * answer to a permission card writes the grant and tells the trap; a person
- * grants, an agent cannot.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 let home: string;
 
-/** The CLI as a hook runs it: hook JSON on stdin, no harness session env. */
 const run = (args: string[], input: Record<string, unknown> | undefined, env: Record<string, string> = {}) => {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX')));
   return spawnSync(process.execPath, [cli, ...args], {
@@ -67,13 +59,11 @@ const ALLOW = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decisi
 describe('a permission card follows its tool call', () => {
   const session = 'waiting-trap';
   const command = 'pnpm exec check-release';
-  /** Register and claim a dispatch as the harness does before asking. */
   function claim(harness: 'claude' | 'codex' = 'claude'): void {
     trap(session, harness);
     enqueue({ id: 'waiting-work', repo: 'web', brief: 'Check the release' });
     claimBait(trapBySession(session)!);
   }
-  /** A harness request with a stable call id, shared by its completion hooks. */
   function request(id: string, harness: 'claude' | 'codex' = 'claude'): void {
     const result = run(['hook', 'permission-request'], {
       session_id: session, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_use_id: id,
@@ -623,7 +613,6 @@ describe("bypass is a person's choice", () => {
     const piped = run(['man', 'throw', name, '--bypass'], undefined);
     expect(piped.status).toBe(2);
     expect(piped.stdout + piped.stderr).toMatch(/needs a terminal/);
-    // A dry run launches nothing, so it may show what bypass would start.
     const plan = run(['man', 'throw', '--dry-run', name, '--bypass'], undefined, { CLAUDECODE: '1' });
     expect(plan.status, plan.stderr).toBe(0);
     expect(plan.stdout).toContain('bypassPermissions');
@@ -667,7 +656,6 @@ describe('a bypass trap', () => {
     expect(claude.unapplied).toEqual([]);
     const codex = harnessCommand({ harness: 'codex', cwd: home, ticket: 't', config: { bypass: 'true' } });
     expect(codex.argv).toEqual(['codex', '--cd', home, '-c', 'tui.terminal_title=[]', '--dangerously-bypass-approvals-and-sandbox', '$lobstah:trap soak --ticket t']);
-    // Without it, a trap starts in its roster mode, else auto.
     expect(harnessCommand({ harness: 'claude', cwd: home, ticket: 't', config: { permissionMode: 'auto' } }).argv).toEqual([
       'claude',
       '--permission-mode',
@@ -678,7 +666,6 @@ describe('a bypass trap', () => {
 });
 
 describe('the y/N prompt', () => {
-  /** A terminal's stdin as Node leaves it: non-blocking, so EAGAIN until the person types a line. */
   const terminal = (line: string | Error, waits = 2) => {
     let calls = 0;
     let offset = 0;

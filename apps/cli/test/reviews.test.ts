@@ -32,9 +32,9 @@ describe('review attention in tend', () => {
   it('never adds review requests to tend, even with review in attentionKinds', () => {
     request(7);
     fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\n');
-    expect(reviewKeys()).toEqual([]); // enabling reviews includes their notifications by default
+    expect(reviewKeys()).toEqual([]);
     fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["question"]\n[reviews]\nenabled = true\n');
-    expect(reviewKeys()).toEqual([]); // an explicit attention list is respected
+    expect(reviewKeys()).toEqual([]);
     fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["review"]\n[reviews]\nenabled = true\n');
     expect(reviewKeys()).toEqual([]);
     fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["review"]\n[reviews]\nenabled = false\n');
@@ -77,7 +77,7 @@ describe('lobstah reviews', () => {
   it('lists open rounds; --all adds closed ones', () => {
     request(7);
     request(8);
-    request(8, 'RRE_8b'); // the existing round remains open at the same head
+    request(8, 'RRE_8b');
     expect(reviewRows().map((r) => [r.key, r.state])).toEqual(
       expect.arrayContaining([
         ['review:acme/web#7', 'requested'],

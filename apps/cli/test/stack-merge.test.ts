@@ -9,12 +9,6 @@ import { deriveGlassPrs } from '../src/glass-prs.js';
 import type { GithubApi } from '../src/pr-merge.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * "Merge stack when green" on the boat (pr-merge.ts): the request on the
- * stack's bottom PR, then each tick a repair, a link on GitHub for a plain
- * stack, and one merge-async for the whole stack once every PR is green.
- */
-
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-stackmerge-'));
@@ -50,14 +44,12 @@ const obs = (n: number, over: Partial<PrEvidence> = {}): PrEvidence => ({
   ...over,
 });
 const me = () => 'chris';
-/** The stack #41 → #42 → #43, each PR's base the branch of the one below. */
 function stack(over: Record<number, Partial<PrEvidence>> = {}): PrRecord[] {
   return [41, 42, 43].map((n) => upsertPr(obs(n, over[n])).after);
 }
 const log: string[] = [];
 const say = (m: string) => void log.push(m);
 
-/** A fake GitHub: answers each call from a table, and records them. */
 function github(answers: Partial<Record<string, ReturnType<GithubApi>>>) {
   const calls: Array<{ method: string; path: string; body?: unknown }> = [];
   const api: GithubApi = (method, p, body) => {
@@ -71,7 +63,6 @@ describe('the stack a request names', () => {
   it('follows each PR whose base is the branch of the one below, bottom first', () => {
     const prs = stack();
     expect(stackChain(prs[0]!, prs).map((p) => p.number)).toEqual([41, 42, 43]);
-    // A fork in the chain ends it there.
     const fork = upsertPr(obs(44, { baseRefName: 'branch-42', headRefName: 'branch-44' })).after;
     expect(stackChain(prs[0]!, [...prs, fork]).map((p) => p.number)).toEqual([41, 42]);
   });
@@ -124,7 +115,6 @@ describe('the glass snapshot', () => {
     const root = records[0]!;
     const merging = { ...root, stackMergeRequest: { ...root.stackMergeRequest!, merging: { id: 'u', number: 43, headSha: 'sha43', at: 'now' } } };
     expect(deriveGlassPrs([], [], [merging, ...records.slice(1)], {}, me).stacks[0]!.mergeRequest).toMatchObject({ merging: true });
-    // Someone else's PR in it: not the person's stack.
     expect(deriveGlassPrs([], [], records, {}, () => 'dana').stacks[0]!.mine).toBeUndefined();
   });
 });
@@ -196,7 +186,6 @@ describe('the boat merging a stack', () => {
     mergeRequestedStacks(say, { api: failed.api });
     expect(readPr(key(41))!.stackMergeRequest).toBeUndefined();
     expect(listNotices().some((n) => n.kind === 'stack-stopped' && n.text.includes('a required check failed'))).toBe(true);
-    // A new request, and every PR merges.
     requestStackMerge(key(41), 'glass', { viewer: me });
     for (const n of [41, 42, 43]) upsertPr(obs(n, { state: 'MERGED' }));
     mergeRequestedStacks(say, { api: github({}).api });

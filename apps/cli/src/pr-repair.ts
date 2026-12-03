@@ -96,7 +96,6 @@ function isTerminal(id: string): boolean {
   return ['done', 'failed'].includes(reconcile({ log: readStatusLog(id, bucket.lane), lastEventAt: lastEventAt(id, bucket.lane) }));
 }
 
-/** The latest chain member and whether any member is queued or active. */
 function chainState(owner: string): { latest: string; busy: boolean } {
   const dirs = laneDirs('work');
   const found: Array<{ descriptor: Descriptor; bucket: 'queue' | 'active' | 'done' }> = [];
@@ -144,7 +143,6 @@ function chainState(owner: string): { latest: string; busy: boolean } {
   return { latest, busy };
 }
 
-/** A PR's commits as GitHub's API lists them (JSON), or undefined when gh cannot read them. */
 export function ghPrCommits(pr: PrRecord): string | undefined {
   const ref = parsePrRef(pr.key);
   if (!ref) return undefined;
@@ -183,13 +181,11 @@ function repairOwnership(
   }
 }
 
-/** The latest run of each check on the PR's current head. */
 export interface LatestChecks {
   headSha: string;
   checks: Array<{ name: string; outcome: Outcome }>;
 }
 
-/** One `gh pr view` for the head and the check runs only. Undefined when it cannot be read. */
 export function ghLatestChecks(pr: PrRecord): LatestChecks | undefined {
   const ref = parsePrRef(pr.key);
   if (!ref) return undefined;
@@ -207,11 +203,6 @@ export function ghLatestChecks(pr: PrRecord): LatestChecks | undefined {
   }
 }
 
-/**
- * Read the failing checks again. A check is still failing only when a latest
- * run with its name failed. Returns why no repair is due, or undefined when
- * the checks still fail.
- */
 export function checksStillFailing(
   pr: PrRecord,
   latest: LatestChecks | undefined,
@@ -232,7 +223,6 @@ export function checksStillFailing(
   return failing > 0 || names.length === 0 ? undefined : 'no failing check on the latest runs';
 }
 
-/** Alert the requested reviewers, falling back to the PR owner. */
 export function alertRepairStopped(pr: PrRecord, run = spawnSync): boolean {
   const ref = parsePrRef(pr.key);
   if (!ref) return false;
@@ -242,9 +232,8 @@ export function alertRepairStopped(pr: PrRecord, run = spawnSync): boolean {
     const view = JSON.parse(String(read.stdout)) as { author?: { login?: string }; reviewRequests?: Array<{ login?: string }> };
     logins = (view.reviewRequests ?? []).flatMap((r) => r.login ? [r.login] : []);
     if (!logins.length && view.author?.login) logins.push(view.author.login);
-  } catch { /* The recorded owner is still a useful fallback. */ }
+  } catch { }
   if (!logins.length && pr.author) logins.push(pr.author);
-  // Retry later if neither reviewers nor an owner can be named.
   if (!logins.length) return false;
   const streak = pr.repairStreak?.stoppedHead !== undefined;
   const why = streak ? `after ${pr.repairStreak!.count} rounds without merge progress` : `at the per-commit limit (${pr.repair?.attempts ?? 0} of ${pr.repair?.maxAttempts ?? 2})`;
@@ -258,30 +247,19 @@ export function alertRepairStopped(pr: PrRecord, run = spawnSync): boolean {
 
 export interface RepairOptions {
   now?: number;
-  /** Post a stopped-repair alert (default: GitHub PR comment). */
   alertStopped?: (pr: PrRecord) => boolean;
-  /** Read the latest check runs of a PR before a checks repair (default: gh). */
   readChecks?: (pr: PrRecord) => LatestChecks | undefined;
-  /** Read a PR's commits before a repair of a head no dispatch committed (default: gh). */
   readCommits?: (pr: PrRecord) => string | undefined;
-  /** Live workers and what they hold (default: read from disk and git). */
   workerHolds?: () => WorkerHold[];
-  /** The gh-authenticated user's login (default: githubViewer). */
   viewer?: () => string | undefined;
 }
 
-/** The watch hold on a PR, as the PR record shows it. */
 function watchHold(w: Watch): RepairHold {
   const heldBy = w.heldBy ?? (w.heldFor ? `dispatch:${w.heldFor.slice(0, 8)}` : 'hold');
   const reason = w.heldReason ?? `held since ${w.heldAt}`;
   return { heldBy, reason: `${reason}; \`lobstah watch release ${w.key}\` frees it` };
 }
 
-/**
- * When the helm cancels a repair dispatch, hold its PR's watch: no new
- * repair is queued for that PR until `lobstah watch release`. Returns the
- * held keys.
- */
 export function holdCancelledRepair(id: string, now = new Date()): string[] {
   const held: string[] = [];
   for (const pr of readPrs()) {
@@ -291,20 +269,6 @@ export function holdCancelledRepair(id: string, now = new Date()): string[] {
   return held;
 }
 
-/**
- * Claim and enqueue a repair under the PR record lock, once per head and
- * observation. A repair that is due but must not start yet is recorded as
- * `waiting` with the reason: the watch is held, a live worker holds the PR
- * or a PR below it, the PR has not settled, or the failing checks no longer
- * fail. A wait is not an attempt.
- */
-/**
- * The PR's run of repairs without merge progress, with the last repair
- * judged: a repair that finished done while the PR is still at the head it
- * started from or at a commit it recorded made no progress. Any other head
- * means someone else pushed: the run resets, and so does a push after the
- * repairs stopped. Judged once: the result carries no `lastRepairId`.
- */
 function progressStreak(pr: PrRecord): RepairStreak {
   const s = pr.repairStreak ?? { count: 0 };
   if (s.stoppedHead !== undefined) return s.stoppedHead === pr.headSha ? s : { count: 0 };
@@ -317,9 +281,6 @@ function progressStreak(pr: PrRecord): RepairStreak {
   return { count: s.count + 1 };
 }
 
-/** Completion survives new-head observations that clear the per-head repair.
- * Older records recover their last repair from the existing streak/repair.
- */
 function completedRepair(pr: PrRecord, now: number): PrRecord {
   const id = pr.repairCooldown?.dispatchId ?? pr.repairStreak?.lastRepairId ?? pr.repair?.dispatchId;
   if (!id || pr.repairCooldown?.endedAt || !isTerminal(id)) return pr;
@@ -330,11 +291,6 @@ function completedRepair(pr: PrRecord, now: number): PrRecord {
   return after;
 }
 
-/**
- * The open PRs stacked on a PR that its repair brings up to date: every PR
- * above it in order, up to the first one a live worker holds (that PR and
- * the ones above it are left to their workers).
- */
 function stackedAbove(pr: PrRecord, records: readonly PrRecord[], workers: readonly WorkerHold[]): StackedPr[] {
   const out: StackedPr[] = [];
   for (const p of prsAbove(records, pr.key)) {
@@ -346,21 +302,25 @@ function stackedAbove(pr: PrRecord, records: readonly PrRecord[], workers: reado
   return out;
 }
 
-/** The trap (`wt:<id>`) that worked a dispatch: its claim, else its delivery receipt. */
 function trapAddressOf(id: string): string | undefined {
   const claim = readSessionClaim(id, 'work');
   const deliveredTo = readEvidence(id, 'work').deliveredTo;
   return claim?.by.startsWith('wt:') ? claim.by : deliveredTo?.startsWith('wt:') ? deliveredTo : undefined;
 }
 
-export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: RepairOptions = {}): number {
+const DEFAULT_REPAIRS_PER_CYCLE = 3;
+const DEFAULT_REPAIR_SETTLE_SECS = 600;
+const DEFAULT_REPAIR_TRAP_WAIT_SECS = 600;
+const DEFAULT_MAX_REPAIRS_WITHOUT_PROGRESS = 2;
+
+export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_REPAIRS_PER_CYCLE, opts: RepairOptions = {}): number {
   const config = loadConfig();
   const cfg = config.watch;
   if (!cfg.autoRepair) return 0;
   const now = opts.now ?? Date.now();
   const limit = repairLimit(cfg.maxRepairsPerPr);
-  const settleMs = Math.max(0, Number.isFinite(cfg.repairSettleSecs) ? cfg.repairSettleSecs : 600) * 1000;
-  const budget = Number.isFinite(cap) && cap >= 0 ? Math.floor(cap) : 3;
+  const settleMs = Math.max(0, Number.isFinite(cfg.repairSettleSecs) ? cfg.repairSettleSecs : DEFAULT_REPAIR_SETTLE_SECS) * 1000;
+  const budget = Number.isFinite(cap) && cap >= 0 ? Math.floor(cap) : DEFAULT_REPAIRS_PER_CYCLE;
   let workers: WorkerHold[] | undefined;
   let records: PrRecord[] | undefined;
   let login: string | undefined | null = null;
@@ -369,7 +329,6 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
   for (let w of listWatches()) {
     if (started >= budget) break;
     if (!w.key.startsWith('pr:') || !w.owner.startsWith('dispatch:') || w.done) continue;
-    // A hold for one dispatch ends when that dispatch ends.
     if (w.heldAt && w.heldFor && isTerminal(w.heldFor)) {
       releaseHeldWatches(w.key);
       log(`repair ${w.key}: hold ended with dispatch ${w.heldFor.slice(0, 8)}`);
@@ -379,18 +338,14 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
     withPrLock(watch.key, () => {
       let pr = readPr(watch.key);
       if (!pr || pr.state !== 'OPEN' || pr.dispatches.length === 0 || (pr.observations ?? 0) <= 1) return;
-      // Never push to someone else's PR, even one a dispatch reported.
       if (!mayAutoRepair(prAuthorship(pr, viewer))) return;
       pr = completedRepair(pr, now);
-      // A repair's stray PR must not become a second repair chain. Its
-      // ancestor chain already owns a different PR.
       const owner = watch.owner.slice('dispatch:'.length);
       const origin = storedDescriptor(owner, 'work')?.followUp;
       const ancestorPr = origin && chainPr(origin, 'work');
-      if (ancestorPr && ancestorPr.url !== pr.url) return;
-      // A failed push marks the moved head and still covers the head it started from.
+      const strayPrOfAnotherChain = ancestorPr && ancestorPr.url !== pr.url;
+      if (strayPrOfAnotherChain) return;
       const previous = pr.repair && (pr.repair.headSha === pr.headSha || pr.repair.fromHeadSha === pr.headSha) ? pr.repair : undefined;
-      // Human gates: the repo's list, the PR record's, and what the chain's workers named.
       const gates = humanGatesFor(pr, storedDescriptor(owner, 'work')?.repo, [
         ...pr.dispatches,
         owner,
@@ -400,7 +355,6 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
       const kind = repairKind(pr, gates);
       const repairable = kind === 'checks' ? repairableChecks(pr, gates) : [];
       const attempts = previous?.attempts ?? 0;
-      // A PR whose only failing checks are human gates waits for a person. It is not a repair.
       const gated = !kind && cfg.checks ? failingCheckNames(pr).filter((name) => matchesGate(name, gates)) : [];
       if (gated.length > 0) {
         if (previous?.status === 'repairing' && previous.dispatchId && !isTerminal(previous.dispatchId)) return;
@@ -411,7 +365,6 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
         return;
       }
       if (!kind || (kind === 'conflict' && !cfg.conflicts) || (kind === 'checks' && !cfg.checks)) {
-        // Nothing to repair: a wait from before ends.
         if (previous?.status === 'waiting') writePr({ ...pr, repair: endWait(previous) });
         return;
       }
@@ -440,8 +393,6 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
       if (previous?.status === 'gave-up') { alert(pr); return; }
       if (previous?.status === 'blocked') return;
       if (previous?.observationsAtRepair !== undefined && (pr.observations ?? 0) <= previous.observationsAtRepair) return;
-      // The floor: one round per PR, check, and commit. A head that has not
-      // moved cannot give a check a new outcome.
       const fresh = unrepairedChecks(repairable, previous?.checks);
       if (previous && repairable.length > 0 && fresh.length === 0) {
         const reason = `one repair round per check and commit: ${repairable.join(', ')} had a round at ${pr.headSha.slice(0, 7)}; waits for a new commit`;
@@ -475,14 +426,11 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
         });
       };
       if (watch.heldAt) return wait(watchHold(watch));
-      // The chain's own trap, between catches, is where the repair goes:
-      // its worktree on the PR's branch does not hold the PR against it.
       const ownerTrap = trapAddressOf(chainState(owner).latest);
       const holders = (workers ??= (opts.workerHolds ?? readWorkerHolds)()).filter((w) =>
         !(w.dispatchId === undefined && w.trapId !== undefined && `wt:${w.trapId}` === ownerTrap));
       const direct = repairHold(pr, [], holders);
       if (direct) return wait(direct);
-      // A repair of a PR below this one also updates this PR: wait for it.
       for (const below of prsBelow((records ??= readPrs()), pr.key)) {
         const r = readPr(below.key)?.repair;
         if (r?.status === 'repairing' && r.dispatchId && !isTerminal(r.dispatchId)) {
@@ -496,8 +444,6 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
         Date.parse(pr.baseSince ?? pr.observedAt) || now,
         kind === 'checks' ? Date.parse(pr.failingSince ?? pr.observedAt) || now : 0,
       );
-      // A conflict repair rewrites the head: it never starts right after an
-      // approval, which that head change would invalidate.
       const approvedAt = kind === 'conflict' ? Date.parse(pr.review?.lastApprovalAt ?? '') || 0 : 0;
       if (now < changed + settleMs) {
         const until = new Date(changed + settleMs).toISOString();
@@ -526,12 +472,9 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
       const address = trapAddressOf(chain.latest);
       const trap = address ? readTrap(address.slice(3)) : undefined;
       const liveTrap = trap && now - trapLastSeen(trap) <= config.soak.ttlSecs * 1000 ? trap : undefined;
-      const waitSecs = Math.max(0, Number.isFinite(cfg.repairTrapWaitSecs) ? cfg.repairTrapWaitSecs : 600);
-      // The circuit breaker: a repair that finished while the PR still needs
-      // one made no merge progress. At [watch].maxRepairsWithoutProgress in a
-      // row, lobstah stops repairing the PR and raises attention.
+      const waitSecs = Math.max(0, Number.isFinite(cfg.repairTrapWaitSecs) ? cfg.repairTrapWaitSecs : DEFAULT_REPAIR_TRAP_WAIT_SECS);
       const streak = progressStreak(pr);
-      const maxNoProgress = Number.isFinite(cfg.maxRepairsWithoutProgress) ? Math.max(1, Math.floor(cfg.maxRepairsWithoutProgress)) : 2;
+      const maxNoProgress = Number.isFinite(cfg.maxRepairsWithoutProgress) ? Math.max(1, Math.floor(cfg.maxRepairsWithoutProgress)) : DEFAULT_MAX_REPAIRS_WITHOUT_PROGRESS;
       if (streak.count >= maxNoProgress) {
         const reason = `no merge progress after ${streak.count} repair(s) in a row ([watch].maxRepairsWithoutProgress = ${maxNoProgress}); ` +
           `run \`lobstah watch release ${watch.key}\` or address the PR by hand`;
@@ -606,12 +549,6 @@ export function deliverPrRepairs(log: (message: string) => void, cap = 3, opts: 
   return started;
 }
 
-/**
- * `report --human-gate <check>`: the worker names checks that pass only
- * when a person approves. The names go into its evidence and onto the PR
- * record of its PR (`--pr`, else its evidence, else its chain's PR), so the
- * repairer and pickup skip them on that PR. Returns the names recorded.
- */
 export function recordReportedGates(id: string, lane: Lane, names: readonly string[], prUrl?: string): string[] {
   const clean = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
   if (clean.length === 0) return [];
@@ -623,14 +560,12 @@ export function recordReportedGates(id: string, lane: Lane, names: readonly stri
   return clean;
 }
 
-/** A wait that ends with nothing to repair: the record before the wait. */
 function endWait(previous: PrRepair): PrRepair | undefined {
   if (!previous.dispatchId) return undefined;
   const { heldBy: _heldBy, until: _until, reason: _reason, ...rest } = previous;
   return { ...rest, status: 'repairing' };
 }
 
-/** PRs whose repair waits, for tend, the glass, and doctor. */
 export function waitingRepairs(records: readonly PrRecord[] = readPrs()): PrRecord[] {
   return records.filter((pr) => pr.state === 'OPEN' && pr.repair?.status === 'waiting' && pr.repair.headSha === pr.headSha);
 }
@@ -646,7 +581,6 @@ export interface RepairChore {
   until?: string;
 }
 
-/** Current daemon repairs shown consistently by tend, daemon status, and doctor. */
 export function repairChores(records: readonly PrRecord[] = readPrs()): RepairChore[] {
   const rows: RepairChore[] = [];
   for (const pr of records) {
@@ -667,14 +601,6 @@ export function repairChores(records: readonly PrRecord[] = readPrs()): RepairCh
   return rows;
 }
 
-/**
- * A worker on an existing PR reported `failed "push rejected: ..."`: it
- * could not push to the PR's branch. Mark the PR's repair `blocked` at the
- * moved head named in the note (and at the head it started from, until the
- * watch observes the move), so no repair starts on that head, and post a
- * `push-failed` notice. The PR itself is not touched. Returns the PR key,
- * or undefined when the report is not a push failure of a PR-bound dispatch.
- */
 export function recordPushFailure(id: string, lane: Lane, note: string | undefined): string | undefined {
   if (!note || !note.trim().toLowerCase().startsWith(PUSH_REJECTED)) return undefined;
   const descriptor = storedDescriptor(id, lane);

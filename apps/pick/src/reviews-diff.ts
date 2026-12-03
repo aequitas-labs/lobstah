@@ -2,32 +2,32 @@ import { spawnSync } from 'node:child_process';
 import { githubBlockedUntil, recordGitHubRateLimit, recordGitHubResponse } from '@lobstah/core';
 import type { FetchLike } from './reviews-post.js';
 
-/** Preserve changed text and binary contents, ignoring base context, hunk offsets and file ordering. */
+const EMPTY_DIFF_ID = 'empty';
+const CONTEXT_FREE_DIFF_ID_PREFIX = 'v2:';
+
+function withoutBaseContext(fileDiff: string): string {
+  const firstHunk = fileDiff.search(/^@@ /m);
+  if (firstHunk < 0) return fileDiff;
+  const lines = fileDiff.slice(firstHunk).split('\n').filter(line => /^[+-]/.test(line) || line.startsWith('\\ No newline'));
+  const removed = lines.filter(line => line.startsWith('-')).length;
+  const added = lines.filter(line => line.startsWith('+')).length;
+  return `${fileDiff.slice(0, firstHunk)}@@ -1,${removed} +1,${added} @@\n${lines.join('\n')}\n`;
+}
+
 export function reviewPatchId(diff: string): string | undefined {
-  if (!diff) return 'empty';
+  if (!diff) return EMPTY_DIFF_ID;
   if (!diff.startsWith('diff --git ')) return undefined;
-  // A base merge can change context beside a PR hunk without changing the
-  // author's patch. Flatten text hunks to their removed/added lines first.
-  const changes = diff.split(/(?=^diff --git )/m).map(file => {
-    const firstHunk = file.search(/^@@ /m);
-    if (firstHunk < 0) return file;
-    const lines = file.slice(firstHunk).split('\n').filter(line => /^[+-]/.test(line) || line.startsWith('\\ No newline'));
-    const removed = lines.filter(line => line.startsWith('-')).length;
-    const added = lines.filter(line => line.startsWith('+')).length;
-    return `${file.slice(0, firstHunk)}@@ -1,${removed} +1,${added} @@\n${lines.join('\n')}\n`;
-  }).join('');
+  const changes = diff.split(/(?=^diff --git )/m).map(withoutBaseContext).join('');
   const result = spawnSync('git', ['patch-id', '--verbatim'], { input: changes, encoding: 'utf8', timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
   if (result.status !== 0) return undefined;
   const match = /^([a-f0-9]{40,64}) [a-f0-9]{40,64}\s*$/.exec(result.stdout);
-  return match ? `v2:${match[1]}` : undefined;
+  return match ? `${CONTEXT_FREE_DIFF_ID_PREFIX}${match[1]}` : undefined;
 }
 
-/** Older cached fingerprints included base context and must be recomputed before comparing. */
 export function currentReviewDiffId(id: string | undefined): string | undefined {
-  return id === 'empty' || id?.startsWith('v2:') ? id : undefined;
+  return id === EMPTY_DIFF_ID || id?.startsWith(CONTEXT_FREE_DIFF_ID_PREFIX) ? id : undefined;
 }
 
-/** GitHub's three-dot comparison is the PR's diff from its merge base, including fork heads. */
 export async function reviewDiffId(repo: string, base: string, head: string,
   opts: { token: () => string; fetch?: FetchLike; now: number; log: (message: string) => void }): Promise<string | undefined> {
   if (githubBlockedUntil(opts.now)) return undefined;

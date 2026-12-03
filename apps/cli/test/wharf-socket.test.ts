@@ -5,12 +5,6 @@ import type { WebSocket as ServerSocket } from 'ws';
 import { afterEach, expect, it } from 'vitest';
 import { WharfSocket } from '../src/wharf-socket.js';
 
-/**
- * The boat's and the helm's socket to the wharf: lobstah.2 with the bearer
- * in the header only, resume from the last cursor after a drop, a `wait`
- * that ends on the kinds asked for, and no throw when the wharf is away.
- */
-
 type Seen = { socket: ServerSocket; authorization?: string; protocol?: string; url?: string; messages: string[] };
 let close: () => Promise<void> = async () => {};
 afterEach(async () => { await close(); });
@@ -47,7 +41,6 @@ it('asks for lobstah.2 with the bearer in the header, resumes, and resumes again
     expect(JSON.parse(w.seen[0]!.messages[0]!)).toEqual({ t: 'resume', client: '0.8.10' });
     w.seen[0]!.socket.send(JSON.stringify({ t: 'event', events: [{ cursor: 'g.4', kind: 'queued', at: '2026-11-12T00:00:00Z' }], cursor: 'g.4' }));
     await until(() => heard.includes('event'));
-    // The wharf drops the socket: the client comes back and resumes after the last event it had.
     w.seen[0]!.socket.terminate();
     await until(() => w.seen[1]?.messages.length === 1, 5000);
     expect(JSON.parse(w.seen[1]!.messages[0]!)).toEqual({ t: 'resume', after: 'g.4', client: '0.8.10' });
@@ -60,7 +53,7 @@ it('ends a wait when a message of the asked kind arrives, and keeps one that cam
   const w = await wharf();
   const socket = new WharfSocket({ url: w.url, account: 'a', tokenEnv: 'TEST' }, 'secret', { kinds: ['event'] });
   try {
-    await socket.wait(1000); // opens the socket; its open ends the first wait
+    await socket.wait(1000);
     await until(() => w.seen.length === 1);
     w.seen[0]!.socket.send(JSON.stringify({ t: 'event', events: [], cursor: 'g.1' }));
     await new Promise((r) => setTimeout(r, 50));

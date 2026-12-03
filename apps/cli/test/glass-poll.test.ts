@@ -14,13 +14,6 @@ import type { GlassDom } from './glass-dom.js';
 import { NOW, bigFleet } from './fixtures/glass-snapshots.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * The 2s poll stays cheap however long the fleet has run: /data carries
- * dispatch summaries and a day of history, a dispatch's detail and older
- * history load on demand, and a poll where nothing a person reads changed
- * answers 304.
- */
-
 const HEAVY = ['brief', 'log', 'inbox', 'attachments', 'messageAttachments', 'messages'] as const;
 const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
@@ -53,7 +46,6 @@ describe('the /data poll of a long-lived fleet', () => {
       expect(x.note!.length).toBeLessThanOrEqual(NOTE_MAX + 1);
       expect(x.noteCut).toBe(true);
     }
-    // The row still shows its PR: the summary keeps its URL and badge.
     const done = d.dispatches.find((x) => x.bucket === 'done')!;
     expect(done.evidence).toEqual({ prUrl: expect.stringMatching(/\/pull\/\d+$/), pr: { url: expect.stringMatching(/\/pull\/\d+$/) } });
   });
@@ -72,7 +64,6 @@ describe('the /data poll of a long-lived fleet', () => {
       notices: full.notices.length - d.notices.length,
       prs: full.prs.length - d.prs.length,
     });
-    // Open PRs always; merged or closed ones from the day, or the newest few; each with its stack.
     expect(d.prs.filter((p) => p.state === 'OPEN')).toHaveLength(3);
     const closed = full.prs.filter((p) => p.state !== 'OPEN');
     expect(closed.filter((p) => Date.parse(p.mergedAt ?? p.closedAt!) >= NOW - POLL_WINDOW_MS).length).toBeLessThan(POLL_MIN.prs);
@@ -81,7 +72,6 @@ describe('the /data poll of a long-lived fleet', () => {
     expect(d.notices.every((n) => Date.parse(n.at) >= NOW - POLL_WINDOW_MS)).toBe(true);
     expect(d.landed.every((l) => Date.parse(l.at) >= NOW - POLL_WINDOW_MS)).toBe(true);
 
-    // A quiet week: nothing finished in the last day, and the newest few still show.
     const quiet = pollSnapshot(full, NOW + 7 * POLL_WINDOW_MS);
     expect(quiet.dispatches.filter((x) => x.bucket === 'done')).toHaveLength(POLL_MIN.dispatches);
     expect(quiet.notices).toHaveLength(POLL_MIN.notices);
@@ -141,7 +131,6 @@ describe('the /data endpoints', () => {
     const body = (await first.json()) as GlassSnapshot;
     expect(body.focusToken).toBeTruthy();
 
-    // Heartbeats, the server time, and ages move: 304, and the header carries the new beats.
     fleet = structuredClone(fleet);
     fleet.now = new Date(NOW + 2000).toISOString();
     fleet.helms[0]!.heartbeatAt = new Date(NOW + 1000).toISOString();
@@ -153,7 +142,6 @@ describe('the /data endpoints', () => {
     expect(beats.now).toBe(fleet.now);
     expect(beats.helms[fleet.helms[0]!.grounds]).toBe(fleet.helms[0]!.heartbeatAt);
 
-    // A note changes: a new body and a new ETag.
     fleet = structuredClone(fleet);
     fleet.dispatches[0]!.note = 'a new note';
     const changed = await fetch(`${base}/data`, { headers: { 'if-none-match': etag } });
@@ -161,7 +149,6 @@ describe('the /data endpoints', () => {
     expect(changed.headers.get('etag')).not.toBe(etag);
     expect(((await changed.json()) as GlassSnapshot).dispatches[0]!.note).toBe('a new note');
 
-    // Another glass (a new page token) never matches this one's ETag.
     const other = serveGlass(0, { snapshot: () => fleet });
     try {
       const again = await fetch(`${await listen(other)}/data`, { headers: { 'if-none-match': changed.headers.get('etag')! } });
@@ -224,7 +211,6 @@ describe('the page on a slim poll', () => {
     await g.poll();
     expect(g.notModified()).toBe(2);
     expect(g.$$('#dispatches tr.rowhead')).toEqual(rows);
-    // A heartbeat that ticks shows without a new body.
     const helm = structuredClone(fleet);
     helm.helms[0]!.heartbeatAt = new Date(NOW - 5_000).toISOString();
     g.serve(helm);
@@ -257,7 +243,6 @@ describe('the page on a slim poll', () => {
     expect(g.dataFetches()).toEqual(['/data/older?kind=dispatches&offset=0&limit=50']);
     expect(g.$$('#dispatches tr.rowhead')).toHaveLength(before + 50);
     expect(text(g.$('#dispatches .older button'))).toBe(`show 50 older (of ${left - 50})`);
-    // The paged-in rows stay through later polls.
     await g.poll();
     expect(g.$$('#dispatches tr.rowhead')).toHaveLength(before + 50);
   });

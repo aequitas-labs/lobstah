@@ -41,7 +41,6 @@ it.each(['needs-decision', 'paused', 'blocked'] as const)('keeps a live parked s
   const reg = readTrap(trapId)!;
   expect(signOnTrap({ ...reg, sessionId: 'replacement', now: later, ttlMs: 60_000 })).toEqual({ held: reg });
 
-  // A reused pid is not evidence that this session is still alive.
   signOnTrap({ ...reg, harnessProcess: { ...proc, startedAt: 'another process' }, ttlMs: 60_000 });
   expect(sweepGhostTraps(60_000, later, 86400_000)).toEqual([expect.objectContaining({ trapId, requeued: 'review' })]);
   expect(readTrap(trapId)).toBeUndefined();
@@ -52,7 +51,6 @@ it("hands the daemon a ghosted Codex trap's own process and thread, to stop once
   const server = parkedCodexTrap('on-server', { codexServer: true });
   const actions = sweepGhostTraps(1000, Date.now() + 3_600_000);
   expect(actions.find((a) => a.trapId === own)?.codexProcess).toEqual({ ...PROC, threadId: 'own-tui-thread' });
-  // A trap on the shared server has no process of its own: the server hosts every trap.
   expect(actions.find((a) => a.trapId === server)?.codexProcess).toBeUndefined();
 });
 

@@ -61,7 +61,6 @@ const fleet = () => ({
   reviews: [review(7, { state: 'drafted', staged: true }), review(8, { requestedAt: ago(60) }), review(9, { state: 'stale', reason: 'the head moved' }), review(10, { state: 'posted', stands: false })],
 });
 
-/** Open a review card's modal: who asked, findings, the reason, the pending review and the actions are there. */
 async function openCard(g: GlassDom, n: number) {
   (g.$(`#reviews [data-review="review:acme/web#${n}"]`) as unknown as HTMLElement).click();
   await g.settle();
@@ -419,16 +418,13 @@ describe('the Reviews tab', () => {
     const g = await loadGlass(GLASS_PAGE, d, { now: NOW, prefs: { view: 'cards' } });
     open.push(g);
     await g.go('#reviews');
-    // A drafted round's chip says its draft is ready; every other state says itself.
     const chips = g.$$('#reviews .gstate .gchip').map((b) => b.textContent?.replace(/^● /, ''));
     for (const state of REVIEW_ROUND_STATES) expect(chips).toContain(state === 'drafted' ? 'Ready to post' : state === 'stale' ? 'stale: re-drafting' : state === 'merged' ? 'Merged' : state === 'closed' ? 'Closed' : state);
-    // The drafted round's card links its pending review; the others open the review tool.
     const drafted = 20 + REVIEW_ROUND_STATES.indexOf('drafted');
     const draftLink = g.$(`#reviews [data-review="review:acme/web#${drafted}"] .gactions a`)!;
     expect([draftLink.getAttribute('aria-label'), draftLink.getAttribute('href')]).toEqual(['Open draft', 'https://github.com/acme/web/pull/22#pullrequestreview-99']);
     const firstOpen = g.$('#reviews .card .gactions a') as unknown as HTMLElement;
     expect(firstOpen.getAttribute('href')).toContain('linear://review/');
-    // The author's name and avatar are in the modal.
     const box = await openCard(g, drafted);
     expect(box.querySelector('.rv-person img')?.getAttribute('src')).toContain('avatars.githubusercontent.com/u/7');
     expect(box.querySelector('.rv-person')?.textContent).toContain('Dana Developer');
@@ -436,7 +432,6 @@ describe('the Reviews tab', () => {
     (box.querySelector('.splitcaret') as unknown as HTMLElement).click();
     await g.settle();
     expect([...box.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Dismiss')?.getAttribute('title')).toContain('does not decline the review on GitHub');
-    // An avatar that can't load (offline, or a page that blocks it) shows the asker's initials.
     box.querySelector('.rv-person img')!.dispatchEvent(new g.window.Event('error'));
     await g.settle();
     expect(g.$('#modalbox .rv-person .rv-initials')?.textContent).toBe('DD');
@@ -657,7 +652,6 @@ describe('review requests on /requests', () => {
     } finally { delete process.env.LOBSTAH_TEST_REVIEW_TOKEN; }
   });
 
-  /** Dismiss checks GitHub even when this machine has no staged receipt. */
   function pendingReviewLookup(): void {
     const tokenFile = path.join(home, 'review-token');
     fs.writeFileSync(tokenFile, 'fixture');

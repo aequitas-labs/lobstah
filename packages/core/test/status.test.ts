@@ -73,7 +73,6 @@ describe('displayState: the queue bucket at the call site', () => {
   it('an active dispatch with a claim and no log is working', () => {
     expect(displayState({ log: [], queued: false, claimedAt: at })).toBe('working');
     expect(displayState({ log: [{ at, verb: 'needs-decision' }], queued: false, claimedAt: at })).toBe('needs-decision');
-    // reconcile itself is unchanged: no signal is still unknown.
     expect(reconcile({ log: [] })).toBe('unknown');
   });
   it('requeued bait left at working is queued; other verbs keep their reconciled state', () => {

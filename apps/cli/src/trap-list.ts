@@ -1,7 +1,6 @@
 import { configuredTrapViews, listRoster, listTraps, listReservations, loadConfig, readRoster, repoTrapCount, trapAvailability, trapLabel, workerLabel, toonTable, type Config, type TrapRegistration, type WorkerConfig } from '@lobstah/core';
 import { nextStartMode } from './throw.js';
 
-/** The config, or none when it cannot be read: a trap list never fails on it. */
 function safeConfig(): Pick<Config, 'repos' | 'harness'> {
   try {
     return loadConfig();
@@ -10,12 +9,6 @@ function safeConfig(): Pick<Config, 'repos' | 'harness'> {
   }
 }
 
-/**
- * A live trap's worker label with the mode it runs in. Claude Code reports
- * its mode to hooks, and a person can change it mid-session, so what was
- * seen wins. Codex reports `default` whatever its approvals, so the mode
- * its throw started it in wins there.
- */
 function liveWorker(r: TrapRegistration): string {
   const started = readRoster(r.trapId)?.startMode as WorkerConfig['permissionMode'] | undefined;
   const seen = r.config?.permissionMode ?? undefined;
@@ -23,7 +16,6 @@ function liveWorker(r: TrapRegistration): string {
   return workerLabel({ ...r, config: { ...r.config, permissionMode } });
 }
 
-/** One shared CLI/Stop summary; stowed/ghosted roster entries never masquerade as live traps. */
 export function trapRows(now = Date.now(), repos?: readonly string[], cfg: Pick<Config, 'repos' | 'harness'> = safeConfig()) {
   const live = listTraps();
   const reservations = listReservations();
@@ -50,7 +42,6 @@ export function trapRows(now = Date.now(), repos?: readonly string[], cfg: Pick<
     if (present.has(`wt:${r.trapId}`)) continue;
     const state = r.state === 'ghosted' ? 'ghosted' : 'stowed';
     rows.push({ trap: `wt:${r.trapId}`, name: r.name, label: trapLabel(r), session: r.sessionId.slice(0, 8),
-      // A stowed trap shows the mode its next throw starts it in.
       worker: workerLabel({ harness: r.profile?.harness ?? r.harness, model: r.profile?.model ?? r.model, config: { ...(r.profile?.config ?? r.config), permissionMode: nextStartMode(cfg, r) as WorkerConfig['permissionMode'] } }),
       repo: r.configured ? `trap:${r.configured.profile} (${r.configured.grounds}, ${r.configured.surface})` : r.repo ?? '(addressed only)', worktree: r.worktree, claimed: undefined, availability: state, listening: state, state });
   }

@@ -12,7 +12,7 @@ function string(v: unknown): string {
 }
 function url(v: unknown): string {
   const value = string(v);
-  try { const u = new URL(value); if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password) return value; } catch { /* invalid */ }
+  try { const u = new URL(value); if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password) return value; } catch { }
   throw new BackendError(502, 'invalid backend evidence URL');
 }
 async function responseValue(response: Response): Promise<unknown> {
@@ -70,11 +70,6 @@ function report(v: unknown): ReportInput & { at: string } {
 function ack(v: unknown): WharfAck {
   const r = record(v); return { at: string(r.at), by: string(r.by).slice(0, 200) };
 }
-/**
- * The wharf's glass, as the wharf names it (`X-Lobstah-Glass`): an exact
- * HTTPS origin (HTTP for loopback tests only), never a path or credentials.
- * A click opens this address in a browser, so anything else is refused.
- */
 export function glassOrigin(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 512) return undefined;
   try {
@@ -83,16 +78,12 @@ export function glassOrigin(value: unknown): string | undefined {
     return u.origin === value && (u.protocol === 'https:' || loopback) ? value : undefined;
   } catch { return undefined; }
 }
-/** One instance per named wharf/grounds. Never falls back to local on errors. */
 export class WharfBackend implements CoordinationBackend {
-  /** Where this wharf's glass is, once a response has named it. */
   glass?: string;
   constructor(public location: BackendLocation, private token: string | (() => string),
     private options: { session?: string; worker?: string; fetch?: typeof fetch } = {}) {
-    // A mirror's provider may be waiting for the person to log in; requests validate it when used.
     if (typeof token === 'string') this.credential();
   }
-  /** Long-lived mirror clients read a replacement credential before each request. */
   private credential(): string {
     const token = typeof this.token === 'function' ? this.token() : this.token;
     if (!token) throw new BackendError(401, `set the credential in ${this.location.tokenEnv}`);
@@ -130,18 +121,11 @@ export class WharfBackend implements CoordinationBackend {
         ...(unservable ? { unservable: { repo: string(unservable.repo), note: string(unservable.note) } } : {}) };
     });
   }
-  /**
-   * The published decisions and reports of this account that are not
-   * withdrawn (`GET documents`, read permission), reduced to what an
-   * attention item needs. Markdown, options, attachments and answers stay on
-   * the wharf.
-   */
   async documents(): Promise<WharfDocumentSummary[]> {
     const value = await this.request('documents'); if (!Array.isArray(value)) throw new BackendError(502, 'invalid document list');
     return value.flatMap((v): WharfDocumentSummary[] => {
       const r = record(v); const id = string(r.id);
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new BackendError(502, 'invalid document');
-      // A kind this boat does not show as attention (a review) is not one of its documents.
       if (r.kind !== 'decision' && r.kind !== 'report') return [];
       if (r.published !== true || r.withdrawn) return [];
       return [{ id, kind: r.kind, title: string(r.title).slice(0, 200), at: string(r.at),
@@ -149,11 +133,9 @@ export class WharfBackend implements CoordinationBackend {
         ...(r.ack ? { ack: ack(r.ack) } : {}) }];
     });
   }
-  /** A person has seen this decision or report. The first ack stands; this returns the one that does. */
   async ackDocument(id: string, key: string): Promise<WharfAck> {
     return ack(record(await this.request(`documents/${encodeURIComponent(id)}/ack`, {}, key)).ack);
   }
-  /** A person has seen this job's status of `statusAt`. Refused once the job has reported again. */
   async ackDispatch(id: string, statusAt: string, key: string): Promise<WharfAck & { status: string }> {
     const value = record(await this.request(`dispatches/${encodeURIComponent(id)}/ack`, { at: statusAt }, key));
     return { ...ack(value), status: string(value.status) };
@@ -165,7 +147,6 @@ export class WharfBackend implements CoordinationBackend {
     return { dispatch: input(r.dispatch), epoch: Number(r.epoch), token: string(r.token), leaseUntil: string(r.leaseUntil) };
   }
   async heartbeat(id: string, key: string) { await this.request(`dispatches/${encodeURIComponent(id)}/heartbeat`, {}, key); }
-  /** Forward-only facts returned by an accepted completion; never telemetry identity. */
   completion?: { withHelm: boolean | null; at: string };
   async report(id: string, r: ReportInput, key: string) {
     this.completion = undefined;
@@ -196,39 +177,31 @@ export class WharfBackend implements CoordinationBackend {
   async uploadDocument(id: string, name: string, bytes: Uint8Array, key: string): Promise<string> {
     return this.uploadPath(`documents/${encodeURIComponent(id)}/files`, name, bytes, key);
   }
-  /** A file the helm attaches to its message in a conversation. */
   async uploadThread(id: string, name: string, bytes: Uint8Array, key: string): Promise<string> {
     return this.uploadPath(`threads/${encodeURIComponent(id)}/files`, name, bytes, key);
   }
-  /** A mirror boat's put: its glass snapshot, gzipped. The wharf keeps only the latest. */
   async putMirrorSnapshot(gzip: Uint8Array): Promise<{ etag: string; bytes: number; at: string }> {
     const value = record(await responseValue(await this.raw('mirror/snapshot', 'PUT', gzip, { 'Content-Type': 'application/gzip' })));
     return { etag: string(value.etag), bytes: Number(value.bytes), at: string(value.at) };
   }
-  /** Ask the boat that owns an item to acknowledge it, through the wharf's relay. */
   async ackMirrorAttention(boat: string, key: string, stateHash: string): Promise<void> {
     await this.request('mirror/attention/acks', { boat, key, stateHash }, undefined, 'POST');
   }
-  /** Take a call before running it, so it runs once. */
-  /** Tell the wharf where a Slack request it relayed stands on this boat, or that its thread changed and which dispatches it links. */
   async updateMirrorRequest(id: string, update: { state: 'delivered' } | { updated: number; dispatches: string[] }): Promise<void> {
     await this.request(`mirror/requests/${encodeURIComponent(id)}`, update, undefined, 'POST');
   }
   async takeMirrorCall(id: string): Promise<void> {
     await this.request(`mirror/calls/${encodeURIComponent(id)}/take`, {}, undefined, 'POST');
   }
-  /** Answer a taken call with the local glass's own status, type and body. */
   async answerMirrorCall(id: string, status: number, contentType: string, body: Uint8Array): Promise<void> {
     await responseValue(await this.raw(`mirror/calls/${encodeURIComponent(id)}/answer`, 'POST', body, { 'Content-Type': contentType, 'X-Mirror-Status': String(status) }));
   }
-  /** A file the person attached on the hosted glass, for one of this boat's calls. */
   async mirrorFile(id: string): Promise<{ name: string; bytes: Uint8Array }> {
     const response = await this.raw(`mirror/files/${encodeURIComponent(id)}`, 'GET');
     if (!response.ok) await responseValue(response);
     const name = decodeURIComponent(response.headers.get('X-File-Name') ?? 'attachment');
     return { name, bytes: new Uint8Array(await response.arrayBuffer()) };
   }
-  /** One request whose body or answer is bytes, not JSON. */
   private async raw(path: string, method: string, body?: Uint8Array, headers: Record<string, string> = {}): Promise<Response> {
     try {
       return await (this.options.fetch ?? fetch)(`${this.location.url}/v1/accounts/${encodeURIComponent(this.location.account)}/${path}`, {

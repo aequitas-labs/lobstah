@@ -11,13 +11,6 @@ import type { GlassDom } from './glass-dom.js';
 import { NOW } from './fixtures/glass-snapshots.js';
 import { RUN_KEY, glassRun, runCardFleet } from './fixtures/run-card.js';
 
-/**
- * A run card on the hosted glass (ume 2ec9c88b-193, intent hosted-run): the
- * card names its boat, Run needs a phone passkey paired with it, the page
- * never asks for one over a script it doesn't show, and one confirmation
- * opens a 15-minute window the page's own key signs within.
- */
-
 let open: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(open.map((g) => g.close()));
@@ -77,7 +70,6 @@ describe('Run on the hosted glass', () => {
     const { g } = await page(hostedRun({ interactive: true }));
     expect((g.$('#doverlay .runbtn') as HTMLButtonElement).disabled).toBe(true);
     expect(text(g.$('#doverlay .runfoot .dim'))).toBe('Interactive cards run from the Mac.');
-    // A boat that publishes no seal key takes no secret from the hosted glass.
     const secret = await page(hostedRun({ inputs: [{ name: 'TOKEN', secret: true }] }));
     expect((secret.g.$('#doverlay .runbtn') as HTMLButtonElement).disabled).toBe(true);
     expect(text(secret.g.$('#doverlay .runfoot .dim'))).toBe('Secret inputs are typed on the Mac for now.');
@@ -105,7 +97,6 @@ describe('Run on the hosted glass', () => {
     await h.run();
     expect(h.prompts()).toBe(1);
     const first = h.sent.find((s) => s.kind === 'run')!.payload;
-    // The page's window key: its public half, SPKI, base64url; never its private half.
     expect(typeof first.windowKey).toBe('string');
     expect(String(first.windowKey)).toMatch(/^[A-Za-z0-9_-]{80,}$/);
     expect(text(h.g.$('#doverlay .runfoot .dim'))).toBe('Confirmed for 15 more minutes.');
@@ -127,7 +118,6 @@ describe('a finished run card', () => {
       attention: { kind: 'decision' as const, key, stateHash: key, id: key, lane: 'work' as const, verb: 'decision', ageSecs: 60, at, standingSince: at, note: title },
       decision: { key, title, detail: '', options: ['Yes', 'No'], attachments: [], askedBy: 'helm', askedAt: at, stateHash: key },
     });
-    // One decision asked before the run card, one after.
     const before = decision('decision:before', 'Asked before', new Date(NOW - 120_000).toISOString());
     const after = decision('decision:after', 'Asked after', new Date(NOW - 30_000).toISOString());
     const answer = (s: Sent) => {
@@ -145,7 +135,6 @@ describe('a finished run card', () => {
     });
     await h.run();
     expect(h.g.$('#doverlay .runstate .runicon')?.getAttribute('aria-label')).toContain('Succeeded');
-    // The run answered the card: the next snapshot no longer lists it, and the card stays on screen with its result.
     h.fleet.attention = h.fleet.attention.filter((a) => a.key !== RUN_KEY);
     h.fleet.decisions = h.fleet.decisions.filter((d) => d.key !== RUN_KEY);
     h.g.serve(h.fleet);
@@ -156,7 +145,6 @@ describe('a finished run card', () => {
     (h.g.$('#doverlay .dnext') as HTMLButtonElement).click();
     await h.g.settle();
     expect(h.g.$('#doverlay .dmodal')!.getAttribute('data-decision')).toBe('decision:after');
-    // The run card is no longer listed, so ← from the next decision goes to the one asked before it.
     h.g.document.dispatchEvent(new h.g.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     await h.g.settle();
     expect(h.g.$('#doverlay .dmodal')!.getAttribute('data-decision')).toBe('decision:before');
@@ -214,20 +202,16 @@ describe('a secret input on the hosted glass', () => {
     expect((h.g.$('#doverlay .runbtn') as HTMLButtonElement).disabled).toBe(false);
     await h.run();
     const sent = h.sent.find((x) => x.kind === 'run')!.payload.inputs as Record<string, unknown>;
-    // The secret leaves the page sealed; a text input goes plain.
     expect(JSON.stringify(sent)).not.toContain('hunter2');
     expect(sent.ENV).toBe('staging');
     expect(Object.keys(sent.TOKEN as object).sort()).toEqual(['ct', 'epk', 'iv']);
-    // Only the boat's key opens it.
     expect(openSealedInput(sent.TOKEN, boat.privateKey)).toBe('hunter2');
-    // The challenge bound exactly what was sent.
     const challenge = h.sent.find((x) => x.kind === 'run-challenge')!.payload;
     expect(challenge.inputsSha256).toBe(sha256Hex(runInputsText(sent as never)));
   });
 });
 
 describe('an interactive run on the hosted glass', () => {
-  /** Wait without settling: the run's output poll keeps a timer pending while it runs. */
   async function until<T>(get: () => T | null | undefined | false): Promise<T> {
     for (let i = 0; i < 100; i++) {
       const got = get();
@@ -270,11 +254,9 @@ describe('an interactive run on the hosted glass', () => {
     await type('hunter2', 2);
     const pageKey = String(h.sent.find((s) => s.kind === 'run')!.payload.windowKey);
     const sent = h.sent.filter((s) => s.kind === 'run-line').map((s) => s.payload);
-    // Neither line leaves the page in clear.
     expect(JSON.stringify(sent)).not.toContain('pearl');
     expect(JSON.stringify(sent)).not.toContain('hunter2');
     expect(sent.map((p) => [p.attempt, p.seq, p.secret])).toEqual([['a1', 0, false], ['a1', 1, true]]);
-    // Only the boat's key opens each, and the page key sent with Run signed each.
     expect(sent.map((p) => openSealedInput(p.sealed, boat.privateKey, RUN_LINE_SEAL_INFO))).toEqual(['pearl', 'hunter2']);
     for (const p of sent) expect(pageKeySigned(pageKey, runLineSignedText(RUN_KEY, 'a1', p.seq as number, p.secret as boolean, p.sealed as SealedInput), p.signature)).toBe(true);
   });
@@ -285,7 +267,6 @@ describe('Stop and Dismiss on the hosted glass', () => {
     const run = hostedRun({
       latest: { id: 'a1', key: RUN_KEY, scriptSha256: hostedRun().scriptSha256, state: 'running', startedAt: new Date(NOW - 1000).toISOString() },
     });
-    // A failed output read ends the page's polling, as on the Mac; Stop stays.
     const h = await page(run, {
       answer: (s) => (s.kind === 'run-stop' ? { status: 202, body: { ok: true } } : { status: 500, body: { ok: false, reason: 'Output unavailable' } }),
     });

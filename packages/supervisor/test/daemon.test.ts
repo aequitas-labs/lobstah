@@ -32,7 +32,6 @@ afterEach(() => {
 
 const cfg = { repos: {}, harness: {}, limits: DEFAULT_LIMITS, soak: DEFAULT_SOAK };
 
-/** A pid that cannot exist — well above every OS's pid ceiling. */
 const DEAD_PID = 2 ** 30;
 
 function claimed(id: string): ActiveState {
@@ -98,7 +97,7 @@ describe('reconcileOne — session-claimed catches are not the daemon\'s childre
     const st = sessionClaimed('sc1');
     reconcileOne(st, cfg, () => {});
     expect(fs.existsSync(path.join(st.dir, 'runner.json'))).toBe(false);
-    expect(fs.existsSync(st.dir)).toBe(true); // still active, untouched
+    expect(fs.existsSync(st.dir)).toBe(true);
   });
 
   it('finalizes a session-claimed dispatch once its verb is terminal', () => {
@@ -113,7 +112,7 @@ describe('reconcileOne — session-claimed catches are not the daemon\'s childre
     appendStatus('sc3', 'work', 'working', 'mid-flight');
     requestCancel('sc3', 'work');
     reconcileOne(st, cfg, () => {});
-    expect(fs.existsSync(st.dir)).toBe(true); // the session gets told first
+    expect(fs.existsSync(st.dir)).toBe(true);
     expect(readStatusLog('sc3', 'work').at(-1)?.verb).toBe('working');
   });
 });
@@ -136,13 +135,10 @@ describe('reconcileOne — a headless runner waiting on a question is not a wedg
     const st = claimed('wq');
     appendStatus('wq', 'work', 'working');
     appendStatus('wq', 'work', 'needs-decision', 'proceed?');
-    // Last real event an hour ago — past the wedge threshold — then the
-    // runner's inbox wait refreshes the stream, as drive() does every poll.
     appendEvent('wq', 'work', { at: new Date().toISOString(), type: 'turn-end', data: {} });
     const stale = new Date(Date.now() - 3_600_000);
     fs.utimesSync(eventsPath('wq', 'work'), stale, stale);
     touchEvents('wq', 'work');
-    // Our own pid stands in for the live runner; a wedge verdict would SIGKILL it.
     st.runner = { pid: process.pid, startedAt: stale.toISOString(), attempts: 1 };
     const logs: string[] = [];
 
@@ -160,10 +156,8 @@ describe('reconcileOne — a runner paused on something external is not a wedge'
     appendStatus('wp', 'work', 'working');
     appendStatus('wp', 'work', 'paused', 'in review', undefined, { waitingOn: 'review', link: 'https://github.com/o/r/pull/1' });
     appendEvent('wp', 'work', { at: new Date().toISOString(), type: 'turn-end', data: {} });
-    // No heartbeat at all for an hour: past the wedge threshold.
     const stale = new Date(Date.now() - 3_600_000);
     fs.utimesSync(eventsPath('wp', 'work'), stale, stale);
-    // Our own pid stands in for the live runner; a wedge verdict would SIGKILL it.
     st.runner = { pid: process.pid, startedAt: stale.toISOString(), attempts: 1 };
     const logs: string[] = [];
 
@@ -194,7 +188,6 @@ describe('tick — a failed PR poll', () => {
       }),
     ).not.toThrow();
     expect(log).toContain("pr watches: ENOENT: no such file or directory, rmdir 'acme_web.json.lock'");
-    // Reconciliation, after the poll, still finalized the cancelled dispatch.
     expect(fs.existsSync(path.join(laneDirs('work').done, 't1'))).toBe(true);
   });
 });

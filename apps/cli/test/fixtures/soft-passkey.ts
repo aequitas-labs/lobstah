@@ -1,11 +1,6 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 
-/**
- * A software WebAuthn authenticator for tests: an ES256 key whose
- * registration and assertion responses are built exactly as a browser
- * sends them, with the flags a test chooses.
- */
 export class SoftPasskey {
   readonly credentialId = randomBytes(16);
   private readonly privateKey: KeyObject;
@@ -37,7 +32,6 @@ export class SoftPasskey {
     return Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
   }
 
-  /** What the page posts after navigator.credentials.create(). */
   register(challenge: string, origin: string, flags = 0x05) {
     return {
       credentialId: this.credentialId.toString('base64url'),
@@ -48,7 +42,6 @@ export class SoftPasskey {
     };
   }
 
-  /** What the page posts after navigator.credentials.get(). */
   assert(challenge: string, origin: string, flags = 0x05) {
     const auth = this.authData(flags, false);
     const client = this.clientData('webauthn.get', challenge, origin);

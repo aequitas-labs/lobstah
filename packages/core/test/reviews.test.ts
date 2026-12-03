@@ -323,7 +323,6 @@ describe('drafts', () => {
     const meta = (verdict: string, blocking: unknown[]) => fs.writeFileSync(path.join(dir, 'verdict.json'), JSON.stringify({ verdict, blocking }));
     meta('request_changes', [{ path: 'a.ts', line: 9, body: 'Race' }]);
     expect(readRoundDraft('review:acme/web#7', 'RRE_1')).toMatchObject({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 9 }] });
-    // Sound code drafts approve as written, whatever the PR's checks say: nothing here reads them.
     meta('approve', []);
     expect(readRoundDraft('review:acme/web#7', 'RRE_1')).toMatchObject({ verdict: 'approve', blocking: [] });
     meta('approve', [{ path: 'a.ts', line: 9, body: 'Race' }]);
@@ -384,7 +383,6 @@ describe('drafts', () => {
     expect(fallback).toContain('gh api graphql --paginate');
     expect(fallback).toContain('fetch its remaining replies');
 
-    // A redraft must capture the files before the next job overwrites them.
     writeReview(item);
     redraftReview(item.key, T0 + 2000);
     const redraft = readReview(item.key)!;
@@ -421,7 +419,6 @@ describe('drafts', () => {
     expect(brief).toContain('For approve, leave review.md empty or use at most one short line.');
     expect(brief).toContain('Process items outside the diff—issue checklists, manual or real-world verification still to do, and whether you ran tests—never change the verdict or go in the body.');
     expect(brief).not.toContain('ready to merge');
-    // A test this change breaks is still a finding, with its file and line.
     expect(brief).toContain('A test that fails because of this change is a code finding: give its file and line.');
   });
 

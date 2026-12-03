@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 
-// The dependency patch targets this runtime in the locked Vitest 3.2.7.
 const runtime = path.join(path.dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'dist/chunks/rpc.-pEldfrD.js');
 
 it.each(['win32', 'linux'])('keeps the worker RPC deadline policy on %s', (platform) => {

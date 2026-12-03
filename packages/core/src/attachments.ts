@@ -29,7 +29,6 @@ function mimeType(name: string): string {
   }
 }
 
-/** Validate all sources before copying any, then own byte-for-byte copies. */
 export function copyAttachments(files: string[], dir: string, maxBytes: number): Attachment[] {
   const sources = files.map((file) => {
     let stat: fs.Stats;

@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { html, type Children } from '../html.js';
 import { Button } from './button.js';
 
-/** What a toast can do when clicked: open the item it is about. */
 export interface ToastAction {
   open: () => void;
 }
@@ -12,16 +11,10 @@ type ToastListener = (message: string, action?: ToastAction) => void;
 const listeners = new Set<ToastListener>();
 let nextId = 0;
 
-/**
- * Announce a completed action in the glass's shared, non-blocking toast area.
- * With an `action`, the whole message is a button that opens its item, and
- * the toast stays until it is clicked or dismissed.
- */
 export function showToast(message: string, action?: ToastAction): void {
   for (const listener of listeners) listener(message, action);
 }
 
-/** Shared timing, touch dismissal and desktop close control for every toast. */
 export function Toast({
   children,
   onDismiss,
@@ -94,7 +87,6 @@ export function Toast({
   ><div class="toast-content">${children}</div><span class="toast-close"><${Button} variant="icon" class="dx" label="Dismiss notification" onClick=${onDismiss}>×<//></span></div>`;
 }
 
-/** Shared dismissal behavior preserves the notice and feedback's original positions. */
 export function ToastHost({ children }: { children?: Children }): Children {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   useLayoutEffect(() => {

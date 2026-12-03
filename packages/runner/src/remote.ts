@@ -8,6 +8,8 @@ import type { Lane } from '@lobstah/core';
 
 const exec = promisify(execFile);
 
+const TRY_PUSH_WITHOUT_ORIGIN = '1';
+
 export interface RemotePolicy {
   pushEarly: boolean;
   draftPr: boolean;
@@ -24,17 +26,22 @@ function firstLine(err: unknown): string {
   return (stderr || (err instanceof Error ? err.message : String(err))).replace(/\s+/g, ' ').slice(0, 240);
 }
 
-/** Only source-like files enter an automatic checkpoint; ignored files never enter the candidate set. */
+const GENERATED_OR_VENDORED_DIRS = ['.git', 'node_modules', 'dist', 'build', 'coverage', '.next', '.turbo'];
+const SECRET_FILE_NAME = /^(credentials?|secrets?|id_rsa|id_ed25519)(\.|$)/;
+
+function isSecretFile(base: string): boolean {
+  if (base === '.env' || base.startsWith('.env.')) return true;
+  if (base.endsWith('.pem') || base.endsWith('.key') || base.endsWith('.p12')) return true;
+  return SECRET_FILE_NAME.test(base);
+}
+
 export function checkpointAllowed(file: string): boolean {
   const parts = file.toLowerCase().split('/');
   const base = parts.at(-1) ?? '';
-  if (parts.some((p) => ['.git', 'node_modules', 'dist', 'build', 'coverage', '.next', '.turbo'].includes(p))) return false;
-  if (base === '.env' || base.startsWith('.env.') || base.endsWith('.pem') || base.endsWith('.key') || base.endsWith('.p12')) return false;
-  if (/^(credentials?|secrets?|id_rsa|id_ed25519)(\.|$)/.test(base)) return false;
-  return true;
+  if (parts.some((part) => GENERATED_OR_VENDORED_DIRS.includes(part))) return false;
+  return !isSecretFile(base);
 }
 
-/** Keep committed headless work on origin while the worker runs; never force-push or touch trunk. */
 export function keepRemote(opts: {
   id: string;
   lane: Lane;
@@ -42,7 +49,6 @@ export function keepRemote(opts: {
   trunk: string;
   title: string;
   policy: RemotePolicy;
-  /** The origin chain's PR. Its head branch is worker-managed. */
   existingPrUrl?: string;
   intervalMs?: number;
 }): RemoteRun {
@@ -64,18 +70,16 @@ export function keepRemote(opts: {
     if (fs.existsSync(localCli)) await command(process.execPath, [localCli, ...args], 15_000);
     else await command('lobstah', args, 15_000);
   };
-  let lastSeenHead: string | undefined;
+  let lastAttemptedHead: string | undefined;
   let pushedHead: string | undefined;
   let busy: Promise<void> | undefined;
   let stopped = false;
-  let opened = false;
+  let draftOpened = false;
   let opening: Promise<void> | undefined;
   let pushProblem: string | undefined;
   let draftProblem: string | undefined;
   const trapClaimed = () => isTrapCatch(id, lane);
 
-  // Reuse the PR's existing watch. If it is missing, register that same PR,
-  // never a PR inferred from this worktree's local branch.
   const existingWatch = existingPrUrl && parsePrRef(existingPrUrl);
   const watching = existingWatch && !readWatch(existingWatch.key)
     ? (async () => {
@@ -90,10 +94,12 @@ export function keepRemote(opts: {
     return branch;
   };
 
-  const draft = async (branch: string): Promise<void> => {
-    if (!policy.draftPr || opened || readEvidence(id, lane).prUrl) return;
-    let url = '';
-    try { url = await command('gh', ['pr', 'view', branch, '--json', 'url', '--jq', '.url']); } catch { /* no PR yet */ }
+  const existingPrUrlForBranch = (branch: string): Promise<string> =>
+    command('gh', ['pr', 'view', branch, '--json', 'url', '--jq', '.url']).catch(() => '');
+
+  const openDraftPr = async (branch: string): Promise<void> => {
+    if (!policy.draftPr || draftOpened || readEvidence(id, lane).prUrl) return;
+    let url = await existingPrUrlForBranch(branch);
     if (!url) {
       try {
         url = await command('gh', ['pr', 'create', '--draft', '--base', trunk, '--head', branch,
@@ -106,23 +112,22 @@ export function keepRemote(opts: {
     }
     const match = url.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/);
     if (!match) return;
-    opened = true;
+    draftOpened = true;
     draftProblem = undefined;
     mergeEvidence(id, lane, { prUrl: match[0] });
-    // The CLI owns PR-watch formatting. An absent CLI must not block pushes.
     await registerWatch(match[0]).catch(() => {});
   };
 
-  const check = async (): Promise<void> => {
+  const pushNewHead = async (): Promise<void> => {
     if (!policy.pushEarly || trapClaimed() || existingPrUrl) return;
     const branch = await branchName();
     if (!branch) return;
     const head = await git('rev-parse', 'HEAD');
-    // If origin is absent, try the push once so Git's actual error reaches the status note.
-    const ahead = await git('rev-list', '--count', `origin/${trunk}..HEAD`).catch(() => '1');
-    if (ahead === '0') return;
-    if (head === lastSeenHead) return; // rejected push retries only after HEAD moves
-    lastSeenHead = head;
+    const commitsAheadOfTrunk = await git('rev-list', '--count', `origin/${trunk}..HEAD`).catch(() => TRY_PUSH_WITHOUT_ORIGIN);
+    if (commitsAheadOfTrunk === '0') return;
+    const rejectedPushWaitsForHeadToMove = head === lastAttemptedHead;
+    if (rejectedPushWaitsForHeadToMove) return;
+    lastAttemptedHead = head;
     if (head === pushedHead) return;
     try {
       await git('push', '-u', 'origin', branch);
@@ -131,7 +136,7 @@ export function keepRemote(opts: {
       mergeEvidence(id, lane, { branch });
       recordPush(id, lane, [branch]);
       note(`remote saved: ${branch}@${head.slice(0, 12)}`);
-      if (!opening) opening = draft(branch).finally(() => { opening = undefined; });
+      if (!opening) opening = openDraftPr(branch).finally(() => { opening = undefined; });
     } catch (err) {
       pushProblem = `push rejected for ${branch}@${head.slice(0, 12)}: ${firstLine(err)}; retry after HEAD moves`;
       note(pushProblem);
@@ -140,7 +145,7 @@ export function keepRemote(opts: {
 
   const poll = () => {
     if (busy || stopped) return;
-    busy = check().catch((err) => note(`remote check unavailable: ${firstLine(err)}`)).finally(() => { busy = undefined; });
+    busy = pushNewHead().catch((err) => note(`remote check unavailable: ${firstLine(err)}`)).finally(() => { busy = undefined; });
   };
   if (policy.pushEarly) poll();
   const timer = setInterval(poll, Math.min(10_000, Math.max(1000, opts.intervalMs ?? 10_000)));
@@ -151,7 +156,7 @@ export function keepRemote(opts: {
       stopped = true;
       clearInterval(timer);
       await busy;
-      await check().catch((err) => note(`final push unavailable: ${firstLine(err)}`));
+      await pushNewHead().catch((err) => note(`final push unavailable: ${firstLine(err)}`));
       await opening;
       await watching;
     },
@@ -181,9 +186,7 @@ export function keepRemote(opts: {
           }
         } catch (err) { saved = `checkpoint unavailable: ${firstLine(err)}`; }
       }
-      // A checkpoint changes HEAD. New chains retry the push naturally;
-      // chains with a PR leave the push to the worker.
-      await check().catch((err) => note(`final push unavailable: ${firstLine(err)}`));
+      await pushNewHead().catch((err) => note(`final push unavailable: ${firstLine(err)}`));
       await opening;
       await watching;
       const head = await git('rev-parse', '--short', 'HEAD').catch(() => 'unknown');

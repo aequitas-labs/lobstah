@@ -6,22 +6,12 @@ import { RUN_SEAL_INFO, atomicRenameSync, isSealedInput, lobstahHome, uniqueTemp
 import type { RunCard, RunInputValues } from '@lobstah/core';
 import { PasskeyError } from './run-passkey.js';
 
-/**
- * The boat's key for secret inputs typed on the hosted glass (ume
- * 2ec9c88b-193, intent hosted-secrets). Its public half goes on each run card
- * in the snapshot; its private half stays in ~/.lobstah/run/seal-key.pem,
- * mode 0600, and never leaves this machine. The page seals each secret to it
- * (ECDH, HKDF-SHA256, AES-256-GCM), so the wharf's storage and logs only
- * ever hold sealed values.
- */
-
 export function sealKeyFile(): string {
   return path.join(lobstahHome(), 'run', 'seal-key.pem');
 }
 
 let cached: { file: string; privateKey: KeyObject; publicKey: string } | undefined;
 
-/** This boat's seal key, made the first time it is asked for. */
 export function runSealKey(file = sealKeyFile()): { privateKey: KeyObject; publicKey: string } {
   if (cached?.file === file && fs.existsSync(file)) return cached;
   let privateKey: KeyObject;
@@ -40,7 +30,6 @@ export function runSealKey(file = sealKeyFile()): { privateKey: KeyObject; publi
   return cached;
 }
 
-/** Open one sealed input (or, under `RUN_LINE_SEAL_INFO`, one sealed line) with this boat's key, or refuse it. */
 export function openSealedInput(sealed: unknown, privateKey: KeyObject, info = RUN_SEAL_INFO): string {
   if (!isSealedInput(sealed)) throw new PasskeyError('A sealed input is malformed.', 400);
   try {
@@ -59,11 +48,6 @@ export function openSealedInput(sealed: unknown, privateKey: KeyObject, info = R
   }
 }
 
-/**
- * The inputs as the run reads them. From the hosted glass every secret input
- * must arrive sealed; a text input may come plain. On the Mac's own page
- * inputs come plain, as before.
- */
 export function openRunInputs(card: RunCard, inputs: unknown, relayed: boolean, privateKey?: KeyObject): Record<string, string> | { reason: string } {
   if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) return { reason: 'The inputs are required.' };
   const given = inputs as RunInputValues;

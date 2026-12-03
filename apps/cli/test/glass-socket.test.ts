@@ -8,16 +8,8 @@ import { encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import { acceptanceFleet, NOW } from './fixtures/glass-snapshots.js';
 import { snapshot as wharfAccount } from './fixtures/wharf-glass.js';
 
-/**
- * The hosted glass on its socket (lobstah.2): a boat's pushed snapshot shows
- * with no request, the page polls on no timer while the socket is open,
- * relayed reads go out and come back on the socket, and a reconnect resumes
- * from the cursor and reads what changed during the drop.
- */
-
 const NORTH = { boat: 'boat-north', name: 'north' };
 
-/** The north boat's glass, with its one decision titled `title`. */
 function northFleet(title: string): GlassSnapshot {
   const d: GlassFullSnapshot = acceptanceFleet();
   d.decisions = [{ key: 'decision:n0000000', dispatch: d.dispatches[0]!.id, lane: 'work', title, detail: '', options: ['main'], attachments: [], askedBy: 'helm', askedAt: new Date(NOW - 60_000).toISOString(), stateHash: title }];
@@ -27,7 +19,6 @@ function northFleet(title: string): GlassSnapshot {
   return body as GlassSnapshot;
 }
 
-/** A socket the test drives: it opens, delivers messages and records what the page sends. */
 class FakeSocket {
   readyState = 0;
   binaryType = 'blob';
@@ -59,9 +50,7 @@ class FakeSocket {
 interface Page {
   doc: Document;
   settle(): Promise<void>;
-  /** Every request the page made to the wharf, in order. */
   requests: string[];
-  /** Run every timer the page holds now, once. */
   tick(): Promise<void>;
 }
 
@@ -83,7 +72,6 @@ async function hosted(hash = '#deck'): Promise<Page> {
   const w = window as unknown as Record<string, unknown> & { Date: DateConstructor };
   w.Date.now = () => NOW;
   w.WebSocket = FakeSocket;
-  // The page unpacks pushed gzip with the platform's streams.
   w.Blob = Blob;
   w.Response = Response;
   w.DecompressionStream = DecompressionStream;
@@ -141,7 +129,6 @@ describe('the hosted glass on its socket', () => {
     socket().open();
     await page.settle();
     const before = page.requests.length;
-    // A minute of timers: thirty 2 s polls, two pings.
     for (let i = 0; i < 30; i++) await page.tick();
     expect(page.requests.slice(before)).toEqual([]);
     expect(socket().sent.filter((m) => m === 'ping').length).toBeGreaterThan(0);
@@ -157,7 +144,6 @@ describe('the hosted glass on its socket', () => {
     const before = page.requests.length;
     const row = page.doc.querySelector('#dispatches tr.rowhead') as unknown as HTMLElement;
     row.click();
-    // Not settle(): the page holds the call's answer timer until the answer comes.
     const sentCall = () => socket().sent.map((m) => (m.startsWith('{') ? JSON.parse(m) : {})).find((m) => m.t === 'call');
     for (let i = 0; i < 200 && !sentCall(); i++) await new Promise((r) => setTimeout(r, 5));
     const call = sentCall();
@@ -179,7 +165,7 @@ describe('the hosted glass on its socket', () => {
     await page.settle();
     first.close();
     await page.settle();
-    await page.tick(); // the page's reconnect timer
+    await page.tick();
     const second = socket();
     expect(second).not.toBe(first);
     second.open();

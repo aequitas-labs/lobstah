@@ -10,9 +10,6 @@ import type { ActiveState } from '../src/daemon.js';
 import { stopChildren } from '../../../test/child-process.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// After the machine sleeps, every worker's last event is old because the
-// machine slept, not because the worker wedged. Wedge handling waits one
-// wedge threshold after the daemon resumes.
 let home: string;
 const children: ChildProcess[] = [];
 beforeEach(() => {
@@ -29,7 +26,6 @@ afterEach(async () => {
 
 const cfg = { repos: {}, harness: {}, limits: { ...DEFAULT_LIMITS, wedgeThresholdSecs: 600 }, soak: DEFAULT_SOAK };
 
-/** A working dispatch whose runner is alive and whose last event is two hours old. */
 function silent(id: string): ActiveState {
   enqueue({ id, repo: 'r', brief: 'do the thing' });
   claimNext('work');
@@ -66,19 +62,16 @@ describe('wedge handling after the machine resumes', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(now);
     tick(() => {}, hooks);
-    // The machine sleeps for two hours; the next tick is the first after wake.
     now += 2 * 3600_000;
     vi.setSystemTime(now);
     tick(() => {}, hooks);
     expect(spawned).toEqual([]);
-    // The daemon keeps ticking each minute; the worker stays silent.
     for (let i = 0; i < 9; i++) {
       now += 60_000;
       vi.setSystemTime(now);
       tick(() => {}, hooks);
     }
     expect(spawned).toEqual([]);
-    // One wedge threshold after the resume, it is wedged.
     now += 61_000;
     vi.setSystemTime(now);
     tick(() => {}, hooks);

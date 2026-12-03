@@ -1,5 +1,3 @@
-// Build the publishable lobstah-openclaw-plugin: one bundle with @lobstah/core
-// inlined and the openclaw plugin SDK external (the gateway provides it).
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -16,7 +14,6 @@ execFileSync(
   { cwd: root, stdio: 'inherit' },
 );
 
-// Default to the CLI's version: every published artifact carries one version.
 const version = process.argv[2] ?? JSON.parse(fs.readFileSync(path.join(root, 'apps/cli/package.json'), 'utf8')).version;
 fs.writeFileSync(
   path.join(out, 'package.json'),

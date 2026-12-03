@@ -11,10 +11,8 @@ let root: string;
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim();
 
-/** Allocations started in this case, settled or not. */
 const pending: Promise<unknown>[] = [];
 
-/** `allocate`, remembered so teardown can wait for it. */
 function alloc(...args: Parameters<typeof allocate>): ReturnType<typeof allocate> {
   const started = allocate(...args);
   pending.push(started.catch(() => {}));
@@ -27,15 +25,11 @@ beforeEach(() => {
   fs.mkdirSync(process.env.LOBSTAH_HOME);
 });
 afterEach(async () => {
-  // A case that timed out leaves its allocations running git in this
-  // case's repo: wait for them, so none holds the directory open (EBUSY)
-  // or runs on into the next case.
   await Promise.all(pending.splice(0));
   removeTempDir(root);
   delete process.env.LOBSTAH_HOME;
 }, 120_000);
 
-/** A repo whose origin/main is one commit behind origin, so every fetch must update the ref. */
 function repoBehindOrigin(): RepoConfig {
   const origin = path.join(root, 'origin.git');
   const seed = path.join(root, 'seed');
@@ -50,11 +44,6 @@ function repoBehindOrigin(): RepoConfig {
   return { path: clone, trunk: 'main' } as RepoConfig;
 }
 
-/**
- * Run `fn` with git's event trace on, and return the git processes it ran,
- * by subcommand, as [start, exit] times in ms, oldest first. Trace2 writes
- * one file per git process.
- */
 async function traced<T>(fn: () => Promise<T>): Promise<{ value: T; runs: (cmd: string) => Array<[number, number]> }> {
   const dir = path.join(root, 'trace');
   fs.mkdirSync(dir);
@@ -82,25 +71,14 @@ async function traced<T>(fn: () => Promise<T>): Promise<{ value: T; runs: (cmd: 
   return { value, runs: (cmd) => spans.filter((s) => s.cmd === cmd).map((s) => s.span) };
 }
 
-/** Each span starts after the one before it ended. */
 function expectOneAtATime(spans: Array<[number, number]>): void {
   for (let i = 1; i < spans.length; i++) expect(spans[i][0]).toBeGreaterThanOrEqual(spans[i - 1][1]);
 }
 
-// Allocations in one repo take turns, so each case runs its 14 to 33 git
-// processes mostly one after another. A git process costs about 0.03 s on
-// Linux CI, and on Windows CI 0.1 s, up to 0.6 s under the suite's load:
-// 33 of them have taken 17 s there, and 20 s once the load peaked.
 const BUDGET = process.platform === 'win32' ? 60_000 : 20_000;
 
 describe('allocate', () => {
   it('concurrent dispatches all get a worktree on the fetched trunk, from one fetch', async () => {
-    // Several dispatches claimed in one poll allocate in the same repo at
-    // once. Parallel fetches used to collide on refs/remotes/origin/main and,
-    // on Windows, on the loose objects they unpack ("unable to write file
-    // .git/objects/..: Permission denied"), and a parallel `git worktree add`
-    // read another's half-written .git/worktrees/<id>. Now they take turns,
-    // and callers that asked before a fetch started reuse it.
     const repo = repoBehindOrigin();
     const tip = git(path.join(root, 'origin.git'), 'rev-parse', 'main');
     const ids = Array.from({ length: 6 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
@@ -154,7 +132,6 @@ describe('allocate', () => {
       holder.kill();
     }
     await exited;
-    // The holder is gone now: its lock is stale and the next fetch takes it.
     fs.writeFileSync(lock, JSON.stringify({ pid: holder.pid, at: new Date().toISOString() }));
     await alloc(repo, '00000000-0000-4000-8000-000000000021');
     expect(fs.existsSync(lock)).toBe(false);
@@ -162,12 +139,10 @@ describe('allocate', () => {
 
   it('retries only lock contention, not real failures', () => {
     const contention = (stderr: string) => Object.assign(new Error(`Command failed: git fetch\n${stderr}`), { stderr });
-    // Every wording git uses for the benign race, oldest first.
     const races = [
       "error: cannot lock ref 'refs/remotes/origin/main': is at 91fb380b but expected 6e47963e",
       " ! 91fb380..6e47963  main       -> origin/main  (unable to update local ref)",
       "fatal: Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists.",
-      // git 2.53.0, captured verbatim from a losing concurrent fetch.
       [
         'From /tmp/racerepro.RKlm/origin',
         ' * branch            main       -> FETCH_HEAD',
@@ -175,9 +150,7 @@ describe('allocate', () => {
         'error: fetching ref refs/remotes/origin/main failed: incorrect old value provided',
         '',
       ].join('\n'),
-      // git 2.53.0, when the ref's lock file is held (see the test below).
       'error: fetching ref refs/remotes/origin/main failed: reference already exists',
-      // Windows, verbatim from a losing concurrent fetch in CI.
       [
         'error: unable to write file .git/objects/6b/329ddc0e99dc6ef36f47253c87b191399bfc95: Permission denied',
         'fatal: failed to write object',
@@ -198,8 +171,6 @@ describe('allocate', () => {
   });
 
   it('names lock contention and keeps git stderr when retries run out', async () => {
-    // A stale lock file that never goes away: every fetch loses, so the
-    // bounded retry gives up and the failure must say why.
     const repo = repoBehindOrigin();
     fs.writeFileSync(path.join(repo.path, '.git', 'refs', 'remotes', 'origin', 'main.lock'), '');
     const err = await alloc(repo, '00000000-0000-4000-8000-0000000000ff').then(
@@ -207,8 +178,6 @@ describe('allocate', () => {
       (e: unknown) => e as Error,
     );
     expect(err?.message).toMatch(/^git fetch origin main: lock contention, 6 attempts\n/);
-    // git's own words follow: "Unable to create '...main.lock': File exists"
-    // before 2.51, "fetching ref ... failed: reference already exists" after.
     expect(err?.message).toMatch(/main\.lock': File exists|fetching ref refs\/remotes\/origin\/main failed/);
   }, BUDGET);
 });

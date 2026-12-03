@@ -77,7 +77,6 @@ describe('a dispatch report', () => {
 
   it("an image named by bare filename resolves to the report's attachments directory, and nothing else does", () => {
     const key = dispatchReportKey(ID, 'work');
-    // A brief attachment already holds tray.png: the report's copy is renamed.
     const attachments = path.join(laneDirs('work').state, ID, 'attachments');
     fs.mkdirSync(attachments, { recursive: true });
     fs.writeFileSync(path.join(attachments, 'tray.png'), 'BRIEF');
@@ -114,7 +113,7 @@ describe('a helm report', () => {
     fileReport({ ...base, key, file: write('b.md', '# B'), author: 'helm', grounds: 'fleet', now: new Date('2026-09-02T00:00:00Z') });
     expect(listReports().map((r) => r.title)).toEqual(['B', 'A']);
     removeHelmReport(key);
-    removeHelmReport(older.key); // a dispatch report goes with its state, not here
+    removeHelmReport(older.key);
     expect(listReports().map((r) => r.key)).toEqual([older.key]);
   });
 });

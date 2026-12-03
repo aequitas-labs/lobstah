@@ -8,13 +8,11 @@ import { Button } from './button.js';
 import { Dialog } from './dialog.js';
 import { showToast } from './toast.js';
 
-/** Presets use the server's time parser, just like a typed time. */
 const SNOOZE_PRESETS: ReadonlyArray<{ label: string; until: string }> = [
   { label: '+2h', until: '2h' },
   { label: 'Tomorrow 09:00', until: 'tomorrow 09:00' },
 ];
 
-/** A resolved due time in the browser's zone, shared by the row and its save confirmation. */
 export function todoDueText(at: string): string {
   const due = new Date(at);
   const clock = due.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -25,7 +23,6 @@ export function todoDueText(at: string): string {
   return `${day} ${clock}`;
 }
 
-/** One snooze editor: anchored on desktop, a shared Dialog sheet below 700px. */
 export function TodoSnooze({ todo, anchor, onClose }: { todo: TodoView; anchor: HTMLElement | null; onClose: () => void }): Children {
   const [phone, setPhone] = useState(window.innerWidth < 700);
   const [until, setUntil] = useState('');
@@ -79,7 +76,6 @@ export function TodoSnooze({ todo, anchor, onClose }: { todo: TodoView; anchor: 
     if (!reason) onClose();
     return reason;
   };
-  // Enter uses the same Button action as a click, including its pending and refusal state.
   const submit = (event: Event): void => {
     event.preventDefault();
     formBox.current?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();

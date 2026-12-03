@@ -4,7 +4,6 @@ import { isHostedKey } from './hosted-view.js';
 import type { TendAttention } from './tend.js';
 import { ackHostedItem } from './wharf-commands.js';
 
-/** One acknowledgement, as the glass answers it. */
 export interface WalkingAck {
   key: string;
   stateHash: string;
@@ -12,14 +11,6 @@ export interface WalkingAck {
   by: string;
 }
 
-/**
- * Acknowledge one walking item where its ack lives, so the pet and every
- * glass stop walking it:
- * - a review notification: on its review, as `attention ack review:…` does;
- * - an item of a grounds on a wharf: on that wharf, so every boat agrees;
- * - anything else: this boat's ack file, the one a pet click writes.
- * An ack that already stands for this state is kept, with its time and author.
- */
 export async function ackWalkingItem(item: Pick<TendAttention, 'key' | 'kind' | 'stateHash'>, by: string): Promise<WalkingAck> {
   const { key, stateHash } = item;
   if (item.kind === 'review') {

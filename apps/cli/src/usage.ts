@@ -1,15 +1,6 @@
-/**
- * The per-command registry: which flags and subverbs each command accepts.
- * One source drives both validation (axi.md P6 — unknown flags and subverbs
- * fail loudly, exit 2) and the generated synopsis line of every `--help`
- * card (P10); the prose below the synopsis stays hand-written, so the two
- * can never disagree about what actually parses.
- */
-
 import { GOAL_WORDING_RULE } from '@lobstah/core';
 import type { DecisionReference } from '@lobstah/core';
 
-/** Keep mixed --report/--pr occurrences in argument order, skipping other flag values. */
 export function decisionReferences(args: readonly string[]): DecisionReference[] {
   const references: DecisionReference[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -26,23 +17,16 @@ export function decisionReferences(args: readonly string[]): DecisionReference[]
 }
 
 interface FlagSpec {
-  /** Value placeholder for the synopsis; absent means a boolean flag. */
   value?: string;
-  /** Required flags print without brackets. */
   required?: boolean;
-  /** Preserve every occurrence in order (for file attachments). */
   repeatable?: boolean;
 }
 
 export interface CommandSpec {
   flags: Record<string, FlagSpec>;
-  /** Flags that are meaningful only with one of these first positionals. */
   flagSubverbs?: Record<string, string[]>;
-  /** Allowed first positional; bare invocation is always allowed too. */
   subverbs?: string[];
-  /** Positional synopsis text, verbatim. */
   positionals?: string;
-  /** Reject extra positionals for commands with no positional forms. */
   maxPositionals?: number;
 }
 
@@ -224,7 +208,6 @@ export const COMMANDS: Record<string, CommandSpec> = {
   doctor: { flags: {} },
   telemetry: { subverbs: ['status', 'enable', 'disable', 'show'], flags: { '--json': {} }, flagSubverbs: { '--json': ['status'] }, maxPositionals: 1 },
   glass: {
-    // `deliver` is the glass's own: it applies the answers and messages the glass recorded (glass-submissions.ts).
     subverbs: ['stop', 'status', 'install', 'uninstall', 'restart', 'show', 'deliver'],
     flags: { '--port': { value: '<n>' }, '--detach': {}, '--json': {}, '--app': {} },
     flagSubverbs: { '--json': ['show'], '--app': ['show'] },
@@ -347,7 +330,6 @@ export const COMMANDS: Record<string, CommandSpec> = {
   '__heavy-push': { flags: { '--probe': {} }, positionals: '-- <hook> [args]' },
 };
 
-// Backend selection applies to every public command, never one global backend.
 for (const [name, spec] of Object.entries(COMMANDS)) {
   if (!name.startsWith('__')) spec.flags['--grounds'] ??= { value: '<name>' };
 }
@@ -357,7 +339,6 @@ COMMANDS.soak!.flags['--worker'] = { value: '<id>' };
 COMMANDS.dispatch!.flags['--boat'] = { value: '<name>' };
 COMMANDS['man:wait']!.flags['--after'] = { value: '<cursor>' };
 
-/** Hand-written prose under each generated synopsis. */
 export const PROSE: Record<string, string> = {
   setup: `\`setup reviews\` derives your GitHub login (or --identity), writes a self-contained notify configuration,
 enables review notifications, and installs pick. Refuses installation while unrelated issue or PR-feedback pickup is enabled.`,
@@ -565,7 +546,9 @@ itself with this verb). Not for direct use.`,
 with this verb). Not for direct use.`,
 };
 
-/** Generated synopsis: command, subverbs, positionals, then flags. */
+const SYNOPSIS_WRAP_COLUMNS = 78;
+const SYNOPSIS_CONTINUATION_INDENT = '  ';
+
 export function synopsis(cmd: string): string {
   const spec = COMMANDS[cmd];
   if (!spec) return `lobstah ${cmd.replace(':', ' ')}`;
@@ -576,14 +559,13 @@ export function synopsis(cmd: string): string {
     const body = f.value ? `${flag} ${f.value}` : flag;
     parts.push(f.required ? body : `[${body}]`);
   }
-  // Wrap at ~78 columns with a two-space continuation indent.
   const lines: string[] = [];
   let line = '';
   for (const part of parts) {
     const candidate = line === '' ? part : `${line} ${part}`;
-    if (candidate.length > 78 && line !== '') {
+    if (candidate.length > SYNOPSIS_WRAP_COLUMNS && line !== '') {
       lines.push(line);
-      line = `  ${part}`;
+      line = `${SYNOPSIS_CONTINUATION_INDENT}${part}`;
     } else {
       line = candidate;
     }
@@ -592,38 +574,23 @@ export function synopsis(cmd: string): string {
   return lines.join('\n');
 }
 
-/** The full usage card: generated synopsis + hand-written prose. */
 export function usageFor(cmd: string): string | undefined {
   if (!COMMANDS[cmd]) return undefined;
   const prose = PROSE[cmd];
   return prose ? `${synopsis(cmd)}\n${prose}` : synopsis(cmd);
 }
 
-/** A usage mistake — exits 2 (axi.md P6) instead of 1. */
 export class UsageError extends Error {}
 
-/** A flag's parsed value: its value token, or `true` for a boolean flag. */
 export type FlagValue = string | string[] | true;
 
 export interface ParsedArgs {
-  /** Registered flags found anywhere in argv; repeatable flags collect values. */
   flags: Map<string, FlagValue>;
-  /** Everything that is not a flag or a flag's value, in order. */
   positionals: string[];
   help?: boolean;
   error?: string;
 }
 
-/**
- * The one flag-extraction step every verb goes through. A registered flag is
- * honored wherever it appears — before, between, or after the positionals —
- * and a value-flag consumes the next token unexamined. `--` ends flag
- * parsing: every later token is a positional, so message and note text can
- * still carry a literal flag. An unregistered `--flag` outside that tail is
- * a usage error (axi.md P6), never silently absorbed into prose; `--help`
- * before any `--` asks for the usage card. Returns undefined for a command
- * outside the registry.
- */
 export function parseArgs(cmd: string, args: string[]): ParsedArgs | undefined {
   const spec = COMMANDS[cmd];
   if (!spec) return undefined;
@@ -637,7 +604,6 @@ export function parseArgs(cmd: string, args: string[]): ParsedArgs | undefined {
       break;
     }
     if (!tok.startsWith('--')) {
-      // Where subverbs exist, further positionals only ever follow one.
       if (positionals.length === 0 && spec.subverbs && !spec.subverbs.includes(tok)) {
         return fail(`unknown ${cmd} subcommand "${tok}" (expected ${spec.subverbs.join(' | ')})`);
       }
@@ -650,7 +616,7 @@ export function parseArgs(cmd: string, args: string[]): ParsedArgs | undefined {
     let value: FlagValue = true;
     if (f.value) {
       if (i + 1 >= args.length) return fail(`flag ${tok} needs a value (${tok} ${f.value})`);
-      value = args[++i]!; // the value is consumed, never validated
+      value = args[++i]!;
     }
     if (f.repeatable) {
       const previous = flags.get(tok);

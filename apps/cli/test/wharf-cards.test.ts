@@ -31,10 +31,8 @@ it('only cards of repos in a grounds bound to a wharf leave the boat, and each p
     item({ kind: 'decision', key: localAsk.key, note: localAsk.title, repo: 'local' }),
     item({ kind: 'pr:ready', key: 'pr:github.com/test/remote#7', note: 'Ready to merge', repo: 'remote', prUrl: 'https://github.com/test/remote/pull/7' }),
     item({ kind: 'watch', key: 'watch:w1', note: 'watch held', repo: 'remote', acked: { at, by: 'pet' } }),
-    // The wharf's own items are its cards already.
     item({ kind: 'landed', key: `work:srv-${'a'.repeat(40)}`, repo: 'remote', wharf: 'cloud', grounds: 'away' }),
     item({ kind: 'pr:ready', key: 'pr:github.com/test/local#9', repo: 'local', prUrl: 'https://github.com/test/local/pull/9' }),
-    // A PR with no local dispatch names its GitHub repo; the configured origin places it.
     item({ kind: 'pr:checks', key: 'pr:github.com/test/remote#8', repo: 'test/remote', prUrl: 'https://github.com/test/remote/pull/8' }),
   ];
   const sets = boatCards(cfg, attention, [permission, localAsk], [notice('n1', 'remote'), notice('n2', 'local'), notice('n3')], NOW);
@@ -47,7 +45,6 @@ it('only cards of repos in a grounds bound to a wharf leave the boat, and each p
   });
   expect(cards.find((c) => c.family === 'pr')).toMatchObject({ links: [{ label: 'Open PR', url: 'https://github.com/test/remote/pull/7' }], actions: [{ kind: 'seen' }] });
   expect(cards.find((c) => c.key === 'watch:w1')).toMatchObject({ seen: { by: 'pet' }, actions: [] });
-  // What the boat sends is what the wharf accepts, field for field.
   for (const card of cards) expect(boatCardInput(JSON.parse(JSON.stringify(card)))).toEqual(card);
   expect(JSON.stringify(sets)).not.toContain('Pick a name');
 });
@@ -62,7 +59,6 @@ it('a mirrored local grounds’ cards join the wharf grounds’ set on the mirro
   expect(sets.map((s) => s.wharf)).toEqual(['cloud']);
   expect(sets[0]!.cards.map((c) => `${c.grounds}:${c.key}`).sort()).toEqual(['away:decision:grant1', 'home:decision:local', 'home:notice:n2']);
   expect(boatCards(cfg, attention, [permission, localAsk], [notice('n2', 'local')], NOW)[0]!.cards.map((c) => c.grounds)).toEqual(['away']);
-  // The implicit home is `fleet` on disk: a helm's question with no repo still finds it.
   const implicit = { repos: cfg.repos, grounds: {}, wharves: cfg.wharves, glass: { port: 4949, mirror: 'cloud' } } as unknown as Config;
   const helmAsk: DecisionMeta = { ...localAsk, key: 'decision:helm', repo: undefined, grounds: 'fleet' };
   const [home] = boatCards(implicit, [item({ kind: 'decision', key: helmAsk.key, note: helmAsk.title })], [helmAsk], [], NOW);
@@ -88,7 +84,6 @@ describe('a review card', () => {
     expect(card).toMatchObject({ grounds: 'home', key: REVIEW_KEY, links: [{ label: 'Open PR', url: 'https://github.com/acme/web/pull/42' }] });
     expect(card.actions).toEqual([{ kind: 'review-submit', event: 'REQUEST_CHANGES', pr: 42 }, { kind: 'seen' }]);
     expect(card.summary).toBe('Ready to post: Request changes · 2 comments\n\nThe retry loop reads well.\nOne blocker: a retry can charge twice.\nDetails inline.');
-    // What the boat sends is what the wharf accepts, field for field.
     expect(boatCardInput(JSON.parse(JSON.stringify(card)))).toEqual(card);
   });
 
@@ -138,7 +133,6 @@ it('the daemon restates a changed set, an unchanged one only now and then, and w
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const headers = new Headers(init.headers);
     expect(headers.get('Authorization')).toBe('Bearer b.person.boat.secretsecretsecret');
-    // The boat asks for answers to its cards each check; none wait here.
     if (url.endsWith('/cards/answers')) return Response.json([]);
     posts.push({ url, key: headers.get('Idempotency-Key'), body: JSON.parse(String(init.body)) });
     return fail ? Response.json({ error: 'route not found' }, { status: 404 }) : Response.json({ changed: 0 });
@@ -146,7 +140,6 @@ it('the daemon restates a changed set, an unchanged one only now and then, and w
   const { publishBoatCards } = await import('../src/wharf-cards.js');
   await publishBoatCards(NOW);
   expect(posts).toHaveLength(1);
-  // An empty set is still stated: it ends what the wharf showed for this boat.
   expect(posts[0]).toMatchObject({ url: 'https://wharf.invalid/v1/accounts/person/cards', body: { cards: [] } });
   expect(posts[0]!.key).toMatch(/^cards-/);
   await publishBoatCards(NOW + 5_000); await publishBoatCards(NOW + 20_000);

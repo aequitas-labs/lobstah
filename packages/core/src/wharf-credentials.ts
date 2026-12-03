@@ -11,10 +11,10 @@ function credentialPath(scope: WharfScope): string {
 export function isBoatCredential(token: unknown, account: string): token is string {
   return typeof token === 'string' && token.length <= 1024 && token.startsWith(`b.${account}.`) && /^b\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{16,512}$/.test(token);
 }
-/** Explicit environment capabilities win; a stored boat never replaces a job token. */
 export function wharfCredential(scope: WharfScope): string {
   if (process.env[scope.location.tokenEnv]) return process.env[scope.location.tokenEnv]!;
-  if (process.env.LOBSTAH_WHARF_AGENT === '1') return ''; // Never hand stored boats to a job subprocess.
+  const neverHandStoredBoatsToJobSubprocess = process.env.LOBSTAH_WHARF_AGENT === '1';
+  if (neverHandStoredBoatsToJobSubprocess) return '';
   try {
     const file = credentialPath(scope);
     if (fs.statSync(file).size > 4096) throw new Error('invalid credential file');
@@ -26,7 +26,6 @@ export function wharfCredential(scope: WharfScope): string {
     throw new Error('saved boat credential is invalid; use wharf login again');
   }
 }
-/** Persist only the boat capability, never a browser/person or provider session. */
 export function saveWharfCredential(scope: WharfScope, token: unknown): void {
   if (!isBoatCredential(token, scope.location.account)) throw new Error('login must return this wharf account’s boat credential, not a person or job token');
   const file = credentialPath(scope), tmp = uniqueTempPath(file);

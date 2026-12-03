@@ -15,7 +15,6 @@ function indexFile(key: string): string {
   return path.join(lobstahHome(), 'archive', 'index', `${createHash('sha256').update(key).digest('hex')}.json`);
 }
 
-/** Small receipts let threads identify archived work without opening compressed history. */
 export function readRecordArchive(key: string): RecordArchive | undefined {
   try {
     const receipt = JSON.parse(fs.readFileSync(indexFile(key), 'utf8')) as RecordArchive;
@@ -23,7 +22,6 @@ export function readRecordArchive(key: string): RecordArchive | undefined {
   } catch { return undefined; }
 }
 
-/** Save and verify a portable bundle before the caller removes any source files. Failure keeps the sources. */
 export function archiveRecords(keys: readonly string[], targets: readonly string[]): RecordArchive | undefined {
   const home = lobstahHome();
   const paths = [...new Set(targets.filter((target) => {

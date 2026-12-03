@@ -1,4 +1,3 @@
-/** The Stop-hook entry `lobstah man init` installs. */
 export const HAUL_HOOK = { type: 'command', command: 'lobstah hook stop', timeout: 14400 } as const;
 
 interface HookEntry {
@@ -15,11 +14,6 @@ interface Settings {
   [k: string]: unknown;
 }
 
-/**
- * Merge the haul hook into a Claude Code settings object. Idempotent, and
- * never touches anything but hooks.Stop — existing hooks and settings are
- * preserved verbatim.
- */
 export function mergeHaulHook(existing: unknown): { settings: Settings; changed: boolean } {
   const settings: Settings =
     existing && typeof existing === 'object' && !Array.isArray(existing) ? (existing as Settings) : {};

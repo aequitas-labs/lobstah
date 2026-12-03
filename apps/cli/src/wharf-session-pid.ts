@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
-/** Inspect only this invocation's ancestor chain, never a fleet-wide process match. */
 export function wharfSessionPid(): number {
   const wrapper = Number(process.env.LOBSTAH_WHARF_SESSION_PID);
   if (Number.isSafeInteger(wrapper) && wrapper > 1) return wrapper;

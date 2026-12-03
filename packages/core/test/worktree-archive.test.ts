@@ -55,7 +55,6 @@ it('recovers staged, unstaged, untracked and conflicted work after checkout remo
   fs.cpSync(path.join(archive, 'files'), recovered, { recursive: true });
   fs.cpSync(path.join(archive, 'git'), path.join(recovered, '.git'), { recursive: true });
   const manifest = JSON.parse(fs.readFileSync(path.join(archive, 'manifest.json'), 'utf8')) as { head: string };
-  // The saved branch name may be absent in a fresh repository; detach at the saved HEAD.
   fs.writeFileSync(path.join(recovered, '.git', 'HEAD'), manifest.head + '\n');
   expect(git(recovered, 'ls-files', '--stage')).toBe(stages);
   expect(fs.readFileSync(path.join(recovered, 'conflict'), 'utf8')).toBe(conflict);

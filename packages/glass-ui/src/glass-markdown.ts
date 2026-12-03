@@ -1,14 +1,3 @@
-/**
- * The glass's markdown: a small parser for report pages. It returns a tree
- * of plain objects; the page turns the tree into elements, never into an
- * HTML string, so raw HTML in the markdown is text and no script can run.
- * It reads headings, paragraphs, fenced code, pipe tables, lists, block
- * quotes, rules, and inline code, links, images, bold, and italics. A bare
- * http(s) URL in text is a link too (glass-links.ts decides where it ends);
- * one in a code span or a link's own text stays text. Keep this module free
- * of Node imports: it is bundled into the page.
- */
-
 import { urlAt } from './glass-links.js';
 
 export type MdInline =
@@ -30,35 +19,23 @@ export type MdBlock =
   | { t: 'hr' }
   | { t: 'task'; id: string; text: string; checked: boolean; c: MdInline[] };
 
-/** A link the page may open: http(s), mailto, or an in-page anchor. Anything else is text. */
 export function safeHref(href: string): string | undefined {
   const h = href.trim();
   return /^(https?:\/\/|mailto:|#)/i.test(h) ? h : undefined;
 }
 
-/**
- * An image the page may load: a bare filename in the report's attachments.
- * A path, a URL, or a data URI is refused.
- */
 export function bareImageName(src: string): string | undefined {
   const s = src.trim();
   return /^[^/\\:?#]+$/.test(s) && s !== '.' && s !== '..' ? s : undefined;
 }
 
-/** Where a Markdown body is shown: a decision card may load remote images, a report may not. */
 export type ImageSurface = 'card' | 'report';
 
-/**
- * How one `![alt](src)` shows: an attachment by its bare name, a remote
- * https image loaded inline (cards only), a plain link to a remote https
- * image (reports), or nothing (any other scheme, a path, or a data URI).
- */
 export type ImageDisplay =
   | { kind: 'attachment'; name: string }
   | { kind: 'remote'; url: string }
   | { kind: 'link'; url: string };
 
-/** An https URL with no credentials, normalized; anything else is undefined. */
 function httpsImageUrl(src: string): string | undefined {
   const s = src.trim();
   if (!/^https:\/\/[^\s]+$/i.test(s)) return undefined;
@@ -70,7 +47,6 @@ function httpsImageUrl(src: string): string | undefined {
   }
 }
 
-/** The image policy: bare attachment names everywhere, https inline on cards and as a link on reports. */
 export function imageDisplay(src: string, surface: ImageSurface): ImageDisplay | undefined {
   const name = bareImageName(src);
   if (name) return { kind: 'attachment', name };
@@ -78,8 +54,6 @@ export function imageDisplay(src: string, surface: ImageSurface): ImageDisplay |
   if (!url) return undefined;
   return surface === 'card' ? { kind: 'remote', url } : { kind: 'link', url };
 }
-
-// Inline -------------------------------------------------------------------
 
 function findClose(s: string, from: number, open: string, close: string): number {
   let depth = 0;
@@ -97,7 +71,6 @@ function findClose(s: string, from: number, open: string, close: string): number
   return -1;
 }
 
-/** `[text](target)` or `![alt](target)` starting at i (at the `[`). */
 function bracketed(s: string, i: number): { text: string; target: string; end: number } | undefined {
   const close = findClose(s, i + 1, '[', ']');
   if (close < 0 || s[close + 1] !== '(') return undefined;
@@ -107,22 +80,12 @@ function bracketed(s: string, i: number): { text: string; target: string; end: n
   return { text: s.slice(i + 1, close), target, end: paren + 1 };
 }
 
-/**
- * What a single newline inside a paragraph means. `markdown`: a space, as in
- * a report, unless the line ends in two spaces or a backslash. `typed`: a line
- * break, as in a chat message, where people break lines on purpose.
- */
 export type LineBreaks = 'markdown' | 'typed';
 
-/** How a Markdown body is read. */
 export interface MarkdownOptions {
   lineBreaks: LineBreaks;
 }
 
-/**
- * Inline marks; `autolink` false inside a link's own text, so links never
- * nest. `lineBreaks` says what a single newline is (see LineBreaks).
- */
 export function parseInline(s: string, autolink = true, lineBreaks: LineBreaks = 'markdown'): MdInline[] {
   const out: MdInline[] = [];
   let text = '';
@@ -208,8 +171,6 @@ export function parseInline(s: string, autolink = true, lineBreaks: LineBreaks =
   flush();
   return out;
 }
-
-// Blocks -------------------------------------------------------------------
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -299,13 +260,11 @@ function parseBlocks(markdown: string, lineBreaks: LineBreaks): MdBlock[] {
           continue;
         }
         if (!l.trim()) {
-          // A blank line ends the list unless an indented line follows.
-          if (i + 1 < lines.length && /^ {2,}\S/.test(lines[i + 1]!)) {
-            items.at(-1)!.push('');
-            i++;
-            continue;
-          }
-          break;
+          const indentedLineKeepsListOpen = i + 1 < lines.length && /^ {2,}\S/.test(lines[i + 1]!);
+          if (!indentedLineKeepsListOpen) break;
+          items.at(-1)!.push('');
+          i++;
+          continue;
         }
         if (new RegExp(`^ {${indent + 1},}\\S`).test(l)) {
           items.at(-1)!.push(l.slice(Math.min(contentIndent, /^ */.exec(l)![0].length)));
@@ -355,17 +314,14 @@ function parseBlocks(markdown: string, lineBreaks: LineBreaks): MdBlock[] {
   return out;
 }
 
-/** The visible text of an item, without Markdown formatting. */
 function inlineText(nodes: MdInline[]): string {
   return nodes.map((node) => 'v' in node ? node.v : 'c' in node ? inlineText(node.c) : node.t === 'img' ? node.alt : ' ').join('');
 }
 
-/** Task items in document order, including nested lists and block quotes. */
 export function markdownTasks(blocks: MdBlock[]): Array<Extract<MdBlock, { t: 'task' }>> {
   return blocks.flatMap((block) => block.t === 'task' ? [block] : block.t === 'list' ? block.items.flatMap(markdownTasks) : block.t === 'quote' ? markdownTasks(block.c) : []);
 }
 
-/** Each image's source in document order, in every block, link, and emphasis. */
 export function markdownImageSources(blocks: MdBlock[]): string[] {
   const fromInline = (nodes: MdInline[]): string[] => nodes.flatMap((node) => node.t === 'img' ? [node.src] : 'c' in node ? fromInline(node.c) : []);
   return blocks.flatMap((block): string[] => {
@@ -387,7 +343,6 @@ export function markdownImageSources(blocks: MdBlock[]): string[] {
   });
 }
 
-/** Parse Markdown and assign each task its document index and a short text hash. */
 export function parseMarkdown(markdown: string, options: MarkdownOptions = { lineBreaks: 'markdown' }): MdBlock[] {
   const blocks = parseBlocks(markdown, options.lineBreaks);
   markdownTasks(blocks).forEach((item, index) => {

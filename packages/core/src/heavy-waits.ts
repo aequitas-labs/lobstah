@@ -7,7 +7,6 @@ import { activeIds } from './queue.js';
 import { readStatusLog } from './status.js';
 import type { Lane } from './types.js';
 
-/** One receipt per run, shared by the holder and the daemon across retries. */
 export function heavyResultDeliveryId(run: Pick<HeavyRun, 'seq' | 'joinedAt' | 'dispatch'>, pauseAt?: string): string {
   const runId =
     run.seq !== undefined
@@ -20,7 +19,6 @@ export function heavyResultDeliveryId(run: Pick<HeavyRun, 'seq' | 'joinedAt' | '
   return `heavy-run-${runId}${pauseId}`;
 }
 
-/** The completion a paused trap reads, with a bounded tail from its retained output. */
 export function heavyResultText(run: Pick<HeavyRun, 'command' | 'exit' | 'log'>): string {
   const result = run.exit === undefined ? 'ended (exit code unavailable)' : `exited ${run.exit}`;
   let tail = '';
@@ -36,13 +34,11 @@ export function heavyResultText(run: Pick<HeavyRun, 'command' | 'exit' | 'log'>)
         fs.closeSync(fd);
       }
     } catch {
-      /* A removed log still leaves its path and exit status. */
     }
   }
   return [`heavy: ${run.command} ${result}`, `log: ${run.log ?? 'not captured by this version'}`, ...(tail ? ['', tail] : [])].join('\n');
 }
 
-/** Resolve a heavy pause as soon as a run ends, or immediately when no live job exists. */
 export function wakeHeavyWait(id: string, lane: Lane, now = Date.now()): void {
   const pause = readStatusLog(id, lane).at(-1);
   if (pause?.verb !== 'paused' || pause.waitingOn !== 'heavy') return;
@@ -52,7 +48,6 @@ export function wakeHeavyWait(id: string, lane: Lane, now = Date.now()): void {
     .sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
   let completed = runs.filter((run) => Date.parse(run.endedAt) >= pausedAt);
   const live = liveHeavyTickets({ dispatch: id }, now);
-  // A fast command may finish just before its caller records the pause.
   if (!completed.length && !live.length) {
     const latest = runs.at(-1);
     if (latest && pausedAt - Date.parse(latest.endedAt) <= 5_000) completed = [latest];
@@ -69,7 +64,6 @@ export function wakeHeavyWait(id: string, lane: Lane, now = Date.now()): void {
   );
 }
 
-/** Repair a missed holder delivery on the daemon's ordinary pass. */
 export function wakeHeavyWaits(now = Date.now()): void {
   for (const lane of ['work', 'chore'] as const) for (const id of activeIds(lane)) wakeHeavyWait(id, lane, now);
 }

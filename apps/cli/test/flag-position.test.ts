@@ -7,9 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { claimNext, enqueue, ensureLayout, laneDirs, readEvidence, readStatusLog, unhandled } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end against the built CLI (`pnpm build` runs before `pnpm test`):
-// the bug was a trailing `--session` read as message text in main.ts, so
-// only a real invocation shows it.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const HELM = '7e740e13-0000-4000-8000-000000000001';
 const ID = '51151151-1111-4111-8111-111111111111';
@@ -29,7 +26,6 @@ afterEach(() => {
 });
 
 function lobstah(...args: string[]) {
-  // Never inherit the test runner's own harness session id.
   const env: NodeJS.ProcessEnv = { ...process.env, LOBSTAH_HOME: home };
   delete env.CLAUDE_CODE_SESSION_ID;
   return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, timeout: 10_000 });

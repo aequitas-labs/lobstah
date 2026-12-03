@@ -5,13 +5,6 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, acceptanceFleet, ago } from './fixtures/glass-snapshots.js';
 
-/**
- * The phone's header and bottom bar (components/header.ts): the helm pill,
- * the strip of the fleet's numbers, and On deck, Reviews, Search and Menu.
- * glass.css shows them under 700px and hides them wider; these tests pin
- * what they hold and do.
- */
-
 let open: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(open.map((g) => g.close()));
@@ -35,7 +28,6 @@ async function page(d: GlassFullSnapshot = fleet(), hash = '#deck') {
 }
 
 const bar = (g: GlassDom) => g.$('.bottombar')!;
-// A tab by its label; Search and Menu, which show only an icon, by their accessible name.
 const item = (g: GlassDom, label: string) =>
   [...bar(g).querySelectorAll('.bbitem')].find((b) => text(b.querySelector('.bblabel')) === label || b.getAttribute('aria-label') === label) as HTMLElement;
 
@@ -89,7 +81,6 @@ describe('the bottom bar', () => {
     const chips = [...bar(g).querySelectorAll('.repochips .repochip')];
     expect(chips.map(text)[0]).toBe('all repos');
     expect(chips.map(text)).toContain('web');
-    // A chip filters by repo; typing searches.
     (chips.find((c) => text(c) === 'web') as HTMLElement).click();
     await g.settle();
     expect((g.$('#f-repo') as HTMLSelectElement).value).toBe('web');
@@ -100,7 +91,6 @@ describe('the bottom bar', () => {
     (bar(g).querySelector('.bbclose') as HTMLElement).click();
     await g.settle();
     expect(bar(g).querySelector('input')).toBeNull();
-    // The search stays, and Search says so.
     expect(item(g, 'Search').className).toContain('on');
   });
 
@@ -111,7 +101,6 @@ describe('the bottom bar', () => {
     const menu = g.$('#phone-menu')!;
     const views = [...menu.querySelectorAll('nav a')].map((a) => a.getAttribute('href'));
     expect(views).toEqual(g.$$('#tabs a').map((a) => a.getAttribute('href')));
-    // Each view's icon is the tab bar's: one mapping, the same on a phone and a desktop.
     const icons = (links: Element[]) => links.map((a) => a.querySelector('svg.navicon')?.innerHTML);
     expect(icons([...menu.querySelectorAll('nav a')])).toEqual(icons(g.$$('#tabs a')));
     expect(icons([...menu.querySelectorAll('nav a')]).every(Boolean)).toBe(true);

@@ -15,8 +15,11 @@ import {
   writePr,
   type Config,
   stackMergeStep,
+  STACK_BELOW_MERGES_FIRST,
+  type ChainedStackRun,
   type PrMergeMethod,
   type PrMergeRequest,
+  type PrMergeStep,
   type PrRecord,
   type StackMergeRequest,
   type MergeWhenGreenOrigin,
@@ -25,8 +28,8 @@ import {
 import { githubRepoFromOrigin, loadPickupConfig } from '@lobstah/pick';
 import { githubViewer, mayAutoWatch, prAuthorship } from './pr-ownership.js';
 import { addPrWatch } from './pr-watch.js';
+import { githubLiveHeads, observeMergeHeads, pacedLiveHeads, type LiveHead, type ObservedMergeHeads, type ReadLiveHeads } from './pr-merge-heads.js';
 
-/** A merge request the boat refuses, with the HTTP status the glass answers. */
 export class PrMergeRefused extends Error {
   constructor(
     readonly status: number,
@@ -36,16 +39,11 @@ export class PrMergeRefused extends Error {
   }
 }
 
-/** The configured repo whose origin is this forge repo (`owner/repo`), if any. */
 export function repoKeyForForge(cfg: Pick<Config, 'repos'>, forgeRepo: string): string | undefined {
   const want = forgeRepo.toLowerCase();
   return Object.entries(cfg.repos).find(([, r]) => r.origin && githubRepoFromOrigin(r.origin)?.toLowerCase() === want)?.[0];
 }
 
-/**
- * How a PR in this forge repo merges: its repo's `[repos.<key>].mergeMethod`,
- * else merge commits for lobstah, then `[pickup.github]`, then squash.
- */
 export function prMergeMethod(
   cfg: Pick<Config, 'repos'>,
   forgeRepo: string,
@@ -55,22 +53,20 @@ export function prMergeMethod(
   return (key && cfg.repos[key]?.mergeMethod) || (forgeRepo.split('/').at(-1) === 'lobstah' ? 'merge' : undefined) || pickup() || 'squash';
 }
 
-/** pick's method, read at most once a minute: loading pick's config resolves its token, and the glass asks per PR. */
+const PICKUP_METHOD_REUSE_MS = 60_000;
 let pickupCache: { at: number; method: PrMergeMethod | undefined } | undefined;
 function pickupMergeMethod(now = Date.now()): PrMergeMethod | undefined {
-  if (pickupCache && now - pickupCache.at < 60_000) return pickupCache.method;
+  if (pickupCache && now - pickupCache.at < PICKUP_METHOD_REUSE_MS) return pickupCache.method;
   let method: PrMergeMethod | undefined;
   try {
     const found = loadPickupConfig().github[0]?.merge.method;
     method = found === 'merge' || found === 'squash' || found === 'rebase' ? found : undefined;
   } catch {
-    // No pickup section, or one pick can't load: the default stands.
   }
   pickupCache = { at: now, method };
   return method;
 }
 
-/** Options for a merge authorization, shared by the ownership-checked Glass and local helm CLI. */
 export interface PrMergeOptions {
   viewer?: () => string | undefined;
   now?: number;
@@ -79,26 +75,15 @@ export interface PrMergeOptions {
   note?: string;
   hold?: string;
   releaseHold?: boolean;
-  /** The local helm CLI explicitly authorized this PR, regardless of its author. */
   authorized?: boolean;
-  /** Where it was set, for the answer to a linked card. Defaults from `by`: `glass` and `wharf` are PR cards, anything else the CLI. */
   from?: MergeWhenGreenOrigin;
-  /** Told the cards this request answered, so the glass can show them answered at once. */
   onAnswered?: (answers: DecisionAnswer[]) => void;
 }
 
-/** Where a request by this authorizer was set: a glass PR card, else the helm's CLI. */
 function mergeOrigin(by: string): MergeWhenGreenOrigin {
   return by === 'glass' || by === 'wharf' ? by : 'cli';
 }
 
-/**
- * Record permission to merge an open PR. Glass requests require ownership;
- * the helm CLI supplies explicit authorization. Completed requests retain
- * their provenance and merge SHA until cancelled. A decision card still open
- * about this PR is answered with where, by whom and when it was set, so the
- * card and the PR never ask the same thing twice.
- */
 export function requestPrMerge(
   key: string,
   by: string,
@@ -117,12 +102,16 @@ export function requestPrMerge(
       by,
       method: opts.method ?? prMergeMethod(cfg, pr.repo),
     };
+    if (request.stack?.stopped) {
+      delete request.stack;
+      delete request.error;
+      delete request.status;
+    }
     if (opts.method) request.method = opts.method;
     if (opts.note !== undefined) request.note = opts.note;
     if (opts.hold !== undefined) request.hold = opts.hold;
     if (opts.releaseHold) delete request.hold;
     writePr({ ...pr, mergeRequest: request });
-    // Its watch checks it every poll; a PR watched by no one yet gets one.
     const ref = parsePrRef(pr.url);
     if (ref && !readWatch(ref.key)) addPrWatch(ref);
     return request;
@@ -133,7 +122,6 @@ export function requestPrMerge(
   return request;
 }
 
-/** Withdraw a PR's merge request. True when there was one. */
 export function cancelPrMerge(key: string): boolean {
   return withPrLock(key, () => {
     const pr = readPr(key);
@@ -144,26 +132,24 @@ export function cancelPrMerge(key: string): boolean {
   });
 }
 
-/** Whether an open PR sits below this one in its stack: its base is that PR's branch. */
 export function openPrBelow(pr: PrRecord, records: readonly PrRecord[]): boolean {
   return records.some((r) => r.key !== pr.key && r.repo === pr.repo && r.state === 'OPEN' && r.headRefName === pr.baseRefName);
 }
 
-/** Test seams for the merge pass. */
 export interface PrMergeDeps {
   api?: GithubApi;
   merge?: (pr: PrRecord, method: PrMergeMethod) => PullRequestMergeResult;
   retarget?: (pr: PrRecord, base: string) => { ok: boolean; why?: string };
+  heads?: ReadLiveHeads;
+  observed?: ObservedMergeHeads;
   now?: number;
 }
 
-/** A synchronous merge confirmation, an accepted async request, or GitHub's refusal. */
 export type PullRequestMergeResult =
   | { ok: true; sha?: string; queued?: false }
   | { ok: true; queued: true; id?: string }
   | { ok: false; why: string };
 
-/** Merge a native stack through this PR, pinned to the head that passed the merge gate. */
 function mergeStackedPullRequest(pr: PrRecord, method: PrMergeMethod, api: GithubApi): PullRequestMergeResult {
   const expectedHeadSha = pr.headSha;
   const result = api('PUT', `repos/${pr.repo}/pulls/${pr.number}/merge-async`, {
@@ -174,14 +160,13 @@ function mergeStackedPullRequest(pr: PrRecord, method: PrMergeMethod, api: Githu
   if (result.json.status === 'pending' && !details?.uuid) {
     return { ok: false, why: 'GitHub accepted the merge without a request id.' };
   }
-  if (['pending', 'enqueued', 'merged'].includes(String(result.json.status))) {
-    // Even an already-merged async response is confirmed by the PR watch.
+  const acceptedForWatchToConfirm = ['pending', 'enqueued', 'merged'].includes(String(result.json.status));
+  if (acceptedForWatchToConfirm) {
     return { ok: true, queued: true, id: details?.uuid };
   }
   return { ok: false, why: details?.message ?? 'GitHub did not accept the merge.' };
 }
 
-/** Merge the checked head normally, falling back only on GitHub's native-stack endpoint refusal. */
 function ghMerge(pr: PrRecord, method: PrMergeMethod, api: GithubApi = ghApi): PullRequestMergeResult {
   const result = api('PUT', `repos/${pr.repo}/pulls/${pr.number}/merge`, { sha: pr.headSha, merge_method: method });
   if (!result.ok) return requiresStackedMergeEndpoint(result.why) ? mergeStackedPullRequest(pr, method, api) : result;
@@ -191,33 +176,276 @@ function ghMerge(pr: PrRecord, method: PrMergeMethod, api: GithubApi = ghApi): P
   return { ok: true, sha: result.json.sha };
 }
 
-/** Change only the next PR's base; its checks must be observed again before merging. */
 function ghRetarget(pr: PrRecord, base: string, api: GithubApi = ghApi): { ok: boolean; why?: string } {
   return api('PATCH', `repos/${pr.repo}/pulls/${pr.number}`, { base });
 }
 
-/**
- * The daemon's pass over merge requests, once per tick:
- * - a green, mergeable PR at the bottom of its stack merges with its method;
- * - a failing or conflicting PR is repaired: lobstah's PR repair already
- *   covers a dispatch's PR; for one no dispatch owns, this files one repair
- *   dispatch per head, after which the repair chain takes the next rounds;
- * - a PR whose repair stopped tells the helm once per head;
- * - anything else waits for the next check.
- */
+function withMemberLock<T>(key: string, heldKey: string, action: () => T): T {
+  return key === heldKey ? action() : withPrLock(key, action);
+}
+
+function retargetTo(pr: PrRecord, base: string, deps: PrMergeDeps, heldKey: string): { ok: boolean; why?: string } {
+  const result = (deps.retarget ?? ((pr, base) => ghRetarget(pr, base, deps.api)))(pr, base);
+  if (!result.ok) return result;
+  withMemberLock(pr.key, heldKey, () => {
+    const current = readPr(pr.key);
+    if (current) writePr({ ...current, baseRefName: base, mergeStateStatus: 'UNKNOWN', checks: { ...current.checks, unknown: 'latest run' } });
+  });
+  return result;
+}
+
+function retargetChildren(pr: PrRecord, base: string | undefined, deps: PrMergeDeps, heldKey: string): boolean {
+  let complete = true;
+  for (const child of readPrs().filter((p) => p.repo === pr.repo && p.state === 'OPEN' && !!pr.headRefName && p.baseRefName === pr.headRefName && p.key !== pr.key)) {
+    if (!base) { complete = false; continue; }
+    const result = retargetTo(child, base, deps, heldKey);
+    if (!result.ok) {
+      complete = false;
+      postNotice({ kind: 'stack-stopped', text: `Could not retarget ${child.key}: ${result.why ?? 'GitHub refused'}`, refId: child.key,
+        dedupeKey: `merge-retarget-${child.key}-${pr.headSha}` });
+    }
+  }
+  return complete;
+}
+
+function noticeMergeWait(pr: PrRecord): void {
+  const failure = pr.mergeStateStatus === 'DIRTY' ? 'conflict' : (pr.checks?.failed ?? 0) > 0 ? 'checks' : undefined;
+  if (!failure) return;
+  postNotice({ kind: 'stack-stopped', text: `${pr.key}: merge when green is waiting on ${failure}.`, refId: pr.key,
+    dedupeKey: `merge-wait-${pr.key}-${pr.headSha}-${failure}` });
+}
+
+type UnreadyMergeStep = Extract<PrMergeStep, { kind: 'wait' | 'stuck' | 'repair' }>;
+
+function actOnUnreadyStep(
+  pr: PrRecord,
+  step: UnreadyMergeStep,
+  request: PrMergeRequest,
+  saveRequest: (request: PrMergeRequest) => void,
+  cfg: Config,
+  log: (message: string) => void,
+): void {
+  if (step.kind === 'wait') {
+    if (request.status !== 'waiting') saveRequest({ ...request, status: 'waiting', error: undefined });
+    return;
+  }
+  if (step.kind === 'stuck') {
+    if (request.stuckHeadSha === pr.headSha) return;
+    saveRequest({ ...request, stuckHeadSha: pr.headSha });
+    postNotice({
+      kind: 'repair-stopped',
+      text: `#${pr.number} ${pr.title ?? ''}: asked to merge when green, but its repair stopped (${step.why}). It needs you. (${pr.url})`.replace(
+        / +/g,
+        ' ',
+      ),
+      refId: pr.key,
+      dedupeKey: `merge-stuck-${pr.key}-${pr.headSha}`,
+    });
+    return;
+  }
+  const dispatchRepairAlreadyWorksIt = pr.dispatches.length > 0;
+  if (dispatchRepairAlreadyWorksIt) return;
+  const repairFiledForThisHead = request.repair?.headSha === pr.headSha;
+  if (repairFiledForThisHead) return;
+  const repo = repoKeyForForge(cfg, pr.repo);
+  if (!repo) {
+    log(`cannot repair ${pr.key} for its merge: no configured repo has ${pr.repo} as its origin`);
+    return;
+  }
+  const id = randomUUID();
+  enqueue({ id, repo, trapAny: true, brief: repairBrief(pr, step.why) });
+  saveRequest({ ...request, repair: { dispatchId: id, headSha: pr.headSha } });
+  log(`filed repair ${id.slice(0, 8)} for ${pr.key} (${step.why}), so its merge can go ahead`);
+}
+
+function downstackChain(top: PrRecord, records: readonly PrRecord[]): PrRecord[] {
+  const chain = [top];
+  for (;;) {
+    const lowest = chain[0]!;
+    const below = records.filter((r) => r.repo === top.repo && r.state === 'OPEN' && !!r.headRefName && r.headRefName === lowest.baseRefName && !chain.includes(r));
+    if (below.length !== 1) return chain;
+    chain.unshift(below[0]!);
+  }
+}
+
+function chainedStackOf(record: PrRecord, records: readonly PrRecord[]): string[] | undefined {
+  const request = record.mergeRequest;
+  if (!request || request.status === 'merged') return undefined;
+  if (request.stack) return request.stack.numbers.map((n) => `pr:${record.repo}#${n}`);
+  if (record.state !== 'OPEN' || !openPrBelow(record, records)) return undefined;
+  return downstackChain(record, records).map((p) => p.key);
+}
+
+export function chainedStackTops(records: readonly PrRecord[]): Map<string, string[]> {
+  const chains = new Map<string, string[]>();
+  for (const record of records) {
+    const chain = chainedStackOf(record, records);
+    if (chain && chain.length > 1) chains.set(record.key, chain);
+  }
+  const coveredByUpperRequest = new Set([...chains].flatMap(([top, members]) => members.filter((key) => key !== top)));
+  for (const top of [...chains.keys()]) if (coveredByUpperRequest.has(top)) chains.delete(top);
+  return chains;
+}
+
+export function mergeWhenGreenKeys(records: readonly PrRecord[]): string[] {
+  const keys = new Set<string>();
+  for (const record of records) {
+    if (record.mergeRequest && record.mergeRequest.status !== 'merged' && record.state === 'OPEN') keys.add(record.key);
+    if (record.stackMergeRequest) for (const n of record.stackMergeRequest.numbers) keys.add(`pr:${record.repo}#${n}`);
+  }
+  for (const members of chainedStackTops(records).values()) for (const key of members) keys.add(key);
+  return [...keys];
+}
+
+const daemonLiveHeads = pacedLiveHeads(githubLiveHeads((method, path, body) => ghApi(method, path, body)));
+
+export function observeRequestedMergeHeads(log: (message: string) => void, deps: Pick<PrMergeDeps, 'heads' | 'now'> = {}): ObservedMergeHeads {
+  return observeMergeHeads(mergeWhenGreenKeys(readPrs()), deps.heads ?? daemonLiveHeads, log, deps.now);
+}
+
+function reachableFromBranch(repo: string, branch: string, sha: string, api: GithubApi): boolean {
+  const result = api('GET', `repos/${repo}/compare/${encodeURIComponent(branch)}...${sha}`);
+  return result.ok && (result.json.status === 'behind' || result.json.status === 'identical');
+}
+
+function advanceChainedStack(
+  topKey: string,
+  memberKeys: readonly string[],
+  observed: ObservedMergeHeads,
+  deps: PrMergeDeps,
+  cfg: Config,
+  log: (message: string) => void,
+): void {
+  const top = readPr(topKey);
+  const request = top?.mergeRequest;
+  if (!top || !request || request.status === 'merged' || request.stack?.stopped) return;
+  const api = deps.api ?? ghApi;
+  const defaultBranch = request.stack?.defaultBranch ?? observed.defaultBranch(top.repo);
+  if (!defaultBranch) return;
+  const run: ChainedStackRun = request.stack ?? { defaultBranch, numbers: memberKeys.map((key) => parsePrRef(key)!.number) };
+  const keyOf = (n: number) => `pr:${top.repo}#${n}`;
+  const heads = run.numbers.map((n) => observed.head(keyOf(n)));
+  if (heads.some((head) => !head)) return;
+  const live = heads as LiveHead[];
+  const saveRequest = (next: PrMergeRequest) => writePr({ ...readPr(topKey)!, mergeRequest: next });
+  const current = () => readPr(topKey)!.mergeRequest!;
+  const stop = (number: number, why: string) => {
+    const text = `Stack through #${top.number} (${top.repo}) stopped at #${number}: ${why}`;
+    saveRequest({ ...current(), status: 'failed', error: `#${number}: ${why}`, stack: { ...run, merging: undefined, stopped: { number, why } } });
+    postNotice({ kind: 'stack-stopped', text, refId: top.key, dedupeKey: `chained-stack-stopped-${top.key}-${number}-${why}` });
+    log(text);
+  };
+  const gated = (head: LiveHead): PrRecord => {
+    const record = readPr(keyOf(head.number))!;
+    return { ...record, mergeRequest: request, checks: observed.mergeGate(record.key) ?? record.checks };
+  };
+
+  const closed = live.find((head) => head.state === 'CLOSED');
+  if (closed) return stop(closed.number, 'it closed without merging.');
+
+  if (run.merging) {
+    const mergingIndex = live.findIndex((head) => head.number === run.merging!.number);
+    const merging = live[mergingIndex]!;
+    if (merging.state === 'OPEN') {
+      if (!run.merging.asyncId) return;
+      const result = api('GET', `repos/${top.repo}/pulls/${merging.number}/merge-async/${encodeURIComponent(run.merging.asyncId)}`);
+      if (!result.ok) return log(`could not read the merge of #${merging.number} in the stack through #${top.number}, will try again: ${result.why}`);
+      if (result.json.status === 'failed') {
+        const details = result.json.details as { message?: string } | undefined;
+        return stop(merging.number, `GitHub refused the merge: ${details?.message ?? 'no reason given'}.`);
+      }
+      return;
+    }
+    const next = live[mergingIndex + 1];
+    if (next) {
+      const confirmed = next.baseRefName === run.defaultBranch || reachableFromBranch(top.repo, run.defaultBranch, run.merging.headSha, api);
+      if (!confirmed) {
+        const result = retargetTo(readPr(keyOf(next.number))!, run.defaultBranch, deps, topKey);
+        if (!result.ok) return stop(next.number, `GitHub would not move its base to ${run.defaultBranch}: ${result.why ?? 'no reason given'}.`);
+        return;
+      }
+      saveRequest({ ...current(), stack: { ...run, merging: undefined } });
+      return log(`#${merging.number} is in ${run.defaultBranch}; the stack through #${top.number} (${top.repo}) goes on with #${next.number}`);
+    }
+  }
+
+  const open = live.filter((head) => head.state === 'OPEN');
+  if (!open.length) {
+    const merged = readPr(topKey)!;
+    const complete = retargetChildren(merged, run.defaultBranch, deps, topKey);
+    const mergedAt = merged.mergedAt ?? new Date(deps.now ?? Date.now()).toISOString();
+    saveRequest({ ...current(), status: 'merged', error: undefined, mergedAt, retargetPending: !complete, stack: { ...run, merging: undefined } });
+    return log(`merged the stack through #${top.number} (${top.repo}) into ${run.defaultBranch}, as authorized by ${request.by}`);
+  }
+
+  if (!request.stack) {
+    if (open[0]!.baseRefName !== run.defaultBranch) {
+      return stop(open[0]!.number, `its base is ${open[0]!.baseRefName}, not ${run.defaultBranch}. Watch the PR below it, then ask again.`);
+    }
+    for (const [index, head] of open.entries()) {
+      const member = gated(head);
+      const step = prMergeStep(member, index > 0);
+      const readyOnceBelowMerges = step.kind === 'wait' && step.why === STACK_BELOW_MERGES_FIRST;
+      if (step.kind === 'merge' || readyOnceBelowMerges) continue;
+      if (step.kind === 'done') continue;
+      noticeMergeWait(readPr(member.key)!);
+      return actOnUnreadyStep(member, step, current(), saveRequest, cfg, log);
+    }
+    saveRequest({ ...current(), status: 'merging', error: undefined, stack: run });
+    log(`every PR in the stack through #${top.number} (${top.repo}) is green; merging it into ${run.defaultBranch} from #${open[0]!.number} up`);
+  }
+
+  if (request.hold) return;
+  const bottom = open[0]!;
+  const bottomRecord = readPr(keyOf(bottom.number))!;
+  if (bottom.baseRefName !== run.defaultBranch) {
+    const result = retargetTo(bottomRecord, run.defaultBranch, deps, topKey);
+    if (!result.ok) return stop(bottom.number, `GitHub would not move its base to ${run.defaultBranch}: ${result.why ?? 'no reason given'}.`);
+    return;
+  }
+  const step = prMergeStep(gated(bottom), false);
+  if (step.kind === 'repair') {
+    const failing = bottomRecord.failingChecks?.map((c) => c.name).join(', ');
+    return stop(bottom.number, step.why === 'conflict' ? `it conflicts with ${run.defaultBranch}.` : `its checks failed${failing ? `: ${failing}` : ''}.`);
+  }
+  if (step.kind === 'stuck') return stop(bottom.number, `its repair stopped (${step.why}).`);
+  if (step.kind !== 'merge') return;
+  const result = (deps.merge ?? ((pr, method) => ghMerge(pr, method, deps.api)))(bottomRecord, request.method);
+  if (!result.ok) return stop(bottom.number, result.why);
+  const merging = { number: bottom.number, headSha: bottomRecord.headSha, ...(result.queued && result.id ? { asyncId: result.id } : {}) };
+  saveRequest({ ...current(), status: 'merging', error: undefined, stack: { ...run, merging } });
+  if (result.queued) {
+    return log(`queued #${bottom.number} into ${run.defaultBranch} (${request.method}) for the stack through #${top.number} (${top.repo}), as authorized by ${request.by}`);
+  }
+  const mergedAt = new Date(deps.now ?? Date.now()).toISOString();
+  withMemberLock(bottomRecord.key, topKey, () => {
+    const latest = readPr(bottomRecord.key)!;
+    writePr({ ...latest, state: 'MERGED', mergedAt, ...(latest.key === topKey ? { mergeRequest: { ...latest.mergeRequest!, mergeSha: result.sha } } : {}) });
+  });
+  retargetChildren(bottomRecord, run.defaultBranch, deps, topKey);
+  log(`merged ${bottomRecord.key} (${request.method}) into ${run.defaultBranch}, as authorized by ${request.by} for the stack through #${top.number}`);
+  postNotice({ kind: 'pr-merged', text: `Merged ${bottomRecord.key} (${request.method})${result.sha ? ` at ${result.sha}` : ''}, authorized by ${request.by}.`,
+    refId: bottomRecord.key, dedupeKey: `merge-complete-${bottomRecord.key}-${bottomRecord.headSha}` });
+}
+
 export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeDeps = {}): void {
+  const observed = deps.observed ?? observeRequestedMergeHeads(log, deps);
   const records = readPrs();
   const cfg = loadConfig();
+  const chains = chainedStackTops(records);
+  const coveredByChain = new Set([...chains.values()].flat());
+  for (const [top, members] of chains) withPrLock(top, () => advanceChainedStack(top, members, observed, deps, cfg, log));
   for (const record of records) {
-    if (!record.mergeRequest) continue;
+    if (!record.mergeRequest || coveredByChain.has(record.key)) continue;
     withPrLock(record.key, () => {
       const pr = readPr(record.key);
       const request = pr?.mergeRequest;
       if (!pr || !request) return;
-      // A batch fetched before our successful merge can still report OPEN.
-      if (request.status === 'merged' && pr.state === 'OPEN') return;
+      const batchPredatesOurMerge = request.status === 'merged' && pr.state === 'OPEN';
+      if (batchPredatesOurMerge) return;
+      const headGate = observed.mergeGate(pr.key);
+      if (pr.state === 'OPEN' && !headGate) return;
       if (request.asyncMerge && pr.state === 'OPEN') {
-        // Accepted means queued. A changed head or new check state cannot resubmit it.
         if (!request.asyncMerge.id) return;
         const result = (deps.api ?? ghApi)('GET', `repos/${pr.repo}/pulls/${pr.number}/merge-async/${encodeURIComponent(request.asyncMerge.id)}`);
         if (!result.ok) return log(`could not read the merge for ${pr.key}, will try again: ${result.why}`);
@@ -230,33 +458,11 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
         }
         return;
       }
-      const failure = pr.mergeStateStatus === 'DIRTY' ? 'conflict' : (pr.checks?.failed ?? 0) > 0 ? 'checks' : undefined;
-      if (failure) {
-        postNotice({ kind: 'stack-stopped', text: `${pr.key}: merge when green is waiting on ${failure}.`, refId: pr.key,
-          dedupeKey: `merge-wait-${pr.key}-${pr.headSha}-${failure}` });
-      }
-      const step = prMergeStep(pr, openPrBelow(pr, records));
-      const retargetChildren = () => {
-        let complete = true;
-        for (const child of readPrs().filter((p) => p.repo === pr.repo && p.state === 'OPEN' && !!pr.headRefName && p.baseRefName === pr.headRefName && p.key !== pr.key)) {
-          if (!pr.baseRefName) { complete = false; continue; }
-          const result = (deps.retarget ?? ((child, base) => ghRetarget(child, base, deps.api)))(child, pr.baseRefName);
-          if (!result.ok) {
-            complete = false;
-            postNotice({ kind: 'stack-stopped', text: `Could not retarget ${child.key}: ${result.why ?? 'GitHub refused'}`, refId: child.key,
-              dedupeKey: `merge-retarget-${child.key}-${pr.headSha}` });
-            continue;
-          }
-          withPrLock(child.key, () => {
-            const current = readPr(child.key);
-            if (current) writePr({ ...current, baseRefName: pr.baseRefName, mergeStateStatus: 'UNKNOWN', checks: { ...current.checks, unknown: 'latest run' } });
-          });
-        }
-        return complete;
-      };
+      noticeMergeWait(pr);
+      const step = prMergeStep({ ...pr, checks: headGate ?? pr.checks }, openPrBelow(pr, records));
       if (step.kind === 'done') {
         if (pr.state === 'MERGED') {
-          const complete = request.retargetPending ? retargetChildren() : true;
+          const complete = request.retargetPending ? retargetChildren(pr, pr.baseRefName, deps, pr.key) : true;
           writePr({ ...pr, mergeRequest: { ...request, status: 'merged', asyncMerge: undefined, mergedAt: pr.mergedAt ?? request.mergedAt, retargetPending: !complete } });
         } else {
           const { mergeRequest: _done, ...rest } = pr;
@@ -276,9 +482,8 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
         if (result.ok) {
           log(`merged ${pr.key} (${request.method}), as authorized by ${request.by}`);
           const mergedAt = new Date(deps.now ?? Date.now()).toISOString();
-          // Persist completion before retargeting, so a restart cannot submit a second merge.
           writePr({ ...pr, state: 'MERGED', mergedAt, mergeRequest: { ...request, status: 'merged', mergeSha: result.sha, mergedAt, retargetPending: true } });
-          const complete = retargetChildren();
+          const complete = retargetChildren(pr, pr.baseRefName, deps, pr.key);
           const merged = readPr(pr.key)!;
           writePr({ ...merged, mergeRequest: { ...merged.mergeRequest!, retargetPending: !complete } });
           postNotice({ kind: 'pr-merged', text: `Merged ${pr.key} (${request.method})${result.sha ? ` at ${result.sha}` : ''}, authorized by ${request.by}.`,
@@ -291,44 +496,11 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
         }
         return;
       }
-      if (step.kind === 'wait') {
-        if (request.status !== 'waiting') writePr({ ...pr, mergeRequest: { ...request, status: 'waiting', error: undefined } });
-        return;
-      }
-      if (step.kind === 'stuck') {
-        if (request.stuckHeadSha === pr.headSha) return;
-        writePr({ ...pr, mergeRequest: { ...request, stuckHeadSha: pr.headSha } });
-        postNotice({
-          kind: 'repair-stopped',
-          text: `#${pr.number} ${pr.title ?? ''}: asked to merge when green, but its repair stopped (${step.why}). It needs you. (${pr.url})`.replace(
-            / +/g,
-            ' ',
-          ),
-          refId: pr.key,
-          dedupeKey: `merge-stuck-${pr.key}-${pr.headSha}`,
-        });
-        return;
-      }
-      if (step.kind === 'repair') {
-        // A dispatch's PR: the daemon's PR repair already works it ([watch].autoRepair).
-        if (pr.dispatches.length > 0) return;
-        // One repair dispatch per head. Once it reports this PR, the PR is a dispatch's and its chain takes the next rounds.
-        if (request.repair?.headSha === pr.headSha) return;
-        const repo = repoKeyForForge(cfg, pr.repo);
-        if (!repo) {
-          log(`cannot repair ${pr.key} for its merge: no configured repo has ${pr.repo} as its origin`);
-          return;
-        }
-        const id = randomUUID();
-        enqueue({ id, repo, trapAny: true, brief: repairBrief(pr, step.why) });
-        writePr({ ...pr, mergeRequest: { ...request, repair: { dispatchId: id, headSha: pr.headSha } } });
-        log(`filed repair ${id.slice(0, 8)} for ${pr.key} (${step.why}), so its merge can go ahead`);
-      }
+      actOnUnreadyStep(pr, step, request, (next) => writePr({ ...pr, mergeRequest: next }), cfg, log);
     });
   }
 }
 
-/** The brief for a repair of a PR no dispatch owns. */
 export function repairBrief(pr: PrRecord, why: 'checks' | 'conflict'): string {
   const what =
     why === 'conflict'
@@ -345,11 +517,6 @@ export function repairBrief(pr: PrRecord, why: 'checks' | 'conflict'): string {
   ].join('\n');
 }
 
-/**
- * A stack's PRs bottom first, from its bottom PR: each next one is the PR in
- * the same repo whose base is the branch of the one below. A fork in the
- * chain (two PRs on one branch) ends it there.
- */
 export function stackChain(root: PrRecord, records: readonly PrRecord[]): PrRecord[] {
   const chain = [root];
   for (;;) {
@@ -360,13 +527,6 @@ export function stackChain(root: PrRecord, records: readonly PrRecord[]): PrReco
   }
 }
 
-/**
- * Ask the boat to merge a whole stack once every PR in it is green
- * (`stack-merge`). The stack is named by its bottom PR's key, as the glass
- * names it, and must hold several PRs that are all the person's own or a
- * dispatch's. The request lives on the bottom PR's record until the stack
- * has merged, one PR closes, GitHub refuses, or `cancelStackMerge`.
- */
 export function requestStackMerge(
   stackKey: string,
   by: string,
@@ -392,7 +552,6 @@ export function requestStackMerge(
       numbers: members.map((p) => p.number),
     };
     writePr({ ...root, stackMergeRequest: request });
-    // Each PR's watch checks it every poll; a PR watched by no one yet gets one.
     for (const p of open) {
       const ref = parsePrRef(p.url);
       if (ref && !readWatch(ref.key)) addPrWatch(ref);
@@ -401,10 +560,6 @@ export function requestStackMerge(
   });
 }
 
-/**
- * Withdraw a stack's merge request: `cancelled`, `none` when there was none,
- * or `merging` once GitHub has taken the merge, which can't be called back.
- */
 export function cancelStackMerge(stackKey: string): 'cancelled' | 'none' | 'merging' {
   return withPrLock(stackKey, () => {
     const pr = readPr(stackKey);
@@ -416,14 +571,12 @@ export function cancelStackMerge(stackKey: string): 'cancelled' | 'none' | 'merg
   });
 }
 
-/** One GitHub REST call: its JSON, or why it failed. */
 export type GithubApi = (
   method: 'GET' | 'POST' | 'PUT' | 'PATCH',
   path: string,
   body?: unknown,
 ) => { ok: true; json: Record<string, unknown> } | { ok: false; why: string };
 
-/** `gh api`, signed in as the person, with the body on stdin. */
 function ghApi(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown): ReturnType<GithubApi> {
   const res = spawnSync('gh', ['api', '-X', method, path, ...(body === undefined ? [] : ['--input', '-'])], {
     encoding: 'utf8',
@@ -439,26 +592,11 @@ function ghApi(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: un
   }
 }
 
-/** Test seams for the stack merge pass. */
 export interface StackMergeDeps {
   api?: GithubApi;
   now?: number;
 }
 
-/**
- * The daemon's pass over stack merge requests, once per tick, for each
- * stack's bottom PR that holds one:
- * - once GitHub has taken the merge, read its result: merged clears the
- *   request when every PR merged; failed tells the helm and clears it;
- * - every PR merged clears it; a PR closed unmerged tells the helm and clears it;
- * - a red check or a conflict on a PR no dispatch owns files one repair per
- *   head, as a single PR's merge does; a stuck repair tells the helm once;
- * - once every open PR is green: link a plain stack on GitHub
- *   (`POST repos/<repo>/stacks`, the call `gh stack submit` makes, so no
- *   branch is checked out, rebased or pushed), then ask GitHub to merge the
- *   top PR with everything under it (`PUT pulls/<top>/merge-async`), the
- *   repo's way, on the head that was checked.
- */
 export function mergeRequestedStacks(log: (message: string) => void, deps: StackMergeDeps = {}): void {
   const api = deps.api ?? ghApi;
   const cfg = loadConfig();
@@ -501,14 +639,12 @@ export function mergeRequestedStacks(log: (message: string) => void, deps: Stack
           const details = result.json.details as { message?: string } | undefined;
           return tell(`GitHub refused the merge: ${details?.message ?? 'no reason given'}.`, true);
         }
-        // Pending or queued: the PRs' own records say when each merges.
         return;
       }
       if (step.kind === 'stuck') return tell(`${step.why}. It needs you.`, false);
       if (step.kind === 'wait') return;
       if (step.kind === 'repair') {
         const pr = step.pr;
-        // A dispatch's PR: the daemon's PR repair already works it ([watch].autoRepair).
         if (pr.dispatches.length > 0) return;
         if (request.repairs?.[pr.number] === pr.headSha) return;
         const repo = repoKeyForForge(cfg, pr.repo);
@@ -518,7 +654,6 @@ export function mergeRequestedStacks(log: (message: string) => void, deps: Stack
         save({ repairs: { ...request.repairs, [pr.number]: pr.headSha } });
         return log(`filed repair ${id.slice(0, 8)} for ${pr.key} (${step.why}), so its stack can merge`);
       }
-      // Every open PR is green: link the stack on GitHub if it isn't, then merge the top.
       const top = prs.filter((p) => p.state === 'OPEN').at(-1)!;
       let linked = request.linked;
       if (!linked) {
@@ -567,7 +702,6 @@ export function mergeRequestedStacks(log: (message: string) => void, deps: Stack
   }
 }
 
-/** A stack's number from GitHub's answer: `{ number }`, else none. */
 function stackNumber(value: unknown): number | undefined {
   const n = (value as { number?: unknown } | null | undefined)?.number;
   return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : undefined;

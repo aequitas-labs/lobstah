@@ -31,14 +31,6 @@ import { processTest as it } from '../../../test/process-test.js';
 import { stubGh } from '../../../test/stub-gh.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Follow-ups reuse the origin chain's worktree. Real git throughout: a local
- * bare repo is the origin, the configured repo is a clone of it, and the
- * worktrees are real linked worktrees. Only the harness is a mock.
- */
-
-// A test timeout does not cancel an async runner. Drain it before removing
-// its home or restoring PATH, so its final status can never reach the fleet.
 const runners = new Set<ReturnType<typeof runnerMain>>();
 const releaseGates = new Set<() => void>();
 let previousHome: string | undefined;
@@ -67,7 +59,6 @@ function writeConfig(extra = ''): void {
       `origin = ${JSON.stringify(path.join(root, 'origin.git'))}`,
       'trunk = "main"',
       'scratch = ["tmp"]',
-      // Counts setup runs outside the worktree, so the count never dirties it.
       `setup = [${JSON.stringify(`node -e "require('fs').appendFileSync(process.env.SETUP_LOG,'x')"`)}]`,
       '[repos.r.env]',
       `SETUP_LOG = ${JSON.stringify(setupLog)}`,
@@ -97,8 +88,6 @@ beforeEach(() => {
   git(seed, 'push', '-q', 'origin', 'main');
   git(root, 'clone', '-q', origin, path.join(root, 'clone'));
   writeConfig();
-  // The runner looks for a draft PR after it pushes. These tests are not
-  // about PRs: none of them starts the machine's own gh.
   gh = stubGh(path.join(root, 'bin'));
 });
 afterEach(async () => {
@@ -119,11 +108,6 @@ interface Seen {
   branch: string;
 }
 
-/**
- * A harness that records where it started (cwd, HEAD, branch), runs `work`
- * in the worktree, and reports done. `gate` holds it at the start, so tests
- * can run two dispatches at once.
- */
 function harness(work: (cwd: string) => void = () => {}, gate?: Promise<void>, lane: 'work' | 'chore' = 'work') {
   const seen: Seen[] = [];
   const prompts: string[] = [];
@@ -151,10 +135,6 @@ function harness(work: (cwd: string) => void = () => {}, gate?: Promise<void>, l
       return { events, send: () => {}, end: finish, kill: finish, done };
     },
   });
-  // A repair asks gh whether its PR is still open before it starts. Core
-  // runs a bare `gh`, which on Windows finds only gh.exe, never the stub's
-  // gh.cmd: the machine's own gh would answer, over the network, for tens of
-  // seconds. The PR here is open by fiat.
   return { seen, prompts, deps: { loadAdapter: adapter, prState: () => 'OPEN' } };
 }
 
@@ -180,7 +160,6 @@ describe('a restarted dispatch recovers its unrecorded worktree', () => {
     const active = path.join(laneDirs('work').active, id);
     const wt = worktreePath(id);
     const first = harness();
-    // Attempt 1 dies after allocation but before the runner records its path.
     await expect(main(active, 'work', {
       ...first.deps,
       allocate: async (repo, dispatch) => {
@@ -285,10 +264,7 @@ describe('a follow-up reuses its origin chain’s worktree', () => {
       checks: { total: 0, passed: 0, failed: 0, pending: 0 },
       observedAt: new Date().toISOString(),
     } satisfies PrEvidence, 'origin');
-    // A drafted PR already has a watch; keep this integration test focused on
-    // follow-up reuse rather than launching another CLI process under CI load.
     addWatch('pr:example/repo#17', 'echo {}', { owner: 'dispatch:origin' });
-    // Only the follow-up's gh calls count: the origin's run looked for a PR too.
     fs.rmSync(gh.calls, { force: true });
     const id = kind === 'repair' ? 'repair' : 'sent';
     enqueue({ id, repo: 'r', brief, followUp: 'origin' });
@@ -309,7 +285,7 @@ describe('a follow-up reuses its origin chain’s worktree', () => {
     const wt = worktreePath('origin');
     const originHead = git(wt, 'rev-parse', 'HEAD');
     expect(setupRuns()).toBe(1);
-    expect(readWorktreeLock(wt)).toBeUndefined(); // released at finalize
+    expect(readWorktreeLock(wt)).toBeUndefined();
 
     const f = harness(commit('review fix', 'fix.txt'));
     await run('fu', 'origin', f);
@@ -323,7 +299,6 @@ describe('a follow-up reuses its origin chain’s worktree', () => {
     expect(dispatchWorktree('fu', 'work')).toEqual({ path: wt, owner: 'origin', reused: true });
     expect(readWorktreeLock(wt)).toBeUndefined();
 
-    // A follow-up of the follow-up resolves through the chain to the same checkout.
     const g = harness();
     await run('fu2', 'fu', g);
     expect(g.seen[0]!.cwd).toBe(wt);
@@ -338,7 +313,6 @@ describe('a follow-up reuses its origin chain’s worktree', () => {
     await run('fu', 'origin', f);
     expect(f.seen[0]!.cwd).toBe(worktreePath('origin'));
     expect(setupRuns()).toBe(2);
-    // Recorded again: a third run in the same checkout does not repeat it.
     await run('fu2', 'fu', harness());
     expect(setupRuns()).toBe(2);
   });
@@ -392,7 +366,6 @@ describe('a follow-up reuses its origin chain’s worktree', () => {
       main(path.join(laneDirs('work').active, 'fa'), 'work', a.deps),
       main(path.join(laneDirs('work').active, 'fb'), 'work', b.deps),
     ];
-    // Both are now inside their harness: never two runners in one checkout.
     while (a.seen.length === 0 || b.seen.length === 0) await new Promise((r) => setTimeout(r, 10));
     const cwds = [a.seen[0]!.cwd, b.seen[0]!.cwd].sort();
     expect(cwds).toContain(worktreePath('origin'));

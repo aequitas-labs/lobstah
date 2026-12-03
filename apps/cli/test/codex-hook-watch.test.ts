@@ -33,7 +33,6 @@ describe("when lobstah's Codex plugin changes", () => {
     const refreshServerTrust = vi.fn(async () => {});
     const watch = createCodexHookWatch({ fingerprint: () => plugin, refreshServerTrust });
     const later = Date.now() + 60_000;
-    // The first look only records what is installed.
     expect(watch(later, () => {})).toBeUndefined();
     expect(watch(later, () => {})).toBeUndefined();
     plugin = 'v2';

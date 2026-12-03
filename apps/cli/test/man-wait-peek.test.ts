@@ -25,8 +25,6 @@ import {
 } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end against the built CLI (`pnpm build` runs before `pnpm test`):
-// the bug was control flow in main.ts, so only a real invocation shows it.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 
 let home: string;
@@ -81,7 +79,7 @@ describe('man wait --peek — a check, never a park', () => {
 
   it('returns promptly with exit 0 and standing: none on an empty home', () => {
     const res = lobstah('man', 'wait', '--peek');
-    expect(res.signal).toBeNull(); // not killed by the spawn timeout
+    expect(res.signal).toBeNull();
     expect(res.status).toBe(0);
     expect(res.elapsedMs).toBeLessThan(5_000);
     expect(res.stdout).toContain('standing: none');
@@ -121,7 +119,7 @@ it('man wait keeps waiting when a watch is retired during its check', () => {
   addWatch('retired', `"${process.execPath}" "${script}"`, { owner: 'man' });
   const res = lobstah('man', 'wait', '--timeout', '1');
   expect(res.error).toBeUndefined();
-  expect(res.status).toBe(3); // quiet timeout, not the recoverable race's exit 1
+  expect(res.status).toBe(3);
   expect(res.stdout).toContain('timeout: true');
   expect(res.stdout).not.toContain('stale');
   expect(res.stdout).not.toContain('error:');
@@ -180,7 +178,7 @@ it('only timeout digests nudge open goals, with the cooldown surviving separate 
   const wait = () => lobstah('man', 'wait', '--session', sid, '--timeout', '0.01');
   const quiet = wait();
   expect(quiet.status, quiet.stderr).toBe(3);
-  expect(quiet.stdout).not.toMatch(/^goals /m); // no digest
+  expect(quiet.stdout).not.toMatch(/^goals /m);
   expect(readHelm('home')?.goalsNudge).toBeUndefined();
   postNotice({ kind: 'trap-available', text: 'an event', repo: 'r' });
   const event = wait();

@@ -3,28 +3,14 @@ import { focusStatsDay } from '../actions.js';
 import { html } from '../html.js';
 import { PetArt } from './pet-art.js';
 
-/**
- * The Stats tab: headline numbers, a GitHub-style heatmap of catches per
- * local day over the last 53 weeks (columns are weeks, rows Sunday →
- * Saturday), a Less … More legend, and the top traps. Everything comes from
- * `/data/stats`, which reads the local stats.json; nothing is sent anywhere.
- *
- * The heatmap is one ARIA grid with a single tab stop: arrow keys move a
- * day (↑ ↓) or a week (← →), Home and End jump to the first day and today.
- * Each day says its date and count in its label and in a tooltip on hover
- * or focus.
- */
-
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const TOP_TRAPS = 5;
 
 const plural = (n: number, one: string, many = one + 'es') => `${n} ${n === 1 ? one : many}`;
 
-/** A day's tooltip and accessible label: "3 catches on 2026-10-06". */
 export const dayLabel = (d: Pick<StatsDay, 'date' | 'count'>): string =>
   d.count ? `${plural(d.count, 'catch')} on ${d.date}` : `No catches on ${d.date}`;
 
-/** Scroll a heatmap to its newest week once, when it first mounts (a narrow window shows today). */
 const scrolled = new WeakSet<Element>();
 const toNewest = (el: HTMLElement | null) => {
   if (!el || scrolled.has(el)) return;

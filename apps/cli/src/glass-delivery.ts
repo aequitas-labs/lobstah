@@ -5,41 +5,24 @@ import { COMPILED_BINARY } from '@lobstah/core';
 import { deliverPending, pendingSubmissions, readSubmissionStatus } from './glass-submissions.js';
 import type { SubmissionStatus } from './glass-submissions.js';
 
-/**
- * The glass server's side of the outbox (glass-submissions.ts): it starts
- * `lobstah glass deliver` when something is recorded, starts it again when
- * more arrived while it ran, and hears each settled submission from its
- * output. A page waiting on its answer or message is told the moment it
- * settles.
- */
 export interface SubmissionDelivery {
-  /** Deliver what is pending: start a delivery, or have the running one's successor pick up what it missed. */
   kick(): void;
-  /** The submission's status once it settles, or as it stands after `waitMs`. Undefined for an id the outbox never had. */
   settled(id: string, waitMs: number): Promise<SubmissionStatus | undefined>;
 }
 
-/** Runs one delivery pass and reports each settled submission. Resolves when the pass ends. */
 export type DeliveryRunner = (onSettled: (status: SubmissionStatus) => void) => Promise<void>;
 
-/** The CLI entry a node install runs `glass deliver` from: the built main.js beside this file. */
 function cliEntry(): string[] | undefined {
   if (COMPILED_BINARY) return [];
   const main = fileURLToPath(new URL('./main.js', import.meta.url));
   return fs.existsSync(main) ? [main] : undefined;
 }
 
-/**
- * Deliver in a separate `lobstah glass deliver` process, so its lock waits
- * and scans never stall the glass server. Without a built CLI beside this
- * file (a test running the source), delivery runs in this process instead.
- */
 export const processRunner: DeliveryRunner = (onSettled) => {
   const entry = cliEntry();
   return entry ? deliveryProcess(entry)(onSettled) : deliverPending(onSettled);
 };
 
-/** Run `glass deliver` with node and these arguments before it (the CLI's entry file; none for the compiled binary). */
 export function deliveryProcess(entry: readonly string[]): DeliveryRunner {
   return (onSettled) => new Promise((resolve) => {
     const child = spawn(process.execPath, [...entry, 'glass', 'deliver'], { stdio: ['ignore', 'pipe', 'inherit'], env: process.env, windowsHide: true });
@@ -54,7 +37,6 @@ export function deliveryProcess(entry: readonly string[]): DeliveryRunner {
         try {
           onSettled(JSON.parse(line) as SubmissionStatus);
         } catch {
-          // Not a status line: nothing to tell a page.
         }
       }
     });
@@ -63,13 +45,15 @@ export function deliveryProcess(entry: readonly string[]): DeliveryRunner {
   });
 }
 
+const STALLED_RETRY_BASE_MS = 500;
+const STALLED_RETRY_MAX_MS = 30_000;
+
 export function startSubmissionDelivery(opts: { run?: DeliveryRunner; onSettled?: (status: SubmissionStatus) => void } = {}): SubmissionDelivery {
   const run = opts.run ?? processRunner;
   const waiters = new Map<string, Set<(status: SubmissionStatus) => void>>();
   let running = false;
-  let again = false;
-  /** Passes in a row that ended with work pending and nothing settled: each waits longer, up to 30 s. */
-  let stalled = 0;
+  let recordedDuringPass = false;
+  let stalledPassesInARow = 0;
   let settledThisPass = false;
   const told = (status: SubmissionStatus) => {
     settledThisPass = true;
@@ -79,24 +63,22 @@ export function startSubmissionDelivery(opts: { run?: DeliveryRunner; onSettled?
   };
   const pass = (): void => {
     running = true;
-    again = false;
+    recordedDuringPass = false;
     settledThisPass = false;
     run(told)
       .catch(() => undefined)
       .then(() => {
         running = false;
-        // A submission recorded while the pass ran may have come after its last look.
-        if (again) return void setTimeout(pass, 0);
-        if (pendingSubmissions().length === 0) return void (stalled = 0);
-        stalled = settledThisPass ? 0 : stalled + 1;
-        setTimeout(pass, Math.min(30_000, 500 * 2 ** stalled)).unref?.();
+        if (recordedDuringPass) return void setTimeout(pass, 0);
+        if (pendingSubmissions().length === 0) return void (stalledPassesInARow = 0);
+        stalledPassesInARow = settledThisPass ? 0 : stalledPassesInARow + 1;
+        setTimeout(pass, Math.min(STALLED_RETRY_MAX_MS, STALLED_RETRY_BASE_MS * 2 ** stalledPassesInARow)).unref?.();
       });
   };
   return {
     kick() {
-      if (running) return void (again = true);
+      if (running) return void (recordedDuringPass = true);
       running = true;
-      // After the reply that recorded it has gone out.
       setImmediate(pass);
     },
     settled(id, waitMs) {

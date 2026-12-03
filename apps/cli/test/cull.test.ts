@@ -20,7 +20,6 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
 }
 
-/** A real orphan, published to a local bare remote, with no dispatch record or upstream. */
 function orphan(id: string, days: number): string {
   const repo = path.join(home, 'repo');
   if (!fs.existsSync(repo)) {
@@ -75,7 +74,7 @@ describe('planCull', () => {
     expect(planPressureCull()).toEqual([]);
     expect(planCull(3, Date.now(), { measure: false })).toEqual([]);
     expect(mergedWorktreeUnsafe(wt, [], 'main', new Map())).toBe('dirty (1 files)');
-    expect(applyCull(plan)).toEqual([]); // Recheck edits made after the plan.
+    expect(applyCull(plan)).toEqual([]);
     expect(fs.readFileSync(path.join(wt, 'real-edits.txt'), 'utf8')).toBe('keep this');
     fs.unlinkSync(path.join(wt, 'real-edits.txt'));
     expect(applyCull(plan).map((i) => i.id)).toEqual([`generated-${kind}`]);

@@ -22,7 +22,6 @@ import { LinkedText } from './links.js';
 import { StatusChip } from './prs.js';
 import { GrantChip } from './session-grants.js';
 
-/** The trap's current dispatch and recent catches use the same cards as their tab. */
 export function TrapView({ trap: t, snapshot }: { trap: GlassTrapView; snapshot: GlassSnapshot }) {
   const current = t.live && t.claimed ? t.catches.find((catch_) => catch_.id === t.claimed && catch_.bucket === 'active') : undefined;
   const catches = t.catches.filter((catch_) => catch_.id !== current?.id);

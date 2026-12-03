@@ -23,7 +23,6 @@ function git(worktree: string, ...args: string[]): string | undefined {
   }
 }
 
-/** Only local, already-redacted activity and short git metadata reach a tracker. */
 export function liveStatus(id: string, lane: Lane, verb: Verb, createdAt: string, now = Date.now()): { body: string; fingerprint: string } {
   const cfg = loadConfig();
   const descriptor = storedDescriptor(id, lane);
@@ -46,7 +45,7 @@ export function liveStatus(id: string, lane: Lane, verb: Verb, createdAt: string
   try {
     const runner = JSON.parse(fs.readFileSync(path.join(laneDirs(lane).active, id, 'runner.json'), 'utf8')) as { attempts?: number };
     attempts = runner.attempts ?? 1;
-  } catch { /* queued or finished */ }
+  } catch { }
   lines.push(`elapsed: ${age(elapsed)} (attempt ${attempts})`);
 
   const worktree = evidence.worktree;

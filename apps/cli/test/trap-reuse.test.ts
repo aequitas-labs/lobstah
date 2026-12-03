@@ -62,7 +62,6 @@ describe('reuse-first CLI and summaries', () => {
 
   it('returns the queued id with stdin closed even when only a stowed trap exists', () => {
     const r = trap('early-pebble'); stowTrap(r.trapId);
-    // A regression must never open the user's terminal while testing the CLI.
     const bin = path.join(home, 'bin'); fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'osascript'), '#!/bin/sh\nexit 79\n', { mode: 0o755 });
     const saved = process.env.PATH;
@@ -114,7 +113,6 @@ describe('reuse-first CLI and summaries', () => {
     const old = new Date(Date.now() - 120_000).toISOString();
     fs.writeFileSync(path.join(home, 'soaking', `${d.trapId}.json`), JSON.stringify({ ...readTrap(d.trapId), signedOnAt: old, heartbeatAt: old, parkedAt: old }));
     sweepGhostTraps(60_000);
-    // A/B remain live; D is ghosted, C is stowed.
     const report = buildTendReport();
     expect(report.traps.find((r) => r.name === 'young-foam')?.state).toBe('stowed');
     expect(report.traps.find((r) => r.name === 'fresh-cove')?.state).toBe('ghosted');
@@ -123,7 +121,6 @@ describe('reuse-first CLI and summaries', () => {
     expect(report.traps.find((r) => r.name === 'kind-crab')?.availability).toBe('free');
     expect(run(['status', 'young-foam']).stdout).toContain('state: stowed');
     expect(run(['status', 'fresh-cove']).stdout).toContain('state: ghosted');
-    // The cap counts the two live traps; the stowed and the ghosted one show beside it.
     expect(renderTend(report)).toContain('2/2 traps in use +2 stowed/ghosted');
     expect(renderTend(report)).not.toContain('over limit');
     const stop = run(['hook', 'stop'], { session_id: HELM, hook_event_name: 'Stop' });
@@ -167,7 +164,6 @@ describe('reuse-first CLI and summaries', () => {
     const scheduler = createTrapDispatchScheduler({ adapter: (app) => ({ app, launch }), timeoutSecs: 0.03, pollMs: 1 });
     tick(() => {}, { trapStarts: scheduler, spawnRunner: () => { throw new Error('trap work must never spawn headless'); } });
     await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-    // The start runs on after the tick; let it settle in this test's home, never after afterEach unsets it.
     await vi.waitFor(() => expect(listNotices(100).some((n) => n.kind === 'trap-start-failed' && n.text.includes('dispatch plain'))).toBe(true));
   });
 

@@ -113,7 +113,7 @@ it('merges an unlinked three-PR stack bottom-up, retargets and merges the defaul
   expect([...forge.merged]).toEqual([1]);
   forge.status[2] = 'green';
   await tick(forge);
-  expect([...forge.merged]).toEqual([1]); // old-head approval is stale
+  expect([...forge.merged]).toEqual([1]);
   (await forge.refresh(2))!.reviews[0]!.sha = (await forge.refresh(2))!.headSha;
   await tick(forge);
   expect([...forge.merged]).toEqual([1, 2]);
@@ -238,7 +238,6 @@ it('stops when native membership order changes between listing and the merge gat
   expect(listNotices().some((notice) => notice.text.includes('changed order'))).toBe(true);
 });
 
-/** A linked stack whose retries use the same durable pickup file as a restarted process. */
 function linkedForge(): Forge {
   const forge = new Forge();
   forge.open.forEach((pr) => { pr.linkedStack = { number: 9, position: pr.number, size: 3, base: 'main' }; });
@@ -272,7 +271,7 @@ it('recognizes a merge committed before a 503 instead of submitting it twice', a
   });
   await tick(forge);
   vi.setSystemTime(Date.now() + 40_000);
-  await tick(forge); // A stale open-list response must not cause another merge.
+  await tick(forge);
   await tick(forge);
   expect(merge).toHaveBeenCalledTimes(1);
   expect(listNotices().filter((notice) => notice.kind === 'stack-stopped')).toHaveLength(0);

@@ -1,7 +1,3 @@
-// The slices of the Workers runtime this Worker uses, declared here so the
-// folder needs no @cloudflare/workers-types install. `wrangler types` can
-// replace these when the Worker is deployed.
-
 export interface D1Result<T = Record<string, unknown>> {
   results: T[];
   success: boolean;
@@ -17,20 +13,16 @@ export interface D1PreparedStatement {
 
 export interface D1Database {
   prepare(query: string): D1PreparedStatement;
-  /** Runs the statements as one transaction. */
   batch(statements: D1PreparedStatement[]): Promise<D1Result[]>;
 }
 
-/** A Workers Rate Limiting binding. */
 export interface RateLimit {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
 export interface Env {
   DB: D1Database;
-  /** Per install id: a retry loop cannot hammer the database. */
   SUBMIT_LIMITER?: RateLimit;
-  /** One key for every submission: a flood of made-up install ids is capped too. */
   GLOBAL_LIMITER?: RateLimit;
 }
 

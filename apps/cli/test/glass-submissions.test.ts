@@ -14,12 +14,6 @@ import type { DeliveryRunner } from '../src/glass-delivery.js';
 import type { SubmissionStatus } from '../src/glass-submissions.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * The glass's outbox (glass-submissions.ts): an answer or a message is
- * recorded and acknowledged before anything else runs, delivered once
- * afterwards, and never waits on a lock another process holds.
- */
-
 const DISPATCH = '11111111-1111-4111-8111-111111111111';
 let home: string;
 let server: Server | undefined;
@@ -40,13 +34,11 @@ afterEach(async () => {
   removeTempDir(home);
 });
 
-/** A card on the dispatch's standing question, as the helm frames one. */
 function questionCard() {
   appendStatus(DISPATCH, 'work', 'needs-decision', 'Which version?');
   return askDecision({ title: 'Which version?', options: ['A', 'B'], dispatch: DISPATCH, grounds: 'home', repo: 'r', askedBy: 'helm', maxBytes: 1000 }).meta;
 }
 
-/** Hold a lock as another live process would: its directory with this process as the owner. */
 function holdLock(dir: string): () => void {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'owner'), JSON.stringify({ pid: process.pid, token: 'test-holder', at: new Date().toISOString() }));
@@ -55,7 +47,6 @@ function holdLock(dir: string): () => void {
 const inboxLock = () => path.join(laneDirs('work').inbox, DISPATCH, '.write-lock');
 const noticeLock = () => path.join(home, 'notices', '.cursor.lock');
 
-/** A runner the test releases by hand: delivery runs only when `release()` is called. */
 function heldRunner() {
   let runs = 0;
   let release: () => void = () => undefined;
@@ -92,7 +83,6 @@ it('acknowledges an answer once it is recorded, before delivery runs; delivery t
   const id = randomUUID();
   const reply = await post('decision-answer', { key: card.key, option: 'A', submission: id });
   expect(reply).toMatchObject({ status: 202, body: { ok: true, state: 'pending', submission: id } });
-  // Recorded, and nothing else yet: no answer, no request for the helm, nothing in the trap's inbox.
   expect(pendingSubmissions().map((s) => s.id)).toEqual([id]);
   expect(readDecisionAnswer(card.key)).toBeUndefined();
   expect(listRequests({ kind: 'decision-answer' })).toEqual([]);
@@ -116,7 +106,6 @@ it('records a double submit once and delivers it once', async () => {
   expect(pendingSubmissions()).toHaveLength(1);
   runner.release();
   expect((await status(id, 5000)).body.state).toBe('applied');
-  // Sent again after delivery: the same answer, not a second one.
   expect(await post('decision-answer', { key: card.key, option: 'B', submission: id })).toMatchObject({ status: 200, body: { state: 'applied' } });
   expect(listRequests({ kind: 'decision-answer' })).toHaveLength(1);
   expect(unhandled(DISPATCH, 'work')).toHaveLength(1);
@@ -147,16 +136,13 @@ it('answers at once while another process holds the notice-delivery and inbox lo
   const releaseNotices = holdLock(noticeLock());
   const releaseInbox = holdLock(inboxLock());
   const settled: SubmissionStatus[] = [];
-  // The built CLI's own `glass deliver`, in its own process, as the glass runs it.
   const deliver = deliveryProcess([fileURLToPath(new URL('../dist/main.js', import.meta.url))]);
   const run: DeliveryRunner = (onSettled) => deliver((status) => (settled.push(status), onSettled(status)));
   const { post, status } = await glass(run);
   const id = randomUUID();
   const started = Date.now();
   const reply = await post('decision-answer', { key: card.key, option: 'A', submission: id });
-  // The inbox lock waits up to a second when the write runs in the request; recorded, it does not wait at all.
   expect(Date.now() - started).toBeLessThan(900);
-  // And the glass keeps answering while delivery waits on the lock.
   const ping = Date.now();
   await status(id);
   expect(Date.now() - ping).toBeLessThan(500);
@@ -193,7 +179,6 @@ it('settles a delivery that stopped after writing, without writing it twice', ()
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(submission));
   expect(deliverSubmission(submission)).toMatchObject({ settled: { state: 'applied' } });
-  // As if the process stopped after the answer was stored and before it settled: the record is back, the status gone.
   fs.rmSync(path.join(dir, `${id}.status.json`));
   fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(submission));
   expect(deliverSubmission(submission)).toMatchObject({ settled: { state: 'applied', result: { key: card.key, request: id } } });

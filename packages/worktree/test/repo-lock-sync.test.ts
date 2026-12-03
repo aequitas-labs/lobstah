@@ -8,7 +8,6 @@ import { withRepoLockSync } from '../src/index.js';
 import { stopChildren } from '../../../test/child-process.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// The synchronous form of the per-repo git lock (#127), for the release pass.
 let root: string;
 let repo: string;
 let lock: string;
@@ -24,7 +23,6 @@ afterEach(async () => {
   removeTempDir(root);
 });
 
-/** Another process holds the lock and lets go after `ms`. */
 function heldElsewhere(ms: number): ChildProcess {
   const script = `const fs=require('fs');fs.writeFileSync(${JSON.stringify(lock)},JSON.stringify({pid:process.pid,at:new Date().toISOString()}));setTimeout(()=>{fs.rmSync(${JSON.stringify(lock)},{force:true});process.exit(0)},${ms});`;
   const c = spawn(process.execPath, ['-e', script], { stdio: 'ignore' });
@@ -60,7 +58,6 @@ describe('withRepoLockSync', () => {
     const t0 = Date.now();
     expect(withRepoLockSync(repo, () => 2)).toBe(2);
     expect(Date.now() - t0).toBeLessThan(1000);
-    // Not ours to remove: the in-process holder still has it.
     expect(fs.existsSync(lock)).toBe(true);
   });
 

@@ -27,7 +27,6 @@ function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { ...out, ...extra };
 }
 
-/** Start `lobstah heavy -- node -e <script>`. */
 function start(script: string, extra: NodeJS.ProcessEnv = {}, cwd = home): { child: ChildProcess; output: () => string; done: Promise<number | null> } {
   const child = spawn(process.execPath, [cli, 'heavy', '--', process.execPath, '-e', script], { env: env(extra), cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
@@ -55,7 +54,6 @@ const tickets = () => {
 const setSlots = (n: number) => fs.writeFileSync(path.join(home, 'config.toml'), `[heavy]\nslots = ${n}\n`);
 const sleeper = (ms: number, file?: string) => `${file ? `require('fs').writeFileSync(${JSON.stringify(file)},'');` : ''}setTimeout(()=>{},${ms})`;
 
-/** A claimed trap that has reported, ready to park for its heavy command. */
 function claimHeavyTrap(): { id: string; session: string; worktree: string } {
   ensureLayout();
   const worktree = path.join(home, 'trap-worktree');
@@ -82,7 +80,6 @@ afterEach(async () => {
       try {
         process.kill(-t.group, 'SIGKILL');
       } catch {
-        /* already gone */
       }
     }
   }
@@ -233,8 +230,6 @@ describe('lobstah heavy', () => {
     await until(() => fs.existsSync(holding));
     const waiter = start(`require('fs').writeFileSync(${JSON.stringify(marker)},'')`, {}, worktree);
     await until(() => waiter.output().includes('heavy: in line,'));
-    // Cancellation must take the same lock and atomic write as the waiter.
-    // A raw file write can be read mid-write or overwritten by its first check.
     expect(dropHeavyTickets({ dispatch: id }, 'trap stowed')).toBe(1);
     expect(await waiter.done).toBe(75);
     expect(waiter.output()).toContain('trap stowed');
@@ -273,7 +268,6 @@ describe('lobstah heavy', () => {
       first.child.kill('SIGKILL');
       await first.done;
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      // The wrapper is gone but its command still runs, so the load is real.
       expect(fs.existsSync(nextRan)).toBe(false);
       expect(await next.done).toBe(0);
       expect(fs.existsSync(nextRan)).toBe(true);

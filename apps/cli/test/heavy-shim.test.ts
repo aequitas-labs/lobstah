@@ -27,7 +27,6 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-/** A push environment: a person's by default, an agent's with a marker. */
 function pushEnv(extra: NodeJS.ProcessEnv = {}, withLobstah = true): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...process.env, LOBSTAH_HOME: home, PATH: `${withLobstah ? `${bin}${path.delimiter}` : ''}${process.env.PATH}` };
   for (const k of ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'OPENCLAW_SHELL', 'LOBSTAH_HEAVY_TICKET', 'VITEST_MAX_WORKERS', 'VITEST_MAX_FORKS', 'VITEST_MAX_THREADS']) delete out[k];
@@ -46,7 +45,6 @@ function commit(file = 'a.txt'): void {
   git(wt, 'commit', '-qm', `change ${file}`);
 }
 
-/** Husky's shape: a relative hooks path in the shared config, generated in each checkout. */
 function installHook(body: string, name = 'pre-push'): void {
   const dir = path.join(wt, '.husky', '_');
   fs.mkdirSync(dir, { recursive: true });

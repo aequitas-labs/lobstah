@@ -26,9 +26,6 @@ type HookFile = { description: string; hooks: Record<string, Array<{ hooks: Hook
 
 function sharedHooks(raw: string): HookFile['hooks'] {
   const parsed = JSON.parse(raw) as HookFile;
-  // Declared harness differences: description; Codex SessionStart/Stop
-  // statusMessage; SessionEnd timeout (Codex 3s, Claude 10s); PermissionDenied,
-  // which only Claude Code has.
   delete parsed.hooks.PermissionDenied;
   for (const [event, groups] of Object.entries(parsed.hooks)) {
     for (const group of groups) {
@@ -69,15 +66,13 @@ describe('plugin contracts (claude-code ↔ codex)', () => {
   });
 
   it('each plugin ships its own README for the registry listing', () => {
-    // Split on purpose: the listings differ per harness (the /lobstah
-    // command, Codex's trust review) — only presence is enforced.
     expect(read('plugins/codex/README.md')).toContain('lobstah for Codex');
     expect(read('plugins/claude-code/README.md')).toContain('lobstah for Claude Code');
   });
 
   it('the Claude directory ships a real, square PNG of the lobster-and-star mark', () => {
     const file = `${root}/plugins/claude-code/.claude-plugin/icon.png`;
-    expect(fs.lstatSync(file).isFile()).toBe(true); // not a symlink
+    expect(fs.lstatSync(file).isFile()).toBe(true);
     const png = fs.readFileSync(file);
     expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
     expect(png.readUInt32BE(16)).toBe(512);
@@ -101,7 +96,7 @@ describe('plugin contracts (claude-code ↔ codex)', () => {
       expect(png.subarray(0, 8).toString('hex'), field).toBe('89504e470d0a1a0a');
       expect(png.readUInt32BE(16), field).toBe(512);
       expect(png.readUInt32BE(20), field).toBe(512);
-      expect(png[25], field).toBe(6); // RGBA: composer cutout and rounded logo corners
+      expect(png[25], field).toBe(6);
     }
     expect(manifest.author.name).toBe('Chris Hsu');
     expect(JSON.parse(read('plugins/claude-code/.claude-plugin/plugin.json')).author.name).toBe('Chris Hsu');

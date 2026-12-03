@@ -9,13 +9,10 @@ import { ensureLayout, heartbeatTrap, listNotices, listTraps, queuedDescriptor, 
 import { planCull, planPressureCull, removeWorktree } from '../src/cull.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end: soak and stow through the built CLI, against throwaway repos
-// with a bare origin. Every test has its own LOBSTAH_HOME.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SESSION = '11111111-2222-4333-8444-555555555555';
 const OTHER = '99999999-8888-4777-8666-555555555555';
 
-/** Each test spawns git and the CLI several times. */
 const processTest = (name: string, run: () => void) => it(name, run, 90_000);
 
 let tmp: string;
@@ -32,7 +29,6 @@ function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
-/** config.toml with repo `r`; single-quoted TOML strings keep Windows paths literal. */
 function config(extra = '', limits = ''): void {
   fs.writeFileSync(
     path.join(home, 'config.toml'),
@@ -59,14 +55,11 @@ beforeEach(() => {
   config();
 });
 afterEach(async () => {
-  // Sync subprocess tests can occupy the worker for over Vitest's RPC deadline
-  // as a group on Windows. Let task-update replies run between tests.
   await yieldToWorker();
   removeTempDir(tmp);
   delete process.env.LOBSTAH_HOME;
 });
 
-/** Run the CLI in `cwd` with no harness, app, or terminal environment of its own. */
 function lobstah(cwd: string, ...args: string[]) {
   const base = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX') && k !== 'TERM_PROGRAM' && k !== '__CFBundleIdentifier'),
@@ -409,19 +402,16 @@ describe('a soak-created trap works by session id from the primary checkout', ()
   processTest('soak --wait, send, and report', () => {
     expect(soak(primary).status).toBe(0);
     const reg = only();
-    // --wait by session id: a one-shot probe parks the same trap and exits 3.
     const quiet = soak(primary, '--wait', '--timeout', '0');
     expect(quiet.status, quiet.stderr).toBe(3);
     expect(kv(quiet.stdout, 'trap')).toBe(`wt:${reg.trapId}`);
     expect(readTrap(reg.trapId)?.firstParkedAt).toBeDefined();
-    // send by session address from here.
     const sent = lobstah(primary, 'send', `session:${SESSION}`, 'hello');
     expect(sent.status, sent.stderr).toBe(0);
     expect(sent.stdout).toContain(`to: wt:${reg.trapId}`);
     const woke = soak(primary, '--wait', '--timeout', '5');
     expect(woke.status, woke.stderr).toBe(0);
     expect(woke.stdout).toContain('hello');
-    // Addressed work, claimed from the primary checkout.
     const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     expect(lobstah(primary, 'dispatch', '--repo', 'r', '--id', id, '--brief-text', 'do it', '--for', `wt:${reg.trapId}`).status).toBe(0);
     const caught = soak(primary, '--wait', '--timeout', '5');
@@ -463,7 +453,6 @@ describe('cull and the auto-cull see soak-created worktrees', () => {
       if (kind === 'unpushed') {
         fs.writeFileSync(path.join(reg.worktree, 'f.txt'), 'local');
         git(reg.worktree, 'commit', '-qam', 'local work');
-        // A commit existing on another remote branch is still unpushed to its upstream.
         git(reg.worktree, 'push', '-q', 'origin', 'HEAD:elsewhere');
       }
       if (kind === 'clean') {

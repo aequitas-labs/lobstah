@@ -3,24 +3,10 @@ import type { CodexHookList } from './codex-hook-list.js';
 import { codexPluginReviews, codexTrapHookBlockers, pluginHooksPhrase, type CodexPluginReview } from './codex-startup.js';
 import { tmuxRunner, type TmuxRunner } from './tmux-terminal.js';
 
-/**
- * Other plugins' hooks that will stop a Codex trap at "Hooks need review",
- * as `hooks/list` reports them before launch, and whether lobstah gets the
- * trap past that review itself.
- */
 export interface PluginReviewPlan {
   reviews: CodexPluginReview[];
-  /** How many hooks Codex will list: only other plugins' hooks, when `skip` is set. */
   hooks: number;
-  /**
-   * Lobstah presses Esc at the review ("Continue without trusting"): the
-   * choice is `skip`, the pane is a tmux pane lobstah can read, and every
-   * hook in the review belongs to another plugin. Codex 0.166 then starts
-   * without those hooks and saves nothing. Lobstah's own hooks keep the
-   * session trust it supplies, so they still run.
-   */
   skip: boolean;
-  /** Changes when the hooks or their plugin contents change: one notice per version. */
   version: string;
 }
 
@@ -39,7 +25,6 @@ export function planPluginReview(
   };
 }
 
-/** The blocking notice: the trap waits at the review until someone answers it. */
 export function pluginReviewWaitingText(label: string, plan: PluginReviewPlan): string {
   return (
     `Codex needs you to review ${pluginHooksPhrase(plan.reviews)}; trap ${label} can't start until you do. ` +
@@ -47,7 +32,6 @@ export function pluginReviewWaitingText(label: string, plan: PluginReviewPlan): 
   );
 }
 
-/** After lobstah pressed Esc: the trap is starting, without those hooks. */
 export function pluginReviewSkippedText(label: string, plan: PluginReviewPlan): string {
   return (
     `Trap ${label} started without ${pluginHooksPhrase(plan.reviews)} because Codex wants them reviewed. ` +
@@ -55,11 +39,6 @@ export function pluginReviewSkippedText(label: string, plan: PluginReviewPlan): 
   );
 }
 
-/**
- * Read the pane, and press Esc once if it shows "Hooks need review" for
- * exactly `hooks` hooks. A different count means Codex wants other hooks
- * reviewed too: `other`, and no key is sent.
- */
 export async function answerPluginReview(pane: string, hooks: number, run: TmuxRunner = tmuxRunner()): Promise<'pressed' | 'other' | 'none'> {
   let screen: string;
   try {
@@ -74,11 +53,6 @@ export async function answerPluginReview(pane: string, hooks: number, run: TmuxR
   return 'pressed';
 }
 
-/**
- * Follows one launch through the plugin hook review. When lobstah can't
- * answer the review, it posts the blocking notice at launch. Otherwise each
- * tick reads the pane until it presses Esc, then posts what it skipped.
- */
 export function pluginReviewWatch(
   plan: PluginReviewPlan | undefined,
   ctx: { label: string; trapId: string; repo?: string; grounds?: string; pane?: string; run?: TmuxRunner; started: number },

@@ -10,7 +10,6 @@ export interface ChainPr {
   headRefName?: string;
 }
 
-/** The oldest known PR in a dispatch's origin chain is the chain's PR. */
 export function chainPr(id: string, lane: Lane): ChainPr | undefined {
   const ancestry: string[] = [];
   const seen = new Set<string>();

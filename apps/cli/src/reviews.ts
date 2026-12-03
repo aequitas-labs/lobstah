@@ -3,7 +3,6 @@ import type { GlassReview, PrEvidence } from '@lobstah/core';
 
 const OPEN = new Set(['requested', 'drafting', 'drafted', 'stale', 'failed']);
 
-/** The rows `lobstah reviews` prints, newest change first: open rounds, or every item with `all`. */
 export function reviewRows(all: boolean = false): Array<Record<string, string>> {
   const rows: Array<Record<string, string>> = [];
   for (const item of listReviews()) {
@@ -24,7 +23,6 @@ export function reviewRows(all: boolean = false): Array<Record<string, string>> 
   return rows;
 }
 
-/** The glass's review rows: every item's newest round, and where the PR opens in its review tool. */
 export function glassReviews(tools: Readonly<Record<string, string>> = {}): GlassReview[] {
   const out: GlassReview[] = [];
   const config = loadConfig().reviews;
@@ -35,8 +33,6 @@ export function glassReviews(tools: Readonly<Record<string, string>> = {}): Glas
     checks: { total: 0, passed: 0, failed: 0, pending: 0 },
   }));
   const stacks = derivePrStacks(evidence);
-  // Retained branch observations keep a completed chain navigable after merge.
-  // Prefer live topology; only use the historical chain when it does not overlap it.
   const historical = derivePrStacks(evidence.map(pr => ({ ...pr, state: 'OPEN' })));
   for (const stack of historical) {
     if (!stack.members.some(member => stacks.some(live => live.members.some(pr => pr.url === member.url)))) stacks.push(stack);
@@ -51,10 +47,8 @@ export function glassReviews(tools: Readonly<Record<string, string>> = {}): Glas
     const name = person.name;
     const avatar = person.avatarUrl;
     const draft = ['drafted', 'stale'].includes(r.state) ? readRoundDraft(item.key, r.id) : undefined;
-    // Derive freshness while the daemon is between observing a push and repairing it.
     const staleDraft: boolean = r.state === 'drafted' && r.headSha !== item.pr.headSha &&
       (!draft || 'error' in draft || !reviewDraftCoversHead(item, r, draft));
-    // Submitting a review ends its request too; that round and a re-review are not removed requests.
     const requestRemoved = !!item.unseenAt && item.pr.state === 'OPEN' && r.state !== 'posted' && !r.reReview;
     const threadHistory = item.rounds.flatMap(round => round.threadResolutions ?? []).sort((a, b) => b.at.localeCompare(a.at));
     out.push({

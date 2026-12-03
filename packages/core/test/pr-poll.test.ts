@@ -120,7 +120,6 @@ describe('repository PR batch', () => {
     for (let tick = 0; tick < 80; tick++) {
       vi.setSystemTime(T + tick * 45_000);
       preparePrWatchBatch(45, Date.now(), { run, detail });
-      // A concurrent feeder in the same cadence window uses this cycle too.
       preparePrWatchBatch(45, Date.now(), { run, detail });
     }
     expect(run).toHaveBeenCalledTimes(80);
@@ -363,7 +362,6 @@ describe('repository batch lock', () => {
     register(1);
     let second: ReturnType<PrBatchRun> | undefined;
     const run = vi.fn<PrBatchRun>(() => {
-      // GitHub is slow: the batch is still running ten minutes after it took its lock.
       fs.utimesSync(lockOf('web'), T / 1000, T / 1000);
       vi.setSystemTime(T + 10 * 60_000);
       const inner = vi.fn<PrBatchRun>(() => response({ pr1: snapshot(1) }));

@@ -8,7 +8,6 @@ import type { Descriptor, Lane } from './types.js';
 import type { BackendLocation, CoordinationBackend, DispatchInput } from './backend-model.js';
 export * from './backend-model.js';
 
-/** Wrap the current file implementation, not a rewrite of its semantics. */
 export function localBackend(reg: TrapRegistration): CoordinationBackend {
   const lane = (id: string): Lane => storedDescriptor(id, 'work') ? 'work' : 'chore';
   return {
@@ -39,14 +38,13 @@ export function localBackend(reg: TrapRegistration): CoordinationBackend {
   };
 }
 
-/** Explicit whitelist: never spread a full local descriptor into HTTP. */
 export function coordinationDescriptor(d: Descriptor): DispatchInput {
   return { id: d.id, repo: d.repo, target: d.target, brief: d.brief, for: d.for, followUp: d.followUp,
     harness: d.harness, model: d.model, effort: d.effort };
 }
 
 export function parseBackendLocation(raw: unknown): BackendLocation | undefined {
-  if (raw === undefined) return undefined; // local files remain the default
+  if (raw === undefined) return undefined;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('backend must be a wharf configuration');
   const b = raw as Record<string, unknown>;
   if (b.kind !== 'wharf' || typeof b.url !== 'string' || typeof b.account !== 'string' ||

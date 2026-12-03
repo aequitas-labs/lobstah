@@ -25,51 +25,28 @@ const isOpenRequest = (id: string): boolean => {
   return r !== undefined && r.closedAt === undefined;
 };
 
-/**
- * The helm: one orchestrator session per grounds. `lobstah man helm` writes
- * the registration, the session's park (`man haul`) and brief heartbeat it,
- * and `man relieve` (or a deliberate `--take` by another session) removes it.
- * One file per grounds is the enforcement — the data model cannot hold two.
- */
 export interface HelmRegistration {
-  /** Runtime chat override for these grounds, retained on re-sign or takeover. */
   chat?: HelmChat;
-  /** One-shot mode announcement for a toggle made while the helm is active. */
   chatPending?: HelmChat;
-  /** Last quiet-timeout goals reminder for this session, reset at the goals-day boundary. */
   goalsNudge?: { date: string; at: string };
   sessionId: string;
   grounds: string;
-  /** The repo keys this helm oversees, resolved from config at sign-on. */
   repos: string[];
   signedOnAt: string;
   heartbeatAt: string;
-  /** Who the man is, captured at sign-on: harness, working directory, host. */
   harness?: string;
   model?: string | null;
   config?: WorkerConfig;
   observedAt?: string;
   cwd?: string;
   host?: string;
-  /** Human-friendly name; helmLabel() derives one when absent. */
   label?: string;
-  /** Where the session's window lives — a companion app's focus target. */
   window?: WindowRef;
-  /** The last heartbeat of a park in the Stop hook: fresh while the helm listens there. */
   parkedAt?: string;
-  /**
-   * The wake cursor's start. Notices and watch events recorded before it are
-   * not wakes for this helm; `man tend` and the glass still list them.
-   * Set to the sign-on time when the grounds had no live helm; inherited on
-   * a `--take` from a live helm and on a re-sign by the same session.
-   * Absent on registrations written before it existed: no floor.
-   */
   wakesFrom?: string;
-  /** Set when this registration displaced a live predecessor via --take. */
   tookFrom?: { sessionId: string; at: string };
 }
 
-/** Left for a displaced session so its next park tells it to stand down. */
 export interface RelievedNotice {
   sessionId: string;
   grounds: string;
@@ -77,7 +54,6 @@ export interface RelievedNotice {
   at: string;
 }
 
-/** A named territory resolved from config: grounds name plus its repo keys. */
 export interface Grounds {
   name: string;
   repos: string[];
@@ -102,7 +78,6 @@ function atomicWrite(file: string, content: string): void {
   atomicRenameSync(tmp, file);
 }
 
-/** Seat updates also race the waiter's heartbeat in other processes. */
 function withHelmLock<T>(grounds: string, action: () => T): T {
   fs.mkdirSync(helmDir(), { recursive: true });
   return withDirLock(`${helmPath(grounds)}.lock`, action, {
@@ -119,7 +94,6 @@ export function readHelm(grounds: string): HelmRegistration | undefined {
   }
 }
 
-/** Old seats and seats without an override use the configured default. */
 export function helmChat(reg: HelmRegistration | undefined, cfg = loadConfig()): HelmChat {
   return reg?.chat ?? cfg.helm.chat;
 }
@@ -135,7 +109,6 @@ export function setHelmChat(grounds: string, chat: HelmChat): HelmRegistration {
   });
 }
 
-/** Announce a runtime change once, including full, so earlier brief context can be retired. */
 export function consumeHelmChatChange(grounds: string): HelmChat | undefined {
   return withHelmLock(grounds, () => {
     const reg = readHelm(grounds);
@@ -157,7 +130,6 @@ export function listHelms(): HelmRegistration[] {
   }
 }
 
-/** Atomically reserve one goals reminder; a displaced session cannot consume the new helm's allowance. */
 export function claimHelmGoalsNudge(grounds: string, sessionId: string, date: string, intervalSecs: number, now = Date.now()): boolean {
   if (intervalSecs <= 0) return false;
   return withHelmLock(grounds, () => {
@@ -170,25 +142,14 @@ export function claimHelmGoalsNudge(grounds: string, sessionId: string, date: st
   });
 }
 
-/** The helm registration held by this session, if any. */
 export function helmOf(sessionId: string): HelmRegistration | undefined {
   return listHelms().find((h) => h.sessionId === sessionId);
 }
 
-/** Helm registrations whose heartbeat is within ttl — the claimed seats. */
 export function liveHelms(ttlMs: number, now = Date.now()): HelmRegistration[] {
   return listHelms().filter((h) => now - (Date.parse(h.heartbeatAt) || 0) <= ttlMs);
 }
 
-/**
- * The strict helm rule: once a lobstah man has signed on, the orchestrator
- * verbs that consume helm state are theirs alone. Returns the refusal
- * message for an unidentified or foreign caller, or undefined when the call
- * is allowed (no live helm anywhere, or the caller is one). A call that
- * targets a specific grounds is stricter still: when that grounds has a
- * live helm, only that helm's session may make it — one helm must never
- * consume another's cursor or wakes.
- */
 export function helmGate(live: HelmRegistration[], sessionId?: string, grounds?: string, cfg: Pick<Config, 'grounds'> = { grounds: {} }): string | undefined {
   if (grounds !== undefined) {
     const holder = live.find((h) => h.grounds === storageGrounds(grounds, cfg));
@@ -200,7 +161,8 @@ export function helmGate(live: HelmRegistration[], sessionId?: string, grounds?:
     }
     if (holder) return undefined;
   }
-  if (live.length === 0) return undefined; // no claimed lobstah man — open water
+  const openWater = live.length === 0;
+  if (openWater) return undefined;
   if (sessionId !== undefined && live.some((h) => h.sessionId === sessionId)) return undefined;
   const holders = live.map((h) => `${displayGrounds(h.grounds, cfg)}=${h.sessionId.slice(0, 8)}`).join(', ');
   return (
@@ -211,13 +173,6 @@ export function helmGate(live: HelmRegistration[], sessionId?: string, grounds?:
 
 export type TakeHelmResult = { ok: HelmRegistration } | { held: HelmRegistration };
 
-/**
- * Take the helm for one grounds. A foreign holder with a fresh heartbeat
- * refuses unless `take` is explicit; a stale holder (past ttl) is claimable
- * outright. A displaced holder gets a relieved notice either way — a resumed
- * ghost session deserves to learn it lost the helm.
- */
-/** The human-facing name of a helm: its label, else harness @ directory. */
 export function helmLabel(h: HelmRegistration): string {
   if (h.label) return h.label;
   const where = h.cwd ? path.basename(h.cwd) : undefined;
@@ -256,6 +211,7 @@ export function takeHelm(opts: {
     const iso = new Date(now).toISOString();
     const same = existing?.sessionId === opts.sessionId;
     const live = existing !== undefined && now - (Date.parse(existing.heartbeatAt) || 0) <= opts.ttlMs;
+    const keepsWakeCursor = same || live;
     const reg: HelmRegistration = {
       chat: existing?.chat,
       chatPending: existing?.chatPending,
@@ -265,13 +221,7 @@ export function takeHelm(opts: {
       repos: opts.grounds.repos,
       signedOnAt: same ? existing.signedOnAt : iso,
       heartbeatAt: iso,
-      // A new helm on empty grounds starts its cursor now: a notice delivered
-      // to nobody while no helm was signed on is not news. A take from a live
-      // helm, or the same session signing on again, keeps the cursor, so
-      // nothing in flight is dropped.
-      wakesFrom: same || live ? existing!.wakesFrom : iso,
-      // Identity refreshes on every sign-on; a re-sign without one keeps what
-      // the registration already knows.
+      wakesFrom: keepsWakeCursor ? existing!.wakesFrom : iso,
       harness: opts.identity?.harness ?? (same ? existing.harness : undefined),
       model: sessionWorker(opts.sessionId, opts.identity?.harness ?? (same ? existing.harness : undefined)).model,
       config: sessionWorker(opts.sessionId).config,
@@ -302,18 +252,10 @@ export function updateHelmWorker(session: string, observation: WorkerMetadata): 
   }
 }
 
-/** The helm's wake floor in epoch ms; 0 when it has none. */
 export function wakeFloorMs(h: HelmRegistration | undefined): number {
   return h?.wakesFrom ? Date.parse(h.wakesFrom) || 0 : 0;
 }
 
-/**
- * True while the condition a notice announced still stands: a free-space
- * hold on queued dispatches, a watch still failing, or a trap request not
- * yet closed. Such a notice wakes a
- * helm even when it predates the helm's sign-on, because the condition is
- * current, not old news.
- */
 export function noticeStands(n: Notice): boolean {
   switch (n.kind) {
     case 'thread-stale':
@@ -349,14 +291,12 @@ export function noticeStands(n: Notice): boolean {
   }
 }
 
-/** The wake predicate for a helm: notices from its sign-on on, plus standing conditions. */
 export function noticeWakes(h: HelmRegistration | undefined): ((n: Notice) => boolean) | undefined {
   const floor = wakeFloorMs(h);
   if (floor === 0) return undefined;
   return (n) => (Date.parse(n.at) || 0) >= floor || noticeStands(n);
 }
 
-/** Step down from every helm this session holds; returns the grounds names. */
 export function relieveHelm(sessionId: string): string[] {
   const relieved: string[] = [];
   for (const h of listHelms()) {
@@ -367,12 +307,10 @@ export function relieveHelm(sessionId: string): string[] {
       relieved.push(h.grounds);
     });
   }
-  // Stepping down voluntarily clears any stand-down notice left for us.
   fs.rmSync(path.join(relievedDir(), `${sessionId}.json`), { force: true });
   return relieved;
 }
 
-/** Stand down only the displaced grounds lease, under its lock. */
 export function standDownHelm(sessionId: string, by: string, grounds: string, now = Date.now()): string[] {
   return withHelmLock(grounds, () => {
     if (readHelm(grounds)?.sessionId !== sessionId) return [];
@@ -396,7 +334,6 @@ export function heartbeatHelm(sessionId: string, opts: { parked?: boolean } = {}
   });
 }
 
-/** Read and remove this session's stand-down notice, if one waits. */
 export function consumeRelievedNotice(sessionId: string): RelievedNotice | undefined {
   const file = path.join(relievedDir(), `${sessionId}.json`);
   try {
@@ -408,17 +345,12 @@ export function consumeRelievedNotice(sessionId: string): RelievedNotice | undef
   }
 }
 
-/**
- * Internal grounds identities: configured names, or fleet (displayed as home)
- * covering every repo. The implicit grounds exists only when none are configured.
- */
 export function groundsList(cfg: Config): Grounds[] {
   const entries = Object.entries(cfg.grounds);
   if (entries.length === 0) return [{ name: storageGrounds('home', cfg), repos: Object.keys(cfg.repos) }];
   return entries.map(([name, g]) => ({ name, repos: g.repos }));
 }
 
-/** Config mistakes: a repo in two grounds, or a grounds naming an unknown repo. */
 export function groundsErrors(cfg: Config): string[] {
   const errors: string[] = [];
   const seen = new Map<string, string>();
@@ -435,7 +367,6 @@ export function groundsErrors(cfg: Config): string[] {
   return errors;
 }
 
-/** Resolve one grounds by name, or the only one when the name is omitted. */
 export function resolveGrounds(cfg: Config, name?: string): Grounds {
   const all = groundsList(cfg);
   if (name === undefined) {

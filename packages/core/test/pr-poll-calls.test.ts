@@ -33,7 +33,7 @@ it('measures legacy open-PR transport calls versus the batched transport for 40 
     signal: null,
   }));
   for (let tick = 0; tick < 80; tick++) for (let n = 1; n <= 40; n++) ghPrViewDirect(parsePrRef(`pr:acme/web#${n}`)!);
-  expect(run).toHaveBeenCalledTimes(6400); // 3200 observations x (view + threads)
+  expect(run).toHaveBeenCalledTimes(6400);
   run.mockClear();
   for (let n = 1; n <= 40; n++) addWatch(`pr:acme/web#${n}`, `lobstah watch check-pr 'pr:acme/web#${n}' --cursor {cursor}`);
   run.mockImplementation((_cmd, _args, opts) => {
@@ -61,7 +61,7 @@ it('measures legacy open-PR transport calls versus the batched transport for 40 
     vi.setSystemTime(start + tick * 45_000);
     preparePrWatchBatch(45);
   }
-  expect(run).toHaveBeenCalledTimes(80); // one repository batch per cycle, zero detail calls
+  expect(run).toHaveBeenCalledTimes(80);
 });
 
 it.each([false, true])('reads inline reviewer metadata with the thread query (paginated fallback: %s)', (incomplete) => {

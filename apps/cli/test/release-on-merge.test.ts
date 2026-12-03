@@ -26,13 +26,6 @@ import { cliCuller } from '../src/auto-cull.js';
 import { diskRow } from '../src/doctor.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * `[limits].releaseOnMerge`: a merged PR's worktree goes on the next cull
- * pass, only when every dispatch in the chain is finished, the worktree is
- * clean, and no work is newer than the observed PR heads. Real git: a local bare repo is the
- * remote.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 let root: string;
 let home: string;
@@ -59,16 +52,12 @@ function lobstah(...args: string[]) {
 
 interface Opts {
   followUp?: string;
-  /** Ran in this dispatch's worktree instead of its own. */
   reused?: string;
-  /** Push the branch after committing. Default true. */
   push?: boolean;
-  /** Leave an uncommitted file behind. */
   dirty?: boolean;
   pr?: number;
 }
 
-/** A finished dispatch with a real worktree and a commit on lobstah/<owner>. */
 function finished(id: string, opts: Opts = {}): void {
   const owner = opts.reused ?? id;
   const wt = wtOf(owner);
@@ -119,7 +108,6 @@ function pr(n: number, state: 'OPEN' | 'MERGED' | 'CLOSED', dispatches: string[]
   );
 }
 
-/** One daemon cull pass (the hourly throttle is reset by moving the clock). */
 function pass(): string[] {
   now += 3_600_000;
   const log: string[] = [];
@@ -269,7 +257,6 @@ describe('releaseOnMerge', () => {
     pr(1, 'MERGED', ['d1'], 'lobstah/d1');
     const log = pass();
     expect(fs.existsSync(wtOf('d1'))).toBe(false);
-    // Compare worktree paths, not the list text: a short commit hash can contain "d1".
     const paths = git(repo, 'worktree', 'list', '--porcelain')
       .split('\n')
       .filter((l) => l.startsWith('worktree '))
@@ -289,7 +276,6 @@ describe('releaseOnMerge', () => {
     expect(caught.stdout).toContain('abc1234 work of d1');
     expect(caught.stdout).toMatch(/worktree: released on merge \(/);
 
-    // Nothing more to release: no second notice.
     pass();
     expect(released()).toHaveLength(1);
   });
@@ -307,7 +293,6 @@ describe('releaseOnMerge', () => {
     expect(lobstah('catch', 'd1').stdout).toContain('worktreeKept: unknown (recorded PR heads unavailable; retry next pass)');
     expect(released()).toEqual([]);
 
-    // Once the work is pushed, the next pass releases it and the kept entry clears.
     git(wtOf('d1'), 'push', '-q', 'origin', 'lobstah/d1');
     pr(1, 'MERGED', ['d1'], 'lobstah/d1');
     pass();
@@ -363,7 +348,6 @@ describe('releaseOnMerge', () => {
   it('releases every worktree of the chain on that PR, in one notice', () => {
     finished('origin', { pr: 1 });
     finished('fu', { followUp: 'origin', reused: 'origin' });
-    // A later follow-up that allocated its own worktree and pushed to the PR's branch.
     git(repo, 'worktree', 'add', '-q', '-b', 'side', wtOf('fu2'), 'origin/lobstah/origin');
     git(wtOf('fu2'), 'push', '-q', 'origin', 'HEAD:lobstah/origin');
     enqueue({ id: 'fu2', repo: 'r', brief: 'b', followUp: 'fu' });
@@ -371,7 +355,6 @@ describe('releaseOnMerge', () => {
     mergeEvidence('fu2', 'work', { worktree: wtOf('fu2'), branch: 'lobstah/origin' });
     appendStatus('fu2', 'work', 'done', 'finished');
     fs.renameSync(path.join(laneDirs('work').active, 'fu2'), path.join(laneDirs('work').done, 'fu2'));
-    // An unrelated dispatch with its own merged-elsewhere worktree stays.
     finished('other');
     pr(1, 'MERGED', ['origin'], 'lobstah/origin');
 
@@ -400,7 +383,6 @@ describe('the release fetch and the per-repo git lock', () => {
     config(true);
     finished('d1', { pr: 42 });
     pr(42, 'MERGED', ['d1']);
-    // Old records lack a usable head. A fresh trunk fetch can still prove all work published.
     const oldTrunk = git(repo, 'rev-parse', 'origin/main');
     git(wtOf('d1'), 'push', '-q', 'origin', 'HEAD:main');
     git(repo, 'update-ref', 'refs/remotes/origin/main', oldTrunk);

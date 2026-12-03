@@ -40,7 +40,6 @@ const obs = (n: number, over: Partial<PrEvidence> = {}): PrEvidence => ({
   ...over,
 });
 
-/** A working dispatch whose first PR, #10, merged an hour ago. */
 function movedOn(): void {
   const worktree = path.join(home, 'wt');
   fs.mkdirSync(worktree, { recursive: true });
@@ -54,7 +53,6 @@ function movedOn(): void {
 
 const head = () => buildGlassSnapshot().dispatches.find((d) => d.id === id)!.prHead;
 
-/** The dispatch's catch in its trap's modal, where its dispatch card opens the PR outputs. */
 async function catchText(snap: ReturnType<typeof buildGlassSnapshot>): Promise<string> {
   const g = await loadGlass(GLASS_PAGE, snap, { hash: '#traps', prefs: { view: 'cards' } });
   try {
@@ -72,7 +70,6 @@ describe("a dispatch card's PR", () => {
   it('drops a merged PR the dispatch has reported past, and shows the next one once it opens', async () => {
     movedOn();
     appendStatus(id, 'work', 'paused', 'waiting on #10', at(90));
-    // Parked on #10 when it merged: the merge is the news.
     expect(head()).toMatchObject({ number: 10, badge: { text: 'merged' }, open: 0 });
 
     appendStatus(id, 'work', 'working', 'Building PR 1', at(5));
