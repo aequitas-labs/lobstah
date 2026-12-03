@@ -3,13 +3,15 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicRenameSync, lobstahHome, uniqueTempPath } from './paths.js';
 import { withDirLock } from './dir-lock.js';
-import { answerFileType, ANSWER_FILES_MAX, readDecision, readDecisionAnswer, readArchivedDecision, setDecisionThread } from './decisions.js';
-import type { DecisionUpload } from './decisions.js';
+import { answerFileType, ANSWER_FILES_MAX, readDecision, readDecisionAnswer, readArchivedDecision, setDecisionThread, standingDecisions } from './decisions.js';
+import type { DecisionMeta, DecisionUpload } from './decisions.js';
 import type { Attachment } from './types.js';
+import type { Notice } from './notices.js';
+import { ageLabel } from './activity.js';
 import { postNotice } from './notices.js';
 import { storedDescriptor } from './queue.js';
 import { laneOf } from './worktrees.js';
-import { THREAD_CARD_READY, THREAD_NOTES_UPDATED, responseState, dispatchThreadTitle, recordThreadResponse, sayInThread, appendThreadEntry, personWords, THREAD_LINK_KINDS, acknowledgeThreadResponse, pendingThreadNotice, THREAD_PERSON, classifyThread, THREAD_GROUNDS, THREAD_ID, THREAD_IDLE_MS, THREAD_MESSAGES_MAX, ThreadError, threadOutcome, threadWords } from './thread-model.js';
+import { THREAD_CARD_READY, THREAD_NOTES_UPDATED, responseState, dispatchThreadTitle, recordThreadResponse, sayInThread, appendThreadEntry, THREAD_LINK_KINDS, acknowledgeThreadResponse, pendingThreadNotice, THREAD_PERSON, classifyThread, THREAD_GROUNDS, THREAD_ID, THREAD_IDLE_MS, THREAD_MESSAGES_MAX, ThreadError, threadOutcome, threadWords } from './thread-model.js';
 import type { HelmThread, ThreadEntry, ThreadLinkKind, ThreadRelay, ThreadSummary, ThreadVia, ThreadView } from './thread-model.js';
 import { parsePrRef } from './pr.js';
 import { settledState, trackingTransition } from './thread-model.js';
@@ -292,7 +294,7 @@ export function trackThreads(grounds?: string, now = Date.now()): HelmThread[] {
 export function reopenThread(id: string, now = new Date()): HelmThread {
   const item = update(id, (item) => {
     const at = nextAt(item, now);
-    return { ...item, state: 'open', outcome: undefined, updatedAt: at, lastPersonAt: at, lastHelmAt: undefined, notifiedAt: undefined };
+    return { ...item, state: 'open', outcome: undefined, reopenedAt: at, updatedAt: at, lastPersonAt: at, lastHelmAt: undefined, notifiedAt: undefined };
   });
   remindThreads(item.grounds, 900_000, now.getTime());
   return item;
@@ -320,14 +322,55 @@ export function threadSummaries(grounds?: string, now = Date.now()): ThreadSumma
     cards: threadCards(item).filter((card) => card.standing).map((card) => card.key),
     waitingForHelm: item.state === 'open' && (!item.lastHelmAt || newestPersonAt(item) > item.lastHelmAt), ...(item.outcome ? { outcome: item.outcome } : {}), ...(item.startedBy ? { startedBy: item.startedBy } : {}) }));
 }
+function threadWake(item: HelmThread): { at: string; text: string } | undefined {
+  if (item.state !== 'open' || (item.lastHelmAt && item.lastPersonAt <= item.lastHelmAt)) return undefined;
+  const round = item.rounds.find((round) => round.at === item.lastPersonAt);
+  const words = round?.entries.flatMap((entry) => 'by' in entry && entry.by === 'person'
+    ? [entry.text.trim() || entry.attachments.map((file) => file.name).join(', ')] : []).filter(Boolean).join(' ');
+  if (words) return { at: item.lastPersonAt, text: words };
+  if (item.reopenedAt === item.lastPersonAt) return { at: item.lastPersonAt, text: 'Conversation reopened' };
+  return undefined;
+}
+export function threadNoticeStands(notice: Notice): boolean {
+  const item = notice.refId ? readThread(notice.refId) : undefined;
+  if (!item) return false;
+  const wake = threadWake(item);
+  return !!wake && (notice.stateHash === wake.at || (!notice.stateHash && notice.text === `${item.title}: ${wake.text}`));
+}
+function dueThreadCards(item: HelmThread, cards: ReadonlyMap<string, DecisionMeta>, remindMs: number, now: number): DecisionMeta[] {
+  if (remindMs <= 0) return [];
+  const keys = new Set(item.rounds.flatMap((round) => round.entries.flatMap((entry) => 'card' in entry ? [entry.card] : [])));
+  return [...keys].flatMap((key) => {
+    const card = cards.get(key);
+    const since = item.cardRemindedAt?.[key] ?? card?.askedAt;
+    return card && since && now - Date.parse(since) >= remindMs ? [card] : [];
+  });
+}
 export function remindThreads(grounds?: string, remindMs = 900_000, now = Date.now()): void {
-  for (const item of listThreads(grounds)) {
-    const personAt = newestPersonAt(item);
-    if (item.state !== 'open' || (item.lastHelmAt && personAt <= item.lastHelmAt)) continue;
-    if (item.notifiedAt && now - Date.parse(item.notifiedAt) < remindMs) continue;
+  const threads = listThreads(grounds);
+  const hasCards = threads.some((item) => item.rounds.some((round) => round.entries.some((entry) => 'card' in entry)));
+  const cards = new Map(hasCards && remindMs > 0 ? standingDecisions(now).map((card) => [card.key, card]) : []);
+  for (const item of threads) {
+    if (!dueThreadCards(item, cards, remindMs, now).length) continue;
     update(item.id, (latest) => {
-      if (latest.notifiedAt && now - Date.parse(latest.notifiedAt) < remindMs) return latest;
-      postNotice({ kind: 'thread', refId: item.id, grounds: item.grounds, text: `${item.title}: ${personWords(item.rounds.at(-1))}`, dedupeKey: `thread-${item.id}-${item.lastPersonAt}-${Math.floor(now / Math.max(1, remindMs))}` });
+      const cardRemindedAt = { ...latest.cardRemindedAt };
+      for (const card of dueThreadCards(latest, cards, remindMs, now)) {
+        const since = cardRemindedAt[card.key] ?? card.askedAt;
+        postNotice({ kind: 'decision-reminder', refId: card.key, grounds: latest.grounds, repo: card.repo, stateHash: card.stateHash,
+          text: `${card.key}: ${card.title} · unanswered ${ageLabel(now - Date.parse(card.askedAt))}`,
+          dedupeKey: `decision-reminder-${card.key}-${card.stateHash}-${since}` });
+        cardRemindedAt[card.key] = new Date(now).toISOString();
+      }
+      return { ...latest, cardRemindedAt };
+    });
+  }
+  for (const item of threads) {
+    if (item.notifiedAt || !threadWake(item)) continue;
+    update(item.id, (latest) => {
+      const wake = threadWake(latest);
+      if (latest.notifiedAt || !wake) return latest;
+      postNotice({ kind: 'thread', refId: latest.id, grounds: latest.grounds, text: `${latest.title}: ${wake.text}`,
+        stateHash: wake.at, dedupeKey: `thread-${latest.id}-${wake.at}` });
       return { ...latest, notifiedAt: new Date(now).toISOString() };
     });
   }

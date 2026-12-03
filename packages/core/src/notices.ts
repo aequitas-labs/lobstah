@@ -12,6 +12,8 @@ import { parsePrRef } from './pr.js';
 import { readPr } from './prs.js';
 import { readWatch } from './watch.js';
 import { withDirLock } from './dir-lock.js';
+import { threadNoticeStands } from './threads.js';
+import { standingDecisions } from './decisions.js';
 import { staleThreadNoticeStands } from './stale-threads.js';
 
 /**
@@ -47,6 +49,7 @@ export type NoticeKind =
   | 'trap-start-failed'
   | 'trap-request'
   | 'decision-answer'
+  | 'decision-reminder'
   | 'thread'
   | 'thread-stale'
   | 'bait-orphaned'
@@ -398,9 +401,12 @@ export function unseenNotices(
 ): Notice[] {
   const owned = consumeNotices(filter, consume);
   const progress = owned.some((n) => n.kind === 'dispatch-progress' || n.kind === 'trap-idle-working') ? dispatchProgress() : [];
+  const standingCards = owned.some((notice) => notice.kind === 'decision-reminder') ? new Map(standingDecisions().map((card) => [card.key, card.stateHash])) : undefined;
   const waking = owned.filter((n) => {
     if (n.kind === 'thread-stale') return staleThreadNoticeStands(n);
     if (n.quiet || QUIET_NOTICE_KINDS.includes(n.kind)) return includeQuietKinds.includes(n.kind);
+    if (n.kind === 'thread') return threadNoticeStands(n);
+    if (n.kind === 'decision-reminder') return n.refId !== undefined && standingCards?.get(n.refId) === n.stateHash;
     if (n.kind === 'dispatch-progress' || n.kind === 'trap-idle-working') return progress.some((p) => p.id === n.refId && p.stateHash === n.stateHash);
     if (n.kind !== 'stack-ready') return true;
     const epoch = n.refId ? readStackEpochs()[n.refId] : undefined;

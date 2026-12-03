@@ -66,6 +66,8 @@ export interface HelmThread {
   lastPersonAt: string;
   lastHelmAt?: string;
   notifiedAt?: string;
+  reopenedAt?: string;
+  cardRemindedAt?: Record<string, string>;
   outcome?: ThreadOutcome;
   supersessions?: ThreadSupersession[];
   relay?: ThreadRelay;
