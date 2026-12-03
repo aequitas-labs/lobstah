@@ -68,15 +68,15 @@ describe('helm conversations', () => {
     threadSummaries(); threadView(readThread(item.id)!);
     expect(fs.statSync(file).mtimeMs).toBe(before);
   });
-  it('repeats unanswered reminders on cadence and stops after a helm response', () => {
+  it('delivers a person message once across reminder intervals', () => {
     const item = start();
     remindThreads('home', 1000, at.getTime() + 999);
     expect(listNotices()).toHaveLength(1);
     remindThreads('home', 1000, at.getTime() + 1000);
-    expect(listNotices()).toHaveLength(2);
+    expect(listNotices()).toHaveLength(1);
     triageThread(item.id, 'bait', new Date(at.getTime() + 1001));
     remindThreads('home', 1000, at.getTime() + 5000);
-    expect(listNotices()).toHaveLength(2);
+    expect(listNotices()).toHaveLength(1);
   });
   it('expires idle discussions with no standing card, keeps bait and questions, and allows reopening', () => {
     const idle = start(); triageThread(idle.id, 'thread', at);
