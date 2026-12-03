@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { answerDecision, askDecision, ensureLayout, postNotice, postThread, readThread, startHelmThread, unseenNotices } from '@lobstah/core';
+import { answerDecision, askDecision, ensureLayout, postNotice, postThread, readThread, startHelmThread, standingDecisions, unseenNotices } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -53,14 +53,15 @@ it('wakes once with the next person message', () => {
   expect(wait(true)).toContain('standing: none');
 });
 
-it('names a linked unanswered card and its age in its reminder', () => {
+it('leaves an unanswered card on its own attention path and delivers its answer once', () => {
   const thread = startHelmThread({ grounds: 'home', title: 'Agent email' });
   const card = askDecision({ title: 'Set the staging jobs inbox settings?', grounds: 'fleet', thread: thread.id, askedBy: 'helm', maxBytes: 100, now: new Date(Date.now() - 17 * 3600_000) }).meta;
+  expect(wait(true)).toContain('standing: none');
+  expect(standingDecisions().map((card) => card.key)).toEqual([card.key]);
+  answerDecision({ key: card.key, text: 'Done', by: 'glass', maxBytes: 100 });
   const output = wait();
-  expect(output).toContain('notice: decision-reminder');
+  expect(output).toContain('event: decision-answer');
   expect(output).toContain(card.key);
-  expect(output).toContain('Set the staging jobs inbox settings?');
-  expect(output).toContain('unanswered 17.0h');
   expect(output).not.toContain('event: thread');
   expect(wait(true)).toContain('standing: none');
 });

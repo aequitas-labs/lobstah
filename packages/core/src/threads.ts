@@ -3,11 +3,10 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicRenameSync, lobstahHome, uniqueTempPath } from './paths.js';
 import { withDirLock } from './dir-lock.js';
-import { answerFileType, ANSWER_FILES_MAX, readDecision, readDecisionAnswer, readArchivedDecision, setDecisionThread, standingDecisions } from './decisions.js';
-import type { DecisionMeta, DecisionUpload } from './decisions.js';
+import { answerFileType, ANSWER_FILES_MAX, readDecision, readDecisionAnswer, readArchivedDecision, setDecisionThread } from './decisions.js';
+import type { DecisionUpload } from './decisions.js';
 import type { Attachment } from './types.js';
 import type { Notice } from './notices.js';
-import { ageLabel } from './activity.js';
 import { postNotice } from './notices.js';
 import { storedDescriptor } from './queue.js';
 import { laneOf } from './worktrees.js';
@@ -306,33 +305,8 @@ export function threadNoticeStands(notice: Notice): boolean {
   const wake = threadWake(item);
   return !!wake && (notice.stateHash === wake.at || (!notice.stateHash && notice.text === `${item.title}: ${wake.text}`));
 }
-function dueThreadCards(item: HelmThread, cards: ReadonlyMap<string, DecisionMeta>, remindMs: number, now: number): DecisionMeta[] {
-  if (remindMs <= 0) return [];
-  const keys = new Set(item.rounds.flatMap((round) => round.entries.flatMap((entry) => 'card' in entry ? [entry.card] : [])));
-  return [...keys].flatMap((key) => {
-    const card = cards.get(key);
-    const since = item.cardRemindedAt?.[key] ?? card?.askedAt;
-    return card && since && now - Date.parse(since) >= remindMs ? [card] : [];
-  });
-}
-export function remindThreads(grounds?: string, remindMs = UNANSWERED_REMINDER_MS, now = Date.now()): void {
+export function remindThreads(grounds?: string, _remindMs = UNANSWERED_REMINDER_MS, now = Date.now()): void {
   const threads = listThreads(grounds);
-  const hasCards = threads.some((item) => item.rounds.some((round) => round.entries.some((entry) => 'card' in entry)));
-  const cards = new Map(hasCards && remindMs > 0 ? standingDecisions(now).map((card) => [card.key, card]) : []);
-  for (const item of threads) {
-    if (!dueThreadCards(item, cards, remindMs, now).length) continue;
-    update(item.id, (latest) => {
-      const cardRemindedAt = { ...latest.cardRemindedAt };
-      for (const card of dueThreadCards(latest, cards, remindMs, now)) {
-        const since = cardRemindedAt[card.key] ?? card.askedAt;
-        postNotice({ kind: 'decision-reminder', refId: card.key, grounds: latest.grounds, repo: card.repo, stateHash: card.stateHash,
-          text: `${card.key}: ${card.title} · unanswered ${ageLabel(now - Date.parse(card.askedAt))}`,
-          dedupeKey: `decision-reminder-${card.key}-${card.stateHash}-${since}` });
-        cardRemindedAt[card.key] = new Date(now).toISOString();
-      }
-      return { ...latest, cardRemindedAt };
-    });
-  }
   for (const item of threads) {
     if (item.notifiedAt || !threadWake(item)) continue;
     update(item.id, (latest) => {

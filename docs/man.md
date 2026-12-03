@@ -2056,11 +2056,11 @@ dispatch done, a card answered or withdrawn, a PR merged, a todo closed). It
 returns the thread to the open list, unread, when a link stalls: a dispatch
 failed, blocked or waiting on a decision, a PR closed without merging, or an
 overdue or stale todo. A message from the person also reopens it. Each new person
-message wakes the helm once. Card answers use their own `decision-answer` event.
-Linked unanswered cards recur on the configured reminder cadence as
-`decision-reminder`, naming the card and how long it has waited. Discussion threads
-with no new message for seven days and no standing card close as dropped; bait and standing questions
-remain open. Reads never run this maintenance; the helm wait does.
+message or explicit reopen wakes the helm once. Linking a card never adds a thread
+wake: cards keep their own open-cards listing and dispatch-question reminders.
+Card answers use their own `decision-answer` event. Discussion threads with no new
+message for seven days and no standing card close as dropped; bait and standing
+questions remain open. Reads never run this maintenance; the helm wait does.
 
 An open thread quiet for 24 hours, with no unfinished linked dispatch, card, PR
 or todo, raises a `thread-stale` notice. `man wait`, `man report` and the Stop

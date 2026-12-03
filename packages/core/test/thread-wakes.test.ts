@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ackDecision, answerDecision, appendStatus, askDecision, claimNext, enqueue, ensureLayout, listNotices, loadConfig, noticeFilterForGrounds, noticeStands, postNotice, postThread, prepareRunCard, readThread, remindThreads, reopenThread, resolveThread, startHelmThread, startThread, takeHelm, unseenNotices } from '../src/index.js';
+import { ackDecision, answerDecision, appendStatus, askDecision, claimNext, enqueue, ensureLayout, listNotices, noticeStands, postNotice, postThread, prepareRunCard, readThread, remindThreads, reopenThread, resolveThread, startHelmThread, startThread, standingDecisions, takeHelm, unseenNotices } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 let home: string;
@@ -44,7 +44,8 @@ it('does not re-notify an empty helm thread when a linked card has a newer answe
     remindThreads('home');
   }
   expect(listNotices(100).filter((notice) => notice.kind === 'thread')).toEqual([]);
-  expect(listNotices(100).filter((notice) => notice.kind === 'decision-reminder').map((notice) => notice.refId)).toEqual([pending.key, pending.key, pending.key]);
+  expect(listNotices(100).map((notice) => notice.kind)).toEqual(['decision-answer']);
+  expect(standingDecisions().map((card) => card.key)).toEqual([pending.key]);
 });
 
 it('wakes once per new person message across reminder intervals', () => {
@@ -63,24 +64,19 @@ it('wakes once per new person message across reminder intervals', () => {
   expect(listNotices(100).filter((notice) => notice.kind === 'thread')).toHaveLength(2);
 });
 
-it('re-fires linked unanswered cards with their key and age on their owning grounds', () => {
+it.each(['open', 'tracking'])('does not wake for an unanswered card linked to a %s thread', (state) => {
   const thread = startHelmThread({ grounds: 'home', title: 'Agent email' });
   const card = askDecision({ title: 'Set the staging jobs inbox settings?', grounds: 'fleet', thread: thread.id, askedBy: 'helm', maxBytes: 100 }).meta;
-  expect(card.grounds).toBe('fleet');
-  resolveThread(thread.id, 'answered', 'Waiting for the settings');
-  const filter = noticeFilterForGrounds('home', loadConfig());
-  vi.setSystemTime(later(1020));
-  remindThreads('home');
-  expect(unseenNotices(true, filter)).toMatchObject([{ kind: 'decision-reminder', refId: card.key, grounds: 'home', text: `${card.key}: ${card.title} · unanswered 17.0h` }]);
-  remindThreads('home');
-  expect(unseenNotices(true, filter)).toEqual([]);
-  vi.setSystemTime(later(1035));
-  remindThreads('home');
-  expect(unseenNotices(true, filter)).toMatchObject([{ kind: 'decision-reminder', refId: card.key, text: expect.stringContaining('17.3h') }]);
-  vi.setSystemTime(later(1050));
-  remindThreads('home');
+  if (state === 'tracking') resolveThread(thread.id, 'answered', 'Waiting for the settings');
+  expect(readThread(thread.id)!.state).toBe(state);
+  for (const minutes of [1020, 1035, 1050]) {
+    vi.setSystemTime(later(minutes));
+    remindThreads('home');
+    expect(unseenNotices(true)).toEqual([]);
+  }
+  expect(standingDecisions().map((card) => card.key)).toEqual([card.key]);
   answerDecision({ key: card.key, text: 'Done', by: 'glass', maxBytes: 100 });
-  expect(unseenNotices(true, filter).some((notice) => notice.kind === 'decision-reminder')).toBe(false);
+  expect(unseenNotices(true).map((notice) => notice.kind)).toEqual(['decision-answer']);
 });
 
 it('discards legacy empty thread notices while keeping real new messages', () => {
@@ -107,41 +103,8 @@ it('wakes once with an explicit reopen state change', () => {
   expect(unseenNotices(true)).toEqual([]);
 });
 
-it('does not repeat card reminders when reminders are disabled', () => {
-  const thread = startHelmThread({ grounds: 'home', title: 'Agent email' });
-  askDecision({ title: 'Set the settings?', thread: thread.id, askedBy: 'helm', maxBytes: 100 });
-  vi.setSystemTime(later(1020));
-  remindThreads('home', 0);
-  expect(unseenNotices(true)).toEqual([]);
-});
-
-it('paces card reminders from their last delivery across cadence boundaries', () => {
-  const thread = startHelmThread({ grounds: 'home', title: 'Agent email' });
-  askDecision({ title: 'Set the settings?', thread: thread.id, askedBy: 'helm', maxBytes: 100 });
-  vi.setSystemTime(later(1020 + 14));
-  remindThreads('home');
-  expect(unseenNotices(true)).toHaveLength(1);
-  vi.setSystemTime(later(1035));
-  remindThreads('home');
-  expect(unseenNotices(true)).toEqual([]);
-  vi.setSystemTime(later(1035 + 14));
-  remindThreads('home');
-  expect(unseenNotices(true)).toHaveLength(1);
-});
-
 it('keeps an undelivered message standing across a helm sign-on', () => {
   startThread({ grounds: 'home', text: 'Please test the inbox' });
   const notice = listNotices()[0]!;
   expect(noticeStands(notice)).toBe(true);
-});
-
-it('keeps only current unanswered card reminders standing across a helm sign-on', () => {
-  const thread = startHelmThread({ grounds: 'home', title: 'Agent email' });
-  const card = askDecision({ title: 'Set the settings?', thread: thread.id, askedBy: 'helm', maxBytes: 100 }).meta;
-  vi.setSystemTime(later(1020));
-  remindThreads('home');
-  const notice = listNotices()[0]!;
-  expect(noticeStands(notice)).toBe(true);
-  answerDecision({ key: card.key, text: 'Done', by: 'glass', maxBytes: 100 });
-  expect(noticeStands(notice)).toBe(false);
 });
