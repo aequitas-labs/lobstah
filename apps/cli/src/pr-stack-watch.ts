@@ -10,7 +10,6 @@ import { githubViewer, mayAutoWatch, prAuthorship } from './pr-ownership.js';
 type LinkView = GhPrView & { number: number; url: string };
 export type FetchStackLink = (ref: PrRef, branch: string, direction: 'head' | 'base') => LinkView[];
 
-/** One extra read per unknown branch link, including the full observation. */
 export const ghStackLink: FetchStackLink = (ref, branch, direction) => {
   const cached = cachedPrStackLink(ref, branch, direction);
   if (cached) return cached;
@@ -22,14 +21,8 @@ export const ghStackLink: FetchStackLink = (ref, branch, direction) => {
   return JSON.parse(res.stdout) as LinkView[];
 };
 
-/**
- * Discover in both directions, so watch add on any member follows the chain.
- * Newly found PRs use the same preset/cadence, never a second polling loop.
- * Negative links are cached for one cadence; known links cost no extra fetch.
- * Only the person's own PRs (and PRs a dispatch opened) join: a member
- * someone else authored is a boundary. It gets no watch and no record, and
- * the walk does not continue through it.
- */
+const MAX_STACK_DISCOVERY_PRS = 32;
+
 export function discoverPrStack(
   ref: PrRef,
   opts: { now?: number; fetch?: FetchStackLink; everySecs?: number; viewer?: () => string | undefined } = {},
@@ -45,8 +38,7 @@ export function discoverPrStack(
   const owner = readPrs().find((record) => record.key === ref.key)?.dispatches.at(-1);
   const forId = owner && laneOf(owner) ? owner : undefined;
   const todo = [ref.key], visited = new Set<string>();
-  // Bound malformed chains. A normal nine-PR stack takes at most one call per missing link.
-  while (todo.length && visited.size < 32) {
+  while (todo.length && visited.size < MAX_STACK_DISCOVERY_PRS) {
     const key = todo.shift()!;
     if (visited.has(key)) continue;
     visited.add(key);
@@ -72,16 +64,14 @@ export function discoverPrStack(
           !v.isCrossRepository && v.state === 'OPEN' &&
           (direction === 'head' ? v.headRefName : v.baseRefName) === branch &&
           parsePrRef(v.url)?.owner === ref.owner && parsePrRef(v.url)?.repo === ref.repo);
-        // A branch DAG is not a stack; do not silently choose a sibling.
-        if (views.length !== 1) continue;
+        const exactlyOneLinkedPr = views.length === 1;
+        if (!exactlyOneLinkedPr) continue;
         const view = views[0]!, found = parsePrRef(view.url)!;
         if (!own({ author: view.author?.login, dispatches: readPrs().find((r) => r.key === found.key)?.dispatches })) continue;
-        // gh pr list cannot read unresolved review threads. The normal
-        // watch check supplies them; discovery must not announce readiness first.
         observePr(found, view, { now: new Date(now), discovered: true });
         if (!readWatch(found.key)) addPrWatch(found, { everySecs, ...(forId ? { forId } : {}) });
         todo.push(found.key);
-      } catch { /* Existing watch retries at its normal cadence; never invent readiness. */ }
+      } catch { }
     }
   }
   const records = readPrs();

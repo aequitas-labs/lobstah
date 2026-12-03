@@ -8,13 +8,6 @@ import { claimBait, claimNext, enqueue, ensureLayout, mergeEvidence, readStatusL
 import type { TrapRegistration } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A trap never parks on its own PR's CI or review: `report paused
- * --waiting-on pr|review` about its own PR is recorded as `done --pr`, which
- * frees the trap; the PR's watch starts the next round. Other waits, and
- * headless dispatches, keep their pause.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const PR = 'https://github.com/acme/web/pull/7';
 let home: string;
@@ -25,7 +18,6 @@ beforeEach(() => {
   ensureLayout();
   fs.mkdirSync(path.join(home, 'repo'));
   fs.writeFileSync(path.join(home, 'config.toml'), `[repos.web]\npath = '${path.join(home, 'repo')}'\ntraps = 1\n`);
-  // No GitHub here: a gh that always fails.
   bin = path.join(home, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });

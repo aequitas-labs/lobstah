@@ -40,7 +40,6 @@ function lobstah(...args: string[]) {
 
 const id = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 
-/** A live trap claims the bait through the real claim path. */
 function trapClaims(): { by: string; at: string } {
   const worktree = path.join(home, 'wt');
   fs.mkdirSync(worktree, { recursive: true });
@@ -52,7 +51,6 @@ function trapClaims(): { by: string; at: string } {
   return { by: claim.by, at: claim.at };
 }
 
-/** A claim written before claims logged a status entry: claim.json, no log. */
 function oldClaim(): { by: string; at: string } {
   enqueue({ id, repo: 'web', brief: 'trap work' });
   expect(claimNext('work')).toBe(id);

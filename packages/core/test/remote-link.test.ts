@@ -9,7 +9,6 @@ const URL_A = 'https://claude.ai/code/session_01AbC';
 const URL_B = 'https://claude.ai/code/session_02DeF?bridge=env_1';
 const START = Date.parse('2026-11-03T12:00:00.000Z');
 const at = (secs: number) => new Date(START + secs * 1000).toISOString();
-/** The message Claude Code 2.1.317 builds for a connected session, as a transcript line. */
 const status = (url: unknown, timestamp: string) =>
   JSON.stringify({ type: 'system', subtype: 'bridge_status', content: `/remote-control is active · Continue here, on your phone, or at ${String(url)}`, url, isMeta: false, timestamp, uuid: 'u', sessionId: 'local-id' }) + '\n';
 

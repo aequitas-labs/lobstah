@@ -5,25 +5,13 @@ import { parse } from 'smol-toml';
 import { readTrap, trapLabel } from '@lobstah/core';
 import { readSeenTurnTools, readTurnWaitRecords } from './turn-waits.js';
 
-/**
- * Doctor's `turn waits` row: the turn-end contract (docs/turn-end.md) from
- * lobstah's side. It names no tool. It lists every Stop hook that isn't
- * lobstah's, says which ones have registered a wait with a trap, and shows
- * the waits lobstah runs. It only reports.
- */
-
-/** A Stop hook that waits longer than this could hold a trap's turn end. */
 const LONG_STOP_SECS = 60;
-/** A wait that has failed this many times in a row is worth a warning. */
 const FAILING_AFTER = 3;
 
-/** One Stop hook that isn't lobstah's, where a harness loads it from. */
 export interface OtherStopHook {
   harness: 'claude' | 'codex';
-  /** The plugin (`name@marketplace`) or settings file it comes from. */
   source: string;
   command: string;
-  /** Seconds, when the definition says. */
   timeout?: number;
 }
 
@@ -42,7 +30,6 @@ const readJson = <T>(file: string): T | undefined => {
   }
 };
 
-/** The Stop handlers in one hooks file that aren't lobstah's. */
 function stopHandlers(file: HookFile | undefined, harness: OtherStopHook['harness'], source: string): OtherStopHook[] {
   return (file?.hooks?.Stop ?? []).flatMap((group) =>
     (group.hooks ?? []).flatMap((h) =>
@@ -53,7 +40,6 @@ function stopHandlers(file: HookFile | undefined, harness: OtherStopHook['harnes
   );
 }
 
-/** Claude Code: user settings and every enabled plugin other than lobstah. */
 function claudeStopHooks(opts: Opts): OtherStopHook[] {
   const env = opts.env ?? process.env;
   const dir = env.CLAUDE_CONFIG_DIR ?? path.join(opts.home ?? os.homedir(), '.claude');
@@ -68,7 +54,6 @@ function claudeStopHooks(opts: Opts): OtherStopHook[] {
   return out;
 }
 
-/** Codex: its user hooks.json and every enabled plugin other than lobstah, newest cached version. */
 function codexStopHooks(opts: Opts): OtherStopHook[] {
   const env = opts.env ?? process.env;
   const dir = env.CODEX_HOME ?? path.join(opts.home ?? os.homedir(), '.codex');
@@ -96,20 +81,12 @@ function codexStopHooks(opts: Opts): OtherStopHook[] {
   return out;
 }
 
-/** Every Stop hook a harness loads that isn't lobstah's. Read-only. */
 export function otherStopHooks(opts: Opts = {}): OtherStopHook[] {
   return [...claudeStopHooks(opts), ...codexStopHooks(opts)];
 }
 
-/** The program a hook command runs: its first word's base name. */
 export const hookProgram = (command: string): string => path.basename(command.split(/\s+/)[0] ?? '');
 
-/**
- * The `turn waits` row. `ok` lists the other Stop hooks and the waits
- * running. `warn` when a long Stop hook's program has never registered a
- * wait with a trap, so it may hold a trap's turn end, or when a wait keeps
- * failing. `skip` when there is nothing to show.
- */
 export function turnWaitsRow(opts: Opts = {}): { check: string; status: 'ok' | 'warn' | 'skip'; detail: string } {
   const check = 'turn waits';
   const hooks = otherStopHooks(opts);

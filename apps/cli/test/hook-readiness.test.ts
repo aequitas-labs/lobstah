@@ -24,7 +24,6 @@ const HOOKS_JSON = {
   },
 };
 
-/** A Codex home with the lobstah plugin cached and `config` as its config.toml. */
 function codexHome(config: string, hooks: object = HOOKS_JSON): void {
   const root = path.join(home, '.codex', 'plugins', 'cache', 'lobstah', 'lobstah', '0.6.3');
   fs.mkdirSync(path.join(root, '.codex-plugin'), { recursive: true });
@@ -36,7 +35,6 @@ function codexHome(config: string, hooks: object = HOOKS_JSON): void {
 
 const EVENT: Record<string, LobstahHook> = { stop: 'Stop', session_start: 'SessionStart', post_tool_use: 'PostToolUse', session_end: 'SessionEnd' };
 type Hooks = { hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout?: number }> }>> };
-/** Codex's trust entry for the hook as `hooks` declares it. */
 const trust = (event: string, extra = '', hooks: Hooks = HOOKS_JSON) => {
   const hash = codexHookHash(EVENT[event]!, undefined, hooks.hooks[EVENT[event]!]![0]!.hooks[0]!);
   return `[hooks.state."lobstah@lobstah:hooks/hooks.json:${event}:0:0"]\ntrusted_hash = "${hash}"\n${extra}\n`;
@@ -128,7 +126,6 @@ describe('doctor: Codex hook readiness', () => {
   });
 
   it('a hook that changed since it was trusted is not trusted: Codex asks again', () => {
-    // Trusted as `lobstah soak beat`; the plugin now runs `lobstah hook post-tool-use`.
     const old = { hooks: { ...HOOKS_JSON.hooks, PostToolUse: [{ hooks: [{ type: 'command', command: 'lobstah soak beat', timeout: 5 }] }] } };
     codexHome(trust('stop') + trust('session_start') + trust('post_tool_use', '', old) + trust('session_end'));
     const row = hookRow(codexHooks(opts()), NOW);
@@ -212,7 +209,6 @@ describe('hook runs', () => {
 
   it('the hook commands stamp their run from the hook input', () => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX')));
-    // A Codex thread id is a UUIDv7.
     const input = JSON.stringify({ hook_event_name: 'PostToolUse', session_id: '01a0ceb8-b9bd-7d42-927c-c52a334b8e2d', cwd: dir, tool_name: 'Bash' });
     const res = spawnSync(process.execPath, [cli, 'soak', 'beat'], { input, env: { ...env, LOBSTAH_HOME: process.env.LOBSTAH_HOME }, encoding: 'utf8' });
     expect(res.status).toBe(0);

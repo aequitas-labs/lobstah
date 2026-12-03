@@ -28,7 +28,6 @@ import { buildGlassSnapshot, serveGlass } from '../src/glass.js';
 import { lobItems } from '../../../packages/glass-ui/src/glass-lobs.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end against the built CLI (`pnpm build` runs before `pnpm test`).
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 
 let home: string;
@@ -168,7 +167,6 @@ describe('the report attention kind', () => {
 
     const ack = lobstah('attention', 'ack', `report:work:${A}`);
     expect(ack.status, ack.stderr).toBe(0);
-    // The pet reads `attention --json` and walks only unacked items.
     const pet = JSON.parse(lobstah('attention', '--json').stdout) as { attention: TendAttention[] };
     expect(reportItems(pet.attention).filter((a) => !a.acked)).toEqual([]);
     const tend = JSON.parse(lobstah('man', 'tend', '--json').stdout) as { attention: TendAttention[] };
@@ -234,16 +232,13 @@ describe('opening a report on the glass acks it', () => {
     expect(lobs()).toHaveLength(1);
     const wakesBefore = unseenNotices(false).length;
 
-    // Reading it through the CLI or the API acks nothing.
     lobstah('reports');
     lobstah('status', A);
     lobstah('catch', A);
     for (const url of [`/report/${enc}`, `/report/${enc}/meta`, `/report/${enc}/md`]) expect((await fetch(`${base}${url}`)).status).toBe(200);
     expect(readAck(key)).toBeUndefined();
-    // The report page reads the page token from its row's header.
     expect((await fetch(`${base}/report/${enc}/meta`)).headers.get('x-lobstah-token')).toBe(token);
 
-    // Only this page's token from this glass's origin writes.
     expect((await view(key, { 'x-lobstah-token': 'wrong' })).status).toBe(403);
     expect((await view(key, { Origin: 'http://evil.example' })).status).toBe(403);
     expect(readAck(key)).toBeUndefined();
@@ -253,21 +248,17 @@ describe('opening a report on the glass acks it', () => {
     const body = (await first.json()) as { ok: boolean; key: string; viewedAt: string; by: string; first: boolean };
     expect(body).toMatchObject({ ok: true, key, by: 'glass', first: true });
     expect(readAck(key)).toMatchObject({ key, kind: 'report', stateHash: readReport(key)!.stateHash, at: body.viewedAt, by: 'glass' });
-    // A second view keeps the first time.
     const again = (await (await view(key)).json()) as { viewedAt: string; first: boolean };
     expect(again).toMatchObject({ first: false, viewedAt: body.viewedAt });
     expect(readAck(key)!.at).toBe(body.viewedAt);
 
-    // It leaves the pet and the lobs; tend lists it as viewed.
     expect(petItem()!.acked).toMatchObject({ at: body.viewedAt, by: 'glass' });
     expect(lobs()).toEqual([]);
     expect(tendRow()).toMatch(new RegExp(`,report,\\d+,,yes ${body.viewedAt},Tray findings$`));
-    // Still listed and reachable, marked acked.
     expect(lobstah('reports').stdout).toContain(`${key},Tray findings,headless,${A},`);
     expect(lobstah('reports').stdout).toMatch(/,yes\n/);
     expect(JSON.parse(await (await fetch(`${base}/report/${enc}/meta`)).text())).toMatchObject({ key, acked: { at: body.viewedAt, by: 'glass' } });
     expect((await fetch(`${base}/report/${enc}/md`)).status).toBe(200);
-    // State, not an event: no request, no wake.
     expect(listRequests()).toEqual([]);
     expect(unseenNotices(false)).toHaveLength(wakesBefore);
   });
@@ -301,7 +292,6 @@ describe('cull', () => {
   it("removes a dispatch's report with its state and an aged helm report, and their acks", () => {
     enqueue({ id: A, repo: 'web', brief: 'b' });
     lobstah('report', A, 'done', '--report', write('r.md', '# r'), '--attach', write('p.png', 'P'));
-    // A done dispatch: move it to done/.
     const done = path.join(laneDirs('work').done, A);
     fs.mkdirSync(done, { recursive: true });
     fs.renameSync(path.join(laneDirs('work').queue, `${A}.json`), path.join(done, 'descriptor.json'));
@@ -310,7 +300,6 @@ describe('cull', () => {
     lobstah('attention', 'ack', helm.key);
     lobstah('attention', 'ack', `report:work:${A}`);
 
-    // Nothing is old yet.
     expect(planCull(14).filter((i) => i.kind === 'report' || i.kind === 'state')).toEqual([]);
     const later = Date.now() + 31 * 86_400_000;
     const old = new Date(Date.now() - 30 * 86_400_000);

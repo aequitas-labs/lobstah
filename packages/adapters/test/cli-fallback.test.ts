@@ -42,8 +42,6 @@ describe('claudeCliArgs', () => {
 });
 
 describe('configured effort reaches Claude', () => {
-  // Omitted, the session takes effortLevel from the host's settings files — on
-  // one host a user's `medium` — whatever the config said.
   it('the SDK path passes it as an option', () => {
     expect(claudeSdkOptions(opts({ model: 'claude-opus-5-5', effort: 'high' }))).toMatchObject({
       model: 'claude-opus-5-5',

@@ -10,9 +10,6 @@ import { activeDispatchCounts, restartRefusal } from '../src/restart.js';
 import { usageFor } from '../src/usage.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end against the built CLI (`pnpm build` runs before `pnpm test`).
-// No test here reaches a real service manager: every CLI run below stops at
-// a refusal before launchctl or systemctl would run.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 
 let home: string;
@@ -35,7 +32,6 @@ function lobstah(...args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, timeout: 15_000 });
 }
 
-/** A unit file where this platform's service manager keeps it, so the service reads as installed. */
 function fakeInstall(kind: string): void {
   const file =
     process.platform === 'darwin'

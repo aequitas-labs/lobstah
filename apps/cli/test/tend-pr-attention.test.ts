@@ -29,7 +29,6 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-attn-'));
   process.env.LOBSTAH_HOME = home;
   ensureLayout();
-  // These condition/stack tests exercise the immediate compatibility mode.
   fs.writeFileSync(path.join(home, 'config.toml'), 'readySettleSecs = 0\n');
   fs.writeFileSync(executorPath(), JSON.stringify({ heartbeat: new Date().toISOString() }));
 });
@@ -57,7 +56,6 @@ const pr = (over: Partial<PrEvidence> = {}): PrEvidence => ({
   ...over,
 });
 
-/** A done dispatch with a PR, whose evidence carries the given observation. */
 function prDispatch(over: Partial<PrEvidence>): void {
   enqueue({ id: P, repo: 'web', brief: 'b' }, 'work');
   claimNext('work');
@@ -87,7 +85,7 @@ describe('attention kinds — stand and clear', () => {
     expect(r.attention).toEqual([
       expect.objectContaining({ kind: 'pr:draft', id: P, verb: 'pr:draft', note: '#9 draft', prUrl: URL_, number: 9, draft: true }),
     ]);
-    expect(r.verdict).not.toBe('needs-attention'); // things to look at never flip the verdict
+    expect(r.verdict).not.toBe('needs-attention');
     expect(renderTend(r)).toContain(`pr:draft,0,,,#9 draft ${URL_}`);
     restamp({ draft: false });
     expect(kinds()).toEqual([]);
@@ -106,7 +104,7 @@ describe('attention kinds — stand and clear', () => {
     ]);
     restamp({ review: { unresolvedThreads: 0, changesRequested: true } });
     expect(kinds()).toEqual(['pr:review']);
-    restamp({ review: { changesRequested: true } }); // a failed threads query: stands on changes-requested alone
+    restamp({ review: { changesRequested: true } });
     expect(kinds()).toEqual(['pr:review']);
     restamp({ review: { unresolvedThreads: 0, changesRequested: false } });
     expect(kinds()).toEqual([]);
@@ -147,13 +145,13 @@ describe('attention kinds — stand and clear', () => {
     ]);
     expect(r.verdict).not.toBe('needs-attention');
     restamp({ ...green, mergeStateStatus: 'BEHIND' });
-    expect(kinds()).toEqual([]); // behind: neither conflict nor ready
+    expect(kinds()).toEqual([]);
     for (const m of ['BLOCKED', 'UNKNOWN', '']) {
       restamp({ ...green, mergeStateStatus: m });
       expect(kinds()).toEqual([]);
     }
     restamp({ ...green, mergeStateStatus: 'CLEAN' });
-    expect(kinds()).toEqual(['pr:ready']); // clean: conflict clears, ready stands
+    expect(kinds()).toEqual(['pr:ready']);
     restamp({ ...green, mergeStateStatus: 'DIRTY', state: 'MERGED' });
     expect(kinds()).toEqual([]);
   });
@@ -184,20 +182,20 @@ describe('attention kinds — stand and clear', () => {
       expect.objectContaining({ kind: 'pr:checks', note: '#9 checks 1/2 failed — not owned by lobstah', headSha: 'abc1234' }),
     ]);
     restamp({ checks: { total: 2, passed: 2, failed: 0, pending: 0 } });
-    expect(kinds()).toEqual(['pr:ready']); // green on the head: checks clears, ready stands
+    expect(kinds()).toEqual(['pr:ready']);
     restamp({ state: 'MERGED', checks: { total: 2, passed: 1, failed: 1, pending: 0 } });
     expect(kinds()).toEqual([]);
   });
 
   it('pr:ready needs all checks complete, even when approved; clears on merge or close', () => {
-    prDispatch({ reviewDecision: 'APPROVED' }); // one check still pending
+    prDispatch({ reviewDecision: 'APPROVED' });
     expect(kinds()).toEqual([]);
     restamp({ reviewDecision: '', checks: { total: 2, passed: 1, failed: 0, pending: 1 } });
-    expect(kinds()).toEqual([]); // not approved, a check pending
+    expect(kinds()).toEqual([]);
     restamp({ checks: { total: 2, passed: 2, failed: 0, pending: 0 } });
     expect(kinds()).toEqual(['pr:ready']);
     restamp({ checks: { total: 2, passed: 2, failed: 0, pending: 0 }, draft: true });
-    expect(kinds()).toEqual([]); // a draft is never ready or attention by default
+    expect(kinds()).toEqual([]);
     restamp({ checks: { total: 2, passed: 2, failed: 0, pending: 0 }, state: 'CLOSED' });
     expect(kinds()).toEqual([]);
   });
@@ -220,7 +218,7 @@ describe('attention kinds — stand and clear', () => {
     claimNext('work');
     appendStatus(Q, 'work', 'failed', 'broke');
     complete(Q, 'work');
-    advanceCursor('fleet', new Date(Date.now() + 1000).toISOString()); // another cursor: no effect
+    advanceCursor('fleet', new Date(Date.now() + 1000).toISOString());
     expect(kinds()).toEqual(['landed']);
     advanceCursor('shop', new Date(Date.now() + 1000).toISOString());
     expect(kinds()).toEqual([]);
@@ -233,11 +231,11 @@ describe('attention kinds — stand and clear', () => {
     appendStatus(Q, 'work', 'done', 'shipped');
     complete(Q, 'work');
     expect(landedCatches(loadConfig())).toEqual([expect.objectContaining({ id: Q, verb: 'done', repo: 'web', unreported: true })]);
-    advanceCursor('fleet', new Date(Date.now() + 1000).toISOString()); // another grounds' cursor: no effect
+    advanceCursor('fleet', new Date(Date.now() + 1000).toISOString());
     expect(landedCatches(loadConfig())[0]!.unreported).toBe(true);
     advanceCursor('shop', new Date(Date.now() + 1000).toISOString());
     expect(landedCatches(loadConfig())).toEqual([expect.objectContaining({ id: Q, unreported: false })]);
-    expect(kinds()).toEqual([]); // tend's own landed attention still clears
+    expect(kinds()).toEqual([]);
   });
 });
 
@@ -253,7 +251,6 @@ describe('the on-the-hook rule', () => {
     for (const k of ['pr:draft', 'pr:ready', 'question', 'landed'] as const) expect(onTheHook(k, chain, owners)).toBeUndefined();
     expect(onTheHook('pr:checks', [chain[0]!, { id: 'fix', bucket: 'done' }], owners)).toBeUndefined();
     expect(onTheHook('pr:review', [chain[0]!, { id: 'round', bucket: 'queued' }], { reviewRounds: new Set(['round']) })).toBe('round');
-    // a chain member that is neither a round nor the watch's continuation owns nothing
     expect(onTheHook('pr:checks', [{ id: 'other', bucket: 'active' }], owners)).toBeUndefined();
   });
 
@@ -263,12 +260,12 @@ describe('the on-the-hook rule', () => {
     addWatch('pr:acme/web#9', 'true', { owner: `dispatch:${P}` });
     enqueue({ id: FIX, repo: 'web', brief: 'fix CI', followUp: P }, 'work');
     markFollowUp('pr:acme/web#9', FIX, 0);
-    expect(kinds()).toEqual(['pr:draft']); // checks suppressed; draft never is
+    expect(kinds()).toEqual(['pr:draft']);
     claimNext('work');
-    expect(kinds()).toEqual(['pr:draft']); // still in flight (active)
+    expect(kinds()).toEqual(['pr:draft']);
     appendStatus(FIX, 'work', 'done', 'pushed a fix');
     complete(FIX, 'work');
-    expect(kinds()).toEqual(['pr:draft', 'pr:checks']); // head still red: back on the screen
+    expect(kinds()).toEqual(['pr:draft', 'pr:checks']);
   });
 
   it('a pickup feedback round in flight suppresses pr:review', () => {
@@ -315,7 +312,7 @@ describe('attentionKinds (config.toml)', () => {
     appendStatus(Q, 'work', 'blocked', 'stuck');
     const r = buildTendReport();
     expect(r.attention.map((a) => a.kind)).toEqual(['pr:ready']);
-    expect(r.verdict).not.toBe('needs-attention'); // the hidden question no longer drives it
+    expect(r.verdict).not.toBe('needs-attention');
   });
 
   it('rejects an unknown kind, naming the valid set', () => {
@@ -325,7 +322,7 @@ describe('attentionKinds (config.toml)', () => {
 
   it('prKinds is pure over one observation', () => {
     expect(prKinds(pr({ draft: true, checks: { total: 1, passed: 0, failed: 1, pending: 0 } }))).toEqual(['pr:draft', 'pr:checks']);
-    expect(prKinds(pr({ checks: { total: 0, passed: 0, failed: 0, pending: 0 } }))).toEqual([]); // no checks, no approval: not ready
+    expect(prKinds(pr({ checks: { total: 0, passed: 0, failed: 0, pending: 0 } }))).toEqual([]);
   });
 });
 

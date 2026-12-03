@@ -65,7 +65,7 @@ describe('dispatch loop', () => {
     src.items = [item('fake:1')];
     const st = new PickupState();
     await dispatchLoop(src, st);
-    await dispatchLoop(src, st); // second poll of the same item
+    await dispatchLoop(src, st);
     expect(pendingIds('work')).toHaveLength(1);
     expect(st.get('fake:1')?.uuid).toBeDefined();
   });
@@ -120,14 +120,14 @@ describe('dispatch loop', () => {
     const round1 = st.get('fake:pr2@e1')!.uuid;
 
     src.items = [{ ...item('fake:pr2@e2', 'review', impl), subject: 'fake:pr2' }];
-    await dispatchLoop(src, st); // round1 not terminal yet — e2 buffers
+    await dispatchLoop(src, st);
     expect(st.get('fake:pr2@e2')).toBeUndefined();
 
     appendStatus(round1, 'work', 'done');
     await dispatchLoop(src, st);
     const round2 = st.get('fake:pr2@e2')!.uuid;
     const desc = JSON.parse(fs.readFileSync(path.join(home, 'queue', `${round2}.json`), 'utf8'));
-    expect(desc.followUp).toBe(round1); // the latest session in the chain, not the implementation
+    expect(desc.followUp).toBe(round1);
   });
 
   it('a round paused waiting on review does not hold the feedback it waits for: the next round forks it', async () => {
@@ -139,16 +139,13 @@ describe('dispatch loop', () => {
     src.items = [{ ...item('fake:pr5@e1', 'review', impl), subject: 'fake:pr5' }];
     await dispatchLoop(src, st);
     const round1 = st.get('fake:pr5@e1')!.uuid;
-    // The worker answered the first feedback and parked on the reviewers.
     appendStatus(round1, 'work', 'paused', 'pushed; waiting for another look', undefined, { waitingOn: 'review', link: 'https://github.com/o/r/pull/5' });
-    // A "request changes" review, then more comments: each is a new round, never held.
     const logs: string[] = [];
     src.items = [{ ...item('fake:pr5@e2', 'review', impl), subject: 'fake:pr5' }];
     await dispatchLoop(src, st, (m) => logs.push(m));
     expect(logs.some((m) => m.includes('still in flight'))).toBe(false);
     const round2 = st.get('fake:pr5@e2')!.uuid;
     expect(JSON.parse(fs.readFileSync(path.join(home, 'queue', `${round2}.json`), 'utf8')).followUp).toBe(round1);
-    // The paused round's run ends at its pause, so feedback after it counts.
     const pausedAt = JSON.parse(fs.readFileSync(statusPath(round1, 'work'), 'utf8').trim().split('\n').at(-1)!).at;
     expect(src.lastCtx!.runs('fake:pr5', impl).find((r) => r.end === pausedAt)).toBeDefined();
   });
@@ -200,7 +197,7 @@ describe('dispatch loop', () => {
     await dispatchLoop(src, st);
     expect(src.lastCtx!.runs('fake:pr4', impl)).toEqual([
       { start: '2026-10-15T10:00:00.000Z', end: '2026-10-15T11:00:00.000Z' },
-      { start: round.createdAt, heldOnly: true }, // still running
+      { start: round.createdAt, heldOnly: true },
     ]);
     expect(src.lastCtx!.runs('fake:other', impl)).toHaveLength(1);
   });
@@ -388,7 +385,7 @@ describe('report loop', () => {
     await reportLoop(src, st);
     appendStatus(uuid, 'work', 'done');
     await reportLoop(src, st);
-    await reportLoop(src, st); // no change → no extra report
+    await reportLoop(src, st);
     expect(src.reports.map((r) => r.verb)).toEqual(['working', 'done']);
     expect(src.reports.every((r) => r.uuid === uuid)).toBe(true);
   });
@@ -423,8 +420,6 @@ describe('report loop', () => {
   });
 
   it("walks only its own keys in the shared ledger — never another source's", async () => {
-    // Linear and GitHub share one ledger. Before owns(), each source's
-    // inbound() threw on the other's keys and the loop never got past them.
     const linear = new FakeSource();
     linear.owned = (k) => k.startsWith('linear:');
     const github = new FakeSource();
@@ -531,14 +526,14 @@ describe('failed issue retries', () => {
     claimNext('work');
     appendStatus(first, 'work', 'failed');
     await reportLoop(src, st);
-    await dispatchLoop(src, st); // failure reported, but the old worker still owns the slot
+    await dispatchLoop(src, st);
     expect(st.get('linear:DEMO-1')!.uuid).toBe(first);
     expect(st.get('linear:DEMO-1')!.released).not.toBe(true);
 
     finalize(first);
     await reportLoop(src, st);
     expect(st.get('linear:DEMO-1')).toMatchObject({ released: true, attempts: 1 });
-    await reportLoop(src, st); // no duplicate report from the released entry
+    await reportLoop(src, st);
     expect(src.reports.map((r) => r.verb)).toEqual(['failed']);
     const reloaded = new PickupState();
     await dispatchLoop(src, reloaded);
@@ -749,7 +744,7 @@ describe('merge loop', () => {
     ms.candidates = [pr()];
     const st = new PickupState();
     await mergeLoop(ms, policy, st);
-    await mergeLoop(ms, policy, st); // same approval again
+    await mergeLoop(ms, policy, st);
     expect(ms.merged).toEqual([1]);
     expect(st.approvalConsumed(approvalDedupKey(pr(), { id: 10 }))).toBe(true);
   });
@@ -776,14 +771,13 @@ describe('merge loop', () => {
     ms.candidates = [pr({ mergeableState: 'dirty' })];
     const st = new PickupState();
     await mergeLoop(ms, policy, st);
-    await mergeLoop(ms, policy, st); // chore still active → no second chore
+    await mergeLoop(ms, policy, st);
     const chores = pendingIds('chore');
     expect(chores).toHaveLength(1);
     const desc = readChore(chores[0]!);
     expect(desc.repo).toBe('demo');
     expect(desc.brief).toMatch(/^Bring the branch \S+ of https:\/\/x\/pr\/1 up to date with its base branch/);
-    expect(desc.followUp).toBeUndefined(); // rebase chores start cold on purpose
-    // Bound to the PR: the runner pushes no other branch and opens no PR.
+    expect(desc.followUp).toBeUndefined();
     expect(desc.pr).toEqual({ url: 'https://x/pr/1', headRefName: 'lobstah/33333333-3333-3333-3333-333333333333', headSha: 'abc' });
     expect(desc.brief).toContain(`lobstah report ${chores[0]} failed "push rejected:`);
     expect(desc.brief).toContain('Never open a new PR.');
@@ -828,7 +822,6 @@ describe('merge loop', () => {
     const id = pendingIds('chore')[0]!;
     claimNext('chore');
     appendStatus(id, 'chore', verb, 'pushed', undefined, verb === 'paused' ? { waitingOn: 'review', link: candidate.url } : undefined);
-    // Even while the runner's directory remains active, it holds no chore slot.
     expect(slotUsage('chore')).toEqual({ headless: 0, traps: 0, parked: verb === 'paused' ? 1 : 0 });
     candidate.headSha = 'pushed-head';
     candidate.mergeableState = 'clean';
@@ -893,7 +886,6 @@ describe('merge loop', () => {
     await mergeLoop(ms, policy, st);
     const id = pendingIds('chore')[0]!;
     claimNext('chore');
-    // Legacy person pauses must remain readable even though new reports refuse them.
     fs.appendFileSync(statusPath(id, 'chore'), JSON.stringify({ at: new Date().toISOString(), verb: 'paused', note: 'still waiting', waitingOn }) + '\n');
     await mergeLoop(ms, policy, st);
     expect(readMergeView()!.open[0]?.gate).toBe(`conflict-chore:${id}`);
@@ -923,7 +915,7 @@ describe('merge loop', () => {
     appendStatus(choreId, 'chore', 'failed', 'could not resolve');
     fs.renameSync(path.join(home, 'chores', 'active', choreId), path.join(home, 'chores', 'done', choreId));
     await mergeLoop(ms, policy, st);
-    await mergeLoop(ms, policy, st); // stays flagged, no second chore, no spam
+    await mergeLoop(ms, policy, st);
     expect(ms.labels).toEqual([{ n: 1, label: 'needs-human' }]);
     expect(ms.comments).toHaveLength(1);
     expect(pendingIds('chore')).toHaveLength(0);
@@ -949,11 +941,10 @@ describe('merge view — the persisted forge observation', () => {
 
   it('a PR that leaves the open set gets a disposition in recent', async () => {
     const ms = new FakeMergeSource();
-    ms.candidates = [pr()]; // qualified → merges this tick, so it never enters open
+    ms.candidates = [pr()];
     const st = new PickupState();
     await mergeLoop(ms, policy, st);
     expect(readMergeView()!.open).toHaveLength(0);
-    // it was open last tick in a prior run: simulate by seeding the view
     ms.candidates = [pr({ number: 7, url: 'https://x/pr/7', reviews: [] })];
     await mergeLoop(ms, policy, st);
     ms.candidates = [];

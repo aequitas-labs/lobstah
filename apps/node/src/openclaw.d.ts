@@ -1,8 +1,3 @@
-/**
- * Minimal ambient declaration for the OpenClaw plugin SDK surface this plugin
- * uses, so it compiles without openclaw installed. The gateway process that
- * loads the plugin resolves the real module; the real types are a superset.
- */
 declare module 'openclaw/plugin-sdk/core' {
   export interface AgentToolResult {
     content: Array<{ type: 'text'; text: string }>;

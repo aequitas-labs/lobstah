@@ -12,14 +12,6 @@ import { RunRegistry } from '../src/run-exec.js';
 import { SoftPasskey } from './fixtures/soft-passkey.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Run cards, PR 2 (ume 3ef69c1d-026, intent run-passkey): Chris registers a
- * passkey once, and a Run is confirmed by an assertion from it over a fresh,
- * single-use challenge bound to the card and its script hash. The glass
- * answers at localhost (the WebAuthn relying party) as well as 127.0.0.1, and
- * at no other name.
- */
-
 let home: string;
 let server: Server | undefined;
 let port: number;
@@ -49,7 +41,6 @@ afterEach(async () => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** A request with a chosen Host, as a browser at that address (or a rebound name) sends it. */
 function call(host: string, url: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<{ status: number; json: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const body = init.body === undefined ? undefined : JSON.stringify(init.body);
@@ -67,7 +58,6 @@ const localhost = () => `localhost:${port}`;
 const ip = () => `127.0.0.1:${port}`;
 const token = async (host: string) => (await call(host, '/data')).json.focusToken as string;
 
-/** A page at `host` posting one glass request with its token. */
 async function post(host: string, kind: string, payload: unknown) {
   return call(host, '/requests', { method: 'POST', body: { kind, payload }, headers: { Origin: `http://${host}`, 'x-lobstah-token': await token(host) } });
 }

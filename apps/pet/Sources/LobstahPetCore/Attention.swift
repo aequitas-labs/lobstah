@@ -1,7 +1,5 @@
 import Foundation
 
-// MARK: - lobstah state
-
 public struct AckInfo: Decodable, Equatable {
   public let at: String
   public let by: String
@@ -11,24 +9,16 @@ public struct AttentionItem: Decodable, Equatable {
   public let id: String
   public let verb: String
   public let note: String?
-  /** The stable item key `lobstah attention ack` takes — absent from an older lobstah. */
   public var key: String? = nil
-  /** Acknowledged for display: the pet skips it (the helm's wakes never do). */
   public var acked: AckInfo? = nil
   public var quiet: Bool? = nil
-  /** question | decision | landed | watch | pr:draft | pr:review | pr:checks | pr:conflict | pr:ready | report — absent from an older lobstah. */
   public var kind: String? = nil
-  /** pr:* kinds: the PR this pet walks for. */
   public var prUrl: String? = nil
   public var reviewUrl: String? = nil
-  /** A stack's short line: its title, count and state. Absent otherwise, and from an older lobstah. */
   public var headline: String? = nil
   public var petOpen: String? = nil
-  /** The hash of the state the item stands on; a new one re-stands an acked item. */
   public var stateHash: String? = nil
-  /** An item of a grounds on a wharf: that grounds. Absent for local grounds, and from an older lobstah. */
   public var grounds: String? = nil
-  /** An item of a grounds on a wharf: the hosted glass at this item. Absent for local grounds. */
   public var glass: String? = nil
 
   public init(id: String, verb: String, note: String?, key: String? = nil, acked: AckInfo? = nil, kind: String? = nil, prUrl: String? = nil, stateHash: String? = nil, grounds: String? = nil, glass: String? = nil) {
@@ -44,20 +34,10 @@ public struct AttentionItem: Decodable, Equatable {
     self.glass = glass
   }
 
-  /** The identity stays fixed when labels, order, or acknowledgements change. */
   public var identity: String { "\(kind ?? "question"):\(key ?? id)" }
 
-  /** PR pets open the repo review tool; review notifications open their row in the glass. */
   public var prLink: URL? { ((kind?.hasPrefix("pr:") ?? false) || kind == "stack-ready" || kind == "review" ) ? (reviewUrl ?? prUrl).flatMap(URL.init(string:)) : nil }
 
-  /**
-   * The glass this item belongs to: the one place that picks between the
-   * hosted glass and the local one. An item of a grounds on a wharf names its
-   * hosted glass, already at the item (lobstah builds the link; the wharf
-   * keeps that grounds' state, so the local glass has little to show). Every
-   * other item, and a link that is not HTTPS (HTTP on loopback only), gets
-   * `local`. No setting chooses between them.
-   */
   public func glassAddress(local: URL) -> GlassAddress {
     guard let glass, let url = URL(string: glass), let host = url.host, url.user == nil, url.password == nil else {
       return GlassAddress(url: local, hosted: false)
@@ -67,27 +47,16 @@ public struct AttentionItem: Decodable, Equatable {
     return GlassAddress(url: url, hosted: true)
   }
 
-  /** A report pet clicks through to the report's own page on the spyglass (/report/<key>). */
   public func reportLink(glass: URL) -> URL? {
     guard kind == "report", let key, let encoded = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
     return URL(string: "\(glass.absoluteString)/report/\(encoded)")
   }
 
-  /**
-   * A decision pet clicks through to the spyglass at the decision's card
-   * (#decision/<key>). The card stays until the decision is answered or
-   * withdrawn; the click's ack only stops this pet walking.
-   */
   public func decisionLink(glass: URL) -> URL? {
     guard kind == "decision", let key, let encoded = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
     return URL(string: "\(glass.absoluteString)/#decision/\(encoded)")
   }
 
-  /**
-   * Where a report or decision pet shows in the glass: the hash an open glass
-   * page moves to (`#report/<key>`, `#decision/<key>`), and the URL a new tab
-   * opens when none is open. Nil for every other kind.
-   */
   public func glassTarget(glass: URL) -> GlassTarget? {
     let address = glassAddress(local: glass)
     if address.hosted && (kind == "report" || kind == "decision") {
@@ -107,12 +76,10 @@ public struct AttentionItem: Decodable, Equatable {
   }
 
 
-  /** The CLI acknowledgement for a pet click or its Acknowledge menu entry. */
   public var ackArguments: [String]? {
     key.map { ["attention", "ack", $0, "--by", "pet"] }
   }
 
-  /** The short kind label shown before the note; nothing for a question or a decision (its title only). */
   public var kindLabel: String? {
     switch kind {
     case "pr:draft": return "draft"
@@ -129,19 +96,16 @@ public struct AttentionItem: Decodable, Equatable {
     }
   }
 
-  /** Bubble text: the label, then the headline or the note. */
   public var bubbleText: String {
     let body = headline ?? note ?? verb
     return kindLabel.map { "\($0) · \(body)" } ?? body
   }
 
-  /** Bubble text as it fits three lines of the bubble. */
   public var bubbleLine: String {
     let text = bubbleText
     return text.count > 80 ? String(text.prefix(79)) + "…" : text
   }
 
-  /** The item standing for this one and `extra` more when too many walk: same target, shorter text. */
   public func standingFor(extra: Int) -> AttentionItem {
     var item = AttentionItem(id: id, verb: verb, note: (headline ?? note ?? verb) + " (+\(extra) more)", key: key, kind: kind, prUrl: prUrl, stateHash: stateHash)
     item.petOpen = petOpen
@@ -150,16 +114,6 @@ public struct AttentionItem: Decodable, Equatable {
   }
 }
 
-/// Opens a pet's target before acknowledging it. A report or a decision first
-/// asks `showGlass` to show it in a glass page that is already open (and to
-/// bring that page's app forward); `showGlass` runs the given fallback when
-/// no page is open. The fallback is the old click: a decision brings up the
-/// live helm's session, which frames it, or with no live helm opens its glass
-/// card; a report opens its page. PRs open their URLs. Other items focus the
-/// helm. `focusHelm` gets the glass URL to open when no helm step works.
-/// Reports and decisions use the configured route with their own glass
-/// (`glassAddress`). Other hosted items open that glass directly; PRs always
-/// use the repo's review tool. `glass` is the local glass.
 public func clickAttentionItem(
   _ item: AttentionItem,
   glass: URL,
@@ -183,7 +137,6 @@ public func clickAttentionItem(
     case "helm":
       focusHelm(target.url)
     default:
-      // An older CLI has no setting: preserve its existing routing.
       if address.hosted {
         open(target.url)
       } else {
@@ -200,23 +153,15 @@ public func clickAttentionItem(
   if item.kind != "review" && item.kind != "pr:draft", let args = item.ackArguments { acknowledge(args) }
 }
 
-/// Items this pet clicked or acknowledged: identity → the stateHash it hid,
-/// as the glass hides a clicked lob per browser. A clicked pet stops walking
-/// at once, without waiting for `lobstah attention ack` to land (it can time
-/// out) or for the next read to see it. A new stateHash walks it again.
 public struct ClickedItems {
   private var hidden: [String: String] = [:]
 
   public init() {}
 
-  /// An item with no stateHash (an older lobstah) waits for the CLI's ack.
   public mutating func hide(_ item: AttentionItem) {
     if let hash = item.stateHash { hidden[item.identity] = hash }
   }
 
-  /// The items still to walk. A hide is kept only while its item is read
-  /// with the same stateHash; once the CLI's ack lands (the read drops the
-  /// item) or the state moves, the hide is forgotten.
   public mutating func walking(_ items: [AttentionItem]) -> [AttentionItem] {
     var read: [String: String] = [:]
     for item in items { if let hash = item.stateHash { read[item.identity] = hash } }
@@ -225,9 +170,6 @@ public struct ClickedItems {
   }
 }
 
-/// The shape both reads share: `lobstah attention --json` prints
-/// `{ "attention": [...] }`, and `lobstah man tend --json` prints the whole
-/// report with the same list under `attention`.
 public struct AttentionReport: Decodable {
   public let attention: [AttentionItem]
 }
@@ -239,35 +181,25 @@ public func lobstahHome() -> URL {
   return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".lobstah")
 }
 
-// MARK: - the attention read
-
-/// Runs `lobstah <args>` and returns how it ended.
 public typealias LobstahRunner = ([String]) -> CommandOutcome
 
-/// Seconds each lobstah read may take.
 public let readTimeout: TimeInterval = 10
 
 public let defaultRunner: LobstahRunner = { args in
   execute("/usr/bin/env", ["lobstah"] + args, timeout: readTimeout).outcome
 }
 
-/// The narrow command first. An older lobstah has no `attention --json`
-/// (it exits 2 on the unknown flag), so the whole report is the fallback.
 public let attentionCommands: [[String]] = [
   ["attention", "--json"],
   ["man", "tend", "--json"],
 ]
 
 public struct AttentionRead: Equatable {
-  /// Items to walk (acknowledged items removed); nil when every command failed.
   public let items: [AttentionItem]?
-  /// The command that worked, as typed after `lobstah`.
   public let command: String?
-  /// Why each command failed, when all failed.
   public let failure: String?
 }
 
-/// Why one outcome is not an attention list, or the list.
 public func decodeAttention(_ outcome: CommandOutcome) -> Result<[AttentionItem], ReadFailure> {
   switch outcome {
   case .timedOut:
@@ -299,9 +231,6 @@ public enum ReadFailure: Error, Equatable, CustomStringConvertible {
   }
 }
 
-/// Reads the attention list: the narrow command, then the fallback.
-/// Acknowledgements are display-only: an acked item stays in lobstah's
-/// attention (the helm still needs it) but no longer walks.
 public func readAttention(run: LobstahRunner = defaultRunner) -> AttentionRead {
   var reasons: [String] = []
   for args in attentionCommands {
@@ -316,7 +245,6 @@ public func readAttention(run: LobstahRunner = defaultRunner) -> AttentionRead {
   return AttentionRead(items: nil, command: nil, failure: reasons.joined(separator: "; "))
 }
 
-/// A write command (`attention ack`) works when it exits 0; its output is not read.
 public func ackOutcome(_ outcome: CommandOutcome) -> Result<Void, ReadFailure> {
   switch outcome {
   case .timedOut: return .failure(.timeout)

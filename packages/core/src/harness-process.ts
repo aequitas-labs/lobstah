@@ -1,42 +1,23 @@
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 
-/**
- * The harness process (a Codex or Claude Code CLI) a trap session runs in,
- * found at sign-on by walking up from the soak command. Its start time is the
- * identity check: a later signal only reaches the process that signed on,
- * never another process that reused its pid.
- */
 export interface HarnessProcess {
   pid: number;
-  /** The process start time as the OS reports it; compared as text, never parsed. */
   startedAt: string;
 }
 
-/** How a stow left a trap's harness process. */
 export type HarnessEnding = 'ended' | 'killed' | 'gone' | 'survived';
 
 const HARNESS_NAME = /^(codex|claude)(\.exe)?$/i;
 
-/** One process as the ancestor walk reads it. */
 interface ProcessRow {
   parent: number;
   name: string;
-  /** Windows lists the start time with the table; elsewhere it is read for the one process found. */
   startedAt?: string;
 }
 
-/**
- * The start time PowerShell prints for a Win32_Process, the same way in the
- * table and for one pid; `-` for a system process that reports none (an
- * error there would fail the whole query).
- */
 const WIN_STARTED = "$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { '-' })";
 
-/**
- * The whole process table, read once: a walk that queried each hop would
- * start a PowerShell per ancestor on Windows, seconds each.
- */
 function processTable(): Map<number, ProcessRow> {
   const rows = new Map<number, ProcessRow>();
   if (process.platform === 'win32') {
@@ -59,7 +40,6 @@ function processTable(): Map<number, ProcessRow> {
   return rows;
 }
 
-/** The nearest harness CLI in `from`'s ancestor chain, by executable name, from one table. */
 function walkToHarness(table: Map<number, ProcessRow>, from: number): { pid: number; row: ProcessRow } | undefined {
   let pid = from;
   for (let hop = 0; hop < 20 && pid > 1; hop++) {
@@ -72,11 +52,6 @@ function walkToHarness(table: Map<number, ProcessRow>, from: number): { pid: num
   return undefined;
 }
 
-/**
- * The nearest ancestor of this process that is a harness CLI, by executable
- * name. Only this invocation's own ancestor chain is followed, never a
- * machine-wide process match.
- */
 export function harnessAncestorPid(from: number = process.ppid): number | undefined {
   try {
     return walkToHarness(processTable(), from)?.pid;
@@ -85,7 +60,6 @@ export function harnessAncestorPid(from: number = process.ppid): number | undefi
   }
 }
 
-/** When `pid` started, as the OS reports it; undefined when it is not running (an exited, unreaped zombie included). */
 export function processStartedAt(pid: number): string | undefined {
   try {
     if (process.platform === 'win32') {
@@ -104,7 +78,6 @@ export function processStartedAt(pid: number): string | undefined {
   }
 }
 
-/** The harness process this sign-on runs in, when one can be found: one table read, plus one start-time read off Windows. */
 export function captureHarnessProcess(): HarnessProcess | undefined {
   let found: { pid: number; row: ProcessRow } | undefined;
   try {
@@ -117,15 +90,10 @@ export function captureHarnessProcess(): HarnessProcess | undefined {
   return startedAt ? { pid: found.pid, startedAt } : undefined;
 }
 
-/**
- * Whether a process ending should sign off this trap. Another process on the
- * same session ending says nothing about the trap's own, which may still run.
- */
 export function endingProcessOwnsTrap(recorded: HarnessProcess | undefined, ending: number | undefined): boolean {
   return recorded === undefined || recorded.pid === ending;
 }
 
-/** True while the recorded process runs: the same pid, started at the same time. */
 export function harnessProcessAlive(proc: HarnessProcess): boolean {
   return processStartedAt(proc.pid) === proc.startedAt;
 }
@@ -141,11 +109,6 @@ async function goneWithin(proc: HarnessProcess, ms: number): Promise<boolean> {
   }
 }
 
-/**
- * End a stowed trap's harness process: SIGINT, then SIGKILL when it is still
- * running after `graceMs`. A process that is gone, or whose pid now names a
- * process started at another time, is left alone.
- */
 export async function endHarnessProcess(proc: HarnessProcess, opts: { graceMs?: number } = {}): Promise<HarnessEnding> {
   if (!harnessProcessAlive(proc)) return 'gone';
   try {

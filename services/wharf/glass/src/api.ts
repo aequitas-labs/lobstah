@@ -7,7 +7,6 @@ export class HttpError extends Error {
   }
 }
 
-/** Browser transport never reads, accepts or stores a boat/dispatch credential. */
 export async function json<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', key?: string): Promise<T> {
   const response = await fetch(path, {
     method,

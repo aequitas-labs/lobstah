@@ -7,7 +7,6 @@ import { laneOf } from './worktrees.js';
 interface IdleWake { sessionId: string; dispatchId: string; claimAt: string; at: number }
 const fileFor = (trap: TrapRegistration) => path.join(lobstahHome(), 'codex-idle-wakes', `${encodeURIComponent(trap.trapId)}.json`);
 
-/** One automatic recovery per claim and session, surviving daemon restarts. */
 export function codexIdleWakeAt(trap: TrapRegistration): number | undefined {
   if (!trap.claimed) return undefined;
   const claim = readSessionClaim(trap.claimed, laneOf(trap.claimed) ?? 'work');

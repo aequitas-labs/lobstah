@@ -33,7 +33,6 @@ describe('helm todos: storage per grounds', () => {
     expect(() => closeTodo('fleet', 1, 'dropped')).toThrow(TodoError);
     expect(() => closeTodo('fleet', 9, 'done')).toThrow(/no todo 9/);
 
-    // Ids are never reused, even after closing.
     expect(addTodo('fleet', 'next', t0 + DAY).id).toBe(3);
   });
 
@@ -62,8 +61,6 @@ describe('helm todos: storage per grounds', () => {
 
 describe('helm todos: a done one stays shown until the day rolls over', () => {
   const TZ = 'America/New_York';
-  // 2026-10-15 12:00Z is 08:00 in New York: the goals day is 2026-10-15,
-  // which began at 04:00 local (08:00Z).
   const now = Date.parse('2026-10-15T12:00:00Z');
 
   it('shows open and done-today todos; hides done-yesterday and dropped ones', () => {
@@ -72,24 +69,28 @@ describe('helm todos: a done one stays shown until the day rolls over', () => {
     addTodo('fleet', 'done yesterday after 04:00', now - 3 * DAY);
     addTodo('fleet', 'dropped today', now - 3 * DAY);
     addTodo('fleet', 'done before 04:00 today', now - 3 * DAY);
-    closeTodo('fleet', 2, 'done', Date.parse('2026-10-15T08:01:00Z')); // 04:01 local today
-    closeTodo('fleet', 3, 'done', Date.parse('2026-10-14T12:00:00Z')); // 08:00 local yesterday
+    const newYork0401Today = Date.parse('2026-10-15T08:01:00Z');
+    const newYork0800Yesterday = Date.parse('2026-10-14T12:00:00Z');
+    const newYork0359StillYesterdaysGoalsDay = Date.parse('2026-10-15T07:59:00Z');
+    closeTodo('fleet', 2, 'done', newYork0401Today);
+    closeTodo('fleet', 3, 'done', newYork0800Yesterday);
     closeTodo('fleet', 4, 'dropped', now - 60_000);
-    closeTodo('fleet', 5, 'done', Date.parse('2026-10-15T07:59:00Z')); // 03:59 local: still yesterday's day
+    closeTodo('fleet', 5, 'done', newYork0359StillYesterdaysGoalsDay);
     expect(shownTodos('fleet', now, TZ).map((t) => [t.text, t.state])).toEqual([['open', 'open'], ['done today', 'done']]);
     expect(shownTodosByGrounds(now, TZ)).toEqual([{ grounds: 'fleet', todos: shownTodos('fleet', now, TZ) }]);
-    // `todo ls` and the helm's context stay open-only; every closed one is kept for --all and the recap.
     expect(listTodos('fleet').map((t) => t.text)).toEqual(['open']);
     expect(listTodos('fleet', { all: true })).toHaveLength(5);
   });
 
   it('the done-today one drops off at the next 04:00 local, in the configured zone', () => {
     const done = closeTodo('fleet', addTodo('fleet', 'x', now).id, 'done', now);
-    expect(shownTodo(done, Date.parse('2026-10-16T07:59:00Z'), TZ)).toBe(true); // 03:59 local next morning
-    expect(shownTodo(done, Date.parse('2026-10-16T08:00:00Z'), TZ)).toBe(false); // 04:00 local
-    // Another zone has another boundary: 08:00Z is 17:00 in Tokyo, a day already past.
-    expect(shownTodo(done, Date.parse('2026-10-16T08:00:00Z'), 'Asia/Tokyo')).toBe(false);
-    expect(shownTodo(done, Date.parse('2026-10-15T18:00:00Z'), 'Asia/Tokyo')).toBe(true); // 03:00 Tokyo on the 16th
+    const newYork0359NextMorning = Date.parse('2026-10-16T07:59:00Z');
+    const newYork0400NextMorning = Date.parse('2026-10-16T08:00:00Z');
+    const tokyo0300OnThe16th = Date.parse('2026-10-15T18:00:00Z');
+    expect(shownTodo(done, newYork0359NextMorning, TZ)).toBe(true);
+    expect(shownTodo(done, newYork0400NextMorning, TZ)).toBe(false);
+    expect(shownTodo(done, newYork0400NextMorning, 'Asia/Tokyo')).toBe(false);
+    expect(shownTodo(done, tokyo0300OnThe16th, 'Asia/Tokyo')).toBe(true);
     expect(shownTodo({ ...done, updatedAt: 'garbage' }, now, TZ)).toBe(false);
   });
 });

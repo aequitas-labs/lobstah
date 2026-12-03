@@ -89,7 +89,6 @@ describe('starting a review job', () => {
     expect(round().decisionAnswers).toBeUndefined();
     expect(round().reason).toBeUndefined();
     expect(pendingIds('chore')).toHaveLength(mode.startsWith('auto-') ? 1 : 0);
-    // A local request remains even when GitHub no longer asks for a review.
     expect(withdrawUnseenReviews(new Set(), () => true)).toEqual([]);
     expect(requestNewReview(KEY, NOW, currentPr)).toContain('Only a skipped');
   });
@@ -170,15 +169,12 @@ describe('starting a review job', () => {
     config('maxPerDay = 1');
     request({ number: 3 });
     request({ number: 4 });
-    // One automatic start reaches the cap; the second automatic one waits.
     draftReviews('chris', () => {}, NOW);
     expect([round('review:acme/web#3'), round('review:acme/web#4')].filter((r) => r.state === 'drafting')).toHaveLength(1);
     const waiting = [3, 4].map((n) => `review:acme/web#${n}`).find((k) => round(k).state === 'requested')!;
-    // A Draft click on it runs anyway.
     expect(await draftReviewOnDemand(waiting, NOW)).toBeUndefined();
     expect(round(waiting).state).toBe('drafting');
     expect(pendingIds('chore')).toHaveLength(2);
-    // Both count: another automatic review the same day is still capped.
     request({ number: 5 });
     draftReviews('chris', () => {}, NOW);
     expect(round('review:acme/web#5')).toMatchObject({ state: 'requested', reason: expect.stringContaining('daily cap on automatic reviews') });
@@ -202,7 +198,6 @@ describe('starting a review job', () => {
     const item = readReview(KEY)!;
     item.rounds[0]!.state = 'failed';
     writeReview(item);
-    // The glass's Draft on a failed round redrafts it and starts it at once, past the cap.
     expect(await draftReviewOnDemand(KEY, NOW)).toBeUndefined();
     expect(round()).toMatchObject({ state: 'drafting', onDemand: true });
     expect(round().draftStarts).toHaveLength(2);
@@ -211,14 +206,12 @@ describe('starting a review job', () => {
     expect(job).toMatchObject({ harness: 'codex', sessionMode: 'fresh' });
     expect(job.trapAny).toBeUndefined();
     expect(job.followUp).toBeUndefined();
-    // `lobstah reviews redraft` leaves it to the next cycle, which starts it too.
     const again = readReview(KEY)!;
     again.rounds[0]!.state = 'failed';
     writeReview(again);
     const { redraftReviewRound } = await import('../src/reviews-post.js');
     expect(await redraftReviewRound(KEY, { now: NOW })).toBeUndefined();
     expect(round().byHand).toBe(true);
-    // In on-demand mode, where nothing starts on its own, the next cycle still starts it.
     draftReviews('chris', () => {}, NOW);
     expect(round()).toMatchObject({ state: 'drafting', onDemand: true });
     expect(round().byHand).toBeUndefined();
@@ -241,9 +234,9 @@ describe('starting a review job', () => {
     });
     expect(d.brief).toContain(reviewRoundDir(KEY, 'RRE_7')!);
     expect(d.brief).toContain('Do not post, approve, request changes, comment on, push to, or edit the PR.');
-    expect(d.brief.endsWith('\n\nFlag missing tests.\n\nCheck the migration order.')).toBe(true); // [hooks.brief], then the repo's
+    expect(d.brief.endsWith('\n\nFlag missing tests.\n\nCheck the migration order.')).toBe(true);
     expect(fs.existsSync(reviewRoundDir(KEY, 'RRE_7')!)).toBe(true);
-    draftReviews('chris', () => {}, NOW); // one job per round
+    draftReviews('chris', () => {}, NOW);
     expect(pendingIds('chore')).toHaveLength(1);
   });
 
@@ -407,7 +400,6 @@ describe('the review checkout', () => {
     fs.writeFileSync(path.join(home, 'config.toml'), ['[reviews]', 'enabled = true', 'requestedAfter = "1970-01-01T00:00:00Z"', 'work = "headless"', '[repos.web]', `path = '${repo.replaceAll('\\', '/')}'`].join('\n'));
   });
 
-  /** A drafting round whose job made its checkout where the brief said, the way `git worktree add --detach` does. */
   function drafting(): string {
     request();
     draftReviews('chris', () => {}, NOW);
@@ -489,7 +481,7 @@ describe('the review checkout', () => {
     writeReview(item);
     draftReviews('chris', () => {}, NOW);
     expect(fs.existsSync(path.join(laneDirs('chore').active, id, 'cancel'))).toBe(true);
-    expect(fs.existsSync(checkout())).toBe(true); // the job may still be in it
+    expect(fs.existsSync(checkout())).toBe(true);
     appendStatus(id, 'chore', 'failed', 'cancelled by request');
     draftReviews('chris', () => {}, NOW);
     gone();
@@ -567,7 +559,7 @@ describe('automatic draft repair', () => {
     Object.assign(failed.rounds[0]!, { state: 'drafted', reason: 'stage failed: invalid line' });
     writeReview(failed);
     await refreshReviewDrafts({ now: NOW + 1 });
-    expect(round().state).toBe('requested'); // repeated failures back off before starting another job
+    expect(round().state).toBe('requested');
     await refreshReviewDrafts({ now: NOW + 60_001 });
     draftReviews('chris', () => {}, NOW + 60_001);
     expect(round()).toMatchObject({ state: 'drafting', manualPublishOnly: true, draftOnly: true });

@@ -11,23 +11,13 @@ export interface LivenessView {
   lastCommit?: string;
   aheadTrunk?: string;
   draftPr?: string;
-  /** Every PR of a dispatch that has more than one. */
   prs?: string;
   updated?: string;
 }
 
-/**
- * A worktree's git answers, kept per process. The glass builds a snapshot on
- * every poll, and each dispatch with a worktree asked git three times, twice
- * per snapshot (the dispatch rows and tend). An answer is reused while the
- * worktree's reflog (`logs/HEAD`, appended on every commit, checkout, and
- * reset) is unchanged, and for at most GIT_CACHE_MS, which bounds how stale
- * the commits-ahead count can be after a fetch moves the trunk.
- */
 export const GIT_CACHE_MS = 60_000;
 const gitCache = new Map<string, { stamp: string; at: number; out: string | undefined }>();
 
-/** The worktree's reflog size and mtime: it changes with every HEAD move. '' when unreadable. */
 function headStamp(cwd: string): string {
   try {
     const dotGit = path.join(cwd, '.git');
@@ -65,12 +55,10 @@ function git(cwd: string, ...args: string[]): string | undefined {
   return out;
 }
 
-/** Drop every cached git answer (tests). */
 export function clearGitCache(): void {
   gitCache.clear();
 }
 
-/** Read-only local counterpart of pickup's live tracker comment. */
 export function livenessView(id: string, lane: Lane): LivenessView {
   const ev = readEvidence(id, lane);
   const d = storedDescriptor(id, lane);
@@ -82,7 +70,7 @@ export function livenessView(id: string, lane: Lane): LivenessView {
   try {
     const runner = JSON.parse(fs.readFileSync(path.join(laneDirs(lane).active, id, 'runner.json'), 'utf8')) as { attempts?: number };
     attempt = runner.attempts;
-  } catch { /* not a headless active run */ }
+  } catch { }
   if (d?.target) return { ...(elapsed ? { elapsed } : {}), ...(attempt ? { attempt } : {}) };
   const branch = (wt && git(wt, 'branch', '--show-current')) || ev.branch;
   const lastCommit = wt && git(wt, 'log', '-1', '--format=%h %s');

@@ -17,7 +17,6 @@ import { ackItemExists, writeAck } from '../src/acks.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 let home: string;
 const now = Date.parse('2026-10-07T12:00:00Z');
-/** The gh login these tests run as; every fixture PR is authored by it unless a test says otherwise. */
 const me = () => 'me';
 const view = (n: number, over: Partial<GhPrView> = {}) => ({
   number: n, url: `https://github.com/acme/web/pull/${n}`, author: { login: 'me' },
@@ -48,14 +47,11 @@ describe('stack watch discovery and shared presentation', () => {
   it("stops at a member someone else authored: no watch, no record, no walk past it", () => {
     put(2);
     const others = { author: { login: 'basetim' } };
-    // #1 below is someone else's; #0 below it is the person's but only reachable through #1.
     const stack = [view(0), view(1, { ...others, baseRefName: 'b0' }), view(2), view(3)];
     const fetch = vi.fn((_ref, branch, direction) => stack.filter((v) => (direction === 'head' ? v.headRefName : v.baseRefName) === branch));
     discoverPrStack(parsePrRef(view(2).url)!, { viewer: me, now, fetch });
-    // #2 is reached back from #3; #1 and #0 are not.
     expect(listWatches().map((w) => w.key).sort()).toEqual(['pr:acme/web#2', 'pr:acme/web#3']);
     expect(readPrs().map((p) => p.number).sort()).toEqual([2, 3]);
-    // A record that already exists for someone else's member gets no watch either.
     put(1, others);
     discoverPrStack(parsePrRef(view(2).url)!, { viewer: me, now: now + 1000, fetch });
     expect(listWatches().map((w) => w.key).sort()).toEqual(['pr:acme/web#2', 'pr:acme/web#3']);
@@ -110,7 +106,6 @@ describe('stack watch discovery and shared presentation', () => {
     expect(first).toEqual([expect.objectContaining({ kind: 'stack-ready', key: 'stack:pr:acme/web#1' })]);
     put(3); syncStackReadiness(undefined, now);
     const next = walking();
-    // Same key: the pet updates its one lobster; a new stateHash walks it again.
     expect(next).toEqual([expect.objectContaining({ kind: 'stack-ready', key: first[0]!.key, note: expect.stringMatching(/^Stack updated · #3 added — stack ready to merge: acme\/web #1 → #2 → #3/) })]);
     expect(next[0]!.stateHash).not.toBe(first[0]!.stateHash);
     expect(deriveGlassPrs([], [], readPrs()).stacks[0]?.nextNumber).toBe(1);
@@ -129,7 +124,6 @@ describe('stack watch discovery and shared presentation', () => {
   describe('a stack bubbles only when every member is ready, settled', () => {
     const putAt = (n: number, at: number, over: Partial<GhPrView> = {}) =>
       upsertPr(prEvidence(parsePrRef(view(n).url)!, view(n, over), new Date(at).toISOString()));
-    // What the pet and the glass lobs walk: unacked, not quiet.
     const walking = (t: number) => buildTendReport(t).attention.filter((a) => !a.quiet && !a.acked);
     beforeEach(() => fs.writeFileSync(path.join(home, 'config.toml'), 'readySettleSecs = 600\n'));
     it('keeps a settling-only stack quiet, in plain words, then walks once it settles', () => {
@@ -154,7 +148,6 @@ describe('stack watch discovery and shared presentation', () => {
       });
       expect(walking(now)).toEqual([expect.objectContaining({ kind: 'pr:conflict', prUrl: view(2).url })]);
       expect(lobItems(report.attention, { lobs: true, preview: false })).toEqual([expect.objectContaining({ label: 'conflicts', href: view(2).url })]);
-      // Settled, the stack still waits on the conflict: still no stack bubble.
       expect(walking(now + 600_000).map((a) => a.kind)).toEqual(['pr:conflict']);
     });
     it('shows a partial stack under stack-waiting, never stack-ready, in the attention list', () => {
@@ -228,11 +221,9 @@ describe('stack watch discovery and shared presentation', () => {
     const d = { ...emptyFleet(), ...deriveGlassPrs([], [], readPrs(), {}, me), attention: report.attention, notices: report.notices, now: new Date(now).toISOString() };
     const g = await loadGlass(GLASS_PAGE, d, { now, prefs: { view: viewMode } });
     try {
-      // PRs live on the PRs tab: the deck shows no stack.
       expect(g.$$('.deckgrid .deckline, .deckgrid .deckstack, .deckgrid .stackcard').filter((el) => el.textContent?.includes('3 PRs'))).toHaveLength(0);
       expect(g.$$('.lob')).toHaveLength(1);
       expect(g.$('.lob')?.getAttribute('href')).toBe(view(3).url);
-      // One stack state on the PRs tab: the table's stack heading, or the stack card's summary.
       await g.go('#prs');
       if (viewMode === 'cards') {
         expect(g.$$('#prs .stackcard')).toHaveLength(1);
@@ -304,7 +295,6 @@ describe('stack watch discovery and shared presentation', () => {
       putTitled(); syncStackReadiness(undefined, now);
       const g = await loadGlass(GLASS_PAGE, snapshot(), { now, prefs: { view: viewMode } });
       try {
-        // On the PRs tab: the table's stack heading, or the stack card, opened to its PRs.
         await g.go('#prs');
         const stack = viewMode === 'cards' ? g.$('#prs .stackcard')! : g.$$('#prs th[colspan]').find((el) => el.textContent?.includes('Add the heavy line'))!;
         if (viewMode === 'cards') {
@@ -314,7 +304,6 @@ describe('stack watch discovery and shared presentation', () => {
         expect(stack.querySelector('.stacktitle')?.textContent).toBe('Add the heavy line');
         expect(stack.textContent).toContain(viewMode === 'cards' ? 'ready to merge' : '3 PRs, all green');
         expect(stack.textContent).not.toContain('stack ready to merge');
-        // A row names each PR as "#n title"; a card puts the title on line 1 and the number on line 2.
         const names = viewMode === 'cards'
           ? [...g.$$('#prs .stackmembers .card')].map((c) => `${/#\d+/.exec(c.querySelector('.gcontext')?.textContent ?? '')?.[0]} ${c.querySelector('.gtitle')?.textContent}`)
           : [...g.$$('#prs tr.rowhead')].map((r) => `${r.children[0]?.textContent?.trim()} ${r.children[1]?.textContent?.trim()}`);

@@ -37,8 +37,6 @@ afterEach(() => {
 const run = (args: string[], input = '', overrides: NodeJS.ProcessEnv = {}) =>
   spawnSync(process.execPath, [cli, ...args], { cwd: home, env: { ...env, ...overrides }, input, encoding: 'utf8', timeout: 10_000 });
 
-// A real terminal: wait for the prompt before typing, reproducing non-blocking
-// stdin's EAGAIN rather than preloading an answer before the CLI starts.
 const ttyAnswer = (args: string[]) =>
   spawnSync(
     'python3',

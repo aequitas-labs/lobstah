@@ -32,7 +32,6 @@ describe('deck repo filter', () => {
     expect(d.deck.stacks.map((x) => x.repo)).toEqual([repo]);
     expect(d.deck.prs.map((x) => x.repo)).toEqual([repo]);
     expect(d.deck.prAttention.map((x) => x.repo)).toEqual([repo]);
-    // Deck and dedicated tabs select the same repos, including linked reports.
     expect(d.deck.inflight).toEqual(d.dispatches.list);
     expect(d.deck.reports).toEqual(d.reports.list);
     expect(d.deck.traps).toEqual(d.traps.list);

@@ -1,21 +1,5 @@
 name: Release
 
-# Cutting a release is pushing a tag:
-#   v0.2.0        → publish lobstah@0.2.0
-#   plugin-v0.2.0 → publish lobstah-openclaw-plugin@0.2.0
-#
-# One version everywhere — the CLI's; every plugin manifest tracks it. The
-# maintainer's sequence, on an up-to-date main:
-#   pnpm version:set 0.6.0             # bumps apps/cli/package.json and stamps every plugin manifest
-#   git commit -am "lobstah 0.6.0"
-#   git tag v0.6.0 && git tag plugin-v0.6.0
-#   git push origin main v0.6.0 plugin-v0.6.0
-# The job below refuses a tag whose version is not the CLI's, and CI's
-# version-agreement test refuses a manifest that disagrees.
-# Publishing uses npm trusted publishing (OIDC) — no token secret, no OTP.
-# One-time setup per package on npmjs.com: package → Settings → Trusted
-# Publisher → GitHub Actions → repo aequitas-labs/lobstah, workflow release.yml.
-
 on:
   push:
     tags:
@@ -39,9 +23,8 @@ jobs:
           node-version: 22
           cache: pnpm
           registry-url: https://registry.npmjs.org
-      # Node 22 bundles npm 10, which predates OIDC trusted publishing —
-      # the publish silently falls back to a dummy token and 404s.
-      - run: npm install -g npm@latest
+      - name: Update npm for trusted publishing (Node 22's npm 10 predates OIDC)
+        run: npm install -g npm@latest
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
@@ -70,9 +53,6 @@ jobs:
       - run: npm publish --provenance --access public
         working-directory: ${{ steps.target.outputs.dir }}
 
-  # Standalone binaries for the no-Node channel — attached to the GitHub
-  # release for every v* tag. See scripts/build-binaries.mjs for what they
-  # can and cannot drive.
   binaries:
     if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
@@ -89,9 +69,8 @@ jobs:
           cache: pnpm
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
-      # The workspace packages resolve through their dist entries — bun
-      # cannot bundle them unbuilt.
-      - run: pnpm build
+      - name: Build the workspace packages (bun bundles their dist entries)
+        run: pnpm build
       - run: node scripts/build-binaries.mjs "${GITHUB_REF_NAME#v}"
       - name: Attach to the GitHub release
         env:

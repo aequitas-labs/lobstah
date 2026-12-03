@@ -16,11 +16,8 @@ import {
 import { allocate, discard } from '@lobstah/worktree';
 
 export interface SoakWorktree {
-  /** The new worktree's directory. */
   dir: string;
-  /** The trap id anchored in it. */
   trapId: string;
-  /** The branch created with it. */
   branch: string;
 }
 
@@ -28,23 +25,12 @@ function branchExists(repo: RepoConfig, branch: string): boolean {
   return spawnSync('git', ['-C', repo.path, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`], { stdio: 'ignore' }).status === 0;
 }
 
-/**
- * Create a linked worktree for a soaking session the way a dispatch gets
- * one: `allocate` fetches trunk, adds `worktrees/soak-<trap>` on a new
- * branch `lobstah/soak-<trap>` from `origin/<trunk>`, and runs the repo's
- * setup. The anchor file marks it as created by soak for this session and
- * repo. A reserved trap passes its `trapId`; otherwise a fresh one is
- * picked. Checks free space first (`[limits].minFreeGB`). On any failure the
- * half-made worktree and its branch are removed, and the error names the
- * cause.
- */
 export async function createSoakWorktree(opts: {
   repoKey: string;
   repo: RepoConfig;
   sessionId: string;
   minFreeGB: number;
   freeBytes?: FreeBytesReader;
-  /** A reserved trap's id; the worktree and branch are named after it. */
   trapId?: string;
 }): Promise<SoakWorktree> {
   recoverTrapCaches(loadConfig(), worktreesDir(), opts.freeBytes ?? statfsFreeBytes);
@@ -54,7 +40,7 @@ export async function createSoakWorktree(opts: {
     try {
       free = (opts.freeBytes ?? statfsFreeBytes)(worktreesDir());
     } catch {
-      free = undefined; // an unreadable volume does not block, as with the daemon's guard
+      free = undefined;
     }
     if (free !== undefined && free < need) {
       throw new Error(
@@ -82,7 +68,6 @@ export async function createSoakWorktree(opts: {
   }
 }
 
-/** Remove a worktree made by `createSoakWorktree` when signing on to it failed. */
 export async function discardSoakWorktree(repo: RepoConfig, made: SoakWorktree): Promise<void> {
   await discard(repo, made.dir, made.branch);
 }

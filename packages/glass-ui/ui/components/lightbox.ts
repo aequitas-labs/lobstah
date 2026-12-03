@@ -5,7 +5,6 @@ import { usePhoneBack } from '../overlay-history.js';
 import type { Lightbox } from '../store.js';
 import { Button } from './button.js';
 
-/** Images from one card, report or description, stepped by swipe or arrow keys. */
 export function LightboxView({ box }: { box: Lightbox | null }) {
   const root = useRef<HTMLDivElement>(null);
   const touch = useRef<{ x: number; y: number } | null>(null);

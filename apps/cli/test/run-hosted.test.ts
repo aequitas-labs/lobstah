@@ -17,15 +17,7 @@ import { openSealedInput, runSealKey } from '../src/run-seal.js';
 import { SoftPasskey } from './fixtures/soft-passkey.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Run from the hosted glass (ume 2ec9c88b-193, intent hosted-run): a relayed
- * Run needs a phone's passkey, checked against the origin and relying party
- * it was paired for, or that page's 15-minute window key. The Mac's own
- * passkey never confirms a relayed Run, and a phone's never a local one.
- */
-
 const GLASS = 'https://glass.test';
-/** A run executes with /bin/bash, which CI's Windows runner lacks (as run-execute.test.ts); the checks before it run everywhere. */
 const RUNS_HERE = process.platform !== 'win32';
 
 let home: string;
@@ -80,7 +72,6 @@ function call(host: string, url: string, init: { method?: string; body?: unknown
 
 const inputsHash = (inputs: RunInputValues) => sha256Hex(runInputsText(inputs));
 
-/** A request from the hosted glass, as the boat's mirror loop posts it to its own glass. A run challenge binds no inputs unless it names them. */
 async function relayed(kind: string, payload: unknown) {
   if (kind === 'run-challenge' && !(payload as { inputsSha256?: string }).inputsSha256) payload = { inputsSha256: inputsHash({}), ...(payload as object) };
   const host = `127.0.0.1:${port}`;
@@ -88,7 +79,6 @@ async function relayed(kind: string, payload: unknown) {
   return call(host, '/requests', { method: 'POST', body: { kind, payload }, headers: { Origin: `http://${host}`, 'x-lobstah-token': token, 'x-lobstah-relay': 'wharf' } });
 }
 
-/** A request from the Mac's own glass page at localhost. */
 async function local(kind: string, payload: unknown) {
   const host = `localhost:${port}`;
   const token = (await call(host, '/data')).json.focusToken as string;
@@ -103,14 +93,12 @@ function runCard(opts: { interactive?: boolean; inputs?: string[]; body?: string
   return { key: meta.key, sha256: run.card.scriptSha256 };
 }
 
-/** The page's window key: P-256, as WebCrypto makes it. */
 function windowKey(): { spki: string; privateKey: KeyObject } {
   const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   return { spki: (pair.publicKey.export({ format: 'der', type: 'spki' }) as Buffer).toString('base64url'), privateKey: pair.privateKey };
 }
 const signWith = (key: KeyObject, challenge: string) => sign('sha256', Buffer.from(challenge), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
 
-/** A hosted Run confirmed with the phone's passkey, optionally opening a window. */
 async function passkeyRun(card: { key: string; sha256: string }, opts: { passkey?: SoftPasskey; origin?: string; window?: string } = {}) {
   const asked = await relayed('run-challenge', card);
   expect(asked.status).toBe(200);
@@ -133,16 +121,12 @@ describe('a Run from the hosted glass', () => {
     const mac = new SoftPasskey('localhost');
     addRunPasskey({ credentialId: mac.credentialId.toString('base64url'), publicKey: mac.spki.toString('base64url'), alg: -7, createdAt: new Date().toISOString(), signCount: 0 }, passkeysFile);
     const card = runCard();
-    // The Mac's passkey signing a relayed challenge, as the hosted origin or the Mac's.
     expect((await passkeyRun(card, { passkey: mac })).status).toBe(403);
     expect((await passkeyRun(card, { passkey: mac, origin: `http://localhost:${port}` })).status).toBe(403);
-    // The phone's passkey with the wrong origin.
     expect((await passkeyRun(card, { origin: `http://localhost:${port}` })).status).toBe(403);
-    // The phone's passkey on the Mac's own page.
     const asked = await local('run-challenge', card);
     expect(asked.status).toBe(200);
     expect((await local('run', { key: card.key, ...phone.assert(asked.json.challenge as string, GLASS), inputs: {} })).status).toBe(403);
-    // The Mac's passkey registration never goes through the relay.
     expect((await relayed('run-passkey-challenge', {})).status).toBe(403);
   });
 
@@ -151,7 +135,6 @@ describe('a Run from the hosted glass', () => {
     const none = await relayed('run-challenge', runCard());
     expect(none.status).toBe(409);
     expect(none.json.reason).toBe('Pair this phone first: run lobstah run passkey add --hosted on the Mac.');
-    // A relayed run challenge must bind the inputs.
     const card = runCard();
     const host = `127.0.0.1:${port}`;
     const token = (await call(host, '/data')).json.focusToken as string;
@@ -179,17 +162,13 @@ describe('the 15-minute window', () => {
     const page = windowKey();
     const id = (await passkeyRun(runCard(), { window: page.spki })).json.window as string;
     const card = runCard();
-    // Another key's signature.
     let asked = await relayed('run-challenge', { ...card, window: id });
     expect((await relayed('run', { key: card.key, challenge: asked.json.challenge, window: id, windowSignature: signWith(windowKey().privateKey, asked.json.challenge as string), inputs: {} })).status).toBe(403);
-    // A challenge issued for one card, sent for another.
     asked = await relayed('run-challenge', { ...card, window: id });
     const other = runCard();
     expect((await relayed('run', { key: other.key, challenge: asked.json.challenge, window: id, windowSignature: signWith(page.privateKey, asked.json.challenge as string), inputs: {} })).status).toBe(403);
-    // A window opened on the hosted glass is no window on the Mac's own page.
     const mac = await local('run-challenge', { ...card, window: id });
     expect(mac.json.window).toBeUndefined();
-    // Past 15 minutes the window is gone: the boat asks for the passkey again.
     clock += RUN_WINDOW_MS + 1;
     const late = await relayed('run-challenge', { ...card, window: id });
     expect(late.json.window).toBeUndefined();
@@ -204,7 +183,6 @@ describe('the 15-minute window', () => {
   });
 });
 
-/** Seal a secret as the page does: ECDH with a fresh P-256 key, HKDF-SHA256, AES-256-GCM. */
 function seal(value: string, boatKey: string, info = RUN_SEAL_INFO): SealedInput {
   const mine = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const boat = createPublicKey({ key: Buffer.from(boatKey, 'base64url'), format: 'der', type: 'spki' });
@@ -229,7 +207,6 @@ describe('a secret input from the hosted glass', () => {
     const sealKey = (await call(`127.0.0.1:${port}`, '/data')).json.decisions as Array<{ key: string; run?: { sealKey?: string } }>;
     const boatKey = sealKey.find((d) => d.key === card.key)!.run!.sealKey!;
     expect(boatKey).toBe(runSealKey().publicKey);
-    // Windows has no POSIX file modes to check.
     if (process.platform !== 'win32') expect(fs.statSync(path.join(home, 'run', 'seal-key.pem')).mode & 0o777).toBe(0o600);
     expect((await run(card, { TOKEN: seal('hunter', boatKey) })).status).toBe(202);
     await runs.settled();
@@ -262,14 +239,11 @@ describe('a secret input from the hosted glass', () => {
   });
 });
 
-// These start real runs, with /bin/bash: not on CI's Windows runner (as run-execute.test.ts).
-/** The boat's seal key, as the card in the snapshot carries it. */
 async function boatSealKey(key: string): Promise<string> {
   const decisions = (await call(`127.0.0.1:${port}`, '/data')).json.decisions as Array<{ key: string; run?: { sealKey?: string } }>;
   return decisions.find((d) => d.key === key)!.run!.sealKey!;
 }
 
-/** Wait until the card's live output holds `text`, and return the run's attempt id. */
 async function outputHolds(key: string, text: string): Promise<string> {
   for (let i = 0; i < 100; i++) {
     const out = (await relayed('run-output', { key, after: 0 })).json;
@@ -279,13 +253,11 @@ async function outputHolds(key: string, text: string): Promise<string> {
   throw new Error(`no "${text}" in the run's output`);
 }
 
-// An interactive card needs expect(1), which macOS ships and CI's Linux runners don't.
 describe.skipIf(!RUNS_HERE || !fs.existsSync('/usr/bin/expect'))('a line typed into an interactive run on the hosted glass', () => {
   const SECRET = 'hunter2-sealed-secret';
   const promptCard = () =>
     runCard({ interactive: true, body: '#!/bin/bash\nread -r -p "Name: " n\necho "hello $n"\nread -r -p "Code: " c\necho "using $c"\n' });
 
-  /** A line as the hosted page sends it: sealed to the boat, signed by the page key that started the run. */
   function signedLine(card: { key: string }, page: { privateKey: KeyObject }, attempt: string, boatKey: string, seq: number, text: string, secret = false, info = RUN_LINE_SEAL_INFO) {
     const sealed = seal(text, boatKey, info);
     return { key: card.key, attempt, seq, secret, sealed, signature: signWith(page.privateKey, runLineSignedText(card.key, attempt, seq, secret, sealed)) };
@@ -353,7 +325,6 @@ describe.skipIf(!RUNS_HERE)('Stop and terminal answers from the hosted glass', (
   it('stops a running card with no passkey and records its answer', async () => {
     const card = runCard({ body: '#!/bin/bash\nsleep 20\n' });
     expect((await passkeyRun(card)).status).toBe(202);
-    // Stop needs no passkey: stopping is safe and urgent.
     expect((await relayed('run-stop', { key: card.key })).status).toBe(202);
     await runs.settled();
     expect((await relayed('run-output', { key: card.key })).json.state).toBe('stopped');

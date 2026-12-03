@@ -13,7 +13,6 @@ import { loadGlass } from './glass-dom.js';
 import { NOW, emptyFleet } from './fixtures/glass-snapshots.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// Assembled, so no scanner reads these made-up values as real ones.
 const GITHUB_TOKEN = 'ghp_' + 'a1B2'.repeat(9);
 const SLACK_WEBHOOK = 'https://hooks.slack.com/services/' + 'T000/B000/' + 'x'.repeat(24);
 const BEARER = 'bearer-value-' + 'q'.repeat(12);
@@ -226,7 +225,6 @@ describe('the effective config', () => {
 describe('versions', () => {
   const NOW_MS = Date.parse('2026-11-05T12:00:00Z');
   const realHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CODEX_HOME: process.env.CODEX_HOME };
-  // Only this test's plugins: never the ones installed on the machine running it.
   beforeEach(() => {
     process.env.HOME = home;
     process.env.USERPROFILE = home;
@@ -274,7 +272,6 @@ describe('GET /data/settings', () => {
     await new Promise<void>((resolve) => server.once('listening', () => resolve()));
     return { server, port: (server.address() as AddressInfo).port };
   };
-  /** A request with its own Host: the same server as a viewer off the machine reaches it. */
   const getAs = (port: number, host: string): Promise<{ status: number; body: string }> =>
     new Promise((resolve, reject) => {
       http.get({ host: '127.0.0.1', port, path: '/data/settings', headers: { host } }, (res) => {
@@ -338,7 +335,6 @@ describe('the Settings tab', () => {
       expect(rows).toContainEqual(['product', 'web, api', '']);
       expect(rows).toContainEqual(['Daemon', '1.2.2', 'not running']);
       const headings = g.$$('#settings h2').map((h) => h.textContent);
-      // The local glass leads with its run passkeys; then the configuration.
       expect(headings).toEqual(['Run cards', 'Versions', 'Grounds', 'Repos', 'Helm']);
       expect(g.$('#settings')?.textContent).toContain('Daemon differs from the CLI');
     } finally {

@@ -32,33 +32,19 @@ import type { DecisionDraft } from '../store.js';
 import { visibleTabs } from '../backend.js';
 import type { GlassTab } from '../../src/glass-diff.js';
 
-/**
- * On deck: decisions (full-row cards), in flight, landed in the last 24h, reviews waiting on you (only when some are), reports
- * and traps. The dispatch, trap, and landed items follow the site-wide view; decisions are always full-row cards. PRs live on
- * the PRs tab, as stack cards.
- */
-
 interface DeckItem {
   key: string;
   title: Children;
-  /** Trap-only secondary context beside Open, with its stable address on the name. */
   trap?: { address: string; scope: string };
   badge?: { text: string; tone?: string; worker?: Partial<WorkerMetadata> };
   worker?: WorkerMetadata;
   meta?: Children;
-  /** The meta line as text: a card clamps it to two lines and shows the rest on hover. */
   metaText?: string;
-  /** A control at the right end of the card's foot line, or the row's end. */
   action?: Children;
-  /** A page this item links to, for a new tab, instead of `open`. */
   href?: string;
-  /** What a plain click on that link does in the glass instead (a report's sheet). */
   here?: (e: Event) => void;
-  /** A block under the card or line: a starting trap's start commands. */
   extra?: Children;
-  /** The item's own card, used as is in the cards view: a trap's, a dispatch's. */
   card?: Children;
-  /** The item's own row, used as is in the list view: a dispatch's two-line row. */
   row?: Children;
   open?: () => void;
   acked?: boolean;
@@ -66,20 +52,13 @@ interface DeckItem {
 
 type View = GlassPrefs['view'] | undefined;
 
-/**
- * A dispatch on the deck in the list view: two lines, the same parts as its
- * card. Line 1 is its instruction and status chip; line 2 its repo and trap,
- * with its age at the right.
- */
 function dispatchRow(p: {
   key: string;
   title: Children;
   titleAttr: string;
   verb: string;
   context: Children;
-  /** When it took its verb. */
   at?: string;
-  /** What a paused or questioning worker waits on. */
   waitingOn?: string;
   open: () => void;
 }) {
@@ -89,7 +68,6 @@ function dispatchRow(p: {
   </div>`;
 }
 
-/** A landed catch's title: its dispatch's, while the snapshot still lists it; else its note's first line; else its id. */
 const landedTitle = (x: LandedCatch): string =>
   getState().snapshot?.dispatches.find((d) => d.id === x.id)?.title || (x.note ?? '').split('\n')[0]!.trim() || x.id.slice(0, 8);
 
@@ -102,7 +80,6 @@ function deckItem(it: DeckItem, view: View) {
   const worker = it.worker && html`<${Harness} worker=${it.worker} />`;
   if (view === 'cards' && it.card) return it.card;
   if (it.href) {
-    // A page of its own (a report): a plain click opens its sheet, a ⌘-click a new tab.
     const cls = (view === 'cards' ? 'card' : 'deckline click') + (it.acked ? ' acked' : '');
     return view === 'cards'
       ? html`<a key=${it.key} class=${cls} href=${it.href} target="_blank" rel="noopener" onClick=${it.here}><div class="top"><b>${it.title}</b>${badge}</div>${it.meta && html`<div class="meta" title=${it.metaText}>${it.meta}</div>`}</a>`
@@ -118,11 +95,9 @@ function deckItem(it: DeckItem, view: View) {
 
 const more = (n: number, tab: string) => n > 0 && html`<a class="deckmore" href=${'#' + tab}>+${n} more →</a>`;
 
-/** What an empty deck section says, where "none" doesn't say what is missing. */
 const EMPTY: Record<string, string> = { 'In flight': 'nothing in flight', Reports: 'no reports yet' };
 
 function deckBlock(title: string, items: DeckItem[], tab: GlassTab, max: number, view: View, headAction?: Children) {
-  // A section for a tab this page's source does not fill is not shown, empty or otherwise.
   if (!visibleTabs().includes(tab)) return null;
   const shown = items.slice(0, max);
   const lines = shown.map((i) => deckItem(i, view));
@@ -135,7 +110,6 @@ function deckBlock(title: string, items: DeckItem[], tab: GlassTab, max: number,
   return html`<section><${SectionHead} title=${headTitle} count=${items.length} href=${'#' + tab} action=${headAction} />${body}${more(items.length - shown.length, tab)}</section>`;
 }
 
-/** On deck shows one buoy for each active trap. */
 function trapBlock(traps: DeckInputs['activeTraps']): Children {
   if (!visibleTabs().includes('traps')) return null;
   return html`<section class="deck-traps"><${SectionHead} title="Traps" count=${traps.length} href="#traps" /><${TrapOverview} traps=${traps} /></section>`;
@@ -176,7 +150,6 @@ export function Deck({
     title: [x.id.slice(0, 8), ' ', x.repo || ''],
     worker: x.worker,
     badge: { text: x.verb, tone: verbTone(x.verb) },
-    // No time at all (no log, no queue time): drop the fragment, not render "· ago".
     meta: [
       NamedText(x.note || '', 90),
       x.verbAt && [' · ', Age(x.verbAt), ' ago'],

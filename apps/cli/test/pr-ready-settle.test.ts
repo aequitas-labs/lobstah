@@ -37,7 +37,7 @@ function observe(secs: number, over: Partial<PrEvidence> = {}): void {
 }
 function attention(secs: number) {
   const items = buildTendReport(start + secs * 1000).attention;
-  pruneStaleAcks(items); // CLI views prune, just like attention / man tend.
+  pruneStaleAcks(items);
   return items;
 }
 const ready = (secs: number) => attention(secs).filter((a) => a.kind === 'pr:ready');
@@ -60,7 +60,7 @@ describe('pr:ready settling, shared by all attention readers', () => {
     expect(ready(599)).toEqual([]);
     expect(ready(600)).toEqual([expect.objectContaining({ standingSince: iso(600), ageSecs: 0 })]);
     expect(ready(700)).toHaveLength(1);
-    expect(readPr(ref.key)?.observations).toBe(1); // no new observation needed
+    expect(readPr(ref.key)?.observations).toBe(1);
   });
 
   it.each([300, 900])('resets a same-sha flap at %is, inside or outside the settle window', (flap) => {

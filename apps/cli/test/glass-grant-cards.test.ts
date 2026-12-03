@@ -5,8 +5,6 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, emptyFleet } from './fixtures/glass-snapshots.js';
 
-/** Grant cards on the shared card (components/session-grants.ts): two lines, a green edge, and a tap to see the rest. */
-
 let g: GlassDom | undefined;
 afterEach(async () => {
   await g?.close();
@@ -35,9 +33,7 @@ it('shows what a grant allows and `active` on a green edge, then its scope and t
   expect(text(card.querySelector('.gtitle'))).toBe('Read-only diagnosis of staging');
   expect(text(card.querySelector('.gword'))).toBe('active');
   expect(text(card.querySelector('.gcontext .gtext'))).toBe('Every trap in web · expires in 9 min');
-  // Uses, harness, patterns and id wait behind a tap.
   for (const hidden of ['2 uses', 'Codex', 'npx wrangler tail', 'grant-standing-1']) expect(text(card)).not.toContain(hidden);
-  // Revoke sends, and leaves the card closed.
   (card.querySelector('.gaction button') as HTMLElement).click();
   await g.settle();
   expect(g.posts().map((p) => JSON.parse(p.body))).toContainEqual({ kind: 'grant-revoke', payload: { id: standing.id } });
@@ -47,7 +43,6 @@ it('shows what a grant allows and `active` on a green edge, then its scope and t
   const open = g.$('.standing-grants .card')!;
   expect(open.getAttribute('aria-expanded')).toBe('true');
   for (const shown of ['2 uses', 'Codex', 'npx wrangler tail', 'grant-standing-1']) expect(text(open.querySelector('.gmore'))).toContain(shown);
-  // A click inside what it shows keeps it open.
   (open.querySelector('.gmore .grant-id') as HTMLElement).click();
   await g.settle();
   expect(g.$('.standing-grants .card')!.getAttribute('aria-expanded')).toBe('true');

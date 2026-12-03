@@ -7,8 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { claimNext, ensureLayout, laneDirs, readStatusLog, unhandled } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end against the built CLI: a message that arrives while a worker
-// works is read before the worker may report done.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 let home: string;
@@ -30,7 +28,6 @@ function lobstah(...args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, timeout: 15_000 });
 }
 
-/** A dispatched, claimed dispatch with a live runner: a send goes to its inbox. */
 function live(id: string) {
   expect(lobstah('dispatch', '--repo', 'r', '--id', id, '--brief-text', 'work').status).toBe(0);
   expect(claimNext('work')).toBe(id);

@@ -16,14 +16,6 @@ import { RUN_KEY, glassRun, runCardFleet } from './fixtures/run-card.js';
 import { SoftPasskey } from './fixtures/soft-passkey.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Run cards, PR 4 (ume 3ef69c1d-026, intent run-console; relay picked in ume
- * 7ccec454-d66): a card posted with --interactive runs its script under a
- * terminal that expect(1) relays, and Chris answers its prompts a line at a
- * time from the card. A secret line is scrubbed like a declared input. The
- * checks need /usr/bin/expect.
- */
-
 const SECRET = 'S3cr3t-VALUE-9f8e7d6c5b';
 
 let home: string;
@@ -80,7 +72,6 @@ async function post(kind: string, payload: unknown) {
   return call(host, '/requests', { method: 'POST', body: { kind, payload }, headers: { Origin: `http://${host}`, 'x-lobstah-token': token } });
 }
 
-/** Post a run card for `script`, as `man ask --run` does. */
 function card(script: string, opts: { inputs?: string[]; output?: string; timeout?: string; interactive?: boolean } = {}): { key: string; sha256: string } {
   const file = path.join(home, `s-${Math.random().toString(36).slice(2)}.sh`);
   fs.writeFileSync(file, script);
@@ -89,7 +80,6 @@ function card(script: string, opts: { inputs?: string[]; output?: string; timeou
   return { key: meta.key, sha256: run.card.scriptSha256 };
 }
 
-/** Confirm with the passkey and run, as the card's Run button does. */
 async function run(c: { key: string; sha256: string }, inputs: Record<string, string> = {}) {
   const challenge = (await post('run-challenge', c)).json.challenge as string;
   return post('run', { key: c.key, ...passkey.assert(challenge, origin()), inputs });
@@ -100,7 +90,6 @@ const answer = async (key: string) => {
   return listRequests({ kind: 'decision-answer' }).filter((request) => request.payload.key === key).at(-1)?.payload.text as string ?? '';
 };
 
-/** Wait until the card's live output holds `text`. */
 async function waitFor(key: string, text: string): Promise<string> {
   for (let i = 0; i < 100; i++) {
     const out = (await post('run-output', { key, after: 0 })).json.text as string | undefined;
@@ -126,7 +115,6 @@ describe.skipIf(process.platform === 'win32' || !fs.existsSync('/usr/bin/expect'
   }, 15_000);
 
   it('gives the agent what the terminal showed: no escape codes, the prompt answered, the spinner gone, emoji intact', async () => {
-    // A prompt library's shape: a colored question, then cursor up and erase to redraw it answered; then a spinner.
     const script = [
       '#!/bin/bash',
       "printf '\\033[36m?\\033[39m \\033[1mApply 2 migrations?\\033[22m (Y/n) '",
@@ -146,7 +134,6 @@ describe.skipIf(process.platform === 'win32' || !fs.existsSync('/usr/bin/expect'
     expect(text).toContain('✔ Apply 2 migrations? … yes\n🪵 Logs written');
     expect(text).not.toContain('(Y/n)');
     expect(text).not.toContain('⠙');
-    // The raw stream stays as it was, for the card's view and the output.log.
     const raw = (await post('run-output', { key: c.key, after: 0 })).json.text as string;
     expect(raw).toContain('\x1b[32m✔');
     expect(raw).toContain('🪵');
@@ -173,7 +160,6 @@ describe.skipIf(process.platform === 'win32' || !fs.existsSync('/usr/bin/expect'
     expect((await line(c.key, SECRET, true)).status).toBe(200);
     await runs.settled();
     const forms = [SECRET, Buffer.from(SECRET).toString('base64')];
-    // Every file under the lobstah home: the decision, its answer, the run audit, the logs.
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -236,13 +222,6 @@ describe.skipIf(process.platform === 'win32' || !fs.existsSync('/usr/bin/expect'
   }, 15000);
 });
 
-/**
- * The eye on a secret line (dispatch c33b3ca5): the console field shows its
- * value before it is sent, and each secret line sent from this tab can be
- * shown again from the tab's memory. It is never stored, and a reload has
- * none. The page runs in happy-dom on localhost with a stand-in passkey; the
- * server's side is the stand-in below.
- */
 describe('the eye on a secret line', () => {
   const TOKEN = 'pk_live_51HqLyjWDarjtT1zdp7dc';
 
@@ -282,7 +261,6 @@ describe('the eye on a secret line', () => {
     });
     return g;
   }
-  /** Wait for `sel` without settling: the run's output poll keeps a timer pending while it runs. */
   async function until<T>(get: () => T | null | undefined | false): Promise<T> {
     for (let i = 0; i < 100; i++) {
       const got = get();
@@ -326,7 +304,6 @@ describe('the eye on a secret line', () => {
       g.$('#doverlay .runlinein')!.dispatchEvent(new g.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as unknown as Event);
       const row = await until(() => g.$('#doverlay .runsent li'));
       await until(() => g.$('#doverlay .runstate .ok'));
-      // Sent: masked by default, the same mask whatever its length, and its own eye shows it.
       expect(row.querySelector('.runsentval')!.textContent).toBe('••••••••');
       expect(g.$('#doverlay .runcard')!.textContent).not.toContain(TOKEN);
       const rowEye = row.querySelector('.runeye') as HTMLButtonElement;
@@ -336,7 +313,6 @@ describe('the eye on a secret line', () => {
       expect(g.$('#doverlay .runsent .runeye')!.getAttribute('aria-label')).toBe('Hide secret');
       (g.$('#doverlay .runsent .runeye') as HTMLButtonElement).click();
       await until(() => g.$('#doverlay .runsent .runsentval')!.textContent === '••••••••');
-      // Only the request that sent the line carries it; no storage, URL or other request does.
       const carrying = g.posts().filter((p) => p.body.includes(TOKEN));
       expect(carrying.map((p) => (JSON.parse(p.body) as { kind: string }).kind)).toEqual(['run-line']);
       const stored = [g.window.localStorage, g.window.sessionStorage].flatMap((st) => Array.from({ length: st.length }, (_, i) => st.getItem(st.key(i)!) ?? ''));

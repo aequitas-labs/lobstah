@@ -1,12 +1,12 @@
-// The marketing page's script. This file tells the scene which beat of the
-// story is on screen, pauses loops nobody can see, gives each lobster its own
-// pace, and runs the copy buttons and the "still water" switch.
-
 const root = document.documentElement;
 const STILL_KEY = 'lobstah-still';
 const REPO = 'aequitas-labs/lobstah';
+const COPIED_FEEDBACK_MS = 1500;
+const MIDDLE_OF_THE_SCREEN = '-50% 0px -50% 0px';
+const FASTEST_PACE_SECS = 11;
+const PACE_SPREAD_SECS = 17;
+const BAR_FADE_OUT_MS = 250;
 
-/** Copy what the install control is showing: the prompt or commands of its open tab. */
 function copyButtons(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('button[data-copy-panel]')) {
     btn.addEventListener('click', async () => {
@@ -17,56 +17,42 @@ function copyButtons(): void {
       try {
         await navigator.clipboard.writeText(panel.textContent ?? '');
       } catch {
-        // No clipboard permission (an insecure origin, an old browser): select the text instead.
         getSelection()?.selectAllChildren(panel);
         return;
       }
       btn.textContent = 'copied';
-      setTimeout(() => (btn.textContent = 'copy'), 1500);
+      setTimeout(() => (btn.textContent = 'copy'), COPIED_FEEDBACK_MS);
     });
   }
 }
 
-/**
- * Tell the story which beat is on screen. Where the scroll drives the scene
- * directly the stylesheet ignores this; elsewhere it is what moves the scene,
- * by a transition, or by a plain cut when motion is off.
- */
 function followBeats(story: HTMLElement): void {
   const beats = [...story.querySelectorAll('.beat')];
-  // A beat is current once it has reached the middle of the screen.
-  const middle = new IntersectionObserver(
+  const beatReachedMiddle = new IntersectionObserver(
     (entries) => {
       for (const e of entries) if (e.isIntersecting) story.dataset.beat = String(beats.indexOf(e.target));
     },
-    { rootMargin: '-50% 0px -50% 0px' },
+    { rootMargin: MIDDLE_OF_THE_SCREEN },
   );
-  for (const beat of beats) middle.observe(beat);
+  for (const beat of beats) beatReachedMiddle.observe(beat);
 }
 
-/** `.off` pauses the loops of anything that is out of view. */
 function pauseOffScreen(): void {
-  const seen = new IntersectionObserver((entries) => {
+  const pauseWhenOutOfView = new IntersectionObserver((entries) => {
     for (const e of entries) e.target.classList.toggle('off', !e.isIntersecting);
   });
-  for (const el of document.querySelectorAll('.story, .strip, .fleet, .scroller')) seen.observe(el);
+  for (const el of document.querySelectorAll('.story, .strip, .fleet, .scroller')) pauseWhenOutOfView.observe(el);
 }
 
-/** Each lobster at the foot of the page walks at its own pace, picked afresh on every visit. */
 function lobsterPaces(): void {
   for (const lob of document.querySelectorAll<HTMLElement>('.strip .lob')) {
-    const pace = 11 + Math.random() * 17;
+    const pace = FASTEST_PACE_SECS + Math.random() * PACE_SPREAD_SECS;
+    const alreadyPartWayAlong = -Math.random() * pace;
     lob.style.setProperty('--pace', `${pace.toFixed(1)}s`);
-    // A negative head start puts each one somewhere along its walk already.
-    lob.style.setProperty('--head', `${(-Math.random() * pace).toFixed(1)}s`);
+    lob.style.setProperty('--head', `${alreadyPartWayAlong.toFixed(1)}s`);
   }
 }
 
-/**
- * Let the integrations row drift by itself. A second copy of the cards follows
- * the first, hidden from screen readers, so the loop has no end to show; the
- * stylesheet moves the row by exactly one copy's width and starts again.
- */
 function driftRow(): void {
   for (const row of document.querySelectorAll<HTMLElement>('.scroller')) {
     const track = row.querySelector<HTMLElement>('.row');
@@ -89,16 +75,10 @@ function driftRow(): void {
   }
 }
 
-/** 1234 stars read "1.2k". */
-function short(n: number): string {
+function inThousands(n: number): string {
   return n < 1000 ? String(n) : `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
 }
 
-/**
- * Show the repo's star count beside the GitHub mark. The number comes from
- * GitHub when the page opens; if GitHub does not answer, the link stands
- * without one.
- */
 async function starCount(): Promise<void> {
   const link = document.querySelector<HTMLElement>('.top .gh');
   const count = link?.querySelector<HTMLElement>('.count');
@@ -108,20 +88,12 @@ async function starCount(): Promise<void> {
     if (!res.ok) return;
     const stars: unknown = (await res.json()).stargazers_count;
     if (typeof stars !== 'number') return;
-    count.textContent = short(stars);
+    count.textContent = inThousands(stars);
     count.hidden = false;
     link.setAttribute('aria-label', `lobstah on GitHub, ${stars} ${stars === 1 ? 'star' : 'stars'}`);
-  } catch {
-    // Offline, blocked or rate limited: no number.
-  }
+  } catch {}
 }
 
-/**
- * Fix the bar to the screen once the story has scrolled past it, which is
- * where "How it works" begins, and let it go again on the way back up: the
- * bar never lies over the scene. Fixed, it has a button that copies the first
- * tab's install prompt.
- */
 function stickBar(): void {
   const bar = document.querySelector<HTMLElement>('.top');
   const story = document.querySelector('.story');
@@ -141,31 +113,28 @@ function stickBar(): void {
       bar.classList.add('stuck');
       btn.hidden = false;
     } else if (root.classList.contains('motion')) {
-      // Fade out where it is, then let go.
       bar.classList.add('leaving');
-      setTimeout(() => !shown && letGo(), 250);
+      setTimeout(() => !shown && letGo(), BAR_FADE_OUT_MS);
     } else {
       letGo();
     }
   };
-  // The story has passed once its foot is above the bar's own.
-  new IntersectionObserver(([e]) => show(!e.isIntersecting && e.boundingClientRect.bottom <= height), {
+  const storyFootAboveTheBar = (e: IntersectionObserverEntry): boolean => !e.isIntersecting && e.boundingClientRect.bottom <= height;
+  new IntersectionObserver(([e]) => show(storyFootAboveTheBar(e)), {
     rootMargin: `-${height}px 0px 0px 0px`,
   }).observe(story);
   btn.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(document.querySelector('#hero .panel')?.textContent ?? '');
     } catch {
-      // No clipboard permission: go to the install control instead.
       location.hash = 'start';
       return;
     }
     btn.textContent = 'copied';
-    setTimeout(() => (btn.textContent = 'copy install'), 1500);
+    setTimeout(() => (btn.textContent = 'copy install'), COPIED_FEEDBACK_MS);
   });
 }
 
-/** "Still water": the same still page that reduced motion gives, by hand, remembered in this browser. */
 function stillSwitch(): void {
   const btn = document.querySelector<HTMLButtonElement>('#still');
   if (!btn) return;
@@ -173,14 +142,12 @@ function stillSwitch(): void {
   const show = () => btn.setAttribute('aria-pressed', String(!root.classList.contains('motion')));
   show();
   btn.addEventListener('click', () => {
-    const still = root.classList.contains('motion');
-    root.classList.toggle('motion', !still && !reduced);
+    const goingStill = root.classList.contains('motion');
+    root.classList.toggle('motion', !goingStill && !reduced);
     try {
-      if (still) localStorage.setItem(STILL_KEY, '1');
+      if (goingStill) localStorage.setItem(STILL_KEY, '1');
       else localStorage.removeItem(STILL_KEY);
-    } catch {
-      // Storage is off: the choice lasts for this page view.
-    }
+    } catch {}
     show();
   });
 }

@@ -3,14 +3,6 @@ import { loadConfig, parsePrRef } from '@lobstah/core';
 import type { DescriptorPr } from '@lobstah/core';
 import { githubRepoFromOrigin } from '@lobstah/pick';
 
-/**
- * `--pr` on `dispatch` and `send`: the existing PR a dispatch works on. A
- * descriptor that names a PR keeps it: the runner pushes no `lobstah/<id>`
- * branch and opens no draft PR, and the worker pushes to the PR's head
- * branch. Naming it is explicit on purpose: a brief that mentions a PR in
- * prose may be pointing at context, not at the branch to push to.
- */
-
 export type PrView = (url: string) => { state?: string; headRefName?: string } | undefined;
 
 const ghView: PrView = (url) => {
@@ -23,7 +15,6 @@ const ghView: PrView = (url) => {
   }
 };
 
-/** `owner/name` of a configured repo's GitHub origin: its `origin`, else its checkout's git origin. */
 export function repoForge(repoKey: string): string | undefined {
   const repo = loadConfig().repos[repoKey];
   if (!repo) return undefined;
@@ -32,11 +23,6 @@ export function repoForge(repoKey: string): string | undefined {
   return origin ? githubRepoFromOrigin(origin) : undefined;
 }
 
-/**
- * The PR a `--pr` value names: a URL, `owner/repo#n`, or a number (`123`,
- * `#123`) in the repo's GitHub origin. It must be in that repo and, when
- * `gh` can see it, open. Its head branch is recorded when known.
- */
 export function resolvePrTarget(repoKey: string, value: string, view: PrView = ghView): DescriptorPr {
   const forge = repoForge(repoKey);
   const number = /^#?(\d+)$/.exec(value.trim());
@@ -55,11 +41,6 @@ export function resolvePrTarget(repoKey: string, value: string, view: PrView = g
   return { url, ...(seen?.headRefName ? { headRefName: seen.headRefName } : {}) };
 }
 
-/**
- * PRs of the repo a brief names without `--pr`. The dispatch would open a
- * new draft PR of its own; if the brief means to push to one of these, the
- * dispatcher should say so with `--pr`.
- */
 export function briefPrMentions(brief: string, repoKey: string): string[] {
   const forge = repoForge(repoKey)?.toLowerCase();
   if (!forge) return [];

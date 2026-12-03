@@ -5,23 +5,10 @@ import type { WorkerProfile } from '../../../packages/core/src/worker-profile.js
 import { CATCH_USAGE_KEYS, USAGE_BUCKETS, GROUNDS_BUCKETS, HELM_COUNTS, WHARF_KINDS } from '../../../packages/core/src/telemetry-usage.js';
 import type { CatchUsage, BoatAccess, GroundsBucket, UsageBucket } from '../../../packages/core/src/telemetry-usage.js';
 
-/**
- * lobstah telemetry Worker (PRIVACY.md). Receives one anonymous daily
- * aggregate per install, serves badges and a public read of aggregate totals.
- *
- * - Strict schema: fixed choices and bounded counts, including nested catches and worker metadata, each
- *   validated; unknown fields at every level are rejected.
- * - Idempotent: one row per install id + UTC date, upserted; a retry never
- *   adds to the totals twice.
- * - Stores no IP address, user agent, or other request metadata, and logs
- *   nothing (observability and logpush are off in wrangler.jsonc).
- * - Retention: per-install and per-trap rows are deleted RETENTION_DAYS
- *   after their date by the daily cron; daily_totals (no ids or names) stay.
- */
-
 export const RETENTION_DAYS = 90;
 export const ACTIVE_DAYS = 30;
-export const MAX_BODY_BYTES = 65536;
+export const MAX_BODY_BYTES = 64 * 1024;
+const DAY_MS = 86_400_000;
 export const MAX_TRAPS = 100;
 export const MAX_WORKERS = 100;
 export const FIELDS = ['schema', 'version', 'os', 'arch', 'installId', 'date', 'catches', 'helms', 'helm', 'traps', 'byWorker', 'grounds', 'wharf', 'boats', 'boatAccess'] as const;
@@ -67,7 +54,6 @@ function enumOrNull(v: unknown, choices: readonly string[]): boolean {
   return v === null || typeof v === 'string' && choices.includes(v);
 }
 
-/** Reject instead of coercing arbitrary model/config input on the server. */
 function profile(v: Record<string, unknown>): WorkerProfile | undefined {
   if (!enumOrNull(v.harness, WORKER_HARNESSES) ||
       !(v.model === null || typeof v.model === 'string' && WORKER_MODEL_RE.test(v.model) && (WORKER_MODELS as readonly string[]).includes(v.model)) ||
@@ -88,7 +74,6 @@ function fits(n: number, values: string[]): boolean {
   return values.reduce((sum, v) => sum + bounds(v)[0], 0) <= n && values.reduce((sum, v) => sum + bounds(v)[1], 0) >= n;
 }
 
-/** The submission, or why it is refused. The date must be today (UTC) give or take a day of clock skew. */
 export function validate(body: unknown, now: number): { ok: true; value: Submission } | { ok: false; error: string } {
   if (!object(body)) return { ok: false, error: 'body must be a JSON object' };
   const b = body;
@@ -101,8 +86,8 @@ export function validate(body: unknown, now: number): { ok: true; value: Submiss
   if (typeof b.os !== 'string' || !OS.includes(b.os)) return { ok: false, error: 'invalid os' };
   if (typeof b.arch !== 'string' || !ARCH.includes(b.arch)) return { ok: false, error: 'invalid arch' };
   if (typeof b.installId !== 'string' || !UUID_V4.test(b.installId)) return { ok: false, error: 'invalid installId' };
-  const day = 86_400_000;
-  if (typeof b.date !== 'string' || ![utcDate(now - day), utcDate(now), utcDate(now + day)].includes(b.date)) {
+  const todayGiveOrTakeADayOfClockSkew = [utcDate(now - DAY_MS), utcDate(now), utcDate(now + DAY_MS)];
+  if (typeof b.date !== 'string' || !todayGiveOrTakeADayOfClockSkew.includes(b.date)) {
     return { ok: false, error: 'date must be the current UTC date' };
   }
   if (!keys(b.catches, ['today', 'total', ...CATCH_USAGE_KEYS])) return { ok: false, error: 'invalid catches' };
@@ -163,7 +148,6 @@ export function validate(body: unknown, now: number): { ok: true; value: Submiss
     boatAccess: { work: b.boatAccess.work as boolean | null, read: b.boatAccess.read as boolean | null, helm: b.boatAccess.helm as boolean | null } } };
 }
 
-/** Per-day histograms of installs, not account events or time-stamped requests. */
 function usage(s: Submission): Record<string, string> {
   const flag = (v: boolean | null) => v === null ? 'unknown' : v ? 'yes' : 'no';
   return { helms: s.helms ?? 'unknown', wharf: s.wharf, boats: s.boats ?? 'unknown',
@@ -173,8 +157,6 @@ function usage(s: Submission): Record<string, string> {
     onLocal: s.catches.onLocal, onWharf: s.catches.onWharf, locationUnknown: s.catches.locationUnknown };
 }
 
-/** Counts only: the indefinite table has neither names, config nor identities.
- * Omitted traps/legacy evidence contribute to the null/null bucket. */
 function attribution(s: Submission): Array<{ harness: string; model: string; today: number }> {
   const rows = new Map<string, { harness: string; model: string; today: number }>();
   const add = (harness: string | null, model: string | null, today: number) => {
@@ -188,12 +170,6 @@ function attribution(s: Submission): Array<{ harness: string; model: string; tod
   return [...rows.values()];
 }
 
-/**
- * Daily totals first (they read the install's rows before this submission),
- * then the install's row, in one transaction. A repeat of the same
- * submission adds nothing: it is neither a new install for the date nor
- * growth in its counts.
- */
 export async function record(db: D1Database, s: Submission): Promise<void> {
   const attributed = JSON.stringify(attribution(s));
   const snapshot = JSON.stringify(usage(s));
@@ -206,8 +182,6 @@ export async function record(db: D1Database, s: Submission): Promise<void> {
       ON CONFLICT(date, dimension, bucket) DO UPDATE SET installs=installs+excluded.installs`).bind(s.installId, s.date, snapshot),
     db.prepare(`INSERT INTO usage_submissions VALUES (?1,?2,?3)
       ON CONFLICT(install_id,date) DO UPDATE SET data=excluded.data`).bind(s.installId, s.date, snapshot),
-    // Replace this install/date's previous contribution, including buckets
-    // removed by a correction. One transaction makes retries idempotent.
     db.prepare(`INSERT INTO daily_worker_totals (date, harness, model, catches_today)
       SELECT ?2, harness, model, SUM(n) FROM (
         SELECT json_extract(value, '$.harness') AS harness, json_extract(value, '$.model') AS model,
@@ -245,7 +219,6 @@ export async function record(db: D1Database, s: Submission): Promise<void> {
            total_catches = MAX(total_catches, excluded.total_catches)`,
       )
       .bind(s.installId, s.date, s.version, s.os, s.arch, s.catches.today, s.catches.total, s.helm === null ? null : JSON.stringify(s.helm)),
-    // Replace the bounded snapshot, not a union that can grow beyond 100.
     db.prepare('DELETE FROM trap_submissions WHERE install_id = ?1 AND date = ?2').bind(s.installId, s.date),
     db.prepare(`INSERT INTO trap_submissions (install_id, date, name, catches_today, harness, model, effort, permission_mode)
                 SELECT ?1, ?2, json_extract(value, '$.name'), json_extract(value, '$.today'), json_extract(value, '$.harness'),
@@ -260,9 +233,8 @@ export async function record(db: D1Database, s: Submission): Promise<void> {
   ]);
 }
 
-/** Delete per-install/trap rows older than the retention period. Nameless daily totals stay. */
 export async function prune(db: D1Database, now: number): Promise<void> {
-  const cutoff = utcDate(now - RETENTION_DAYS * 86_400_000);
+  const cutoff = utcDate(now - RETENTION_DAYS * DAY_MS);
   await db.batch([
     db.prepare('DELETE FROM usage_submissions WHERE date < ?1').bind(cutoff),
     db.prepare('DELETE FROM trap_submissions WHERE date < ?1').bind(cutoff),
@@ -279,10 +251,7 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
   });
 }
 
-async function submit(request: Request, env: Env, now: number): Promise<Response> {
-  if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return json({ error: 'content-type must be application/json' }, 415);
-  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return json({ error: 'body too large' }, 413);
-  // Do not buffer an unbounded request when Content-Length is absent or false.
+async function readBodyWhateverContentLengthSays(request: Request, maxBytes: number): Promise<Uint8Array | undefined> {
   const reader = request.body?.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -291,9 +260,9 @@ async function submit(request: Request, env: Env, now: number): Promise<Response
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         await reader.cancel();
-        return json({ error: 'body too large' }, 413);
+        return undefined;
       }
       chunks.push(value);
     }
@@ -304,6 +273,14 @@ async function submit(request: Request, env: Env, now: number): Promise<Response
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return bytes;
+}
+
+async function submit(request: Request, env: Env, now: number): Promise<Response> {
+  if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return json({ error: 'content-type must be application/json' }, 415);
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return json({ error: 'body too large' }, 413);
+  const bytes = await readBodyWhateverContentLengthSays(request, MAX_BODY_BYTES);
+  if (!bytes) return json({ error: 'body too large' }, 413);
   const text = new TextDecoder().decode(bytes);
   let body: unknown;
   try {
@@ -319,9 +296,8 @@ async function submit(request: Request, env: Env, now: number): Promise<Response
   return new Response(null, { status: 204 });
 }
 
-/** Today and the preceding 29 UTC dates, not tomorrow's clock-skew rows. */
 async function activeCounts(env: Env, now: number): Promise<{ activeBoats: number; activeTraps: number }> {
-  const since = utcDate(now - (ACTIVE_DAYS - 1) * 86_400_000);
+  const since = utcDate(now - (ACTIVE_DAYS - 1) * DAY_MS);
   const today = utcDate(now);
   const [boats, traps] = await Promise.all([
     env.DB.prepare('SELECT COUNT(DISTINCT install_id) AS n FROM submissions WHERE date BETWEEN ?1 AND ?2')
@@ -338,7 +314,6 @@ async function totalCatches(env: Env): Promise<number> {
   return row?.n ?? 0;
 }
 
-/** shields.io: lifetime daily catches, or distinct boats/traps active in 30 days. */
 async function badge(env: Env, kind: 'catches' | 'boats' | 'traps', now: number): Promise<Response> {
   const n = kind === 'catches' ? await totalCatches(env) : (await activeCounts(env, now))[kind === 'boats' ? 'activeBoats' : 'activeTraps'];
   const label = kind === 'catches' ? '🦞' : `${kind} (30d)`;
@@ -349,10 +324,9 @@ async function badge(env: Env, kind: 'catches' | 'boats' | 'traps', now: number)
   );
 }
 
-/** Public aggregates only: never return installation-linked rows or names. */
 async function stats(env: Env, url: URL, now: number): Promise<Response> {
   const days = Math.min(Math.max(Number.parseInt(url.searchParams.get('days') ?? '30', 10) || 30, 1), 3660);
-  const since = utcDate(now - (days - 1) * 86_400_000);
+  const since = utcDate(now - (days - 1) * DAY_MS);
   const [total, active, rows, workers, usages] = await Promise.all([
     totalCatches(env),
     activeCounts(env, now),
@@ -378,7 +352,6 @@ export async function handle(request: Request, env: Env, now = Date.now()): Prom
     if (url.pathname === '/v1/stats') return request.method === 'GET' ? await stats(env, url, now) : json({ error: 'method not allowed' }, 405, { allow: 'GET' });
     return json({ error: 'not found' }, 404);
   } catch {
-    // No detail and no log: an error message could echo request data.
     return json({ error: 'internal error' }, 500);
   }
 }

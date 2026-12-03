@@ -74,7 +74,6 @@ describe('trap registry (worktree-anchored)', () => {
     expect(first).toMatchObject({ model: 'claude-opus-5-5', config: { effort: null, permissionMode: 'acceptEdits' } });
     expect(readRoster(first.trapId)).toMatchObject({ name: first.name, model: first.model, config: { permissionMode: first.config!.permissionMode } });
     stowTrap(first.trapId);
-    // A returning trap restores the roster name even if the anchor lost it.
     writeTrapAnchor(first.worktree, { trapId: first.trapId });
     const back = signOnTrap({ sessionId: first.sessionId, harness: 'claude', worktree: first.worktree, cwd: first.worktree, ttlMs: TTL_MS });
     expect(back).toMatchObject({ ok: { name: first.name, model: first.model, config: first.config } });
@@ -303,7 +302,8 @@ describe('claimBait', () => {
   it('takes unaddressed bait only on a repo match', () => {
     enqueue({ id: 'w1', repo: 'web', brief: 'x' });
     expect(claimBait(trap('s1', 'other'))).toBeNull();
-    expect(claimBait(trap('s2'))).toBeNull(); // no repo key: addressed work only
+    const addressedWorkOnlyWithoutRepoKey = trap('s2');
+    expect(claimBait(addressedWorkOnlyWithoutRepoKey)).toBeNull();
     expect(claimBait(trap('s3', 'web'))?.id).toBe('w1');
   });
 
@@ -323,7 +323,8 @@ describe('daemonSkip (sticky addressing)', () => {
     const reg = trap('s1', 'web');
     const skip = daemonSkip([reg], 90_000);
     expect(skip({ id: 'a', repo: 'x', brief: 'b', for: `wt:${reg.trapId}` })).toBe(true);
-    expect(skip({ id: 'a', repo: 'x', brief: 'b', for: 'wt:gone' })).toBe(true); // sticky even orphaned
+    const orphanedButStillSticky = { id: 'a', repo: 'x', brief: 'b', for: 'wt:gone' };
+    expect(skip(orphanedButStillSticky)).toBe(true);
     expect(daemonSkip([], 90_000)({ id: 'a', repo: 'x', brief: 'b', for: 'wt:gone' })).toBe(true);
   });
 
@@ -347,11 +348,11 @@ describe('orphaned addressed bait', () => {
   it('surfaces once as a helm notice instead of falling to the daemon', () => {
     enqueue({ id: 'orphan-1', repo: 'web', brief: 'x', for: 'wt:gone' });
     noticeOrphanedBait();
-    noticeOrphanedBait(); // deduped
+    noticeOrphanedBait();
     const orphans = listNotices().filter((n) => n.kind === 'bait-orphaned');
     expect(orphans).toHaveLength(1);
     expect(orphans[0]!.refId).toBe('orphan-1');
-    expect(pendingIds('work')).toEqual(['orphan-1']); // still queued — the helm decides
+    expect(pendingIds('work')).toEqual(['orphan-1']);
   });
 
   it('bait addressed to a live trap raises nothing', () => {
@@ -556,8 +557,9 @@ describe('releaseCatch and the ghost-trap sweep', () => {
     const reg = trap('s1', 'web');
     const first = sweepGhostTraps(1000, Date.now() + 60_000);
     expect(first).toEqual([{ trapId: reg.trapId, defective: true }]);
-    expect(readTrap(reg.trapId)).toBeDefined(); // registration stays — the address keeps protecting its bait
-    expect(sweepGhostTraps(1000, Date.now() + 120_000)).toEqual([]); // deduped
+    expect(readTrap(reg.trapId)).toBeDefined();
+    const dedupedLaterSweep = sweepGhostTraps(1000, Date.now() + 120_000);
+    expect(dedupedLaterSweep).toEqual([]);
     expect(listNotices().filter((n) => n.kind === 'trap-defective')).toHaveLength(1);
   });
 
@@ -572,11 +574,11 @@ describe('releaseCatch and the ghost-trap sweep', () => {
     const reg = caughtTrap('s1', 'w1');
     const claimAt = Date.parse(readStatusLog('w1', 'work')[0]!.at);
     const beatAt = Date.parse(reg.heartbeatAt);
-    // The claim entry is never newer than the heartbeat written with it.
     expect(claimAt).toBeLessThanOrEqual(beatAt);
     const ttl = 120_000;
-    expect(sweepGhostTraps(ttl, beatAt + ttl)).toEqual([]); // still inside the TTL
-    expect(sweepGhostTraps(ttl, beatAt + ttl + 1)).toEqual([{ trapId: reg.trapId, requeued: 'w1' }]);
+    const lastMomentInsideTtl = beatAt + ttl;
+    expect(sweepGhostTraps(ttl, lastMomentInsideTtl)).toEqual([]);
+    expect(sweepGhostTraps(ttl, lastMomentInsideTtl + 1)).toEqual([{ trapId: reg.trapId, requeued: 'w1' }]);
   });
 
   it('a fresh status report keeps a stale-heartbeat trap out of the sweep', () => {
@@ -678,7 +680,6 @@ describe('soak beat (post-tool hook liveness)', () => {
     const ttl = 120_000;
     const beatAt = Date.parse(reg.heartbeatAt) + 100_000;
     beatTrap({ cwd: reg.worktree, toolName: 'Bash', now: beatAt });
-    // Heartbeat and claim entry are both past the TTL; the beat is not.
     expect(sweepGhostTraps(ttl, beatAt + ttl)).toEqual([]);
     expect(readTrap(reg.trapId)).toBeDefined();
     expect(sweepGhostTraps(ttl, beatAt + ttl + 1)).toEqual([{ trapId: reg.trapId, requeued: 'w1' }]);

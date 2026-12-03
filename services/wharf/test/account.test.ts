@@ -17,7 +17,6 @@ async function call(path: string, body?: unknown, token = pat, idempotency = `ke
   });
 }
 async function issueBoat(body: unknown, idempotency = `issue-${++key}`) {
-  // Test fixture drives the private issuer used after device approval, not HTTP.
   const result = JSON.parse(await env.ACCOUNTS.getByName('a').handle(JSON.stringify({ account: 'a', helm: true, personId: 'a', token: pat,
     method: 'POST', path: 'boats', key: idempotency, body })));
   return Response.json(result.value, { status: result.status });
@@ -35,7 +34,6 @@ async function claim(token: string, worker = 'worker', retryKey?: string) {
   expect(res.status).toBe(200); return res.json<{ dispatch: { id: string }; epoch: number; token: string }>();
 }
 async function setGrants(id: string, permissions: unknown) {
-  // Fixture only: the public grant-editing route does not exist.
   const selected = boatPermissions(permissions, false);
   await runInDurableObject(env.ACCOUNTS.getByName('a'), async (_instance: Account, state) => {
     state.storage.sql.exec('INSERT OR REPLACE INTO boat_permissions VALUES (?,?)', id, JSON.stringify(selected));
@@ -44,12 +42,10 @@ async function setGrants(id: string, permissions: unknown) {
 }
 beforeEach(async () => {
   await authFixtures();
-  // New pool shares storage across tests: explicitly delete only test DO data.
   const stub = env.ACCOUNTS.getByName('a');
   await runInDurableObject(stub, async (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'event_details', 'dispatches', 'reports', 'events', 'idem', 'recoveries', 'claims', 'catch_context', 'messages', 'assistance_results', 'assistance_stops', 'files']) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key!='generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
     state.storage.sql.exec('INSERT OR IGNORE INTO meta VALUES (?,?)', 'generation', crypto.randomUUID());
   });
@@ -116,7 +112,6 @@ it('local Workers end-to-end: helm enqueues, boat claims, agent renews/uploads/r
   const file = await agent.upload('e2e', 'report.md', new TextEncoder().encode('# Result\n\nBuilt safely.'), 'upload');
   const cursor = (await helm.events()).cursor;
   await agent.report('e2e', { verb: 'done', note: 'finished', evidence: { files: [file], prUrls: ['https://github.com/test/repo/pull/1'] } }, 'finish');
-  // The helm's wait hears this on its socket; here, the events after its cursor.
   const wake = await helm.events(cursor); expect(wake.events.some((e) => e.kind === 'done' && e.dispatchId === 'e2e')).toBe(true);
   const [view] = await helm.list(); expect(view.state).toBe('done'); expect(view.status?.evidence?.files).toEqual([file]);
 });
@@ -177,7 +172,6 @@ it('revocation is immediate for boats, while issued agent leases end at their no
   const m = await boat(); await enqueue(); const receipt = await claim(m.token);
   expect((await call(`boats/${m.id}/revoke`, {})).status).toBe(200);
   expect((await call('workers/renew', { worker: 'worker' }, m.token)).status).toBe(401);
-  // A revoked boat cannot extend its agent's original deadline.
   expect((await call('dispatches/dispatch/report', { verb: 'working' }, receipt.token)).status).toBe(200);
 });
 it('expired and stale epochs cannot report; recovery preserves a result without finalising the replacement', async () => {
@@ -330,7 +324,6 @@ it('steering layers imply lower layers while work remains independent', async ()
   for (const token of [read.token, work.token]) {
     for (const [path, body] of [['helm/take', { session: 'helm', take: true }], ['helm/renew', {}], ['helm/release', {}], ['dispatches', { id: 'blocked' }], ['dispatches/dispatch/messages', { text: 'blocked' }], ['dispatches/dispatch/cancel', {}]] as const) expect((await call(path, body, token)).status).toBe(403);
   }
-  // Knowing the current session ID does not inherit another principal's seat.
   expect((await call('helm/take', { session: 'helm' }, helm.token)).status).toBe(409);
   expect((await call('helm/take', { session: 'helm', take: true }, helm.token)).status).toBe(200);
   expect((await call('helm/renew', {}, helm.token)).status).toBe(200);
@@ -363,17 +356,14 @@ it('validates permissions, requires explicit admin confirmation, and rejects rep
   expect((await call('helm/take', { session: 'helm', take: true }, m.token)).status).toBe(200);
   const input = { id: 'dispatch', repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'work' };
   expect((await call('dispatches', input, m.token, 'formerly-allowed')).status).toBe(200);
-  // Revoking the steering layer also removes its implied read authority.
   await setGrants(m.id, ['work']);
   expect((await call('dispatches', input, m.token, 'formerly-allowed')).status).toBe(403);
   expect((await call('helm/renew', {}, m.token)).status).toBe(403);
   expect((await call('events', undefined, m.token)).status).toBe(403);
   expect((await call('dispatches', undefined, m.token)).status).toBe(403);
-  // An explicit lower layer restores only read, not helm.
   await setGrants(m.id, ['work', 'read']);
   expect((await call('dispatches', undefined, m.token)).status).toBe(200);
   expect((await call('helm/renew', {}, m.token)).status).toBe(403);
-  // Job authority remains scoped to its epoch, but cannot extend a removed work grant.
   const receipt = await claim(m.token);
   await setGrants(m.id, []);
   expect((await call('workers/renew', { worker: 'worker' }, m.token)).status).toBe(403);
@@ -450,10 +440,8 @@ describe('idem records', () => {
     await sql("UPDATE idem SET at=? WHERE key='first'", expired);
     expect((await renew('second')).status).toBe(200);
     expect(await keys()).toEqual(['second']);
-    // A fresh record stays: only what's past the window goes.
     expect((await renew('third')).status).toBe(200);
     expect(await keys()).toEqual(['second', 'third']);
-    // Past the window, the same key runs as a new command.
     await sql("UPDATE idem SET at=? WHERE key='second'", expired);
     expect((await renew('fourth')).status).toBe(200);
     expect(await keys()).toEqual(['third', 'fourth']);

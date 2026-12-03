@@ -5,50 +5,27 @@ import { decisionOf, dispatchDetail, reportOf, wharfFileUrl, wharfSnapshot } fro
 import type { DispatchView, WharfDetail, WharfDocument, WharfGlass } from '../wharf-model.js';
 import { viewerDevice } from '../../../core/src/viewer-device.js';
 
-/**
- * The hosted glass's backend: the wharf's cookie-only browser API on the
- * glass's own origin (/api/glass*). It reads the account and its jobs,
- * projects them onto the local glass's snapshot (wharf-snapshot.ts), and maps
- * the glass's writes onto the wharf's routes. The page never holds a boat or
- * dispatch credential: every request is same-origin with the session cookie,
- * and every write carries a fresh Idempotency-Key.
- */
-
-/**
- * What the wharf fills: no PRs, stacks, grants, TODOs, notices, stats or
- * settings, and none of the local-only actions. It adds the account's boats,
- * messages and cancellation from a job, dismissing a review, and
- * acknowledging a clicked lob on the wharf, where every boat reads the ack.
- */
 export const WHARF_CAPABILITIES: GlassCapabilities = {
   tabs: ['deck', 'helm', 'dispatches', 'traps', 'boats', 'reviews', 'reports'],
   actions: new Set(['thread-message', 'message-helm', 'cancel', 'review-dismiss', 'review-mute', 'review-unmute', 'attention-ack']),
   daemon: false,
 };
 
-/** The wharf backend, and the account it last read (the hosted glass's boats and human requests). */
 export interface WharfBackend extends GlassBackend {
   account(): WharfGlass | undefined;
 }
 
-/**
- * Marks the page as able to write. The shared UI holds back a write when the
- * snapshot has no token; the wharf authorizes each write by its cookie and
- * exact Origin instead, so this value is never sent.
- */
 const WRITES_BY_COOKIE = 'wharf-session';
 
-/** The largest Markdown the glass reads inline, as the hosted glass always has. */
 const MARKDOWN_LIMIT = 65536;
 
+const WAKE_SOCKET_FALLBACK_POLL_MS = 15_000;
+
 export interface WharfBackendOptions {
-  /** The wharf refused the session (401, or 403 for an account it does not admit): the host shows sign-in. */
   onSignedOut?: (status: 401 | 403) => void;
-  /** The clock; tests pass a fixed one. */
   now?: () => number;
 }
 
-/** A wharf answer: its status, and its JSON body when it sent one. */
 interface WharfAnswer<T> {
   ok: boolean;
   status: number;
@@ -60,9 +37,7 @@ export function createWharfBackend(options: WharfBackendOptions = {}): WharfBack
   let glass: WharfGlass | undefined;
   let jobs: DispatchView[] = [];
   const conversations = new Map<string, import('@lobstah/core').ThreadView>();
-  /** Decision Markdown read so far, by file id. Wharf files never change, so each is read once. */
   const texts = new Map<string, string>();
-  /** The last detail read per job, for its files' URLs. */
   const details = new Map<string, WharfDetail>();
 
   async function call<T>(path: string, init: RequestInit = {}): Promise<WharfAnswer<T>> {
@@ -78,14 +53,12 @@ export function createWharfBackend(options: WharfBackendOptions = {}): WharfBack
     return { ok: response.ok, status: response.status, body };
   }
 
-  /** A read that must succeed: the snapshot's own parts. */
   async function need<T>(path: string): Promise<T> {
     const answer = await call<T>(path);
     if (!answer.ok || answer.body === undefined) throw new Error(`${path} answered ${answer.status}`);
     return answer.body;
   }
 
-  /** A write: JSON, same-origin, with a fresh idempotency key. Its verdict is the glass's {ok, reason}. */
   async function post(path: string, body: unknown): Promise<GlassWrite<GlassVerdict>> {
     const answer = await call<GlassVerdict>(path, {
       method: 'POST',
@@ -103,16 +76,13 @@ export function createWharfBackend(options: WharfBackendOptions = {}): WharfBack
     return response.text();
   }
 
-  /** Read the Markdown of standing decisions not read yet. A file that fails is retried on the next poll. */
   async function decisionTexts(docs: readonly WharfDocument[]): Promise<void> {
     const unread = docs.filter((d) => d.kind === 'decision' && d.markdown && !texts.has(d.markdown.id));
     await Promise.all(
       unread.map(async (d) => {
         try {
           texts.set(d.markdown!.id, await markdown('documents', d.id, d.markdown!));
-        } catch {
-          // the card shows its title and options until the detail reads
-        }
+        } catch {}
       }),
     );
   }
@@ -130,11 +100,9 @@ export function createWharfBackend(options: WharfBackendOptions = {}): WharfBack
 
   return {
     capabilities: WHARF_CAPABILITIES,
-    // The wake socket reads at once on a hint; the poll is the floor.
-    pollMs: 15000,
+    pollMs: WAKE_SOCKET_FALLBACK_POLL_MS,
     account: () => glass,
     async poll() {
-      // The wharf sends no ETag; its wake socket and the 15 s poll say when to read again.
       return { kind: 'snapshot', snapshot: await load(), etag: null };
     },
     snapshot: load,
@@ -214,12 +182,10 @@ export function createWharfBackend(options: WharfBackendOptions = {}): WharfBack
           ...(p.text ? { text: p.text } : {}),
         })) as GlassWrite<T>;
       }
-      // Opening a decision or report is reading it: the wharf records that once, for every boat and the glass.
       if (kind === 'decision-viewed' || kind === 'report-viewed') {
         if (doc(p.key ?? '')?.ack) return { ok: true, status: 200, body: { ok: true } as T };
         return (await post(documentPath(p.key, 'ack'), {})) as GlassWrite<T>;
       }
-      // A message waits for the live helm to receipt it; a cancel fences the job's worker at once.
       if (kind === 'message')
         return (await post('/api/glass/requests', {
           id: crypto.randomUUID(),
@@ -229,7 +195,6 @@ export function createWharfBackend(options: WharfBackendOptions = {}): WharfBack
         })) as GlassWrite<T>;
       if (kind === 'cancel')
         return (await post(`/api/glass/dispatches/${encodeURIComponent(p.dispatch ?? '')}/cancel`, {})) as GlassWrite<T>;
-      // A clicked lob: a document is acked as seen; a job's question or landing on the status it showed.
       if (kind === 'attention-ack') {
         const item = (payload as { items?: Array<{ key?: string; stateHash?: string }> } | undefined)?.items?.[0];
         const key = item?.key ?? '';
@@ -246,7 +211,6 @@ export function createWharfBackend(options: WharfBackendOptions = {}): WharfBack
         const done = await post(`/api/glass/dispatches/${encodeURIComponent(job.id)}/ack`, { at: job.status.at });
         return { ok: done.ok, status: done.status, body: (done.ok ? { ok: true, acked } : done.body) as T };
       }
-      // The boat that drafted the review dismisses it; the wharf never touches GitHub.
       if (['review-dismiss', 'review-mute', 'review-unmute'].includes(kind))
         return (await post('/api/glass/requests', { id: crypto.randomUUID(), kind, document: p.key })) as GlassWrite<T>;
       return refused<T>('This is not available on the wharf.');
@@ -290,7 +254,6 @@ export function createWharfBackend(options: WharfBackendOptions = {}): WharfBack
   };
 }
 
-/** A write the wharf does not take, refused before it leaves the page. */
 function refused<T extends GlassVerdict>(reason: string): GlassWrite<T> {
   return { ok: false, status: 400, body: { ok: false, reason } as T };
 }

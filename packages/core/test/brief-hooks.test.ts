@@ -42,7 +42,6 @@ describe('[repos.<key>.hooks.brief]', () => {
     for (const kind of BRIEF_KINDS) {
       expect(withBriefHooks('Repair it. Push.', cfg, 'web', kind)).toBe(`Repair it. Push.\n\nThen run the ${kind} step.\n\nFinally, run /pr-refresh.`);
     }
-    // A blank hook is none; an unknown key is ignored.
     expect(cfg.repos.api!.hooks).toBeUndefined();
     expect(withBriefHooks('Repair it. Push.', cfg, 'api', 'checks')).toBe('Repair it. Push.');
     expect(withBriefHooks('Repair it. Push.', cfg, undefined, 'rebase')).toBe('Repair it. Push.');

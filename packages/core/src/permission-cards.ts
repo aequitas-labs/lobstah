@@ -6,7 +6,6 @@ import { trapBySession } from './soak.js';
 import { readStatusLog } from './status.js';
 import { storedDescriptor } from './queue.js';
 
-/** Harness lifecycle fields used to retire a permission card, without retaining tool output. */
 export interface PermissionCardEvent {
   session_id?: string;
   hook_event_name?: string;
@@ -18,7 +17,6 @@ export interface PermissionCardEvent {
   tool_calls?: Array<{ tool_use_id?: string; tool_name?: string; tool_input?: unknown }>;
 }
 
-/** Recognize automatic requests, including cards written before call identities were stored. */
 function waitsForTool(ask: PermissionAsk): boolean {
   return (
     !ask.helm &&
@@ -29,7 +27,6 @@ function waitsForTool(ask: PermissionAsk): boolean {
   );
 }
 
-/** Match one completed call without retiring other parallel calls in the same session. */
 function matchesCall(ask: PermissionAsk, event: PermissionCardEvent): boolean {
   if (ask.call?.id && event.tool_use_id) return ask.call.id === event.tool_use_id;
   if (!event.tool_name || !ask.tool) return false;
@@ -49,7 +46,6 @@ function matchesCall(ask: PermissionAsk, event: PermissionCardEvent): boolean {
   return ask.call !== undefined;
 }
 
-/** Withdraw a card if it still stands; an answer that already won stays recorded. */
 function retireCard(card: DecisionMeta, reason: string): void {
   try {
     withdrawDecision(card.key, reason);
@@ -59,14 +55,12 @@ function retireCard(card: DecisionMeta, reason: string): void {
   }
 }
 
-/** Retire automatic cards at call completion, denial, batch completion, or the end of their turn. */
 export function settlePermissionCards(event: PermissionCardEvent): string[] {
   if (!event.session_id) return [];
   const endedTurn = ['Stop', 'SessionEnd', 'UserPromptSubmit'].includes(event.hook_event_name ?? '');
   const endedCall = ['PostToolUse', 'PostToolUseFailure', 'PermissionDenied'].includes(event.hook_event_name ?? '');
   const endedBatch = event.hook_event_name === 'PostToolBatch';
   const startingTurn = event.hook_event_name === 'PreToolUse' && event.turn_id;
-  // Ordinary pre-tool checks and permission requests leave every pending call in place.
   if (!endedTurn && !endedCall && !endedBatch && !startingTurn) return [];
   const retired: string[] = [];
   for (const card of standingDecisions()) {
@@ -83,7 +77,6 @@ export function settlePermissionCards(event: PermissionCardEvent): string[] {
   return retired;
 }
 
-/** Retire cards after their dispatch resumes or finishes, or their automatic request loses its session. */
 export function reconcilePermissionCards(): string[] {
   const retired: string[] = [];
   for (const card of standingDecisions()) {

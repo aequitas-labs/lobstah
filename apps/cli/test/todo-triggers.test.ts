@@ -12,7 +12,6 @@ const SESSION = 'todo-trigger-helm';
 let home: string;
 let ghStub: string;
 
-/** Cross-platform `gh pr view` responses, intercepted before executable lookup. */
 const fakeGh = (state: string): void => {
   fs.writeFileSync(path.join(home, 'gh-view.json'), JSON.stringify({ state, isDraft: false, headRefOid: 'abc', statusCheckRollup: [] }));
 };
@@ -39,8 +38,6 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-todo-trigger-cli-'));
   process.env.LOBSTAH_HOME = home;
   ghStub = path.join(home, 'gh-stub.cjs');
-  // A shell script on PATH is not executable by Windows spawnSync. Stub the
-  // Node subprocess boundary so no platform can fall through to the real gh.
   fs.writeFileSync(ghStub, `
     const childProcess = require('node:child_process');
     const originalSpawn = childProcess.spawnSync;

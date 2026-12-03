@@ -20,7 +20,6 @@ afterEach(() => {
   removeTempDir(home);
 });
 
-/** A legacy Claude registration with no captured harness process. */
 function legacyTrap(): TrapRegistration {
   const worktree = path.join(home, 'checkout');
   fs.mkdirSync(worktree);

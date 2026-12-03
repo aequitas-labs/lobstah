@@ -6,7 +6,6 @@ import { html } from '../html.js';
 import { Button } from './button.js';
 import { StatusChip } from './prs.js';
 
-/** One saved call. Debounced text writes stay ordered, including edits made during a save. */
 function DecisionAnswer({
   review,
   decision,
@@ -88,7 +87,6 @@ function DecisionAnswer({
   </fieldset>`;
 }
 
-/** Chris's calls sit above findings; any unsaved edit keeps the post action disabled. */
 export function ReviewDecisions({ review, onSaving }: { review: GlassReview; onSaving: (saving: boolean) => void }) {
   const [pending, setPending] = useState<Record<string, boolean>>({});
   useEffect(() => onSaving(Object.values(pending).some(Boolean)), [pending]);

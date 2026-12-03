@@ -6,7 +6,6 @@ import { configPath, reviewAutomationCutoff, DEFAULT_ATTENTION_KINDS, loadConfig
 import { loadPickupConfig, pickupPlan } from '@lobstah/pick';
 import { installService } from './service.js';
 
-/** Change only the reviews keys and attention list, retaining comments and unrelated tables. */
 export function writeReviewMode(mode: string, identity?: string, opts: { repo?: string; publish?: boolean } = {}): void {
   if (!(REVIEW_MODES as readonly string[]).includes(mode)) throw new Error('reviews mode must be notify, on-demand, auto-draft, or auto-review');
   if (opts.repo && !loadConfig().repos[opts.repo]) throw new Error('unknown review repo');
@@ -94,7 +93,6 @@ export async function setupReviews(
   log(JSON.stringify({ reviews: login, mode: 'notify', installed }));
 }
 
-/** Fresh heartbeat plus a live process; an installed unit alone is not running. */
 export function pickRunning(now = Date.now()): boolean {
   try {
     const beat = JSON.parse(fs.readFileSync(path.join(path.dirname(configPath()), 'pick.json'), 'utf8'));

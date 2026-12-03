@@ -26,12 +26,6 @@ import {
 import type { RunAttempt, RunState } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Finished runs leave the glass: a run card stands for RUN_DONE_GRACE_MS
- * after its run ends, so its result can be read, then it's withdrawn and
- * listed under Recent runs. Its history is pruned after the retention.
- */
-
 const NOW = Date.parse('2026-11-12T12:00:00Z');
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -48,7 +42,6 @@ afterEach(() => {
 });
 
 let attempts = 0;
-/** A run card, with an attempt in `state` that ended `endedAgo` ms before NOW (none when undefined). */
 function runCard(title: string, state?: RunState, endedAgo = 0): string {
   const scriptFile = path.join(home, `${title.replace(/\W/g, '')}.sh`);
   fs.writeFileSync(scriptFile, 'echo harmless\n');
@@ -135,7 +128,6 @@ describe('pruning run history', () => {
     expect(pruneRunHistory(14, NOW)).toMatchObject({ attempts: 1, cards: 1 });
     expect(fs.existsSync(archivedDecisionDir(old)!)).toBe(false);
     const receipt = readRecordArchive(old)!;
-    // Relative paths: GNU tar on Windows reads a drive letter as a remote host.
     const bundle = `archive/${receipt.bundle}`;
     const files = execFileSync('tar', ['-tzf', bundle], { cwd: home, encoding: 'utf8' });
     const output = files.split(/\r?\n/).find((file) => file.endsWith('/output.log'))!;

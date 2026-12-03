@@ -208,7 +208,6 @@ describe('the grounds lock', () => {
 describe('a repeating todo', () => {
   const NY = 'America/New_York';
   const daily = { cadence: 'daily', at: '09:00' } as const;
-  /** Thursday 09:00 in New York, and that same time on later days. */
   const THU_9AM = Date.parse('2026-11-05T14:00:00Z');
   const at9 = (days: number) => THU_9AM + days * DAY;
   const series = (every: TodoRecurrence = daily, dueAt = at9(0)) =>

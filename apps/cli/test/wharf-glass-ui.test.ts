@@ -6,14 +6,6 @@ import { GLASS_SCRIPT, GLASS_CSS } from '../../../services/wharf/src/glass-page.
 import { snapshot, jobs, detail, markdown } from './fixtures/wharf-glass.js';
 import { attachCommand, resume } from '../../../services/wharf/glass/src/model.js';
 
-/**
- * The hosted glass: GitHub sign-in around the shared glass on the wharf
- * backend. Its views are the local glass's own components; these tests pin
- * what is the host's (sign-in, sign-out, the wake hint, boats, boat approval,
- * the links boats hand out) and the browser boundary: cookie-only,
- * same-origin, an idempotency key on every write, no bearer and no helm seat.
- */
-
 let windows: Window[] = [];
 const stopFeedbackTimers: Array<() => void> = [];
 afterEach(async () => {
@@ -103,7 +95,6 @@ async function page(path = '/', signedOut = false, data: Data = {}) {
         headers: (init.headers ?? {}) as Record<string, string>,
         credentials: init.credentials,
       });
-    // Sign-in answers a signed-out page; the fixture sends it back to the same document.
     if (path === '/api/auth/sign-in/social') {
       record();
       return Response.json({ url: window.location.href });
@@ -215,7 +206,6 @@ it('badges only open account decisions, updates on existing polls, and clears on
 
 it("the phone menu lists the boats' fleet chips and signs out", async () => {
   const g = await page('/');
-  // Menu shows only its icon; its name is its aria-label.
   await g.click('.bottombar button[aria-label="Menu"]');
   expect(g.text('#phone-menu')).toContain('Boats');
   expect(g.text('#phone-menu')).toContain('helm');
@@ -238,7 +228,6 @@ it('opens a cookie-only lobstah.2 socket, refreshes on pushed events, retains po
   expect(g.sockets).toHaveLength(1);
   expect(String(g.sockets[0]!.url)).toBe('wss://glass.test/api/glass/wake');
   expect(g.sockets[0]!.protocol).toBe('lobstah.2');
-  // A pong or an unknown message reads nothing; pushed events refresh the page.
   let reads = g.reads.length;
   g.sockets[0]!.onmessage?.({ data: 'pong' });
   g.sockets[0]!.onmessage?.({ data: '{"type":"wake"}' });
@@ -270,7 +259,6 @@ it("renders the wharf in the local glass's own views and tabs", async () => {
     'reviews',
     'reports',
   ]);
-  // The local glass's header, deck sections and footer; no daemon, PRs or local-only commands on a wharf.
   expect(g.doc.querySelector('.headerline h1')?.textContent).toContain('spyglass');
   expect(g.text('.chips')).toContain('helm live');
   expect(g.text('.chips')).not.toContain('daemon');
@@ -334,7 +322,6 @@ it('renders decisions as safe elements, requests only their own attachment image
   expect(g.writes).toContainEqual(
     expect.objectContaining({ path: '/api/glass/documents/card/answer', body: { option: 'Keep it small', text: 'Go ahead' } }),
   );
-  // The wharf takes no files: the answer offers none.
   expect(g.doc.querySelector('.dmodal .dattach')).toBeNull();
 });
 
@@ -367,14 +354,12 @@ it('leaves helm messaging out of dispatch details', async () => {
 it('boats show repos and check-in, no edit/grant controls; revoke and delete each require confirmation', async () => {
   const g = await page('/#boats');
   expect(g.doc.querySelector('#boats .page-head h1')?.textContent).toBe('Boats');
-  // The card shows the boat's access and age; a tap shows its repos, last check-in and trap request.
   expect(g.text('#boats')).not.toContain('github.com/aequitas-labs/lobstah');
   (g.doc.querySelector('#boats .card') as unknown as HTMLElement).click();
   await g.settle();
   expect(g.text('#boats')).toContain('last check-in');
   expect(g.text('#boats')).toContain('github.com/aequitas-labs/lobstah');
   expect(Array.from(g.doc.querySelectorAll('#boats button')).some((b) => /edit|grant|rename/i.test(b.textContent ?? ''))).toBe(false);
-  // Access in the approval page's words.
   expect(g.text('#boats')).toContain('Work, see and steer');
   expect(g.text('#boats')).not.toContain('work + helm');
   await g.click('#boats button', 'revoke…');
@@ -406,24 +391,20 @@ it('a boat card shows its name and state chip, then its access and age; a revoke
   ]);
   expect(line(cards[0]!, '.boat-permissions')).toBe('Work, see and steer');
   expect(line(cards[0]!, '.boat-details')).toMatch(/Last check-in\d+\w ago/);
-  // Asleep is a grey chip, with no status edge.
   expect(cards[0]!.querySelector('.gchip')!.className).toBe('gchip dim');
   expect(cards[0]!.className).not.toContain('gcard-edge');
-  // Its actions are a line of their own, its last, below the access.
   const actions = (c: Element) => Array.from(c.querySelectorAll('.gactions button')).map((b) => b.textContent);
   expect(actions(cards[0]!)).toEqual(['revoke…']);
   expect(cards[0]!.querySelector('.gcontext .gaction')).toBeNull();
   expect(cards[0]!.lastElementChild!.className).toBe('gline gactions');
   expect(cards[2]!.className).toContain('quiet');
   expect(cards[2]!.querySelector('.gactions')).toBeNull();
-  // revoke… never expands the card; a tap or Enter does.
   await g.click('#boats .card button', 'revoke…');
   expect(cards[0]!.getAttribute('aria-expanded')).toBe('false');
   cards[1]!.dispatchEvent(new g.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as unknown as Event);
   await g.settle();
   const opened = g.doc.querySelectorAll('#boats .card')[1]!;
   expect(opened.getAttribute('aria-expanded')).toBe('true');
-  // Opened, its details sit above its actions, which stay its last line.
   expect(opened.lastElementChild!.className).toBe('gline gactions');
   expect(opened.lastElementChild!.previousElementSibling!.className).toBe('gmore');
 });
@@ -491,7 +472,6 @@ it("opens a report's link in the sheet and its own page alike, reads its Markdow
   expect(acks).toEqual([expect.objectContaining({ path: '/api/glass/documents/report/ack', body: {}, credentials: 'same-origin' })]);
   expect(acks[0]!.headers['Idempotency-Key']).toBeTruthy();
   expect(acks[0]!.headers.Authorization).toBeUndefined();
-  // The local glass's ack command runs on a daemon; the wharf page acks by opening.
   expect(g.text('.reportview')).not.toContain('lobstah attention ack');
 });
 
@@ -502,7 +482,6 @@ it('says so when a link names nothing on this wharf, and reads no file for it', 
   const job = await page('/#job/another');
   expect(job.doc.querySelector('#overlay.open')).toBeNull();
   expect(job.reads.some((r) => r.endsWith('/detail'))).toBe(false);
-  // Anything that is not a view or an item is the deck, with nothing open.
   const other = await page('/#decision/../boats');
   expect(other.doc.querySelector('#overlay.open')).toBeNull();
   expect(other.activeTab()).toBe('deck');
@@ -573,10 +552,8 @@ it('lists reviews in their own tab, waiting ones first; a card opens the review 
   expect(g.text('#reviews')).toContain('acme/web#7 Add the thing');
   expect(g.text('#reviews')).toContain('acme/web#8 Add the thing');
   expect(g.text('#reviews').indexOf('#7 Add')).toBeLessThan(g.text('#reviews').indexOf('#8 Add'));
-  // Boat actions stay behind the card menu; Open remains available on each card.
   const buttons = Array.from(g.doc.querySelectorAll('#reviews .gactions button')).map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim());
   expect(buttons).toEqual(['More actions', 'More actions']);
-  // Each card names its source with the GitHub logo.
   expect(Array.from(g.doc.querySelectorAll('#reviews .srclogo')).map((b) => b.getAttribute('aria-label'))).toEqual(['GitHub', 'GitHub']);
   const reviewCards = Array.from(g.doc.querySelectorAll('#reviews .rv-card'));
   (reviewCards[0]!.querySelector('.gactions button[aria-label="More actions"]') as unknown as HTMLElement).click();
@@ -674,7 +651,6 @@ it('shows a linked Slack with when it was linked, the kinds it sends with Save, 
   expect(boxes).toEqual([['Decisions and questions', true], ['Permissions', true], ['PRs and reviews', true], ['Jobs and reports', false], ['Notices', false]]);
   expect((g.find('button', 'Disconnect Slack') as HTMLButtonElement).disabled).toBe(false);
   expect(slack.textContent).not.toContain('Save grounds');
-  // Save waits for a change, then sends the groups left on.
   expect((g.find('button', 'Save') as HTMLButtonElement).disabled).toBe(true);
   (g.find('label', 'Permissions')!.querySelector('input') as HTMLInputElement).click();
   await g.settle();

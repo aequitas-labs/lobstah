@@ -41,7 +41,6 @@ const snooze = async (g: GlassDom, id: number) => {
   (row(g, id).querySelector('.todo-schedule-open') as HTMLButtonElement).click();
   await g.settle();
 };
-/** Touches exercise the row's real gesture handler without asserting its CSS. */
 const swipe = async (g: GlassDom, root: Element, from: [number, number], to: [number, number]) => {
   for (const [type, point, property] of [
     ['touchstart', from, 'touches'],
@@ -268,7 +267,6 @@ describe('the Deck preview', () => {
 });
 
 describe('the count', () => {
-  // 25 open and 50 done since 04:00, as Chris's glass had: the count is of the 25.
   const mix = () => [
     ...Array.from({ length: 50 }, (_, i) => todo({ id: i + 1, done: true })),
     ...Array.from({ length: 25 }, (_, i) => todo({ id: 51 + i })),

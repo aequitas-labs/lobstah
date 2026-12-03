@@ -9,7 +9,6 @@ const message = { text: 'Decision: Ship it?', blocks: [], unfurl_links: false as
 afterEach(() => vi.restoreAllMocks());
 
 it('calls the runtime’s own fetch, so workerd never refuses it as an illegal invocation', async () => {
-  // No fetcher and no mock: the real global fetch, aimed at a port nothing listens on.
   const outcome = await new SlackApi('xoxb-test', undefined, 'http://127.0.0.1:9/api/').post('D1', message);
   expect(outcome.kind).toBe('unknown');
   expect(outcome).not.toMatchObject({ reason: 'TypeError' });
@@ -36,7 +35,6 @@ it('reads a reaction’s reply, which names no message: done, already there, or 
   expect(bodies).toEqual([{ channel: 'D1', timestamp: '1700000000.000100', name: 'star' }]);
   expect(await new SlackApi('xoxb-test', reply({ ok: false, error: 'already_reacted' })).react('D1', '1.2', 'star')).toEqual({ kind: 'sent', ts: '1.2' });
   expect(await new SlackApi('xoxb-test', reply({ ok: false, error: 'missing_scope', needed: 'reactions:write' })).react('D1', '1.2', 'star')).toEqual({ kind: 'refused', reason: 'missing_scope' });
-  // A post's reply must still name its message.
   expect((await new SlackApi('xoxb-test', reply({ ok: true })).post('D1', message)).kind).toBe('later');
 });
 

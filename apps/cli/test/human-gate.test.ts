@@ -30,7 +30,6 @@ const URL = 'https://github.com/acme/web/pull/17';
 const KEY = 'pr:acme/web#17';
 const GATE = 'owner approval';
 const SETTLED = '[watch]\nrepairSettleSecs = 0\n';
-/** The latest runs still fail, as the repairer re-reads them. */
 const stillFailing = {
   readChecks: (p: PrRecord) => ({ headSha: p.headSha, checks: (p.failingChecks ?? []).map((c) => ({ name: c.name, outcome: 'failed' as const })) }),
 };
@@ -70,7 +69,6 @@ function queued(): Descriptor[] {
     .map((f) => JSON.parse(fs.readFileSync(path.join(laneDirs(lane).queue, f), 'utf8')) as Descriptor));
 }
 
-/** Observe the PR `n` times and run the repairer after each observation. Returns the repairs started. */
 function observeAndRepair(pr: PrEvidence, n: number): number {
   let started = 0;
   for (let i = 0; i < n; i++) {
@@ -80,7 +78,6 @@ function observeAndRepair(pr: PrEvidence, n: number): number {
   return started;
 }
 
-/** Finish the repair in flight, as its worker would. */
 function finishRepair(gates: string[] = []): string {
   const id = readPr(KEY)!.repair!.dispatchId!;
   if (gates.length) recordReportedGates(id, 'chore', gates, URL);
@@ -104,7 +101,6 @@ describe('human gates in the daemon repair path', () => {
   it('a PR whose only red check is a human gate gets at most one repair dispatch', () => {
     expect(observeAndRepair(red([GATE]), 2)).toBe(1);
     finishRepair();
-    // Many more observations of the unchanged commit fork nothing.
     expect(observeAndRepair(red([GATE]), 6)).toBe(0);
     expect(queued()).toHaveLength(1);
     expect(readPr(KEY)?.repair).toMatchObject({ status: 'waiting', heldBy: 'repaired', checks: [GATE] });
@@ -118,7 +114,6 @@ describe('human gates in the daemon repair path', () => {
     expect(observeAndRepair(red([GATE]), 3)).toBe(0);
     expect(readPr(KEY)?.repair).toMatchObject({ status: 'waiting', heldBy: 'human-gate' });
     expect(readPr(KEY)?.repair?.reason).toContain(GATE);
-    // The gate is the PR's, not the commit's: a new head forks nothing for it either.
     expect(observeAndRepair(red([GATE], NEXT), 3)).toBe(0);
     expect(queued()).toHaveLength(1);
   });
@@ -146,14 +141,12 @@ describe('human gates in the daemon repair path', () => {
     finishRepair();
     expect(observeAndRepair(red(['test']), 4)).toBe(0);
     expect(readPr(KEY)?.repair?.reason).toContain(`one repair round per check and commit: test had a round at ${SHA.slice(0, 7)}`);
-    // Another check fails on the same commit: it gets its own round.
     expect(observeAndRepair(red(['test', 'lint']), 1)).toBe(1);
     const latest = queued().find((d) => d.id === readPr(KEY)?.repair?.dispatchId)!;
     expect(latest.brief).toContain('- lint');
     expect(latest.brief).not.toContain('- test —');
     expect(readPr(KEY)?.repair?.checks).toEqual(['test', 'lint']);
     finishRepair();
-    // The per-head limit (2) is spent. A new commit starts over.
     expect(observeAndRepair(red(['test', 'lint']), 3)).toBe(0);
     expect(observeAndRepair(red(['test'], NEXT), 2)).toBe(1);
   });
@@ -214,7 +207,6 @@ describe('human gates in the pick continuation path', () => {
     expect(queued()).toHaveLength(1);
     recordReportedGates(readWatch(KEY)!.lastFollowUpId!, 'work', [GATE], URL);
     finishContinuation();
-    // The gate re-runs on a new commit and fails again: nothing forks.
     appendWatchEvents(KEY, [failed('2', GATE, NEXT)]);
     deliverDispatchOwned(() => {});
     expect(queued()).toHaveLength(1);
@@ -231,7 +223,6 @@ describe('human gates in the pick continuation path', () => {
       deliverDispatchOwned(() => {});
     }
     expect(queued()).toHaveLength(1);
-    // A new commit is a new round.
     appendWatchEvents(KEY, [failed('5', 'test', NEXT)]);
     deliverDispatchOwned(() => {});
     expect(queued()).toHaveLength(2);

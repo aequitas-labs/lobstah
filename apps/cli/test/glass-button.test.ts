@@ -10,12 +10,6 @@ import { Button, buttonClass } from '../../../packages/glass-ui/ui/components/bu
 import { ToastHost } from '../../../packages/glass-ui/ui/components/toast.js';
 import { html } from '../../../packages/glass-ui/ui/html.js';
 
-/**
- * The Button atom (packages/glass-ui/ui/components/button.ts): every action
- * on the glass is one, in one of six variants and two sizes, and no other
- * stylesheet rule sizes or colors a button.
- */
-
 let pages: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(pages.map((g) => g.close()));
@@ -39,7 +33,6 @@ describe('the atom', () => {
     const g = await page(acceptanceFleet(), '#deck');
     const host = g.window.document.createElement('div');
     g.window.document.body.appendChild(host);
-    // Preact renders with the global document: the page's, while it renders here.
     const global = globalThis as { document?: unknown };
     const before = global.document;
     global.document = g.window.document;
@@ -130,7 +123,6 @@ describe('the atom', () => {
     const g = await page(acceptanceFleet(), '#deck');
     const host = g.window.document.createElement('div');
     g.window.document.body.appendChild(host);
-    // Preact renders with the global document: the page's, while it renders here.
     const global = globalThis as { document?: unknown };
     const before = global.document;
     global.document = g.window.document;
@@ -149,7 +141,6 @@ describe('the atom', () => {
 });
 
 describe('every page', () => {
-  /** Controls that are not action buttons: a row, a chip, navigation, an image, a menu item, an eye in a field. */
   const NOT_ACTIONS = '.dopen, .dalert-open, .nav-toggle, .helmpill, .repochip, .bbitem, .thumb, .mdimg, .runeye, .cmenuitem, #tabs *, .seg-tab';
 
   it.each([
@@ -172,7 +163,6 @@ describe('every page', () => {
   });
 
   it('has no stylesheet rule but the atom that sizes or colors a button', () => {
-    // A Windows checkout may end lines with CRLF.
     const css = fs.readFileSync(new URL('../../../packages/glass-ui/ui/glass.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const atom = /^\.btn(-(primary|danger|icon|icon-flat|menu|lg)(:hover|:focus-visible)?|:hover|:disabled|\.on|\[aria-pressed='true'\]|-lg\.btn-icon)?$/;
     const offenders: string[] = [];
@@ -182,12 +172,10 @@ describe('every page', () => {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      // Only rules on a button itself; one on text inside it (an option's key or note) is not the button's look.
       const own = selectors.filter((s) => /(\.btn\b|(^|\s)button\b)[^\s>]*$/.test(s));
       if (!own.length) continue;
       if (own.every((s) => atom.test(s))) continue;
       const sizing = /(^|;|\s)(min-height|height|font-size|padding|padding-inline|background|color)\s*:/.test(m[2]!);
-      // An option card wraps its words (padding-block only); a segmented control joins its buttons (no border).
       if (sizing && !own.every((s) => /^\.btn\.dopt$/.test(s))) offenders.push(own.join(', '));
     }
     expect(offenders).toEqual([]);

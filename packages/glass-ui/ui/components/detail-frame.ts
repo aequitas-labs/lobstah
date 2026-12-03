@@ -3,7 +3,6 @@ import { html, type Children } from '../html.js';
 import { closeModal } from '../actions.js';
 import { Button } from './button.js';
 
-/** One scrollable detail body: centered on desktop, full screen with a Back bar on a phone. */
 export function DetailFrame({
   identity,
   open,

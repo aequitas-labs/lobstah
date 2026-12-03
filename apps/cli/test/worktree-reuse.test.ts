@@ -11,13 +11,6 @@ import { buildGlassSnapshot } from '../src/glass.js';
 import { buildTendReport } from '../src/tend.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A follow-up that reused its origin's worktree: the cull and the
- * free-space guard keep the shared checkout while any chain member is
- * queued or active and age it from the newest user, and catch, tend, and
- * the glass resolve the follow-up to the checkout it ran in.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const DAY = 86_400_000;
 let home: string;
@@ -40,7 +33,6 @@ function lobstah(...args: string[]) {
 
 const wtOf = (id: string) => path.join(home, 'worktrees', id);
 
-/** A finished dispatch. `reused` names the dispatch whose worktree it ran in. */
 function finished(id: string, days: number, opts: { followUp?: string; reused?: string } = {}): void {
   if (!opts.reused) {
     git(repo, 'worktree', 'add', '-q', '-b', `lobstah/${id}`, wtOf(id));
@@ -81,16 +73,13 @@ describe('a shared worktree in the cull and the free-space guard', () => {
   it('ages from the newest dispatch that used it', () => {
     finished('origin', 30);
     finished('fu', 1, { followUp: 'origin', reused: 'origin' });
-    // The origin's own done entry is old enough to cull; its worktree is not.
     const plan = planCull(14, Date.now(), { measure: false });
     expect(plan.some((i) => i.kind === 'done' && i.id === 'origin')).toBe(true);
     expect(worktreeItems(plan)).not.toContain('origin');
 
-    // Every user finished: the pressure cull may take it, aged from the follow-up.
     const pressure = planPressureCull();
     expect(pressure.find((i) => i.id === 'origin')?.ageDays).toBe(1);
 
-    // Once the newest user is old too, retention takes it.
     age(path.join(laneDirs('work').done, 'fu'), 20);
     expect(worktreeItems(planCull(14, Date.now(), { measure: false }))).toContain('origin');
   });
@@ -150,13 +139,11 @@ describe('catch, tend, and the glass resolve a reused follow-up', () => {
     const g = buildGlassSnapshot().dispatches.find((x) => x.id === 'fu');
     expect(g).toMatchObject({ worktree: wtOf('origin'), worktreeOf: 'origin' });
 
-    // attach opens the session in the checkout it ran in.
     mergeEvidence('fu', 'work', { sessionId: '19a4f6e4-1341-4c3a-9f2e-0123456789ab', harness: 'claude' });
     appendStatus('fu', 'work', 'done', 'finished');
     const attach = lobstah('attach', 'fu', '--print');
     expect(attach.stdout).toContain(`cwd: ${wtOf('origin')}`);
 
-    // But not beside a process still on that session. PATH holds no harness, so a regression can't start one.
     fs.mkdirSync(path.join(home, 'watchers'), { recursive: true });
     fs.writeFileSync(path.join(home, 'watchers', `${encodeURIComponent('19a4f6e4-1341-4c3a-9f2e-0123456789ab')}.json`), JSON.stringify({ sessionId: '19a4f6e4-1341-4c3a-9f2e-0123456789ab', kind: 'trap', pid: process.pid, heartbeatAt: new Date().toISOString() }));
     const env: NodeJS.ProcessEnv = { ...process.env, LOBSTAH_HOME: home, PATH: path.dirname(process.execPath) };

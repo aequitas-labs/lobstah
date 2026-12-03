@@ -1,7 +1,5 @@
 import Foundation
 
-// MARK: - the helm registration the pet reads
-
 public struct HelmWindow: Decodable, Equatable {
   public var bundleId: String?
   public var termProgram: String?
@@ -24,7 +22,6 @@ public struct HelmRegistration: Decodable, Equatable {
   public var cwd: String?
   public var heartbeatAt: String
   public var window: HelmWindow?
-  /** The helm's own session link (`claude://claude.ai/...`), when its registration carries one. */
   public var link: String?
 
   public init(sessionId: String, harness: String? = nil, cwd: String? = nil, heartbeatAt: String, window: HelmWindow? = nil, link: String? = nil) {
@@ -37,7 +34,6 @@ public struct HelmRegistration: Decodable, Equatable {
   }
 }
 
-/// A helm is live while its heartbeat is under 30 minutes old.
 public let helmLiveSeconds: TimeInterval = 1800
 
 public func helmIsLive(_ helm: HelmRegistration?, now: Date = Date()) -> Bool {
@@ -48,21 +44,12 @@ public func helmIsLive(_ helm: HelmRegistration?, now: Date = Date()) -> Bool {
   return now.timeIntervalSince(beat) < helmLiveSeconds
 }
 
-// MARK: - the focus ladder
-
-/// One way to bring up the helm's session, tried in order until one works.
 public enum HelmFocusStep: Equatable {
-  /// The exact iTerm2 session, by its id.
   case itermSession(String)
-  /// The exact Terminal.app tab, by its tty.
   case terminalTab(String)
-  /// A VS Code-family window: its bundle opened on the helm's folder.
   case editor(bundleId: String, cwd: String)
-  /// The app the helm runs in (the Claude desktop app, or any recorded app), brought to the front.
   case activateApp(bundleId: String)
-  /// A stale helm: resume its session in a new Terminal window.
   case revive(cwd: String, command: String)
-  /// No helm step worked: open the spyglass at this URL.
   case openGlass(URL)
 }
 
@@ -70,10 +57,6 @@ private func isEditor(_ bundle: String) -> Bool {
   bundle.contains("VSCode") || bundle.contains("Cursor") || bundle.contains("windsurf")
 }
 
-/// The helm's focus ladder, as steps: the exact iTerm2 pane, the Terminal tab
-/// by tty, a VS Code-family window by folder, then the app by bundle id (the
-/// Claude desktop app for a desktop helm), then the spyglass. A stale helm is
-/// resumed in a new Terminal window instead. With no helm, only the spyglass.
 public func helmFocusSteps(_ helm: HelmRegistration?, glass: URL, now: Date = Date()) -> [HelmFocusStep] {
   guard let helm else { return [.openGlass(glass)] }
   guard helmIsLive(helm, now: now) else {
@@ -92,7 +75,6 @@ public func helmFocusSteps(_ helm: HelmRegistration?, glass: URL, now: Date = Da
     steps.append(.terminalTab(tty))
   }
   if let bundle = win?.bundleId, let cwd = helm.cwd, isEditor(bundle) {
-    // An editor window is its folder: opening it is the last step that can run.
     steps.append(.editor(bundleId: bundle, cwd: cwd))
     return steps
   }

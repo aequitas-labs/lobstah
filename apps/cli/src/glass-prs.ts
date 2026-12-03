@@ -2,12 +2,6 @@ import { prMergeStatus, derivePrStacks, identifyPrStacks, parsePrRef, prBadge, p
 import { mayAutoWatch, prAuthorship } from './pr-ownership.js';
 import type { GlassDispatchSummary, GlassPr, GlassPrWatch, GlassStack, PrEvidence, PrRecord } from '@lobstah/core';
 
-/**
- * The PR picture is derived only from observations already on disk. Read
- * order: PR records (core prs.ts — every observation, man-owned or
- * dispatch-owned) first; a dispatch's evidence `pr` only for a PR that has
- * no record yet (observed before records existed).
- */
 export interface GlassPrDispatch {
   id: string;
   followUp?: string;
@@ -18,11 +12,6 @@ export interface GlassPrDispatch {
 
 export type { GlassPr, GlassPrWatch, GlassStack } from '@lobstah/core';
 
-/**
- * `viewer` is the login gh signs in as (githubViewer), asked only for a PR
- * whose author is known: a PR is the person's (`mine`) when that login
- * authored it or a dispatch opened it.
- */
 export function deriveGlassPrs(
   dispatches: readonly GlassPrDispatch[],
   watches: readonly GlassPrWatch[] = [],
@@ -51,7 +40,6 @@ export function deriveGlassPrs(
     return depth;
   };
   const watchByKey = new Map(watches.map((w) => [w.key, w]));
-  // Dispatches per PR url: those whose evidence names it, plus those a record lists.
   const grouped = new Map<string, GlassPrDispatch[]>();
   const add = (url: string, d: GlassPrDispatch) => {
     const group = grouped.get(url) ?? [];
@@ -70,18 +58,15 @@ export function deriveGlassPrs(
   const rows: GlassPr[] = [];
   for (const [url, sources] of grouped) {
     const record = recordByUrl.get(url);
-    // The freshest observation of this one PR supplies its data.
-    const latest = [...sources].filter((d) => d.pr).sort((a, b) => b.pr!.observedAt.localeCompare(a.pr!.observedAt) || a.id.localeCompare(b.id))[0];
-    // Records first; evidence only for a PR with no record yet.
-    const pr: PrEvidence | undefined = record ?? latest?.pr;
+    const freshestObservation = [...sources].filter((d) => d.pr).sort((a, b) => b.pr!.observedAt.localeCompare(a.pr!.observedAt) || a.id.localeCompare(b.id))[0];
+    const pr: PrEvidence | undefined = record ?? freshestObservation?.pr;
     const ref = parsePrRef(url);
     if (!ref || !pr || (pr.state !== 'OPEN' && pr.state !== 'MERGED')) continue;
     const roots = new Set(sources.map((d) => rootOf(d.id)));
     const chained = dispatches.filter((d) => roots.has(rootOf(d.id))).map((d) => d.id);
-    // A record also names dispatches since culled from disk: they stay in the chain column.
     const ids = [...new Set([...chained, ...(record?.dispatches ?? [])])]
       .sort((a, b) => depthOf(a) - depthOf(b) || a.localeCompare(b));
-    const repoKey = latest?.repoKey ?? sources.find((d) => d.repoKey)?.repoKey;
+    const repoKey = freshestObservation?.repoKey ?? sources.find((d) => d.repoKey)?.repoKey;
     rows.push({
       key: ref.key, url, number: pr.number, repo: repoKey ?? `${ref.owner}/${ref.repo}`,
       forgeRepo: `${ref.owner}/${ref.repo}`,
@@ -95,20 +80,17 @@ export function deriveGlassPrs(
       badge: prBadge(pr),
       stackId: ref.key, floor: pr.baseRefName ?? '?', position: 0, nextMergeable: false,
       dispatchIds: ids,
-      gate: latest?.prGate ?? sources.find((d) => d.prGate)?.prGate,
+      gate: freshestObservation?.prGate ?? sources.find((d) => d.prGate)?.prGate,
       watch: watchByKey.get(ref.key),
       ...(pr.state === 'OPEN' && pr.repair?.status === 'waiting' && pr.repair.headSha === pr.headSha
         ? { repairWait: { heldBy: pr.repair.heldBy ?? 'held', reason: pr.repair.reason ?? '', ...(pr.repair.until ? { until: pr.repair.until } : {}) } }
         : {}),
       ...(pr.author ? { author: pr.author } : {}),
       ...(record?.mergeRequest ? { mergeRequest: { ...record.mergeRequest, summary: prMergeStatus(record) } } : {}),
-      // The same line automatic watching draws: the person's, or a dispatch's, never a known other author's.
       mine: mayAutoWatch(prAuthorship({ author: pr.author, dispatches: ids }, viewer)),
     });
   }
 
-  // One order for every list: first seen, newest first (core prs.ts). A
-  // refresh never changes it.
   const newestFirst = prNewestFirst(rows);
   const parent = stackParents(rows);
   const rootOfPr = (row: GlassPr): GlassPr => {
@@ -145,9 +127,7 @@ export function deriveGlassPrs(
       members.filter((x) => parent.get(x.key)?.key === p.key).sort((a, b) => a.number - b.number).forEach(visit);
     };
     visit(root);
-    // A cyclic or ambiguous relation must never drop a PR from the list.
     for (const p of members) if (!ordered.includes(p)) ordered.push(p);
-    // A stack on any base: the first open PR with no open PR below it is next.
     const eligible = ordered.find((p) => p.state === 'OPEN' && parent.get(p.key)?.state !== 'OPEN');
     ordered.forEach((p, i) => {
       p.stackId = id;
@@ -159,13 +139,12 @@ export function deriveGlassPrs(
       }
     });
     const open = ordered.filter((p) => p.state === 'OPEN');
-    // "Merge stack when green" lives on the bottom PR's record (pr-merge.ts requestStackMerge).
-    const merge = recordByUrl.get(root.url)?.stackMergeRequest;
+    const bottomPrStackMerge = recordByUrl.get(root.url)?.stackMergeRequest;
     stacks.push({ id, floor: root.baseRefName ?? '?', repo: root.repo,
       numbers: ordered.map((p) => p.number), open: open.length > 0,
       nextNumber: eligible?.number, behind: eligible ? open.filter((p) => p.position > eligible.position).length : 0,
       ...(open.length > 0 && open.every((p) => p.mine) ? { mine: true } : {}),
-      ...(merge ? { mergeRequest: { at: merge.at, method: merge.method, ...(merge.merging ? { merging: true } : {}) } } : {}) });
+      ...(bottomPrStackMerge ? { mergeRequest: { at: bottomPrStackMerge.at, method: bottomPrStackMerge.method, ...(bottomPrStackMerge.merging ? { merging: true } : {}) } } : {}) });
     const status = readiness.find((s) => s.members.some((p) => members.some((m) => p.url === m.url)));
     if (status) stacks.at(-1)!.readiness = {
       id: status.id, url: status.members.at(-1)!.url,
@@ -175,19 +154,11 @@ export function deriveGlassPrs(
       (ordered.length > 1 ? prStackTitle(ordered.map((p) => evidenceByUrl.get(p.url) ?? p), [...evidenceByUrl.values()]) : undefined);
     if (title) stacks.at(-1)!.title = title;
   }
-  // Open stacks first, then finished ones; within each group, the stack whose
-  // newest member sorts first leads.
   const newest = (s: GlassStack) => [...groupedStacks.get(s.id)!].sort(newestFirst)[0]!;
   stacks.sort((a, b) => Number(b.open) - Number(a.open) || newestFirst(newest(a), newest(b)) || a.id.localeCompare(b.id));
   return { prs: stacks.flatMap((s) => groupedStacks.get(s.id)!.sort((a, b) => a.position - b.position)), stacks };
 }
 
-/**
- * Each PR's parent in its stack: the PR in the same forge repo whose head
- * branch is its base. Duplicate head branch names are resolved by the
- * stable order: the PR first seen last wins. Malformed cycles become
- * independent floors (deriveGlassPrs).
- */
 export function stackParents(rows: readonly GlassPr[]): Map<string, GlassPr> {
   const byHead = new Map<string, GlassPr>();
   for (const row of [...rows].sort(prNewestFirst(rows))) {
@@ -204,7 +175,6 @@ export function stackParents(rows: readonly GlassPr[]): Map<string, GlassPr> {
   return parent;
 }
 
-/** The PRs below one PR in its stack, nearest first, from PR records alone. */
 export function prsBelow(records: readonly PrRecord[], key: string): GlassPr[] {
   const { prs } = deriveGlassPrs([], [], records);
   const parent = stackParents(prs);
@@ -217,10 +187,6 @@ export function prsBelow(records: readonly PrRecord[], key: string): GlassPr[] {
   return out;
 }
 
-/**
- * The open PRs stacked above a PR: those whose base is its head branch, then
- * theirs, level by level (lower PRs first; within a level, by number).
- */
 export function prsAbove(records: readonly PrRecord[], key: string): GlassPr[] {
   const { prs } = deriveGlassPrs([], [], records);
   const parent = stackParents(prs);
@@ -238,11 +204,6 @@ export function prsAbove(records: readonly PrRecord[], key: string): GlassPr[] {
   return out;
 }
 
-/**
- * A dispatch's PRs in stack order: PRs in the same stack by position, stacks
- * in the order the dispatch reported their first PR; a PR not yet observed
- * keeps its report order after the observed ones.
- */
 export function dispatchPrList(
   urls: readonly string[],
   prs: ReadonlyArray<Pick<GlassPr, 'url' | 'number' | 'title' | 'badge' | 'stackId' | 'position'>>,
@@ -265,15 +226,6 @@ export function dispatchPrList(
   return rows.map((r) => ({ url: r.ref.url, number: r.ref.number, ...(positions[r.ref.url] ? { position: positions[r.ref.url]!.position, size: positions[r.ref.url]!.size } : {}), ...(r.pr?.title ? { title: r.pr.title } : {}), ...(r.pr ? { badge: r.pr.badge } : {}) }));
 }
 
-/**
- * The PR a dispatch's card leads with: the work it is doing now. Its open
- * PRs come first, and the top of the stack leads, with how many are open.
- * A reported PR not yet observed counts as open. With none open, an ended
- * PR leads only while no report came after it ended (a dispatch parked on
- * a PR that just merged); a dispatch that reported since is building
- * something new, so none leads. A finished dispatch leads with its newest
- * ended PR. Earlier PRs stay in its PR list.
- */
 export function dispatchPrHead(
   urls: readonly string[],
   observed: (url: string) => PrEvidence | undefined,

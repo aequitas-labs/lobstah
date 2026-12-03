@@ -63,16 +63,15 @@ it.each(['claude', 'codex'])('falls through after a %s sign-on timeout, includin
   const started: string[] = [];
   const adapter = (app: TerminalAdapter['app']): TerminalAdapter => ({ app, launch: async launch => {
     const r = ticket(launch); started.push(r.trapId);
-    if (r.trapId === failed.trapId) return; // Quota exhausted: terminal opens but no session signs on.
+    if (r.trapId === failed.trapId) return;
     const result = signOnTrap({ name: r.name, trapId: r.trapId, harness: r.harness!, repo: 'r', worktree: r.worktree!, cwd: r.worktree!, sessionId: 'resumed-' + r.trapId, ttlMs: 60_000 });
     if (!('ok' in result)) throw new Error('held');
     dropReservation(r.trapId); heartbeatTrap(r.trapId, { parked: true });
   } });
-  // No real Codex: the wait for one would outlast this budget, so the first trap wouldn't have launched.
   const options = { adapter, timeoutSecs: 0.03, pollMs: 1, listHooks: async () => undefined };
   const scheduler = createTrapDispatchScheduler(options);
   enqueue({ id: 'job', repo: 'r', brief: 'work', trapAny: true });
-  pass(scheduler); pass(scheduler); // Starts never stall a daemon tick or launch twice.
+  pass(scheduler); pass(scheduler);
   await vi.waitFor(() => expect(failures().some(n => n.refId === failed.trapId)).toBe(true));
   expect(failures().some(n => n.text.includes('early-pebble'))).toBe(true);
   expect(queuedDescriptor('job', 'work')?.for).toBeUndefined();

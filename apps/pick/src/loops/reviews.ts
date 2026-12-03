@@ -55,13 +55,8 @@ import type { FetchLike } from '../reviews-post.js';
 import { reapproveBaseUpdate, verifiedBaseUpdate } from '../reviews-reapprove.js';
 import { currentReviewDiffId, reviewDiffId } from '../reviews-diff.js';
 
-/**
- * One search per poll for open PRs whose review is requested from the
- * identity by name. `user-review-requested` matches direct requests only: a
- * request made only to a team the identity is on is not this account's to
- * answer. Requests and the identity's submitted reviews are read together,
- * so a re-request cannot redraft a head the person already reviewed.
- */
+const PRS_PER_GRAPHQL_BATCH = 50;
+
 export const REVIEW_SEARCH = `query($q: String!, $identity: String!) {
   rateLimit { cost }
   search(query: $q, type: ISSUE, first: 50) {
@@ -106,7 +101,6 @@ interface SearchPr {
   };
 }
 
-/** A review submitted by the configured identity, scoped to the commit it reviewed. */
 interface SubmittedReview {
   databaseId: number;
   state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED';
@@ -114,7 +108,6 @@ interface SubmittedReview {
   commit: { oid: string } | null;
 }
 
-/** Lifecycle and reviewer evidence for a PR whose request disappeared from search. */
 interface ReviewPrSnapshot {
   state: NonNullable<ReviewItem['pr']['state']>;
   headRefOid?: string; baseRefOid?: string; isDraft?: boolean;
@@ -146,7 +139,6 @@ const runGraphql: GhGraphql = (body, token) =>
     env: { ...process.env, GH_TOKEN: token },
   });
 
-/** `owner/name` (lowercase) → configured repo key, for every `[repos.*]` with a GitHub origin. */
 function configuredRepos(): Map<string, string> {
   const out = new Map<string, string>();
   for (const [key, repo] of Object.entries(loadConfig().repos)) {
@@ -156,12 +148,6 @@ function configuredRepos(): Map<string, string> {
   return out;
 }
 
-/**
- * The reviews loop: search, file requests by head, withdraw what the
- * search stopped returning. Off (`[reviews].enabled = false`) it makes no
- * call. The search and batched checks of missing PRs share the GitHub budget;
- * they wait while that budget is blocked.
- */
 export async function reviewsLoop(
   identity: string,
   token: () => string,
@@ -175,12 +161,10 @@ export async function reviewsLoop(
   const gh = { token, ...(opts.fetch ? { fetch: opts.fetch } : {}), now };
   const wharf = Object.values(cfg.grounds).some((g) => g.wharf);
   const w = { ...opts.wharf, now };
-  // The search needs the budget; drafting is local and runs either way.
   if (!githubBlockedUntil(now)) {
     const found = await searchReviews(identity, token, log, opts.run ?? runGraphql, now, opts.fetch);
     if (found) await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
   }
-  // On wharf grounds, a round is claimed (its document created) before it is drafted.
   if (wharf) await claimReviewDocs(log, w);
   await refreshReviewDrafts(gh, log);
   draftReviews(identity, log, now, undefined, { token, run: opts.run ?? runGraphql });
@@ -205,21 +189,15 @@ export async function reviewsLoop(
   }
 }
 
-/**
- * Confirm missing PRs in GraphQL batches before settling their requests.
- * This also repairs cached withdrawn/posted rows when their PR later merges.
- * A failed or incomplete state check leaves unconfirmed rounds untouched.
- */
 async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem) => boolean }, identity: string, gh: { token: () => string; fetch?: FetchLike; now: number }, run: GhGraphql, log: (m: string) => void): Promise<void> {
   const missing = listReviews().filter((item) => (!found.seen.has(item.key) || latestRound(item)?.staged) && found.inScope(item) &&
     !['merged', 'closed'].includes(latestRound(item)?.state ?? ''));
   const confirmed = new Set<string>();
-  // Still asked though the search missed it: a direct request, or a requested team the person is on.
   const asked = new Set(found.seen);
   const teams: ReviewItem[] = [];
-  for (let start = 0; start < missing.length; start += 50) {
+  for (let start = 0; start < missing.length; start += PRS_PER_GRAPHQL_BATCH) {
     if (githubBlockedUntil(gh.now)) break;
-    const batch = missing.slice(start, start + 50);
+    const batch = missing.slice(start, start + PRS_PER_GRAPHQL_BATCH);
     const declarations = ['$identity: String!'];
     const fields: string[] = [];
     const variables: Record<string, unknown> = { identity };
@@ -279,16 +257,11 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
     log(`${key}: review request gone; round ${latestRound(readReview(key)!)!.state}`);
 }
 
-/**
- * The PRs among `items` with a requested team that includes the identity.
- * Reading team members needs the token's `read:org` scope; when the check
- * fails, every PR in it counts as still asked rather than dropped.
- */
 function teamRequestsIncluding(items: ReviewItem[], identity: string, gh: { token: () => string; now: number }, run: GhGraphql, log: (m: string) => void): string[] {
   const out: string[] = [];
   const me = identity.toLowerCase();
-  for (let start = 0; start < items.length; start += 50) {
-    const batch = items.slice(start, start + 50);
+  for (let start = 0; start < items.length; start += PRS_PER_GRAPHQL_BATCH) {
+    const batch = items.slice(start, start + PRS_PER_GRAPHQL_BATCH);
     const declarations = ['$identity: String!'];
     const fields: string[] = [];
     const variables: Record<string, unknown> = { identity };
@@ -310,7 +283,6 @@ function teamRequestsIncluding(items: ReviewItem[], identity: string, gh: { toke
   return out;
 }
 
-/** Submitted approvals, change requests, and comments all finish work on their reviewed head. */
 function settleSubmittedReview(item: ReviewItem, reviews: SearchPr['reviews']): void {
   const round = latestRound(item);
   if (!round || round.state === 'posted') return;
@@ -321,7 +293,6 @@ function settleSubmittedReview(item: ReviewItem, reviews: SearchPr['reviews']): 
     verdict: SUBMITTED_VERDICTS[submitted.state] });
 }
 
-/** Refresh an existing draft without inheriting any automatic publishing permission. */
 export async function refreshReviewDrafts(gh: { now: number }, log: (message: string) => void = () => {}): Promise<void> {
   for (const item of listReviews()) {
     const round = latestRound(item);
@@ -330,8 +301,6 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
     const stageFailed = round.state === 'drafted' && round.reason?.startsWith('stage failed');
     const draft = ['drafted', 'stale'].includes(round.state) ? readRoundDraft(item.key, round.id) : undefined;
     const headMoved: boolean = round.headSha !== item.pr.headSha;
-    // Only an anchor-free approval can follow verified equivalent changes.
-    // Persist the new head so staging and the glass share the same receipt.
     if (headMoved && draft && !('error' in draft) && reviewDraftCoversHead(item, round, draft) && !stageFailed) {
       Object.assign(round, { state: 'drafted', headSha: item.pr.headSha, baseSha: item.pr.baseSha, diffId: item.pr.diffId });
       delete round.reason;
@@ -339,8 +308,6 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
       continue;
     }
     const staleDraft: boolean = round.state === 'stale' || (round.state === 'drafted' && headMoved);
-    // Save the transition before asking the re-draft path to reload this item.
-    // Missing draft files must not leave an old-head round looking ready forever.
     if (staleDraft) {
       round.state = 'stale';
       round.reason = 'The PR changed. Re-drafting.';
@@ -364,7 +331,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
       delete round.needsYou;
       writeReview(item);
       try { if (!dispatchWasCancelled(round.dispatch!, job.lane)) requestCancel(round.dispatch!, job.lane); }
-      catch { /* A finishing claimant is rechecked on the next poll. */ }
+      catch { }
       continue;
     }
     const attempts = (round.refresh?.attempts ?? 0) + 1;
@@ -383,10 +350,6 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
   }
 }
 
-/**
- * A fresh draft is staged pending or published with its verdict according to
- * the repo policy and the job's publishing receipt. Repairs only stage pending drafts.
- */
 async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: number }, log: (m: string) => void): Promise<void> {
   for (const item of listReviews()) {
     if (item.mutedAt) continue;
@@ -411,14 +374,12 @@ async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: nu
   }
 }
 
-/** Apply the shared GitHub budget and reject partial GraphQL responses before changing rounds. */
 function reviewQuery<T>(request: { query: string; variables: Record<string, unknown> }, token: () => string, run: GhGraphql, now: number,
   log: (m: string) => void, operation: string): T | undefined {
   const out = reviewQueryResult<T>(request, token, run, now, log, operation);
   return 'data' in out ? out.data : undefined;
 }
 
-/** reviewQuery, keeping why a request failed. */
 function reviewQueryResult<T>(request: { query: string; variables: Record<string, unknown> }, token: () => string, run: GhGraphql, now: number,
   log: (m: string) => void, operation: string): { data: T } | { why: string } {
   const res = run(request, token());
@@ -427,7 +388,6 @@ function reviewQueryResult<T>(request: { query: string; variables: Record<string
   try {
     answer = JSON.parse(body);
   } catch {
-    /* failure recorded below */
   }
   const reason =
     res.error?.message ?? answer.errors?.map((e) => e.message).join('; ') ?? firstMeaningfulLine(res.stderr) ?? `gh exited ${res.status}`;
@@ -452,12 +412,6 @@ const RESOLVE_THREAD = 'mutation($id: ID!) { resolveReviewThread(input: { thread
 interface ThreadCheck { node?: { isResolved?: boolean; pullRequest?: { number: number; repository: { nameWithOwner: string } };
   comments?: { nodes: Array<{ author: { login: string } | null }> } } | null }
 
-/**
- * Resolve the identity's own threads that a finished draft found fully
- * fixed. Each thread is read again first: it must be on this PR, opened by
- * the identity, and still unresolved. Every attempt is kept on the round as
- * history; a failure leaves the thread open and the draft unchanged.
- */
 export function resolveFixedThreads(item: ReviewItem, round: ReviewRound, calls: readonly ReviewThreadCall[], identity: string,
   github: { token: () => string; run: GhGraphql }, now: number, log: (m: string) => void): void {
   const me = identity.toLowerCase();
@@ -501,7 +455,6 @@ interface GitHubReviewThread {
 }
 interface ReviewThreadsResponse { repository?: { pullRequest?: { reviewThreads: ReviewConnection<GitHubReviewThread> } } }
 
-/** Fetch every unresolved inline thread and every reply; never present partial results as complete. */
 export function readOpenReviewThreads(item: ReviewItem, token: () => string, run: GhGraphql, now: number,
   log: (message: string) => void): ReviewThread[] | undefined {
   const threads: ReviewThread[] = [];
@@ -564,12 +517,12 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
     const nwo = pr.repository?.nameWithOwner;
     const [owner, repo] = nwo?.split('/') ?? [];
     if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid || !inScope(nwo)) continue;
-    const requests = (pr.timelineItems?.nodes ?? [])
+    const directRequests = (pr.timelineItems?.nodes ?? [])
       .filter((e) => e.id && e.createdAt && e.requestedReviewer?.__typename === 'User' && e.requestedReviewer.login?.toLowerCase() === me)
       .sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
-    const request = requests.at(-1);
-    if (!request) continue; // a team request only
-    const humanRequester = requests.filter((event) => event.actor?.login && !isReviewBot(event.actor.login, event.actor.__typename)).at(-1)?.actor;
+    const request = directRequests.at(-1);
+    if (!request) continue;
+    const humanRequester = directRequests.filter((event) => event.actor?.login && !isReviewBot(event.actor.login, event.actor.__typename)).at(-1)?.actor;
     const repoKey = repos.get(nwo.toLowerCase());
     const author = pr.author?.login ?? '';
     const labels = (pr.labels?.nodes ?? []).map((l) => l.name ?? '').filter(Boolean);
@@ -587,8 +540,6 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
       if (round?.headSha === pr.headRefOid) previousDiffId ??= diffId;
     }
     const submitted = [...(pr.reviews?.nodes ?? [])].sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).at(-1);
-    // Absorbed stacked changes can leave the patch fingerprint smaller.
-    // Keep the round if Git proves those changes now come from the base.
     if (prior && round && repoKey && settings.autoReapproveBaseOnly && pr.baseRefOid && diffId && previousDiffId && previousDiffId !== diffId &&
         submitted?.state === 'APPROVED' && submitted.commit?.oid === round.headSha && Object.values(loadConfig().grounds).some(g => g.repos.includes(repoKey)) &&
         await verifiedBaseUpdate({ ...prior, pr: { ...prior.pr, headSha: pr.headRefOid, baseSha: pr.baseRefOid } }, round.headSha, token()))
@@ -634,12 +585,10 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
       await reapproveBaseUpdate(readReview(item.key)!, identity, { token, fetch, now, log });
     if (opened) log(`${item.key}: review requested by ${reviewAsker(item, latestRound(item)!).login}${skip ? ` (${skip})` : ''}`);
   }
-  // A truncated search cannot say a request is gone.
-  if ((search.issueCount ?? nodes.length) > nodes.length) return undefined;
+  const searchTruncated = (search.issueCount ?? nodes.length) > nodes.length;
+  if (searchTruncated) return undefined;
   return { seen, inScope: (item: ReviewItem): boolean => inScope(`${item.pr.owner}/${item.pr.repo}`) };
 }
-
-// ── Drafting ────────────────────────────────────────────────────────────────
 
 function verbOf(id: string): { lane: 'work' | 'chore'; verb: string; note?: string; at?: string } | undefined {
   const lane = dispatchLane(id);
@@ -648,33 +597,21 @@ function verbOf(id: string): { lane: 'work' | 'chore'; verb: string; note?: stri
   return { lane, verb: reconcile({ log, lastEventAt: lastEventAt(id, lane) }), note: log.at(-1)?.note, at: log.at(-1)?.at };
 }
 
-/** Jobs started on the UTC day of `now`, across every item. */
 function startedToday(items: ReviewItem[], now: number): number {
-  const day = new Date(now).toISOString().slice(0, 10);
-  return items.reduce((n, i) => n + i.rounds.reduce((m, r) => m + (r.draftStarts ?? (r.dispatchedAt ? [r.dispatchedAt] : [])).filter((at) => at.slice(0, 10) === day).length, 0), 0);
+  const utcDayOf = (iso: string): string => iso.slice(0, 10);
+  const today = utcDayOf(new Date(now).toISOString());
+  return items.reduce((n, i) => n + i.rounds.reduce((m, r) => m + (r.draftStarts ?? (r.dispatchedAt ? [r.dispatchedAt] : [])).filter((at) => utcDayOf(at) === today).length, 0), 0);
 }
 
-/**
- * Why a requested round gets no job, or undefined when it gets one. The
- * daily cap bounds only the reviews lobstah starts on its own: one a person
- * asks for (`byHand`: a Draft click, a redraft) always starts, and counts
- * toward the day's total like any other.
- */
-function noJob(item: ReviewItem, round: ReviewRound, started: number, byHand: boolean): string | undefined {
+function whyNoJob(item: ReviewItem, round: ReviewRound, jobsStartedToday: number, byHand: boolean): string | undefined {
   const rc = loadConfig().reviews;
   if (round.reason?.startsWith('skipped:')) return round.reason;
   if (!item.pr.repoKey) return 'no job: not a configured repo, so there is no checkout to review in';
-  if (!byHand && started >= rc.maxPerDay)
+  if (!byHand && jobsStartedToday >= rc.maxPerDay)
     return `no job: the daily cap on automatic reviews ([reviews].maxPerDay = ${rc.maxPerDay}) is reached, so this one wasn't started. Start it by hand with Draft on the glass's Reviews tab.`;
   return undefined;
 }
 
-/**
- * Drafting, local and request-free: start a job for each requested round
- * that should have one, finish rounds whose job ended, hand a trap job to
- * the daemon when its trap wait expires, and cancel the job of a round the
- * request no longer stands for.
- */
 export function draftReviews(identity: string, log: (m: string) => void = () => {}, now = Date.now(), manualKey?: string,
   github?: { token: () => string; run: GhGraphql }): void {
   const cfg = loadConfig();
@@ -686,36 +623,32 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
     if (manualKey && item.key !== manualKey) continue;
     const r = latestRound(item);
     if (!r) continue;
-    // A round a person asked for (this Draft click, or a redraft) starts as a Draft click does, past the daily cap and in any mode.
     const manual = manualKey !== undefined || r.byHand === true;
     const repairing = r.refresh !== undefined;
     const settings = reviewSettings(cfg.reviews, item.pr.repoKey, manual || repairing);
     const save = () => writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 
-    // Stop work the person already submitted, withdrew, or dismissed; remove its checkout once the job ends.
     for (const old of item.rounds) {
-      if ((!['withdrawn', 'dismissed', 'merged', 'closed'].includes(old.state) && old.state !== 'posted' && !(old.state === 'failed' && old.reason === 'the review job was cancelled')) || !old.dispatch) continue;
+      const noLongerWanted = ['withdrawn', 'dismissed', 'merged', 'closed'].includes(old.state) || old.state === 'posted' || (old.state === 'failed' && old.reason === 'the review job was cancelled');
+      if (!noLongerWanted || !old.dispatch) continue;
       const oldJob = verbOf(old.dispatch);
       if (oldJob && oldJob.verb !== 'done' && oldJob.verb !== 'failed') {
         try {
           if (!cancelQueued(old.dispatch, oldJob.lane)) requestCancel(old.dispatch, oldJob.lane);
           log(`${item.key}: round ${old.state}; cancelled the review job ${old.dispatch}`);
         } catch {
-          // still queued or already gone
         }
       } else removeReviewCheckout(item, old, log);
     }
 
     if (r.state === 'requested' && !r.dispatch) {
-      // No one asks for this review any more; only the person's own New review or Draft click runs.
       if (item.unseenAt && !manual && (r.refresh || !r.localRequest)) continue;
       if (r.refresh && now < Date.parse(r.refresh.retryAt)) continue;
       if (!manual && r.changesObservedAt && now - Date.parse(r.changesObservedAt) < 30_000) continue;
-      // On wharf grounds, only the boat whose document it is drafts the round, once the document exists.
       if (reviewScope(item, scopes) && !r.wharf?.mine) continue;
       const cutoff = reviewAutomationCutoff(cfg.reviews, item.pr.repoKey, now);
       const oldRequest = !manual && !repairing && settings.work !== 'off' && Date.parse(r.requestedAt) < Date.parse(cutoff);
-      const why = oldRequest ? `no job: requested before ${cutoff}; start a draft from Reviews` : settings.work === 'off' ? undefined : noJob(item, r, started, manual || repairing);
+      const why = oldRequest ? `no job: requested before ${cutoff}; start a draft from Reviews` : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing);
       if (settings.work === 'off' || why) {
         if (why && r.reason !== why) {
           r.reason = why;
@@ -765,7 +698,6 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
     if (r.dispatch && ['drafting', 'drafted', 'stale'].includes(r.state) && job && dispatchWasCancelled(r.dispatch, job.lane)) {
       Object.assign(r, { state: 'failed', reason: 'the review job was cancelled' });
       save();
-      // The claimant may still be winding down; keep its checkout until the job ends.
       if (job.verb === 'done' || job.verb === 'failed') removeReviewCheckout(item, r, log);
       continue;
     }
@@ -802,9 +734,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       r.decisionAnswers = carryReviewDecisionAnswers(draft.decisions, r.decisionAnswers);
       if (unansweredReviewDecisions(r).length) delete r.refresh;
       delete r.reason;
-      // The head moved while the job ran: the draft reviews an older head.
       if (!reviewDraftCoversHead(item, r, draft)) Object.assign(r, { state: 'stale', reason: `the head moved to ${item.pr.headSha.slice(0, 7)} while the review was drafted` });
-      // Fixed at the head the draft reviewed, which is still the PR's head.
       else if (github && r.headSha === item.pr.headSha) resolveFixedThreads(item, r, draft.threads, identity, github, now, log);
     }
     save();
@@ -813,14 +743,13 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
   }
 }
 
-/** Start one requested, stale, or failed round according to its repo policy. */
 export async function draftReviewOnDemand(key: string, now = Date.now()): Promise<string | undefined> {
   const item = readReview(key);
   const round = item && latestRound(item);
   if (!item || !round) return `no review item ${key}`;
   if (reviewSettings(loadConfig().reviews, item.pr.repoKey).mode === 'notify' && round.state === 'requested') return 'reviews are in notify mode; switch to on-demand or an automatic mode to review';
   if (!['requested', 'stale', 'failed'].includes(round.state) || (round.state === 'requested' && round.dispatch)) return `${key}: this round is already ${round.state}`;
-  const why = noJob(item, round, startedToday(listReviews(), now), true);
+  const why = whyNoJob(item, round, startedToday(listReviews(), now), true);
   if (why) return why;
   const identity = loadPickupConfig().reviews?.identity;
   if (!identity) return 'reviews are not enabled; run lobstah setup reviews';
@@ -833,7 +762,6 @@ export async function draftReviewOnDemand(key: string, now = Date.now()): Promis
   return latestRound(readReview(key)!)?.state === 'drafting' ? undefined : 'the round could not start drafting';
 }
 
-/** A new local request follows the repo mode and daily cap, just like discovery. */
 export function requestNewReview(key: string, now = Date.now(), run: GhGraphql = runGraphql): string | undefined {
   const item = readReview(key);
   if (!item || latestRound(item)?.state !== 'dismissed') return 'Only a skipped or dismissed review can start a new round.';
@@ -855,12 +783,6 @@ export function requestNewReview(key: string, now = Date.now(), run: GhGraphql =
   return undefined;
 }
 
-/**
- * Remove a round's throwaway checkout of the PR head, once its job has
- * ended: `git worktree remove --force`, then `git worktree prune`, in the
- * repo the job ran against. A no-op when the path is absent. A directory git
- * no longer knows as a worktree is deleted outright.
- */
 export function removeReviewCheckout(item: ReviewItem, round: ReviewRound, log: (m: string) => void = () => {}): void {
   const dir = reviewCheckoutDir(item.key, round.id);
   if (!dir || !fs.existsSync(dir)) return;

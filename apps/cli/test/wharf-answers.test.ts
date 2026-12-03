@@ -21,7 +21,6 @@ beforeEach(() => {
 afterEach(() => { delete process.env.LOBSTAH_HOME; removeTempDir(home); });
 
 const card = (): DecisionMeta => askPermission({ dispatch: 'd-1', lane: 'work', ask: { command: 'wrangler deploy', harness: 'codex' } });
-/** What this boat's attention shows for a decision: its key and the state it stands on. */
 const shown = (d: DecisionMeta): TendAttention[] => [{ kind: 'decision', key: d.key, stateHash: d.stateHash, id: d.key, lane: 'work', verb: 'decision', ageSecs: 0 }];
 let n = 0;
 const receipt = (d: DecisionMeta, action: CardAnswerReceipt['action'], extra: Partial<CardAnswerReceipt> = {}): CardAnswerReceipt => ({
@@ -37,7 +36,6 @@ it('an Allow once from the wharf writes the grant a glass click writes, by its r
   expect(listGrants().grants).toEqual([expect.objectContaining({ command: 'wrangler deploy', mode: 'once', harness: 'codex', by: `wharf:${r.id}`, dispatch: 'd-1' })]);
   expect(readDecisionAnswer(d.key)).toMatchObject({ option: 'Allow once', by: 'wharf', receipt: r.id });
   expect(unhandled('d-1', 'work').at(-1)!.text).toContain('through the wharf');
-  // The same receipt again is the same outcome, and no second grant.
   expect(applyReceipt(on, 'cloud', r, shown(d))).toEqual(first);
   expect(listGrants().grants).toHaveLength(1);
 });
@@ -56,7 +54,6 @@ it('applies only to the exact state answered, and free text or seen never grant'
   const d = card();
   expect(applyReceipt(on, 'cloud', receipt(d, { kind: 'allow-once' }, { stateHash: 'an-older-state' }), shown(d))).toMatchObject({ state: 'refused' });
   expect(applyReceipt(on, 'cloud', receipt(d, { kind: 'allow-once' }), [])).toMatchObject({ state: 'refused' });
-  // A permission card takes options, not words: free text is refused and grants nothing.
   expect(applyReceipt(on, 'cloud', receipt(d, { kind: 'answer-text' }, { text: 'sure, go ahead' }), shown(d))).toMatchObject({ state: 'refused' });
   expect(applyReceipt(on, 'cloud', receipt(d, { kind: 'seen' }), shown(d))).toEqual({ state: 'applied', outcome: 'seen' });
   expect(listGrants().grants).toEqual([]);
@@ -66,7 +63,6 @@ it('applies only to the exact state answered, and free text or seen never grant'
 it('after a crash between applying and recording, the same receipt finishes once', () => {
   const d = card(); const r = receipt(d, { kind: 'allow-once' });
   applyReceipt(on, 'cloud', r, shown(d));
-  // As if the boat stopped after the answer, before its ledger said so.
   fs.writeFileSync(path.join(home, 'wharf-answers', 'cloud', `${r.id}.json`), '{"state":"applying"}');
   expect(applyReceipt(on, 'cloud', r, [])).toMatchObject({ state: 'applied' });
   expect(listGrants().grants).toHaveLength(1);
@@ -102,7 +98,6 @@ describe('a drafted review posted from Slack', () => {
     id: `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`, family: 'review', key: REVIEW_KEY, stateHash, revision: 1,
     action, by: 'person-a', at: new Date().toISOString(), state: 'pending',
   });
-  /** postReview against a fake GitHub whose PR head is `head`. */
   const poster = (calls: Call[], head?: string): typeof postReview => (key, opts) => postReview(key, { ...opts, token: () => 'token', fetch: github(calls, head) });
   const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST');
 
@@ -113,7 +108,6 @@ describe('a drafted review posted from Slack', () => {
     expect(await applyReviewPost(on, 'cloud', r, shownNow, poster(calls))).toEqual({ state: 'applied', outcome: 'posted' });
     expect(posts(calls)).toEqual([expect.objectContaining({ url: 'https://api.github.com/repos/acme/web/pulls/42/reviews', body: expect.objectContaining({ event: 'REQUEST_CHANGES', commit_id: HEAD }) })]);
     expect(latestRound(readReview(REVIEW_KEY)!)).toMatchObject({ state: 'posted', by: 'slack', postedEvent: 'REQUEST_CHANGES' });
-    // The same receipt again, and a second tap on the same message, post nothing more.
     expect(await applyReviewPost(on, 'cloud', r, shownNow, poster(calls))).toEqual({ state: 'applied', outcome: 'posted' });
     expect(await applyReviewPost(on, 'cloud', reviewReceipt(r.action, r.stateHash), shownNow, poster(calls))).toEqual({ state: 'refused', outcome: REVIEW_CHANGED });
     expect(posts(calls)).toHaveLength(1);
@@ -130,12 +124,10 @@ describe('a drafted review posted from Slack', () => {
   it('a PR head that moved past the draft’s head refuses the post and posts nothing', async () => {
     draftReview('request_changes');
     const r = reviewReceipt({ kind: 'review-submit', event: 'REQUEST_CHANGES', pr: 42 });
-    // The boat saw the push: the card's state is unchanged, but its head is not the draft's.
     pushAfterDraft();
     const seen: Call[] = [];
     expect(await applyReviewPost(on, 'cloud', r, reviewShown(), poster(seen))).toEqual({ state: 'refused', outcome: REVIEW_CHANGED });
     expect(seen).toEqual([]);
-    // The push reached GitHub only: the head check just before the post refuses it.
     draftReview('request_changes');
     expect(readReview(REVIEW_KEY)!.pr.headSha).toBe(HEAD);
     const live: Call[] = [];

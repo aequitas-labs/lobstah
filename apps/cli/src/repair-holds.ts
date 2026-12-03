@@ -22,29 +22,13 @@ import type { Lane, PrRecord } from '@lobstah/core';
 import { githubRepoFromOrigin } from '@lobstah/pick';
 import { prsBelow } from './glass-prs.js';
 
-/**
- * What a live worker holds. A live worker is an active or queued PR-bound headless dispatch,
- * or a signed-on trap, with or without an open catch. It holds a branch
- * when its worktree has the branch checked out, when its current branch
- * tracks the branch on the remote, or when it pushed the branch during its
- * current dispatch (evidence `pushes`). It holds a PR when its evidence
- * names the PR, its chain owns the PR, or its current dispatch's brief or
- * inbox, or a trap's own messages from the last day, name the PR.
- */
 export interface WorkerHold {
-  /** `wt:<name>` for a trap, `dispatch:<id8>` for a headless dispatch. */
   label: string;
-  /** The dispatch it works; absent for a trap between catches. */
   dispatchId?: string;
-  /** A trap's id. */
   trapId?: string;
-  /** The worker's forge repo (`owner/repo`), when known. */
   forgeRepo?: string;
-  /** Branch → how the worker holds it. */
   branches: Map<string, string>;
-  /** PR key → how the worker holds it. */
   prs: Map<string, string>;
-  /** What its current work says: the brief and every message it was sent. */
   said: string;
 }
 
@@ -59,7 +43,6 @@ interface LiveWorker {
   lane: Lane;
   worktree?: string;
   repo?: string;
-  /** A trap's id: its own messages count too. */
   trapId?: string;
 }
 
@@ -68,11 +51,6 @@ function terminal(id: string, lane: Lane): boolean {
   return last !== undefined && TERMINAL_VERBS.includes(last);
 }
 
-/**
- * Active headless dispatches, queued PR-bound dispatches, and every signed-on trap. A trap between
- * catches still holds its worktree's branch and what it was told: a helm
- * may send it work on a PR whose own dispatch is done.
- */
 export function liveWorkers(): LiveWorker[] {
   const out: LiveWorker[] = [];
   for (const reg of listTraps()) {
@@ -94,7 +72,6 @@ export function liveWorkers(): LiveWorker[] {
     } catch {
       continue;
     }
-    // Queued PR-bound work reserves the branch before a runner or trap claims it.
     for (const name of fs.readdirSync(laneDirs(lane).queue)) {
       if (!name.endsWith('.json')) continue;
       const id = name.slice(0, -5);
@@ -102,7 +79,6 @@ export function liveWorkers(): LiveWorker[] {
       if (descriptor?.pr && !terminal(id, lane)) out.push({ label: `dispatch:${id.slice(0, 8)}`, dispatchId: id, lane, repo: descriptor.repo });
     }
     for (const id of ids) {
-      // A trap's catch counts only while its trap is live (above).
       if (readSessionClaim(id, lane) || terminal(id, lane)) continue;
       if (!fs.existsSync(path.join(laneDirs(lane).active, id))) continue;
       out.push({
@@ -122,14 +98,11 @@ function git(cwd: string, args: string[]): string | undefined {
   return res.status === 0 && !res.error ? res.stdout.trim() : undefined;
 }
 
-/** A trap's direct messages hold the PRs they name for a day. */
 const TRAP_MESSAGE_HOLD_MS = 24 * 3600_000;
 
-/** The daemon asks every tick; a branch's upstream and a checkout's origin rarely change. */
 const GIT_CACHE_MS = 60_000;
 const gitCache = new Map<string, { at: number; upstream?: string; origin?: string }>();
 
-/** The upstream of the checked-out branch and the origin URL of a worktree, cached per branch. */
 function gitFacts(worktree: string, branch: string, now = Date.now()): { upstream?: string; origin?: string } {
   const key = `${worktree}\0${branch}`;
   const hit = gitCache.get(key);
@@ -143,7 +116,6 @@ function gitFacts(worktree: string, branch: string, now = Date.now()): { upstrea
   return facts;
 }
 
-/** What one live worker holds, read from its evidence, its chain, and its worktree. */
 export function workerHold(worker: LiveWorker): WorkerHold {
   const branches = new Map<string, string>();
   const prs = new Map<string, string>();
@@ -186,15 +158,10 @@ export function workerHold(worker: LiveWorker): WorkerHold {
     ...(forgeRepo ? { forgeRepo } : {}),
     branches,
     prs,
-    // A system repair names the whole stack in its brief; only its bound PR is a direct hold.
     said: descriptor?.systemRepair ? '' : said,
   };
 }
 
-/**
- * Whether text names a PR: its URL, `owner/repo#n`, or a bare `#n` when the
- * worker's own repo is the PR's.
- */
 export function namesPr(text: string, pr: { repo?: string; number?: number }, sameRepo: boolean): boolean {
   if (!pr.repo || pr.number === undefined || !text) return false;
   const repo = pr.repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -206,16 +173,10 @@ export function namesPr(text: string, pr: { repo?: string; number?: number }, sa
   );
 }
 
-/** Every live worker and what it holds. */
 export function readWorkerHolds(): WorkerHold[] {
   return liveWorkers().map(workerHold);
 }
 
-/**
- * Whether a live worker holds this PR: its head branch, or the head branch
- * of an open PR below it in the same stack (glass-prs.ts). The first
- * holder found is returned, with the reason.
- */
 export function repairHold(pr: PrRecord, records: readonly PrRecord[], workers: readonly WorkerHold[]): RepairHold | undefined {
   const targets = [
     { key: pr.key, repo: pr.repo, head: pr.headRefName, number: pr.number, below: false },

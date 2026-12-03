@@ -1,7 +1,3 @@
-// lobstah wharf: glass.lobstah.dev (browser) and api.lobstah.dev (boats).
-// Not deployed by anything in this repo: see "Deploying" in README.md for the
-// steps a maintainer with Cloudflare access runs. No secret lives in this file.
-// Local development overrides the origins in ignored .dev.vars.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "lobstah-wharf",
@@ -12,8 +8,6 @@
   "workers_dev": false,
   "preview_urls": false,
 
-  // Two distinct origins: the glass takes cookies, the API takes bearer tokens.
-  // Cloudflare makes the DNS records for both on the first deploy.
   "routes": [
     { "pattern": "glass.lobstah.dev", "custom_domain": true },
     { "pattern": "api.lobstah.dev", "custom_domain": true }
@@ -23,39 +17,21 @@
   "durable_objects": { "bindings": [{ "name": "ACCOUNTS", "class_name": "Account" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account"] }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "lobstah-wharf-files", "remote": false }],
-  // The zero id is a placeholder that stays in git. The deployment's real id
-  // lives in the git-ignored wrangler.local.jsonc, which
-  // `pnpm --filter @lobstah/wharf run wrangler <command>` merges in
-  // (`run deploy` deploys); see "Deploying" in README.md.
   "d1_databases": [{ "binding": "AUTH_DB", "database_name": "lobstah-wharf-auth", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations", "remote": false }],
 
-  // Workers Logs keep the Worker's own log lines (one per Slack call, never a
-  // token or message text). Request logs stay off, as for the telemetry and site Workers.
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "invocation_logs": false }
   },
   "logpush": false,
 
-  // GITHUB_CLIENT_ID is not here: it is a variable on the deployed Worker, set
-  // once (dashboard, or `wrangler secret put GITHUB_CLIENT_ID`), and keep_vars
-  // keeps it across deploys. SLACK_CLIENT_ID is the same: set it once with
-  // `pnpm run deploy -- --var SLACK_CLIENT_ID:<id>` (or the dashboard). Listed
-  // here, even empty, every deploy would blank it.
-  // GITHUB_ALLOWLIST holds numeric GitHub account ids (5472765: chrishsu).
   "vars": {
     "GLASS_ORIGIN": "https://glass.lobstah.dev", "API_ORIGIN": "https://api.lobstah.dev",
     "GITHUB_ALLOWLIST": "[\"5472765\"]",
     "MAX_ROWS": "10000", "MAX_FILE_BYTES": "26214400", "MAX_ACCOUNT_BYTES": "104857600", "REQUESTS_PER_MINUTE": "120"
   },
-  // Secrets: AUTH_SECRET, GITHUB_CLIENT_SECRET, TOKEN_SECRET (wrangler secret put).
-  // Variables set on the Worker itself (GITHUB_CLIENT_ID, SLACK_CLIENT_ID) survive a deploy.
   "keep_vars": true,
 
-  // `wrangler dev --env local`: no routes, because wrangler dev sends every
-  // request to the first route's host and the two origins would collapse into
-  // one. Bindings do not inherit, so they repeat here. Secrets, and a dev
-  // OAuth app's client id and allowlist if wanted, go in ignored .dev.vars.
   "env": {
     "local": {
       "routes": [],

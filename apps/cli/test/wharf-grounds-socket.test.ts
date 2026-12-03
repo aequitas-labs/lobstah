@@ -11,17 +11,10 @@ import { wharfCommand } from '../src/wharf-commands.js';
 import { closeChannels, eventTopics, hostedRefresh, openChannel } from '../src/wharf-channel.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A wharf-grounds boat and a waiting helm on the wharf's socket: they learn
- * of work from pushed events, send their renewals on the socket, and read
- * over HTTP only what an event said changed.
- */
-
 type Wharf = { url: string; sockets: ServerSocket[]; messages: Array<Record<string, unknown>>; http: string[]; push: (message: unknown) => void };
 let home: string;
 let stop: () => Promise<void> = async () => {};
 
-/** A wharf on loopback: it answers every command on the socket with 200, and every HTTP request from `routes`. */
 async function wharf(routes: Record<string, unknown> = {}): Promise<Wharf> {
   const http: string[] = [], messages: Array<Record<string, unknown>> = [], sockets: ServerSocket[] = [];
   const server = createServer((request, response) => {
@@ -134,14 +127,11 @@ it('the boat reads its jobs once, then again only when an event names a job; an 
   const refresh = hostedRefresh();
   await refreshHostedViews(loadConfig(), refresh);
   const first = w.http.length;
-  // Jobs and documents over HTTP; the usage reads went on the socket.
   expect(w.http).toEqual(['GET dispatches', 'GET documents']);
   expect(w.messages).toContainEqual(expect.objectContaining({ t: 'command', method: 'GET', path: '_boat' }));
-  // Ten quiet refreshes: no request, and the view stays current.
   for (let i = 0; i < 10; i++) await refreshHostedViews(loadConfig(), refresh);
   expect(w.http.length).toBe(first);
   expect(readHostedViews(loadConfig())[0]).not.toHaveProperty('unavailable');
-  // A reader that has asked once: it comes due again when the event lands.
   channel.due('claim', 'probe');
   w.push({ t: 'event', events: [{ cursor: 'g.2', kind: 'queued', dispatchId: 'job', at: new Date().toISOString() }], cursor: 'g.2' });
   await until(() => channel.due('claim', 'probe'));
@@ -169,7 +159,6 @@ it('reads card answers once, then only on the wharf’s nudge, and restates card
   let now = Date.now();
   await publishBoatCards(now);
   expect(w.http).toEqual(['GET cards/answers']);
-  // The boat's (empty) set went on the socket.
   expect(w.messages).toContainEqual(expect.objectContaining({ t: 'command', method: 'POST', path: 'cards', body: { cards: [] } }));
   for (let i = 0; i < 5; i++) { now += 60_000; await publishBoatCards(now); }
   expect(w.http).toEqual(['GET cards/answers']);

@@ -34,8 +34,6 @@ describe('lobstah telemetry', () => {
     expect(JSON.parse(run(['status', '--json'], { DO_NOT_TRACK: '1' }).stdout)).toMatchObject({ sharing: false, offBy: ['env: DO_NOT_TRACK'] });
     expect(run(['disable']).stdout).toContain('sharing: off');
     expect(fs.readFileSync(path.join(home, 'config.toml'), 'utf8')).toContain('[telemetry]\nshare = false');
-    // The DO_NOT_TRACK run above is remembered for the daemon until an
-    // interactive run without it: enable sets the config, sharing stays off.
     const enabled = run(['enable']).stdout;
     expect(fs.readFileSync(path.join(home, 'config.toml'), 'utf8')).toContain('[telemetry]\nshare = true');
     expect(enabled).toContain('Still off: env: DO_NOT_TRACK');

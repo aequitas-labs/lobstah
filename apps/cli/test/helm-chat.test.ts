@@ -74,14 +74,12 @@ it('CLI toggles persist across processes, heartbeat, re-sign and takeover, scope
   expect(readHelm('fleet')?.chat).toBe('brief');
   takeHelm({ sessionId: 'replacement', grounds: { name: 'fleet', repos: ['web'] }, take: true, ttlMs: 60_000 });
   expect(readHelm('fleet')?.chat).toBe('brief');
-  // A real terminal has no harness identity and may switch its grounds' seat.
   expect(run(['man', 'chat', 'full']).status).toBe(0);
   expect(readHelm('fleet')?.chat).toBe('full');
   expect(run(['man', 'chat', 'quiet']).status).toBe(2);
   expect(run(['man', 'chat', 'brief', 'extra']).status).toBe(2);
 });
 
-// Seven CLI runs back to back: about 1 s locally, but past vitest's 5 s default on a loaded CI runner.
 it('brief reaches charter, SessionStart, prompt, wait next hints and Stop; full has no brief rule', { timeout: 20_000 }, () => {
   seat();
   setHelmChat('fleet', 'brief');
@@ -124,7 +122,6 @@ it('a toggle wakes an already parked man wait and leaves fleet events untouched'
 
 it('a toggle wakes an already blocking Stop hook, including the return to full', async () => {
   seat();
-  // Queued work keeps the real Codex-style Stop hook parked even with no event standing.
   enqueue({ id: 'queued-chat-fixture', repo: 'web', brief: 'fixture' });
   for (const chat of ['brief', 'full'] as const) {
     const before = readHelm('fleet')?.parkedAt;

@@ -26,7 +26,6 @@ export function saveBrokerAgent(a: BrokerAgent, cwd = process.cwd()): void {
   finally { fs.rmSync(tmp, { force: true }); }
 }
 export function forgetBrokerAgent(grounds: string, cwd = process.cwd()): void { fs.rmSync(agentFile(grounds, cwd), { force: true }); }
-/** A local interface carries only tickets/session capabilities and job tokens, never boat credentials. */
 export async function brokerRequest<T = unknown>(route: string, body: unknown): Promise<T> {
   let address: BrokerAddress;
   try {

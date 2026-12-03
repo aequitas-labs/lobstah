@@ -29,7 +29,6 @@ afterEach(async () => {
   delete process.env.LOBSTAH_HOME;
 });
 
-// spawnSync: every child has exited before the test (and its teardown) ends.
 const lobstah = (...args: string[]) =>
   spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env: { ...process.env, LOBSTAH_HOME: home }, timeout: 10_000 });
 
@@ -63,7 +62,6 @@ function standingItems(): void {
 }
 
 type Item = Record<string, unknown>;
-/** ageSecs is measured at read time; two reads a moment apart differ in it only. */
 const withoutAge = (items: Item[]) => items.map(({ ageSecs: _age, ...rest }) => rest);
 
 describe('attention --json', () => {
@@ -105,7 +103,6 @@ describe('attention --json', () => {
     const tend = JSON.parse(lobstah('man', 'tend', '--json').stdout) as { attention: Item[] };
     expect(parsed.attention).toHaveLength(2);
     expect(withoutAge(parsed.attention)).toEqual(withoutAge(tend.attention));
-    // The fields the pet decodes.
     const question = parsed.attention.find((a) => a.kind === 'question')!;
     expect(question).toMatchObject({ id: Q, verb: 'needs-decision', note: 'which color?', key: `work:${Q}` });
     const draft = parsed.attention.find((a) => a.kind === 'pr:draft')!;
@@ -151,19 +148,15 @@ describe('attention --json', () => {
     const walking = (items: Item[]) => items.filter((a) => !a.acked && !a.quiet).map((a) => a.kind).sort();
     expect(walking(pet())).toEqual(['pr:draft', 'question', 'review']);
     const question = pet().find((a) => a.kind === 'question')!;
-    // A page that read an older state acks nothing.
     expect((await (await click({ ...question, stateHash: 'older' })).json()).acked).toEqual([]);
     expect(walking(pet())).toEqual(['pr:draft', 'question', 'review']);
-    // A glass click on the question and the review: neither walks on the pet.
     expect((await click(question)).status).toBe(200);
     expect(pet().find((a) => a.kind === 'question')?.acked).toMatchObject({ by: 'glass' });
     expect((await click(pet().find((a) => a.kind === 'review')!)).status).toBe(200);
     expect(walking(pet())).toEqual(['pr:draft']);
-    // A pet click on the PR: it stops walking on the glass.
     expect(lobstah('attention', 'ack', 'pr:acme/web#9', '--by', 'pet').status).toBe(0);
     expect(walking((await glass()).attention)).toEqual([]);
     expect(withoutAge((await glass()).attention)).toEqual(withoutAge(pet()));
-    // One item per click, always with its state.
     const bad = (payload: unknown) =>
       fetch(`${base}/requests`, { method: 'POST', headers: { Origin: base, 'content-type': 'application/json', 'x-lobstah-token': focusToken }, body: JSON.stringify({ kind: 'attention-ack', payload }) });
     expect((await bad({ items: [{ key: question.key }] })).status).toBe(400);

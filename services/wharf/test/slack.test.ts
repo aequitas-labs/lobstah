@@ -22,7 +22,6 @@ beforeEach(async () => {
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   slack = [];
@@ -40,7 +39,6 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 async function link() {
-  // As a finished connect leaves it: the workspace's sealed bot token, and this person's link.
   await env.AUTH_DB.prepare('INSERT OR REPLACE INTO slackInstallation VALUES (?,?,?,?,?,?)').bind('T1', 'B1', await sealToken(env, 'xoxb-test-only-not-a-real-token'), 'chat:write,im:write,im:history', 'a', '2026-10-30T00:00:00.000Z').run();
   await env.ACCOUNTS.getByName('a').linkSlack('a', { team: 'T1', slackUser: 'U1', channel: 'D1', linkedAt: '2026-10-30T00:00:00.000Z' });
 }
@@ -65,12 +63,10 @@ it('answer in glass first: the same private Slack message closes, showing the wi
   expect(posted[0]).toMatchObject({ method: 'chat.postMessage', body: { channel: 'D1', unfurl_links: false, unfurl_media: false } });
   const card = (await (await call('cards')).json<GlassCard[]>()).find((c) => c.family === 'decision')!;
   expect(blockText(posted[0]!)).toContain('1. Keep the cache\n2. Drop the cache');
-  // Its options are buttons on the message; the glass is one tap away, and opening it there is seeing it.
   expect(posted[0]!.body.blocks.at(-2)!.elements!.map((e) => (e.text as { text: string }).text)).toEqual(['Keep the cache', 'Drop the cache', 'Answer…']);
   expect(posted[0]!.body.blocks.at(-1)!.elements![0]).toMatchObject({ text: { text: 'Open in glass' }, url: `https://glass.test/#card/${card.id}`, value: expect.stringMatching(/^h[0-9a-f]{32}$/) });
   const ts = (await sql('SELECT ts FROM slack_deliveries WHERE card=?', Number(card.id.slice(1))))[0]!.ts;
 
-  // The answer is made in the glass. Nothing is clicked in Slack for its card to close.
   expect((await call('documents/pick/answer', { option: 'Drop the cache' })).status).toBe(200);
   await deliver();
   const edits = decisionPosts().slice(1);
@@ -79,7 +75,6 @@ it('answer in glass first: the same private Slack message closes, showing the wi
   expect(blockText(edits[0]!)).toMatch(/Answered · .* · Drop the cache · by a/);
   expect(blockText(edits[0]!)).not.toContain('1. Keep the cache');
   expect(edits[0]!.body.blocks.at(-1)!.elements!.map((e) => (e.text as { text: string }).text)).toEqual(['Open in glass']);
-  // A drain with nothing new sends nothing, and the answer was recorded once.
   await deliver();
   expect(decisionPosts()).toHaveLength(2);
   expect((await (await call('documents/pick')).json<{ answer: { option: string } }>()).answer.option).toBe('Drop the cache');
@@ -93,7 +88,6 @@ it('a rate-limited edit retries the projection after Slack’s wait, never the a
   const [held] = await sql("SELECT want>sent AS due,error,next_at FROM slack_deliveries WHERE error IS NOT NULL");
   expect(held).toMatchObject({ due: 1, error: 'rate_limited' });
   expect(Number(held!.next_at)).toBeGreaterThan(Date.now() + 25_000);
-  // Nothing goes out before the wait is over.
   const before = slack.length; await deliver(); expect(slack).toHaveLength(before);
   answer = () => Response.json({ ok: true, ts: '1.1' });
   await sql('UPDATE slack_deliveries SET next_at=0 WHERE error IS NOT NULL');
@@ -106,12 +100,10 @@ it('a standing card whose message was deleted is posted again; a refused credent
   const b = await helm(); await decision(b, 'first'); await deliver();
   expect(slack).toHaveLength(0);
   await link(); await deliver();
-  // Linking shows every standing card, those from before it too.
   expect(decisionPosts()).toHaveLength(1);
   slack = []; await decision(b, 'second'); await deliver();
   expect(decisionPosts()).toHaveLength(1);
   answer = (method) => (method === 'chat.update' ? Response.json({ ok: false, error: 'message_not_found' }) : Response.json({ ok: true, ts: '2.2' }));
-  // Seeing it changes the card; its message is gone, so the card is posted again, still standing.
   expect((await call('documents/second/ack', {})).status).toBe(200);
   await deliver();
   expect(decisionPosts().map((c) => c.method)).toEqual(['chat.postMessage', 'chat.update', 'chat.postMessage']);
@@ -123,7 +115,6 @@ it('a standing card whose message was deleted is posted again; a refused credent
   answer = () => Response.json({ ok: false, error: 'token_revoked' });
   await decision(b, 'third'); await deliver();
   expect(await sql("SELECT error FROM slack_deliveries WHERE error LIKE 'refused%'")).toEqual([{ error: 'refused: token_revoked' }]);
-  // A refused delivery stays stopped through later changes to its card.
   const tried = slack.length;
   expect((await call('documents/third/ack', {})).status).toBe(200); await deliver();
   expect(slack.length).toBe(tried);
@@ -147,7 +138,6 @@ it('renders within Slack’s limits and never lets card text mention anyone or f
   expect(section.text.text.length).toBeLessThanOrEqual(SLACK_BUDGET.section);
   expect(section.text.text).toContain('&lt;@U123&gt; asked &lt;https://evil.test|click&gt; &amp;');
   expect(section.text.text).toMatch(/_Excerpt · read the full card in the glass_ \(\d+ characters not shown\)\n\n/);
-  // A long summary gives way; what the card asks never does.
   expect(section.text.text.endsWith('Allow once, Allow always or No.')).toBe(true);
   expect(m.text.length).toBeLessThanOrEqual(SLACK_BUDGET.fallback);
   const buttons = (m.blocks.at(-1) as { elements: Array<{ text: { text: string } }> }).elements;

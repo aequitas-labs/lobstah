@@ -15,11 +15,8 @@ import { WharfSocket } from './wharf-socket.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { markOtherBoatAcked, otherBoatsAttention, parseBoatItemKey } from './wharf-attention.js';
 
-/** How often the helm's wait renews its seat (on its socket): the seat lasts longer. */
 const HELM_RENEW_MS = 60_000;
-/** How long a wait gives its socket to open before its first renewal. */
 const SOCKET_OPEN_WAIT_MS = 2_000;
-/** How often a wait whose socket is down reads the events over HTTP instead. */
 const WAIT_UNSOCKETED_READ_MS = 5_000;
 
 export function commandScope(config: Config, grounds?: string, repo?: string): BackendScope | undefined {
@@ -34,19 +31,15 @@ export function commandScope(config: Config, grounds?: string, repo?: string): B
   if (scopes.length === 1) return scopes[0];
   const local = scopes.filter((s) => s.kind === 'local');
   if (local.length === 1) return local[0];
-  // No implicit remote writes. Fleet-wide reads use the independent caches.
   return undefined;
 }
 type Options = { opt: (flag: string) => string | undefined; has: (flag: string) => boolean; values: (flag: string) => string[]; references?: DecisionReference[] };
 const GLOBAL = new Set(['goals', 'version', 'daemon', 'glass', 'pet', 'doctor', 'telemetry', 'init', 'repos', 'pick', 'man:manual', '__runner', '__pool-warm']);
 const OVERVIEW = new Set(['ls', 'status', 'man:tend', 'man:report', 'prs', 'reports', 'stats', 'attention']);
-/** Resolve once per command; remote mutations can never enter local handlers. */
 export async function wharfCommand(cmd: string | undefined, pos: string[], opts: Options, config: Config): Promise<boolean> {
   if (cmd === 'goals' && backendScopes(config).some((s) => readBrokerAgent(s.grounds))) throw new Error('a hosted trap cannot write helm goals');
   if (!cmd || GLOBAL.has(cmd)) return false;
-  // A mirror is this machine's boat on a wharf, named by --wharf: it has no wharf grounds to scope it.
   if (cmd === 'wharf' && opts.opt('--wharf') !== undefined) { await mirrorWharfCommand(pos, opts, config, opts.opt('--wharf')!); return true; }
-  // Without --wharf and with no wharf grounds to choose, `wharf` acts as the mirror boat on the one wharf it's logged in to.
   if (cmd === 'wharf' && !opts.opt('--grounds') && !process.env.LOBSTAH_GROUNDS && !backendScopes(config).some((s) => s.kind === 'wharf')) {
     await mirrorWharfCommand(pos, opts, config, soleMirrorWharf(config)); return true;
   }
@@ -58,11 +51,8 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
   if (agentScope && OVERVIEW.has(cmd)) throw new Error('a hosted trap sees only its own catch; use inbox or wharf receipt');
   if (!grounds && OVERVIEW.has(cmd) && !pos.length) { await refreshHostedViews(config); return false; }
   if (cmd === 'attention') {
-    // An item of a grounds on a wharf is acknowledged on that wharf, so every boat and the hosted glass agree.
     if ((pos[0] === 'ack' || pos[0] === 'unack') && pos[1] && isHostedKey(pos[1])) { await hostedAck(config, pos[0], pos[1], opts.opt('--request-key')); return true; }
-    // Another mirror boat's item is acknowledged on that boat, through the wharf, so every pet and glass agree.
     if ((pos[0] === 'ack' || pos[0] === 'unack') && pos[1] && parseBoatItemKey(pos[1])) { await otherBoatAck(config, pos[0], pos[1], opts.opt('--by') ?? 'terminal'); return true; }
-    // Every other ack is this boat's own display file, whatever grounds the boat has.
     return false;
   }
   const boundScope = grounds ? undefined : agentScope;
@@ -160,7 +150,6 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
       print(await backend.enqueue({ id: opts.opt('--id') ?? randomUUID(), repo, repoRemote: wharfRepoIdentity(config, repo), grounds: scope.grounds, brief, lane: opts.has('--chore') ? 'chore' : 'work',
         ...(targetBoat ? { boat: targetBoat } : {}),
         for: opts.opt('--for')?.replace(/^wt:/, ''), followUp: opts.opt('--follow-up'), harness: opts.opt('--harness'), model: opts.opt('--model'), effort: opts.opt('--effort'),
-        // A person's work request this dispatch answers: the wharf fulfills it with this dispatch, once.
         request: opts.opt('--request') }, key()));
       break;
     }
@@ -180,7 +169,7 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
     }
     case 'cancel': print(await backend.request(`dispatches/${id()}/cancel`, {}, key())); break;
     case 'send': if (opts.has('--compact')) throw new Error('--compact requires local grounds'); noFiles(); await backend.send(pos[0] ?? '', pos.slice(1).join(' '), key()); print({ sent: true }); break;
-    case 'inbox': print(await backend.messages(pos[0] ?? '')); break; // Explicit receipt, never implicit acknowledgement.
+    case 'inbox': print(await backend.messages(pos[0] ?? '')); break;
     case 'report': {
       const verb = pos[1]; if (!verb || !isVerb(verb)) throw new Error('report requires one of the six verbs');
       const waiting = waitingFields(verb, { waitingOn: opts.opt('--waiting-on'), link: opts.opt('--link'), until: opts.opt('--until') });
@@ -194,14 +183,12 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
       const r: ReportInput = { verb, ...(pos.length > 2 ? { note: pos.slice(2).join(' ') } : {}), ...waiting,
         evidence: { prUrls: opts.values('--pr'), files } };
       await backend.report(pos[0] ?? '', r, base);
-      // Once the wharf has the report, this boat watches its PRs.
       for (const url of r.evidence?.prUrls ?? []) registerWharfPrWatch(url);
       if (verb === 'done') {
-        // Only this boat's accepted report counts. Never send telemetry or create its ID here.
         try {
           const receipt = createHash('sha256').update(JSON.stringify([scope.location.url, scope.location.account, pos[0]])).digest('hex');
           recordWharfCatch(receipt, backend.completion?.withHelm ?? null, backend.completion?.at ?? new Date().toISOString());
-        } catch { /* Usage cannot fail an accepted report. */ }
+        } catch { }
       }
       if (agent) await brokerRequest(verb === 'done' || verb === 'failed' ? 'finish' : 'progress', { ...brokerBody(agent), dispatch: pos[0], verb });
       print({ reported: verb }); break;
@@ -273,12 +260,10 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
       };
       const after = opts.opt('--after');
       const idle = new IdleWait(session, config.wait, opts.opt('--timeout'));
-      // Without a cursor, the wait starts from the account's history, as `GET events` gives it: one read.
       if (after === undefined) {
         const batch = await backend.events(undefined);
         if (batch.events.length) { idle.woke(); printBatch(batch); return true; }
       }
-      // The wharf pushes every event after the cursor on the socket: the wait reads nothing while it waits.
       const pushed: BackendEvent[] = [];
       const socket = new WharfSocket(scope.location, wharfCredential(scope)!, { kinds: ['event'], client: lobstahVersion(), after,
         onMessage: (m) => { if (m.t === 'event') pushed.push(...m.events); }, onState: (open) => { if (!open) dropped = true; } });
@@ -289,13 +274,11 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
         else if (result.status >= 400) throw new BackendError(result.status, String((result.value as { error?: unknown })?.error ?? 'helm renew refused'));
       };
       try {
-        // Let the socket open first, so the first renewal goes on it (an unreachable wharf ends this at once).
         await socket.wait(SOCKET_OPEN_WAIT_MS);
         while (idle.probe || !idle.expired()) {
           if (Date.now() - renewed > HELM_RENEW_MS) { await renew(); renewed = Date.now(); }
           cursor = socket.lastCursor() ?? cursor;
           if (pushed.length) { idle.woke(); printBatch({ events: pushed, cursor }); return true; }
-          // A socket that dropped or could not open: read the events over HTTP, then again each WAIT_UNSOCKETED_READ_MS until it is back.
           if (!socket.connected() && (dropped || Date.now() - read >= WAIT_UNSOCKETED_READ_MS)) {
             read = Date.now(); dropped = false;
             try {
@@ -310,7 +293,7 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
           }
           await socket.wait(Math.min(WAIT_UNSOCKETED_READ_MS, idle.probe ? WAIT_UNSOCKETED_READ_MS : idle.remainingMs()));
         }
-        if (!unknown) idle.timedOut(); // Missing remote signal is unknown, not an empty observation.
+        if (!unknown) idle.timedOut();
         print({ cursor: socket.lastCursor() ?? cursor, timeout: true });
       } finally { socket.close(); }
       break;
@@ -323,7 +306,6 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
         case 'requests': print(await backend.request('requests')); break;
         case 'request-receipt': print(await backend.request(`requests/${encodeURIComponent(pos[1] ?? '')}/receipt`, {}, key())); break;
         case 'request-execute': print(await backend.request(`requests/${encodeURIComponent(pos[1] ?? '')}/execute`, {}, key())); break;
-        // Answer a work request without dispatching it: a question back, or why not. The person sees it in their Slack thread.
         case 'request-respond': print(await backend.request(`requests/${encodeURIComponent(pos[1] ?? '')}/respond`, { text: pos.slice(2).join(' ') }, key())); break;
         case 'renew': print(await backend.request('workers/renew', { worker }, key())); break;
         case 'heartbeat': await backend.heartbeat(pos[1] ?? '', key()); print({ renewed: true }); break;
@@ -347,12 +329,6 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
   return true;
 }
 
-/**
- * `lobstah wharf login|logout|whoami --wharf <name>`: this machine as a
- * mirror boat on that wharf. Login with `--mirror` asks for mirror and read
- * access only. Whoami names the boat and how fresh its mirror is.
- */
-/** The wharves this boat's mirror is logged in to: each configured wharf with a saved boat credential. */
 export function loggedInMirrorWharves(config: Config): string[] {
   return Object.keys(config.wharves ?? {}).filter((name) => {
     try {
@@ -363,7 +339,6 @@ export function loggedInMirrorWharves(config: Config): string[] {
   });
 }
 
-/** The one wharf `wharf` acts on without --wharf, or why it can't choose. */
 export function soleMirrorWharf(config: Config): string {
   const names = loggedInMirrorWharves(config);
   if (names.length === 1) return names[0]!;
@@ -393,22 +368,12 @@ async function mirrorWharfCommand(pos: string[], opts: Options, config: Config, 
   }));
 }
 
-/**
- * `lobstah attention ack <key>` for a wharf item: tell the item's wharf, write
- * no local ack file, and show the ack in this boat's cache at once. The first
- * ack stands there, so `unack` has nothing it may remove.
- */
 async function hostedAck(config: Config, action: string, key: string, requestKey: string = randomUUID()): Promise<void> {
   if (action === 'unack') throw new Error(`an acknowledgement on a wharf stands, so ${key} cannot be unacknowledged; nothing was changed`);
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestKey)) throw new Error('request key must use 1–128 identifier characters');
   const ack = await ackHostedItem(config, key, requestKey);
   console.log(toonKV({ key, kind: ack.kind, acked: true, by: ack.by, at: ack.at, stateHash: ack.stateHash }));
 }
-/**
- * Acknowledge an item of a grounds on a wharf on that wharf, and record the
- * ack in this boat's cache so it stops walking at once. The CLI's ack and
- * the glass's lob click both come here.
- */
 export async function ackHostedItem(config: Config, key: string, requestKey: string = randomUUID()): Promise<{ kind: string; stateHash: string; by: string; at: string }> {
   const item = hostedItem(config, key);
   if (!item) throw new Error(`no wharf item ${key} in this boat's view; lobstah attention lists the keys`);
@@ -423,12 +388,6 @@ export async function ackHostedItem(config: Config, key: string, requestKey: str
   recordHostedAck(item.view, { dispatch: item.dispatch, ack });
   return { kind: item.kind, stateHash: item.stateHash, by: ack.by, at: ack.at };
 }
-/**
- * `lobstah attention ack @<boat>/<key>`: ask the boat that owns the item to
- * acknowledge the state this Mac shows, through the mirror's wharf, and mark
- * it acked in this Mac's cache so it stops walking here at once. The owning
- * boat writes the ack; its next list carries it to every other pet.
- */
 async function otherBoatAck(config: Config, action: string, key: string, by: string): Promise<void> {
   if (action === 'unack') throw new Error(`${key} is acknowledged on its own boat; unack it there`);
   const ref = parseBoatItemKey(key)!;
@@ -443,14 +402,13 @@ async function otherBoatAck(config: Config, action: string, key: string, by: str
   markOtherBoatAcked(key, { at, by });
   console.log(toonKV({ key, kind: item.kind, acked: true, by, at, stateHash: item.stateHash, boat: item.boat?.name ?? ref.boat }));
 }
-/** Remote agents must never sign on, beat or claim in this boat's local fleet. */
 export async function wharfHook(cmd: string | undefined, args: string[]): Promise<boolean> {
   if (!(cmd === 'hook' || (cmd === 'soak' && args[0] === 'beat') || cmd === 'man:brief' || cmd === 'man:haul')) return false;
   const { loadConfig } = await import('@lobstah/core');
   let config: Config;
-  try { config = loadConfig(); } catch { return false; } // Existing local hook owns broken-config handling.
+  try { config = loadConfig(); } catch { return false; }
   const bound = backendScopes(config).find((s) => s.kind === 'wharf' && readBrokerAgent(s.grounds));
-  if (!process.env.LOBSTAH_GROUNDS && !bound) return false; // Do not consume local hooks' stdin.
+  if (!process.env.LOBSTAH_GROUNDS && !bound) return false;
   const scope = bound ?? commandScope(config, process.env.LOBSTAH_GROUNDS);
   if (scope?.kind !== 'wharf') return false;
   const input = readHookStdin(), agent = readBrokerAgent(scope.grounds, input?.cwd ?? process.cwd());
@@ -476,6 +434,6 @@ export async function wharfHook(cmd: string | undefined, args: string[]): Promis
     } else if (args[0] === 'session-start' || cmd === 'man:brief') {
       console.log(`lobstah: wharf grounds ${scope.grounds} on ${scope.wharf}, session ${input?.session_id ?? 'unknown'}. Use --session on first soak. Report and read messages through this grounds; receipt messages explicitly with lobstah wharf receipt. Do not sign on to the local fleet. The boat daemon owns claim and lease renewal.`);
     }
-  } catch { /* Missing remote signal means unknown; hooks never break a user's turn. */ }
+  } catch { }
   return true;
 }

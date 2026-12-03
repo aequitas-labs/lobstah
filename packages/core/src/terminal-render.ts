@@ -1,19 +1,5 @@
-/**
- * What a terminal would show for a stream of program output: carriage
- * returns, erase-line, and cursor moves apply, so a spinner or an answered
- * prompt collapses to its final text, and SGR colors become styled spans.
- * Every other escape sequence is dropped. The screen has no width, so long
- * lines don't wrap, and scrollback is kept: a clear-screen starts a new
- * screen below what came before.
- *
- * Pure and dependency-free: the CLI and the glass page (local and hosted)
- * both import it.
- */
-
-/** A color: an ANSI palette index (`0`–`15`) or `#rrggbb`. */
 export type TerminalColor = string;
 
-/** A run of text in one style. */
 export interface TerminalSpan {
   text: string;
   fg?: TerminalColor;
@@ -22,7 +8,6 @@ export interface TerminalSpan {
   dim?: true;
   italic?: true;
   underline?: true;
-  /** Foreground and background swapped, where a color is the default. */
   inverse?: true;
 }
 
@@ -33,23 +18,32 @@ interface Cell {
 }
 
 const PLAIN: Style = Object.freeze({});
-/** A code point that joins the cell before it: combining marks, variation selectors, the zero-width joiner, a keycap. */
 const JOINS = /^[̀-ͯ᪰-᫿⃐-⃿︀-️‍\u{e0020}-\u{e007f}\u{1f3fb}-\u{1f3ff}]$/u;
+const ANSI_PALETTE_SIZE = 16;
+const GRAYSCALE_RAMP_START = 232;
+const CSI_PARAMETER_BYTE = /[0-?]/;
+const CSI_INTERMEDIATE_BYTE = /[ -/]/;
+const STRING_SEQUENCE_INTRODUCERS = [']', 'P', '_', '^', 'X'];
+const CHARSET_DESIGNATORS = '()*+-./#%';
+const BEL = '\x07';
+const TAB_STOP_WIDTH = 8;
 
-/** One of the 256 xterm colors past the first 16, as `#rrggbb`. */
 function color256(n: number): TerminalColor {
-  if (n < 16) return String(n);
+  if (n < ANSI_PALETTE_SIZE) return String(n);
   const hex = (v: number) => v.toString(16).padStart(2, '0');
-  if (n >= 232) {
-    const v = 8 + (n - 232) * 10;
-    return `#${hex(v)}${hex(v)}${hex(v)}`;
+  if (n >= GRAYSCALE_RAMP_START) {
+    const gray = 8 + (n - GRAYSCALE_RAMP_START) * 10;
+    return `#${hex(gray)}${hex(gray)}${hex(gray)}`;
   }
-  const i = n - 16;
+  const cubeIndex = n - ANSI_PALETTE_SIZE;
   const level = (v: number) => (v === 0 ? 0 : 55 + v * 40);
-  return `#${hex(level(Math.floor(i / 36)))}${hex(level(Math.floor(i / 6) % 6))}${hex(level(i % 6))}`;
+  return `#${hex(level(Math.floor(cubeIndex / 36)))}${hex(level(Math.floor(cubeIndex / 6) % 6))}${hex(level(cubeIndex % 6))}`;
 }
 
-/** Apply one SGR (`ESC[…m`) parameter list to a style. */
+function drawsNothing(ch: string): boolean {
+  return ch < ' ' || ch === '\x7f' || (ch >= '\x80' && ch <= '\x9f');
+}
+
 function sgr(style: Style, params: string): Style {
   const codes = params === '' ? [0] : params.split(/[;:]/).map((p) => (p === '' ? 0 : Number(p)));
   let s: Style = { ...style };
@@ -92,7 +86,6 @@ const sameStyle = (a: Style, b: Style): boolean =>
   a === b ||
   (a.fg === b.fg && a.bg === b.bg && a.bold === b.bold && a.dim === b.dim && a.italic === b.italic && a.underline === b.underline && a.inverse === b.inverse);
 
-/** The screen the stream draws: lines of cells, styled. */
 export function renderTerminal(raw: string): TerminalSpan[][] {
   const lines: Cell[][] = [[]];
   let row = 0,
@@ -110,6 +103,12 @@ export function renderTerminal(raw: string): TerminalSpan[][] {
     l[col] = { ch, style };
     col++;
   };
+  const startNewScreenBelowOld = () => {
+    while (lines.length && lines[lines.length - 1]!.length === 0) lines.pop();
+    top = lines.length;
+    row = top;
+    col = 0;
+  };
   const cps = Array.from(raw);
   for (let i = 0; i < cps.length; i++) {
     const ch = cps[i]!;
@@ -117,11 +116,10 @@ export function renderTerminal(raw: string): TerminalSpan[][] {
       const next = cps[i + 1];
       if (next === undefined) break;
       if (next === '[') {
-        // CSI: parameter bytes, intermediate bytes, one final byte.
         let j = i + 2;
         let params = '';
-        while (j < cps.length && /[0-?]/.test(cps[j]!)) params += cps[j++];
-        while (j < cps.length && /[ -/]/.test(cps[j]!)) j++;
+        while (j < cps.length && CSI_PARAMETER_BYTE.test(cps[j]!)) params += cps[j++];
+        while (j < cps.length && CSI_INTERMEDIATE_BYTE.test(cps[j]!)) j++;
         const final = cps[j];
         if (final === undefined) break;
         i = j;
@@ -180,13 +178,7 @@ export function renderTerminal(raw: string): TerminalSpan[][] {
             if (mode === 0) {
               line(row).length = Math.min(line(row).length, col);
               lines.length = row + 1;
-            } else if (mode === 2 || mode === 3) {
-              // A new screen below the old one, so nothing scrolls away.
-              while (lines.length && lines[lines.length - 1]!.length === 0) lines.pop();
-              top = lines.length;
-              row = top;
-              col = 0;
-            }
+            } else if (mode === 2 || mode === 3) startNewScreenBelowOld();
             break;
           }
           case 's':
@@ -196,16 +188,14 @@ export function renderTerminal(raw: string): TerminalSpan[][] {
             ({ row, col } = saved);
             break;
           default:
-          // Scroll regions, tab stops, modes and reports draw nothing.
         }
         continue;
       }
-      if (next === ']' || next === 'P' || next === '_' || next === '^' || next === 'X') {
-        // OSC, DCS and friends: a string ended by BEL or ESC \. A hyperlink's text sits outside it and stays.
+      if (STRING_SEQUENCE_INTRODUCERS.includes(next)) {
         let j = i + 2;
-        while (j < cps.length && cps[j] !== '\x07' && !(cps[j] === '\x1b' && cps[j + 1] === '\\')) j++;
+        while (j < cps.length && cps[j] !== BEL && !(cps[j] === '\x1b' && cps[j + 1] === '\\')) j++;
         if (j >= cps.length) break;
-        i = cps[j] === '\x07' ? j : j + 1;
+        i = cps[j] === BEL ? j : j + 1;
         continue;
       }
       if (next === '7') saved = { row, col };
@@ -215,21 +205,19 @@ export function renderTerminal(raw: string): TerminalSpan[][] {
         row++;
         if (next === 'E') col = 0;
       } else if (next === 'c') style = PLAIN;
-      else if ('()*+-./#%'.includes(next)) i++; // A charset designation takes one more byte.
+      else if (CHARSET_DESIGNATORS.includes(next)) i++;
       i++;
       continue;
     }
     if (ch === '\r') col = 0;
     else if (ch === '\n') {
-      // Pipes carry a bare newline; a terminal's line discipline adds the return.
       row++;
       col = 0;
     } else if (ch === '\b') col = Math.max(0, col - 1);
     else if (ch === '\t') {
-      const to = (Math.floor(col / 8) + 1) * 8;
-      while (col < to) put(' ');
-    } else if (ch < ' ' || ch === '\x7f' || (ch >= '\x80' && ch <= '\x9f')) {
-      // Other control characters (BEL, shift codes, 8-bit controls) draw nothing.
+      const nextTabStop = (Math.floor(col / TAB_STOP_WIDTH) + 1) * TAB_STOP_WIDTH;
+      while (col < nextTabStop) put(' ');
+    } else if (drawsNothing(ch)) {
     } else if (JOINS.test(ch) || (col > 0 && line(row)[col - 1]?.ch.endsWith('‍'))) {
       const prev = line(row)[col - 1];
       if (prev) prev.ch += ch;
@@ -251,7 +239,6 @@ export function renderTerminal(raw: string): TerminalSpan[][] {
   });
 }
 
-/** The same screen as plain text: what the helm reads. */
 export function terminalText(raw: string): string {
   return renderTerminal(raw)
     .map((spans) => spans.map((s) => s.text).join(''))

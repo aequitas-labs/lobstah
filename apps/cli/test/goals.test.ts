@@ -29,7 +29,6 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); delete process.env.LOBSTAH_HOME; removeTempDir(home); });
 const run = (...args: string[]) => spawnSync(process.execPath, ['--require', path.join(home, 'clock.cjs'), cli, ...args], { env: { ...process.env, LOBSTAH_HOME: home }, encoding: 'utf8', timeout: 15000 });
 
-// Thirteen CLI runs: more than vitest's default 5s on a slow CI runner.
 it('CLI reads/writes goals and past recaps, and refuses a different session writing the helm grounds', () => {
   takeHelm({ sessionId: 'helm', grounds: { name: 'day', repos: ['r'] }, ttlMs: 60000 });
   const command = (...args: string[]) => run('goals', ...args, '--grounds', 'day', '--session', 'helm');
@@ -85,7 +84,7 @@ it('an existing canonical goals card suppresses another prompt without a marker'
 });
 
 it('recap facts include active/done dispatch results, opened/merged PRs, answered cards and optional closed to-dos, scoped to the goals day', () => {
-  const at = '2026-10-15T07:59:59Z'; // still the 14th's goals day
+  const at = '2026-10-15T07:59:59Z';
   for (const [id, repo, verb, when] of [['done', 'r', 'done', at], ['failed', 'r', 'failed', at], ['other', 'foreign', 'done', at], ['next', 'r', 'done', '2026-10-15T08:00:00Z']] as const) {
     enqueue({ id, repo, brief: 'b' }); claimNext('work'); appendStatus(id, 'work', verb, id);
     fs.writeFileSync(statusPath(id, 'work'), JSON.stringify({ verb, at: when, note: id }) + '\n');
@@ -150,7 +149,6 @@ it('hides the callout when no goals are set and keeps tend unchanged', async () 
 it.each(['table', 'cards'])('renders Todos as one compact read-only checklist with full safe text in %s view', async (view) => {
   const long = 'Read the whole handoff, including the detailed evidence and the final verification notes, without cutting off this reminder. '.repeat(4) + '<safe>';
   addTodo('day', long); addTodo('day', 'Second');
-  // NOW is 08:00 in New York: today's goals day began at 04:00 local (08:00Z).
   const today = addTodo('day', 'Done today', NOW - 3600_000); closeTodo('day', today.id, 'done', NOW - 60_000);
   const yesterday = addTodo('day', 'Done yesterday', NOW - 2 * 86400_000); closeTodo('day', yesterday.id, 'done', NOW - 86400_000);
   const dropped = addTodo('day', 'Dropped today', NOW - 3600_000); closeTodo('day', dropped.id, 'dropped', NOW - 60_000);
@@ -158,7 +156,6 @@ it.each(['table', 'cards'])('renders Todos as one compact read-only checklist wi
   const tend = renderTend(report);
   expect(tend).toContain(long);
   expect(tend).not.toContain('to-dos');
-  // man tend keeps the done-today Todo, marked done, until the day rolls over.
   expect(report.todos?.map((t) => [t.text, t.done])).toEqual([[long, false], ['Second', false], ['Done today', true]]);
   expect(tend).toMatch(/todos\[3\]\{id,state,text,added\}:/);
   expect(tend).toContain(`${today.id},done,Done today`);
@@ -168,11 +165,9 @@ it.each(['table', 'cards'])('renders Todos as one compact read-only checklist wi
   const page = await loadGlass(GLASS_PAGE, snapshot, { now: Date.now(), prefs: { view } });
   try {
     expect(page.$('.todos .section-head h2 a')?.textContent?.replace(/\s+/g, ' ')).toBe('Todos · 2 →');
-    // One list, one row per Todo — never a card per Todo, in any view.
     expect(page.$$('.todos ul.todo-checklist')).toHaveLength(1);
     expect(page.$$('.todos .card, .todos .cards')).toHaveLength(0);
     const rows = page.$$('.todo-checklist > li.todo-check');
-    // The Deck lists the open ones; the one done today is a quiet line, outside the count.
     expect(rows.map((r) => r.querySelector('.todo-text')?.textContent)).toEqual([long, 'Second']);
     for (const row of rows) expect(row.textContent).toMatch(/added .+ ago/);
     const boxes = page.$$('.todo-checklist input[type="checkbox"]') as HTMLInputElement[];
@@ -181,7 +176,6 @@ it.each(['table', 'cards'])('renders Todos as one compact read-only checklist wi
     expect(page.$('.todo-checklist safe')).toBeNull();
     expect(page.$('.todos')?.textContent).not.toContain('Done yesterday');
     expect(page.$('.todos')?.textContent).not.toContain('Dropped today');
-    // On the page, Done today lists it: checked (green, by CSS) and struck through; the open ones are not struck.
     await page.go('#todos');
     const done = page.$$('#todos .todo-done-today li.todo-check');
     expect(done.map((r) => r.querySelector('.todo-text')?.textContent)).toEqual(['Done today']);
@@ -194,10 +188,8 @@ it('drops a done Todo from tend and the glass once the day rolls over at 04:00 l
   const t = addTodo('day', 'Ship it', NOW - 3600_000); closeTodo('day', t.id, 'done', NOW);
   expect(buildTendReport().todos?.map((x) => [x.text, x.done])).toEqual([['Ship it', true]]);
   expect(buildGlassSnapshot().todos?.map((x) => x.text)).toEqual(['Ship it']);
-  // 03:59 New York the next morning: still the same goals day.
   vi.setSystemTime(Date.parse('2026-10-16T07:59:00Z'));
   expect(buildTendReport().todos?.map((x) => x.text)).toEqual(['Ship it']);
-  // 04:00 local: a new day, so it is gone from tend and the glass, but kept for --all.
   vi.setSystemTime(Date.parse('2026-10-16T08:00:00Z'));
   expect(buildTendReport().todos).toBeUndefined();
   expect(renderTend(buildTendReport())).not.toContain('Ship it');

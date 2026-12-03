@@ -6,7 +6,6 @@ import type { TendAttention } from '@lobstah/core';
 export const REVIEW_KEY = 'review:acme/web#42';
 export const HEAD = 'aaaaaaa1';
 
-/** A drafted round of acme/web#42 at head aaaaaaa1, as a review job leaves it, with the given verdict. */
 export function draftReview(verdict: 'approve' | 'request_changes' | 'comment', repoKey = 'web'): void {
   observeReviewRequest({
     pr: { owner: 'acme', repo: 'web', number: 42, url: 'https://github.com/acme/web/pull/42', title: 'Retry the checkout webhook', author: 'dana', headSha: HEAD, repoKey },
@@ -23,14 +22,12 @@ export function draftReview(verdict: 'approve' | 'request_changes' | 'comment', 
   writeReview(item);
 }
 
-/** What this boat's attention shows for the review: its key and the state it stands on. */
 export function reviewShown(): TendAttention[] {
   const item = readReview(REVIEW_KEY)!;
   return [{ kind: 'review', key: REVIEW_KEY, stateHash: reviewStateHash(item), id: REVIEW_KEY, lane: 'chore', verb: 'needs-you', ageSecs: 60,
     note: 'Draft ready (needs you): acme/web#42', repo: item.pr.repoKey, prUrl: item.pr.url, number: 42, headSha: latestRound(item)!.headSha }];
 }
 
-/** A PR head observed after the draft: a push landed since. */
 export function pushAfterDraft(): void {
   const item = readReview(REVIEW_KEY)!;
   item.pr.headSha = 'bbbbbbb2';
@@ -38,7 +35,6 @@ export function pushAfterDraft(): void {
 }
 
 export interface Call { method: string; url: string; body?: Record<string, unknown> }
-/** A fake GitHub for the PR's reviews: none posted yet, the PR open at `head`, and a create that answers with id 99. */
 export function github(calls: Call[], head = HEAD) {
   return async (url: string, init: { method: string; body?: string }) => {
     calls.push({ method: init.method, url, ...(init.body ? { body: JSON.parse(init.body) } : {}) });

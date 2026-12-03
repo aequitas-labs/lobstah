@@ -10,7 +10,6 @@ afterEach(async () => {
   await Promise.all(pages.splice(0).map((page) => page.close()));
 });
 
-/** Recorded human waits, lifecycle departures and progress signals, alongside healthy work. */
 function fleet(): GlassFullSnapshot {
   const snapshot = emptyFleet();
   const dispatch = (id: string, extra: Partial<GlassDispatch> = {}): GlassDispatch => ({

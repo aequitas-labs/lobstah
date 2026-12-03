@@ -21,13 +21,6 @@ import { openRunInputs, openSealedInput, runSealKey } from './run-seal.js';
 import { RUN_LINE_SEAL_INFO, isSealedInput, runInputsText, runLineSignedText, sha256Hex } from '@lobstah/core';
 import type { RunInputValues } from '@lobstah/core';
 
-/**
- * The glass's run-card requests (`/requests` kinds `run-*`), behind its
- * Host, Origin and page-token check. Passkey ceremonies need the page at
- * `http://localhost:<port>`, the relying party's origin.
- */
-
-/** The request kinds this module answers. */
 export const RUN_REQUEST_KINDS = [
   'run-passkey-challenge',
   'run-passkey-register',
@@ -44,49 +37,32 @@ export type RunRequestKind = (typeof RUN_REQUEST_KINDS)[number];
 
 export const isRunRequestKind = (kind: unknown): kind is RunRequestKind => RUN_REQUEST_KINDS.includes(kind as RunRequestKind);
 
-/** A reply: an HTTP status and its JSON body. */
 export interface RunReply {
   status: number;
   body: Record<string, unknown>;
 }
 
-/** What a run request needs from the server that received it. */
 export interface RunRequestContext {
-  /** `http://<Host>` of the request, which the glass already matched to its own. */
   origin: string;
   challenges: RunChallenges;
-  /**
-   * Chris's go-ahead to store a new passkey, asked outside the browser so a
-   * local process holding the page token can't give it. Resolves to the
-   * reason it was refused, or undefined when allowed.
-   */
   confirmRegistration: () => Promise<string | undefined>;
   passkeysFile?: string;
-  /** Where a phone's hosted-glass passkeys and the pending pairing live; the defaults under ~/.lobstah/run. */
   hostedPasskeysFile?: string;
   pairingFile?: string;
-  /** The runs this server started. */
   runs: RunRegistry;
-  /**
-   * The call came from the hosted glass through the wharf's relay. A Run
-   * then needs a phone's passkey (paired for the hosted glass) or that
-   * page's window key; the Mac's own passkey never confirms a relayed Run.
-   */
   relayed?: boolean;
-  /** The 15-minute windows this glass opened. */
   windows: RunWindows;
-  /** Per-file answer limit (limits.attachmentMaxBytes), for the answer a run writes. */
   maxBytes: number;
 }
 
 const refuse = (status: number, reason: string): RunReply => ({ status, body: { ok: false, reason } });
+const CARD_KEY_RE = /^decision:[a-f0-9]{8}$/;
 
 const PAIRING_EXPIRED = 'This pairing link has expired or was used. Run lobstah run passkey add --hosted on the Mac again.';
 const PAIR_FIRST = 'Pair this phone first: run lobstah run passkey add --hosted on the Mac.';
 
-/** The standing run card a key names, and its script as stored now, or the reason it can't run. */
 export function runnableCard(key: unknown): { meta: DecisionMeta & { run: NonNullable<DecisionMeta['run']> } } | RunReply {
-  if (typeof key !== 'string' || !/^decision:[a-f0-9]{8}$/.test(key)) return refuse(400, 'A run card key is required.');
+  if (typeof key !== 'string' || !CARD_KEY_RE.test(key)) return refuse(400, 'A run card key is required.');
   const meta = readDecision(key);
   if (!meta?.run) return refuse(404, `No run card ${key}.`);
   if (readDecisionAnswer(key)) return refuse(409, `Run card ${key} is already answered.`);
@@ -95,7 +71,6 @@ export function runnableCard(key: unknown): { meta: DecisionMeta & { run: NonNul
   return { meta: meta as DecisionMeta & { run: NonNullable<DecisionMeta['run']> } };
 }
 
-/** A refusal when the card's stored script names a `#!` interpreter this Mac can't run, before a passkey is asked for. */
 function unrunnableCard(key: string): RunReply | undefined {
   const stored = readStoredRunScript(decisionDir(key)!);
   const reason = stored ? runInterpreterRefusal(stored.text) : undefined;
@@ -107,15 +82,8 @@ const passkeyOrigin = (ctx: RunRequestContext): RunReply | undefined =>
     ? undefined
     : refuse(409, `Passkeys work from ${ctx.origin.replace('127.0.0.1', RUN_RP_ID)}: open the glass there.`);
 
-/**
- * Write one typed line into a card's live interactive run, or refuse it.
- * From the Mac's own page a line comes plain. From the hosted glass it must
- * be sealed to this boat, signed by the page key that started the run, and
- * numbered, so the wharf can't read, forge or replay it.
- */
 function deliverRunLine(key: string, p: Record<string, unknown>, relayed: boolean, runs: RunRegistry): RunReply {
   if (!relayed) {
-    // A line only reaches the card's own live run, from the page that holds the token.
     const refused = runs.sendLine(key, p.line, p.secret === true);
     return refused ? refuse(409, refused) : { status: 200, body: { ok: true } };
   }
@@ -138,23 +106,15 @@ function deliverRunLine(key: string, p: Record<string, unknown>, relayed: boolea
   return refused ? refuse(409, refused) : { status: 200, body: { ok: true } };
 }
 
-/**
- * Record a line that didn't reach its run in the glass log, beside the run's
- * started and finished lines: the card, the run's attempt id, where the line
- * came from and why it was refused. Never the line itself.
- */
 function logUndeliveredLine(key: string, runs: RunRegistry, relayed: boolean, reply: RunReply): void {
-  // The key came in the request: log it only when it is a card key, so a request can't write its own log line.
-  const card = /^decision:[a-f0-9]{8}$/.test(key) ? key : '(no such card)';
+  const cardKeyOnlyInLog = CARD_KEY_RE.test(key) ? key : '(no such card)';
   const attempt = runs.get(key)?.attempt.id ?? 'no run';
   const from = relayed ? 'the hosted glass' : 'this Mac';
-  console.info(`Run ${card} line from ${from} not delivered (${attempt}): ${String(reply.body.reason ?? reply.status)}`);
+  console.info(`Run ${cardKeyOnlyInLog} line from ${from} not delivered (${attempt}): ${String(reply.body.reason ?? reply.status)}`);
 }
 
-/** Answer one run request. */
 export async function handleRunRequest(kind: RunRequestKind, payload: unknown, ctx: RunRequestContext): Promise<RunReply> {
   const relayed = ctx.relayed === true;
-  // The Mac's own passkey is registered only on the Mac.
   if (relayed && (kind === 'run-passkey-challenge' || kind === 'run-passkey-register')) return refuse(403, 'Set up the Mac’s passkey on the Mac.');
   const wrongOrigin = !relayed && ['run-passkey-challenge', 'run-passkey-register', 'run-challenge', 'run'].includes(kind) ? passkeyOrigin(ctx) : undefined;
   if (wrongOrigin) return wrongOrigin;
@@ -163,7 +123,6 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
   try {
     switch (kind) {
       case 'run-passkey-challenge': {
-        // Once a passkey exists, another needs its consent too: a second challenge, for it to sign.
         const existing = readRunPasskeys(ctx.passkeysFile);
         return {
           status: 200,
@@ -195,11 +154,9 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
         if (p.sha256 !== card.meta.run.scriptSha256) return refuse(409, "The script this page shows is not the card's: reload it.");
         const missing = unrunnableCard(card.meta.key);
         if (missing) return missing;
-        // The challenge binds the inputs the page will send, by hash: a relayed Run must, so the wharf can't swap them.
         const inputs = typeof p.inputsSha256 === 'string' && /^[a-f0-9]{64}$/.test(p.inputsSha256) ? p.inputsSha256 : undefined;
         if (relayed && !inputs) return refuse(400, "The inputs' hash is required.");
         const sha256 = card.meta.run.scriptSha256;
-        // Inside the page's window, its window key signs the challenge instead of a passkey.
         const window = p.window === undefined ? undefined : ctx.windows.get(p.window, relayed);
         if (window)
           return {
@@ -227,7 +184,6 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
         };
       }
       case 'run': {
-        // Every check before anything runs: the passkey or the window key, the card, the hash it signed, the stored copy, the inputs.
         let verified: { key: string; sha256: string; credentialId: string; inputs?: string };
         if (p.window !== undefined) {
           const scope = typeof p.challenge === 'string' ? ctx.challenges.spend(p.challenge) : undefined;
@@ -244,7 +200,6 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
         if (verified.sha256 !== card.meta.run.scriptSha256) return refuse(409, "The passkey signed a script that is not the card's.");
         const missing = unrunnableCard(card.meta.key);
         if (missing) return missing;
-        // The inputs must be the ones the challenge bound: a relayed Run always binds them.
         if (relayed && !verified.inputs) return refuse(403, 'The inputs were not confirmed.');
         if (verified.inputs && (!p.inputs || typeof p.inputs !== 'object' || sha256Hex(runInputsText(p.inputs as RunInputValues)) !== verified.inputs))
           return refuse(403, 'The inputs are not the ones that were confirmed.');
@@ -253,9 +208,7 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
         if ('reason' in plain) return refuse(400, plain.reason);
         const input = runStdin(card.meta.run, plain);
         if ('reason' in input) return refuse(400, input.reason);
-        // A passkey confirmation may open the page's 15-minute window, bound to its key.
         const opened = p.window === undefined && p.windowKey !== undefined ? ctx.windows.start(p.windowKey, verified.credentialId, relayed) : undefined;
-        // From the hosted glass, only the page key that confirmed this Run may type into it.
         const lineKey = opened ? (p.windowKey as string) : p.window !== undefined ? ctx.windows.get(p.window, relayed)?.publicKey : undefined;
         void ctx.runs.start(card.meta, input.values, input.stdin, verified.credentialId, {
           maxBytes: ctx.maxBytes,
@@ -281,7 +234,6 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
         return { status: 200, body: { ok: true } };
       }
       case 'run-pair-challenge': {
-        // A phone pairing from the hosted glass, through the relay: only under the code `run passkey add --hosted` issued.
         const pairing = pendingPairing(p.pair, Date.now(), ctx.pairingFile);
         if (!pairing) return refuse(403, PAIRING_EXPIRED);
         return { status: 200, body: { ok: true, challenge: ctx.challenges.issue({ kind: 'pair', code: p.pair as string }), rpId: pairing.rpId } };
@@ -289,7 +241,6 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
       case 'run-pair-register': {
         const pairing = pendingPairing(p.pair, Date.now(), ctx.pairingFile);
         if (!pairing) return refuse(403, PAIRING_EXPIRED);
-        // The passkey's client data must name the hosted glass the pairing was issued for, and its challenge this pairing.
         const passkey = verifyRegistration(p.registration as RegistrationResponse, ctx.challenges, pairing.origin, new Date(), {
           rpId: pairing.rpId,
           scope: (s) => s.kind === 'pair' && s.code === p.pair,

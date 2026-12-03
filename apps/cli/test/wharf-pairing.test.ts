@@ -4,12 +4,6 @@ import { GLASS_SCRIPT, GLASS_CSS } from '../../../services/wharf/src/glass-page.
 import { authDestination } from '../../../services/wharf/glass/src/auth-screen.js';
 import { snapshot } from './fixtures/wharf-glass.js';
 
-/**
- * The hosted glass's pairing page (ume 2ec9c88b-193, intent run-access):
- * `/passkey?boat=<name>&pair=<code>` asks the boat for a challenge through
- * the relay, makes a passkey for this host, and sends it back the same way.
- */
-
 const windows: Window[] = [];
 afterEach(async () => {
   await Promise.all(windows.map((w) => w.happyDOM.close()));
@@ -92,7 +86,6 @@ describe('the pairing page', () => {
       ['b-1', 'run-pair-register'],
     ]);
     expect(g.relayed[0]!.write.payload).toEqual({ pair: 'PAIRCODE0123456789ab' });
-    // A passkey for this host, ES256, with the user verified.
     const asked = g.asked[0]!;
     expect((asked.rp as { id: string }).id).toBe('glass.test');
     expect(asked.pubKeyCredParams).toEqual([{ type: 'public-key', alg: -7 }]);

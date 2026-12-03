@@ -28,7 +28,6 @@ const thread = (id: string, author: string): ReviewThread => ({
   id, path: 'src/a.ts', line: 4, isOutdated: false, comments: [{ author, body: 'Possible race', url: `https://github.com/acme/web/pull/7#${id}` }],
 });
 
-/** A re-review job that judged two of Chris's threads fixed, one partly fixed, and Sam's thread fixed. */
 function finishedJob(): void {
   observeReviewRequest({
     pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 't', author: 'dana', headSha: 'bbb', diffId: 'bbb', repoKey: 'web' },
@@ -52,10 +51,6 @@ function finishedJob(): void {
   appendStatus(id, 'chore', 'done', 'drafted', '2026-11-18T12:10:00.000Z');
 }
 
-/**
- * A fake GitHub GraphQL: each thread's live author and resolved state, and a
- * resolve mutation that fails for ids in `failing`.
- */
 function github(calls: Array<{ query: string; id: string }>, opts: { authors?: Record<string, string>; resolved?: string[]; failing?: string[] } = {}): GhGraphql {
   const authors: Record<string, string> = { T_one: 'chris', T_two: 'chris', T_partly: 'chris', T_sam: 'sam', ...opts.authors };
   return (request) => {

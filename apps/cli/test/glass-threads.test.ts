@@ -33,14 +33,12 @@ it('shows a sent message at once; a failed one returns to its draft through a to
   const stored = (): ThreadView => ({ ...view(), id: started, title: words, rounds: [{ at: AT, entries: [{ by: 'person', via: 'glass', text: words, attachments: [], at: AT, submission: started }] }] });
   const g = await page(d, {
     get: (url) => url.startsWith('/api/submissions/') ? { status: 200, body: { ok: true, state: 'applied' } }
-      // The conversation exists once the message is delivered.
       : url === `/threads/${encodeURIComponent(started)}` ? (delivered ? { status: 200, body: stored() } : { status: 404, body: { error: 'not found' } }) : undefined,
     post: (_url, req) => {
       const body = JSON.parse(req.body);
       if (body.kind !== 'thread-start') return { status: 404, body: {} };
       started = body.payload.submission;
       if (++tries === 1) return new Promise((done) => (fail = () => done({ status: 503, body: { ok: false, reason: 'Try again' } })));
-      // Recorded: the snapshot after delivery lists the new conversation.
       delivered = true;
       d.threads = [...(d.threads ?? []), { ...summary(), id: started, title: words, updatedAt: new Date(NOW + 1000).toISOString() }];
       return { status: 202, body: { ok: true, state: 'pending', submission: started } };
@@ -48,23 +46,19 @@ it('shows a sent message at once; a failed one returns to its draft through a to
   });
   await click(g, '.message-fab'); await type(g, words);
   await click(g, '.dsend');
-  // The conversation opens under the page's own id, with the message in it; the dialog is gone.
   expect(g.window.location.hash).toBe(`#thread/${started}`);
   expect(g.$('.dialog-scrim')).toBeNull();
   expect(g.$('.tsheet .pending-msg .thread-meta')?.textContent).toBe('You · Sending');
   expect(g.$('.tsheet .pending-msg .thread-text')?.textContent).toBe(words);
-  // The send fails: the never-written conversation closes, and a toast says what didn't go through.
   fail(); await g.settle();
   expect(g.$('.tsheet')).toBeNull();
   expect(g.$('.dretry')).toBeNull();
   const toast = g.$('.toast-action .toast-open')!;
   expect(toast.textContent).toBe("Your message to the helm didn't go through. Open it to try again.");
-  // It opens the message dialog with the draft and the reason.
   await click(g, '.toast-action .toast-open');
   expect((g.$('textarea[aria-label="Your message"]') as HTMLTextAreaElement).value).toBe(words);
   expect(g.$('[role="dialog"] .derr')?.textContent).toBe('Try again');
   await click(g, '[role="dialog"] .dsend');
-  // Sent again under the same id, so it can be recorded only once.
   const sent = g.posts().filter((p) => JSON.parse(p.body).kind === 'thread-start').map((p) => JSON.parse(p.body).payload);
   expect(sent).toHaveLength(2);
   expect(sent[1]).toMatchObject({ text: words, grounds: 'home', submission: sent[0].submission });
@@ -90,7 +84,6 @@ it('shows current notes, cards, every round, chat provenance, and the long-threa
   expect(g.$('.tsheet')?.textContent).toContain('Choose the middle tab');
   expect(g.$('.tsheet')?.textContent).toContain('Card for you');
   expect(g.$('.thread-hint')?.textContent).toContain('long thread');
-  // One continuous chat: every message, no round headers.
   expect(g.$$('.thread-timeline .thread-msg.from-person').map((el) => el.querySelector('.thread-text')?.textContent)).toEqual(['Round 1', 'Round 2', 'Round 3', 'Round 4', 'Round 5', 'Round 6']);
   expect(g.$('.thread-timeline section, .thread-round, .thread-round-label')).toBeNull();
   expect(g.$('.thread-timeline')?.textContent).not.toMatch(/Round \d+ ·/);
@@ -242,7 +235,6 @@ it('shows the notes box, linked dispatches and PRs as compact work cards, and a 
     ['decided', '✓', '✓Decided: Keep Reviews'],
     ['open', '?', '?Open: Choose the middle tab'],
   ]);
-  // Each sits between the messages at the conversation's width: title, details, and its state in words.
   const work = g.$$('.thread-timeline .thread-linked .thread-work:not(.thread-work-embed)');
   expect(work.map((el) => [el.querySelector('.thread-work-title')?.textContent, el.querySelector('.thread-work-title')?.getAttribute('href')])).toEqual([
     [dispatch.title, `#dispatch/${dispatch.id}`],
@@ -298,7 +290,6 @@ it('reads as a chat: the person on the right, the helm under its wheel, system l
   const order = g.$$('.thread-timeline .thread-entry').map((el) => el.classList.contains('from-person') ? 'person' : el.classList.contains('from-helm') ? 'helm' : el.classList.contains('thread-card-entry') ? 'card' : 'system');
   expect(order).toEqual(['person', 'system', 'helm', 'person', 'helm', 'card']);
   expect(g.$('.thread-system')?.textContent).toContain('Discussion started');
-  // Each author's round icon heads their bubble: the helm's wheel, the person's own.
   expect(g.$$('.from-helm .thread-bubble > .thread-meta > .thread-avatar.helm svg')).toHaveLength(2);
   expect(g.$$('.from-person .thread-bubble > .thread-meta > .thread-avatar.person svg')).toHaveLength(2);
   expect(g.$$('.from-helm.unread').map((el) => el.textContent)).toEqual([expect.stringContaining('I will keep the question open for you')]);
@@ -339,10 +330,8 @@ it('shows messages as Markdown: bold, lists, code and links, raw HTML as text, l
     ['https://lobstah.dev/docs', 'the docs', '_blank', 'noopener noreferrer'],
   ]);
   expect(message.textContent).toContain('or this.');
-  // Raw HTML is shown as text: nothing it names becomes an element.
   expect(message.querySelector('script, img')).toBeNull();
   expect(message.textContent).toContain('<script>alert(2)</script><img src=x onerror="alert(3)">');
-  // A single newline in a message is a line break, as the person typed it.
   const person = g.$('.from-person .thread-text p')!;
   expect(person.querySelector('br')).not.toBeNull();
   expect(person.textContent).toBe('First linesecond line');
@@ -430,7 +419,6 @@ it('shows linked work with its live state, read-only, and keeps the composer on 
   const panel = g.$('.thread-tracked')!;
   expect(panel.tagName).toBe('DETAILS');
   expect(panel.hasAttribute('open')).toBe(true);
-  // The summary counts the work by state; the stuck PR sorts ahead of the running dispatch.
   expect(panel.querySelector('summary .thread-notes-head')?.textContent).toBe('Tracking · closes when this work finishes');
   expect([...panel.querySelectorAll('summary .workpill')].map((el) => el.textContent)).toEqual(['1 stuck', '1 in progress', '1 done']);
   expect(g.$$('.thread-tracked li').map((li) => li.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
@@ -438,14 +426,12 @@ it('shows linked work with its live state, read-only, and keeps the composer on 
     'Dispatch: Fix the flaky deck test',
     'Todo: Check it tomorrow',
   ]);
-  // Each kind wears the icon its view has in the glass, not a word.
   const tab = (name: string) => g.$$(`a[href="#${name}"]`).map((a) => a.querySelector('svg')?.outerHTML).find(Boolean);
   expect(g.$$('.thread-tracked li .thread-work-icon').map((el) => [el.getAttribute('title'), el.querySelector('svg')?.outerHTML])).toEqual([
     ['PR', tab('prs')],
     ['Dispatch', tab('dispatches')],
     ['Todo', tab('todos')],
   ]);
-  // Each state is an icon at the right of its chip, named with its status words.
   expect(g.$$('.thread-tracked .badge')).toEqual([]);
   expect(g.$$('.thread-tracked li > :last-child').map((el) => [el.className, el.getAttribute('role'), el.getAttribute('aria-label')])).toEqual([
     ['runicon verbicon workstate work-failed bad', 'img', 'Checks failing'],
@@ -497,7 +483,6 @@ it('puts what needs you first in the work box, and shows a removed record by its
     ['removed', 'Removed dispatch', false],
   ]);
   expect(g.$$('.thread-tracked li.removed > .workstate').map((el) => el.getAttribute('aria-label'))).toEqual(['Withdrawn', 'Removed']);
-  // In the conversation, the removed dispatch's card keeps its kind and says Removed, with nothing to open.
   const card = g.$('.thread-timeline .thread-work-dispatch')!;
   expect(card.classList.contains('removed')).toBe(true);
   expect(card.querySelector('.thread-work-title')?.textContent).toBe('Removed dispatch');
@@ -547,15 +532,10 @@ it('marks each linked item with the icon its kind has in the glass views', async
   expect(svg(icons[5])).toBe(tab('deck'));
   expect(new Set(icons.map(svg)).size).toBe(5);
   expect(g.$(`.thread-work-dispatch a[href="#dispatch/${dispatch.id}"]`)?.textContent).toBe(dispatch.title);
-  // A dispatch neither the snapshot nor the thread can read keeps its link words.
   expect(g.$(`.thread-work-dispatch a[href="#dispatch/${gone}"]`)?.textContent).toBe('Missing dispatch');
   expect(g.$('.thread-work-plan a')?.getAttribute('href')).toBe('https://app.ume.so/a/plan');
 });
 
-/**
- * happy-dom has no layout: the sheet's scroller is 300px tall, holds 100px
- * per entry, and clamps scrollTop as a browser does.
- */
 function layout(w: unknown) {
   const win = w as Window & typeof globalThis;
   const tops = new WeakMap<Element, number>();
@@ -578,7 +558,6 @@ it('opens a conversation already at its newest message, with no stop at the top 
   const shown: number[][] = [];
   const g = await page(fleet(), { hash: '#helm', prepare: (w) => {
     layout(w);
-    // Where the sheet stands at each change while the conversation is in the page: before the browser could paint it.
     new w.MutationObserver(() => {
       const box = w.document.querySelector('.tsheet .rbody') as HTMLElement | null;
       if (box?.querySelector('.thread-timeline')) shown.push([box.scrollTop, box.scrollHeight - box.clientHeight]);
@@ -604,7 +583,6 @@ it('stays at the newest message as messages arrive, and leaves a reader who scro
   expect(g.$('.tsheet')?.textContent).toContain('One more');
   expect(bottom(g)).toBeGreaterThan(first);
   expect(scroller(g).scrollTop).toBe(bottom(g));
-  // A refresh keeps the conversation on the page rather than swapping in the loading line.
   expect(g.$('.thread-timeline')).toBe(timeline);
   await scrollTo(g, 100);
   await grow('And another');
@@ -623,7 +601,6 @@ it('opens the next conversation at its newest message after reading back through
   expect(scroller(g).scrollTop).toBe(bottom(g));
 });
 
-/** A thread the helm started: its summary, two linked cards (one answerable inline, one gone), and a linked dispatch. */
 function helmThread(d: GlassSnapshot): ThreadView {
   const second = 'decision:0a1b2c3e', gone = 'decision:0a1b2c3f';
   d.decisions = [KEY, second].map((key, i) => ({ key, thread: ID, title: i ? 'Approve in the glass?' : 'Use Helm?', detail: '', options: ['Yes', 'No'], attachments: [], askedBy: 'helm', askedAt: new Date(NOW - (2 - i) * 60_000).toISOString(), stateHash: `s${i}` }));
@@ -651,12 +628,10 @@ it('shows linked cards inline, answers one from the thread, and keeps previous a
   const d = fleet(), detail = helmThread(d);
   const g = await page(d, { hash: `#thread/${ID}`, get: (url) => url.startsWith('/threads/') ? { status: 200, body: detail } : undefined, post: () => ({ status: 200, body: { ok: true } }) });
   expect(g.$('.thread-timeline .from-helm .thread-text')?.textContent).toBe('Parked traps came up on three cards tonight.');
-  // The card replaced before it was answered is gone; the two that stand show their options in the thread.
   const cards = g.$$('.thread-timeline .thread-card-entry');
   expect(cards.map((el) => el.querySelector('button')?.textContent)).toEqual(['Use Helm?', 'Approve in the glass?']);
   expect(cards.map((el) => [...el.querySelectorAll('.dopt .dlabel')].map((o) => o.textContent))).toEqual([['Yes', 'No'], ['Yes', 'No']]);
   expect(g.$('.thread-card-entry .dkey')).toBeNull();
-  // A card opened from the thread steps through the open cards as the deck does.
   (cards[0]!.querySelector('button') as HTMLElement).click(); await g.settle();
   expect(g.$('.dmodal')?.getAttribute('data-decision')).toBe(KEY);
   expect(g.$('.dmodal .dpos')?.textContent).toBe('1 of 2');
@@ -666,7 +641,6 @@ it('shows linked cards inline, answers one from the thread, and keeps previous a
   expect(g.$('.dmodal')?.getAttribute('data-decision')).toBe(KEY);
   await click(g, '.dmodal .x');
   expect(g.$('.dmodal')).toBeNull();
-  // Answering in the thread answers the card: the same request the modal sends.
   const second = g.$$('.thread-card-entry')[1]!;
   (second.querySelector('.dopt') as HTMLElement).click(); await g.settle();
   (second.querySelector('.dsend') as HTMLElement).click(); await g.settle();
@@ -709,7 +683,6 @@ it('renders a withdrawn thread card without attention or answer controls and ope
   const card = { key: KEY, thread: ID, title: 'Use Helm?', detail: 'Which tab should we use?', options: ['Yes'], attachments: [], askedBy: 'helm', askedAt: AT, stateHash: 'closed', readOnly: true, withdrawal };
   const d = fleet();
   d.threads![0] = { ...summary(), cards: [], unreadResponse: false };
-  // Even a stale attention item cannot put a withdrawn card back in the answer queue.
   d.decisions = [card];
   d.attention = [{ kind: 'decision', key: KEY, id: KEY, verb: 'decision', ageSecs: 0, stateHash: 'closed' }];
   const g = await page(d, { hash: `#thread/${ID}`, get: url => url === `/threads/${ID}` ? { status: 200, body: closed } : url === `/data/decision/${encodeURIComponent(KEY)}` ? { status: 200, body: card } : undefined });
@@ -738,7 +711,6 @@ it('shows a withdrawn Work item as withdrawn without a spinner or progress ring,
   expect(panel.querySelector('li a')?.textContent).toBe('Use Helm? · Withdrawn');
   expect(panel.querySelector('li a')?.getAttribute('href')).toBe(`#decision/${encodeURIComponent(KEY)}`);
   expect(panel.querySelector('[role="img"][aria-label="Withdrawn"]')).not.toBeNull();
-  // The header and item share a terminal mark, with no running arc or ring.
   expect(panel.querySelector('summary svg')?.innerHTML).toBe(panel.querySelector('[aria-label="Withdrawn"] svg')?.innerHTML);
   expect(panel.querySelector('.runspin, .rundot, svg circle')).toBeNull();
   expect(g.$('.thread-card-entry')?.textContent).toContain('Withdrawn');

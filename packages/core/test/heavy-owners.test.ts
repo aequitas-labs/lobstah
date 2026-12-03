@@ -61,13 +61,11 @@ describe('a ticket\'s owner', () => {
     const id = trap();
     const later = Date.now() + 3600_000;
     const ticket = joinHeavyLine({ pid: process.pid, command: 'a', trap: id });
-    // Signed on and parked once, then silent for an hour.
     const file = path.join(home, 'soaking', `${id}.json`);
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), firstParkedAt: new Date().toISOString() }));
     expect(sweepGhostTraps(1000, later)).toEqual([]);
     expect(fs.existsSync(file)).toBe(true);
 
-    // Its process died: nothing protects the trap now.
     fs.writeFileSync(seqFile(ticket.seq), JSON.stringify({ ...JSON.parse(fs.readFileSync(seqFile(ticket.seq), 'utf8')), pid: deadPid(), startedAt: undefined }));
     expect(liveHeavyTickets({ trap: id }, later)).toEqual([]);
     expect(sweepGhostTraps(1000, later).map((a) => a.trapId)).toEqual([id]);

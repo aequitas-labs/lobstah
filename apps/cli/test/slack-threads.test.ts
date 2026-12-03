@@ -13,17 +13,10 @@ import type { MirrorChannel, MirrorWharf } from '../src/wharf-mirror.js';
 import { localGrounds, slackThreadSynced, slackThreadsToSync } from '../src/slack-threads.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A Slack message for this boat's own helm: the wharf relays it as a
- * `helm-request` call, the local glass opens a helm thread for it, and the
- * mirror tells the wharf where it stands and sends the helm's responses.
- */
-
 let home: string;
 let server: Server | undefined;
 let port: number;
 
-/** A wharf and its socket: the answers and messages the mirror sends, and its request updates. */
 class FakeWharf implements MirrorWharf, MirrorChannel {
   messages: ClientSocketMessage[] = [];
   answers = new Map<string, { status: number; body: Record<string, unknown> }>();
@@ -52,7 +45,6 @@ const slackRequest = (extra: Record<string, unknown> = {}) => ({ request: REQUES
 const followUp = (text: string, source: string) => slackRequest({ followUp: { text, at: '2026-11-19T12:05:00.000Z', source } });
 const signOnHelm = () => takeHelm({ sessionId: 'helm-session', grounds: resolveGrounds(loadConfig(), 'home'), ttlMs: loadConfig().helm.ttlSecs * 1000 });
 const threads = () => listThreads('home');
-/** The thread updates the wharf heard: each one's sequence and the dispatches it named. */
 const changes = (wharf: FakeWharf) => wharf.updates.flatMap((u) => ('updated' in (u.update as object) ? [u.update as { updated: number; dispatches: string[] }] : []));
 
 beforeEach(async () => {
@@ -79,7 +71,6 @@ describe('a Slack message relayed to this boat', () => {
     expect(item).toMatchObject({ grounds: 'home', kind: 'untriaged', state: 'open', title: 'Investigate the flaky checkout',
       relay: { wharf: 'lobstah', request: REQUEST, by: 'person-1', told: 'queued' } });
     expect(item!.rounds[0]!.entries).toEqual([{ by: 'person', via: 'slack', text: 'Investigate the flaky checkout', attachments: [], at: expect.any(String) }]);
-    // It shows on the Threads page like any other conversation, waiting for the helm.
     expect(threadSummaries('home')).toMatchObject([{ id: item!.id, waitingForHelm: true }]);
     expect(listNotices().find((n) => n.kind === 'thread')).toMatchObject({ refId: item!.id, grounds: 'home' });
 
@@ -114,7 +105,6 @@ describe('a Slack message relayed to this boat', () => {
     expect(wharf.updates.map((u) => u.id)).toEqual([REQUEST, REQUEST, REQUEST]);
     expect(changes(wharf)).toEqual([{ updated: 1, dispatches: [] }, { updated: 2, dispatches: [] }, { updated: 3, dispatches: [] }]);
     expect(JSON.stringify(wharf.updates)).not.toMatch(/Discussion started|Retry the payment call|Which region fails|Fixed on main/);
-    // A resolved conversation never counts as unread in the glass.
     expect(threadSummaries('home')[0]).toMatchObject({ waitingForHelm: false, unreadResponse: false });
   });
 
@@ -157,7 +147,6 @@ describe('a Slack message relayed to this boat', () => {
     expect(item!.outcome).toBeUndefined();
     expect(item!.rounds.at(-1)!.entries).toEqual([{ by: 'person', via: 'slack', text: 'Still failing on the release branch', attachments: [], at: expect.any(String) }]);
     expect(threadSummaries('home')[0]).toMatchObject({ id, waitingForHelm: true });
-    // Reopening is no helm response: nothing more goes back until the helm answers.
     await m.read();
     expect(changes(wharf)).toEqual([{ updated: 1, dispatches: [] }]);
   });

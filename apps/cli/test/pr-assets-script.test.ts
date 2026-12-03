@@ -21,7 +21,6 @@ beforeEach(() => {
     GIT_AUTHOR_NAME: 'Evidence test', GIT_AUTHOR_EMAIL: 'evidence@example.test', GIT_COMMITTER_NAME: 'Evidence test', GIT_COMMITTER_EMAIL: 'evidence@example.test' };
   fs.mkdirSync(source); fs.mkdirSync(seed);
   git(['init', '--bare', bare]);
-  // Redirect only this test's GitHub origin to a local bare remote. No network or real config.
   git(['config', '--global', `url.${slash(bare)}.insteadOf`, 'https://github.com/aequitas-labs/lobstah.git']);
   git(['init', '-b', 'pr-evidence'], seed);
   fs.writeFileSync(path.join(seed, 'README.md'), 'Shared evidence\n');
@@ -49,8 +48,6 @@ it('uploads evidence, pins image/file links, preserves the caller and is idempot
 
 it('rebases and retries a deterministic push race, preserving both uploads and pinning the new commit', () => {
   fs.writeFileSync(path.join(seed, 'other.txt'), 'Concurrent evidence\n'); git(['add', 'other.txt'], seed); git(['commit', '-m', 'Concurrent upload'], seed);
-  // Git for Windows supplies its own command search path. A template hook in
-  // the helper's new clone injects the race portably, without PATH interception.
   const templates = path.join(root, 'templates'); fs.mkdirSync(path.join(templates, 'hooks'), { recursive: true });
   fs.writeFileSync(path.join(templates, 'hooks/pre-push'), '#!/usr/bin/env bash\nset -e\nif [[ ! -e $RACE_MARKER ]]; then\n  : > "$RACE_MARKER"\n  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY\n  git -C "$RACE_PEER" push origin pr-evidence >&2\nfi\n', { mode: 0o755 });
   env = { ...env, GIT_TEMPLATE_DIR: slash(templates), RACE_PEER: slash(seed), RACE_MARKER: slash(path.join(root, 'raced')) };

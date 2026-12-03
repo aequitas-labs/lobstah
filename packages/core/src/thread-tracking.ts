@@ -12,12 +12,6 @@ import { loadConfig } from './config.js';
 import { storageGrounds } from './grounds-name.js';
 import type { HelmThread, ThreadTrackedItem } from './thread-model.js';
 
-/**
- * The live state of the work a thread links to: its dispatches, cards, PRs and todos.
- * Each read is one local record, as todo triggers read them: no GitHub calls, no watches.
- */
-
-/** Verbs that hand a dispatch back to a person. */
 const STALLED_VERBS = new Set(['failed', 'blocked', 'needs-decision']);
 
 function unavailable(kind: 'dispatch' | 'card' | 'pr', ref: string, keys: string[], text?: string): ThreadTrackedItem {
@@ -36,7 +30,6 @@ function dispatchItem(ref: string, text: string): ThreadTrackedItem {
     const brief = storedDescriptor(id, lane)?.brief;
     if (brief) title = briefTitle(brief);
   } catch {
-    // The link text stands in for a descriptor that can't be read.
   }
   const verb = readStatusLog(id, lane).at(-1)?.verb;
   const state = verb === 'done' ? 'done' : verb && STALLED_VERBS.has(verb) ? 'stalled' : 'open';
@@ -53,7 +46,6 @@ function cardItem(key: string): ThreadTrackedItem {
   return { kind: 'card', ref: key, title: card.title, state: 'open', status: 'waiting for you', href };
 }
 
-/** A merge finishes a PR; closing it without a merge stalls the thread. */
 function prItem(ref: string, text: string): ThreadTrackedItem {
   const key = parsePrRef(ref)?.key ?? ref;
   const pr = readPr(key);
@@ -68,7 +60,6 @@ function prItem(ref: string, text: string): ThreadTrackedItem {
   return { kind: 'pr', ref: key, title, state: 'open', status: pr.draft ? 'draft' : pr.checks.failed > 0 ? 'checks failing' : 'open', ...(href ? { href } : {}) };
 }
 
-/** Every item the thread links to, in the order it was linked, followed by its todos. */
 export function threadTrackedItems(item: HelmThread, opts: { now?: number; todoStaleDays?: number } = {}): ThreadTrackedItem[] {
   const now = opts.now ?? Date.now();
   const seen = new Set<string>();
@@ -95,7 +86,6 @@ export function threadTrackedItems(item: HelmThread, opts: { now?: number; todoS
     staleDays = opts.todoStaleDays ?? config.helm.todoStaleDays;
     todos = listTodos(storageGrounds(item.grounds, config), { all: true }).filter((todo) => todo.thread === item.id);
   } catch {
-    // Without a readable config or todo file, the thread has no todos to track.
   }
   const stale = new Set(staleTodos(todos, staleDays, now).map((todo) => todo.id));
   for (const todo of todos) {

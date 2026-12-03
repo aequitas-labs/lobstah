@@ -57,13 +57,11 @@ describe('minFreeGB — the free-space guard', () => {
     tick(() => {}, hooks);
     tick(() => {}, hooks);
 
-    // Still queued, not claimed and not failed.
     expect(fs.existsSync(path.join(laneDirs('work').queue, 'held-1.json'))).toBe(true);
     expect(fs.readdirSync(laneDirs('work').active)).toEqual([]);
-    expect(culler.pressureCalls).toBe(3); // the guard tries a cull first, every cycle
+    expect(culler.pressureCalls).toBe(3);
     expect(readHold()).toMatchObject({ freeBytes: disk(3.2), needBytes: disk(10) });
 
-    // tend shows the held dispatch with the reason, and a hold is not "stalled".
     fs.writeFileSync(executorPath(), JSON.stringify({ heartbeat: new Date().toISOString() }));
     const old = new Date(Date.now() - 10 * 60_000);
     fs.utimesSync(path.join(laneDirs('work').queue, 'held-1.json'), old, old);
@@ -75,10 +73,8 @@ describe('minFreeGB — the free-space guard', () => {
     expect(text).toContain('held-1:held (3.2 GB free, needs 10 GB)');
     expect(text).toContain('held: 3.2 GB free, needs 10 GB');
 
-    // One notice for the hold, not one per cycle.
     expect(kinds()).toEqual(['disk-held']);
 
-    // Space returns: the guard clears the hold and posts one clear notice.
     free = disk(50);
     const log: string[] = [];
     expect(spaceGuard(loadConfig(), hooks, (m) => log.push(m))).toBe(true);
@@ -122,7 +118,6 @@ describe('minFreeGB — the free-space guard', () => {
     addWatch('pr:acme/web#3', 'true', { owner: 'dispatch:99999999-9999-9999-9999-999999999999' });
     const failing = readWatch('pr:acme/web#3')!;
     recordWatchFailure(failing, 'HTTP 403: Resource not accessible by integration', 1);
-    // The checker persists the failure; this test stands in for it.
     const dir = path.join(home, 'watches');
     const file = fs.readdirSync(dir).find((f) => f.endsWith('.json') && fs.readFileSync(path.join(dir, f), 'utf8').includes('web#3'))!;
     fs.writeFileSync(path.join(dir, file), JSON.stringify(failing));
@@ -158,7 +153,7 @@ describe('minFreeGB — the free-space guard', () => {
     let reads = 0;
     expect(spaceGuard(off, { freeBytes: () => (reads++, 0) }, () => {})).toBe(true);
     expect(reads).toBe(0);
-    expect(readHold()).toBeUndefined(); // turning the guard off lifts the hold
+    expect(readHold()).toBeUndefined();
   });
 
   it('a failed free-space read never blocks claiming', () => {

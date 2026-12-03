@@ -30,19 +30,15 @@ function run(...args: string[]) {
 }
 
 it('man wait --peek on a large state answers without running due watches; a consuming wait runs them', () => {
-  // Months of notices, as a busy fleet leaves them.
   fs.mkdirSync(noticesDir(), { recursive: true });
   const now = Date.now();
   for (let i = 0; i < 4000; i++) {
     const seq = `${String(now - i * 60_000).padStart(15, '0')}-1-${String(i).padStart(8, '0')}`;
     fs.writeFileSync(path.join(noticesDir(), `${seq}.json`), JSON.stringify({ seq, kind: 'dispatch-progress', at: new Date(now - i * 60_000).toISOString(), text: `notice ${i}` }));
   }
-  // Due watches whose checks are slow: a peek that ran them would take at least 20 × 0.5 s.
   const marker = (i: number) => path.join(home, `ran-${i}`);
-  // A node one-liner, not sleep/touch: watch checks run under cmd.exe on Windows and sh elsewhere.
   const slowCheck = `setTimeout(()=>{require('fs').writeFileSync(process.argv[1],'');console.log(JSON.stringify({cursor:'1'}))},500)`;
   for (let i = 0; i < 20; i++) addWatch(`slow-${i}`, `"${process.execPath}" -e "${slowCheck}" "${marker(i)}"`, { everySecs: 30 });
-  // Every watch last checked long ago, so all are due.
   const watches = path.join(home, 'watches');
   for (const name of fs.readdirSync(watches).filter((f) => f.endsWith('.json'))) {
     const file = path.join(watches, name);
@@ -78,7 +74,6 @@ it('runs shipped PR checks in this process, so a wait spawns no lobstah per due 
   vi.useFakeTimers();
   vi.setSystemTime(now);
   const entry = process.argv[1];
-  // The registered check names a lobstah that does not exist: a spawned check would fail.
   process.argv[1] = path.join(home, 'no-such-lobstah.js');
   try {
     fs.writeFileSync(process.argv[1], '');

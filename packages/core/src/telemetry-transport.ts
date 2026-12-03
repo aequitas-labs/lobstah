@@ -1,8 +1,6 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
 
-/** One fresh connection per daily anonymous POST. Never the wharf's fetch pool,
- * credential store, cookie jar, headers or redirect chain. */
 export function anonymousTelemetryPost(endpoint: string, init: RequestInit): Promise<Response> {
   const url = new URL(endpoint);
   if (url.username || url.password || url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
@@ -13,8 +11,8 @@ export function anonymousTelemetryPost(endpoint: string, init: RequestInit): Pro
       method: 'POST', agent: false, signal: init.signal ?? undefined,
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
     }, (response) => {
-      response.on('error', () => {}); // An aborted response cannot crash the daemon.
-      response.resume(); // No response content is needed or retained.
+      response.on('error', () => {});
+      response.resume();
       resolve(new Response(null, { status: response.statusCode ?? 500 }));
     });
     request.on('error', reject);

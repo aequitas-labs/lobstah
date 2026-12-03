@@ -43,7 +43,6 @@ afterEach(() => {
   removeTempDir(home);
 });
 
-/** A real registration and its isolated provider transcript. */
 function trap(session: string, harness = 'claude'): { reg: TrapRegistration; file: string } {
   const worktree = path.join(home, session);
   fs.mkdirSync(worktree);

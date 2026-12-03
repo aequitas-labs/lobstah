@@ -10,23 +10,12 @@ import type { PickupState } from '../state.js';
 import { recordMergeView } from '../merge-view.js';
 import type { MergeViewPr } from '../merge-view.js';
 
-/**
- * Who qualifies is monotone by construction: `approvers` is the floor on
- * every PR; assignees join it when assigneeApproves is on and no restricted
- * label is present. A restricted label collapses the set to the floor —
- * labels revoke the assignee relaxation, they never grant or replace.
- */
 export function qualifyingSet(policy: MergePolicy, pr: PrCandidate): string[] {
   const restricted = pr.labels.some((l) => policy.restrictedLabels.includes(l));
   if (restricted || !policy.assigneeApproves) return [...policy.approvers];
   return [...new Set([...policy.approvers, ...pr.assignees])];
 }
 
-/**
- * The qualifying approval: an APPROVED review on the current PR changes, from a
- * member of the qualifying set, with no other reviewer's latest review at
- * CHANGES_REQUESTED. Dedup-by-approval happens at the caller.
- */
 export function qualifiedApproval(policy: MergePolicy, pr: PrCandidate): PrCandidate['reviews'][number] | undefined {
   const outstanding = pr.reviews.some((r) => r.state === 'CHANGES_REQUESTED');
   if (outstanding) return undefined;
@@ -34,8 +23,6 @@ export function qualifiedApproval(policy: MergePolicy, pr: PrCandidate): PrCandi
   return pr.reviews.find((r) => r.state === 'APPROVED' && (r.sha === pr.headSha || r.unchanged === true) && set.includes(r.author));
 }
 
-/** Qualifying reviewers whose approval was for a previous head, unless a
- * change request remains outstanding. GitHub does not dismiss these reviews. */
 export function staleApprovals(policy: MergePolicy, pr: PrCandidate): string[] {
   if (pr.reviews.some((r) => r.state === 'CHANGES_REQUESTED')) return [];
   const qualifying = qualifyingSet(policy, pr);
@@ -48,10 +35,6 @@ export function approvalDedupKey(pr: PrCandidate, review: { id: number }): strin
   return `${pr.number}#${review.id}@${pr.headSha}`;
 }
 
-/**
- * The conflict chore for a PR the merge loop found conflicting. A standalone
- * PR (based on `trunk`) merges its base in; a stacked PR rebases onto its base.
- */
 export function rebaseBrief(pr: PrCandidate, id: string, trunk?: string): string {
   const standalone = standalonePr(pr.baseRef, trunk);
   return [
@@ -67,25 +50,17 @@ export function rebaseBrief(pr: PrCandidate, id: string, trunk?: string): string
 function choreVerdict(uuid: string, pr: PrCandidate): { state: 'active' | 'done' | 'failed'; pausedOnReview?: boolean } {
   const last = readStatusLog(uuid, 'chore').at(-1);
   const pausedOnReview = last?.verb === 'paused' && last.waitingOn === 'review';
-  // Reports win over the directory: parked chores and exiting runners still
-  // live in active/. The merge gate, not a rebase worker, owns the review wait.
   if (last?.verb === 'done' || pausedOnReview) {
     const startedHead = storedDescriptor(uuid, 'chore')?.pr?.headSha;
-    // A claimed push that did not move a still-conflicting head is not a
-    // successful rebase. Keep the one-attempt bound for both old and new workers.
-    const unchangedConflict = pr.mergeableState === 'dirty' && startedHead === pr.headSha;
-    return { state: unchangedConflict ? 'failed' : 'done', pausedOnReview };
+    const pushLeftConflictInPlace = pr.mergeableState === 'dirty' && startedHead === pr.headSha;
+    return { state: pushLeftConflictInPlace ? 'failed' : 'done', pausedOnReview };
   }
   if (last?.verb === 'paused') return { state: 'active' };
-  const d = laneDirs('chore');
-  if (fs.existsSync(path.join(d.active, uuid)) || fs.existsSync(path.join(d.queue, `${uuid}.json`))) return { state: 'active' };
+  const choreDirs = laneDirs('chore');
+  if (fs.existsSync(path.join(choreDirs.active, uuid)) || fs.existsSync(path.join(choreDirs.queue, `${uuid}.json`))) return { state: 'active' };
   return { state: 'failed' };
 }
 
-/**
- * Deterministic until the moment resolution requires judgment — then it
- * becomes a chore-lane dispatch, bounded at one attempt.
- */
 export async function mergeLoop(
   ms: MergeSource,
   policy: MergePolicy,
@@ -93,10 +68,6 @@ export async function mergeLoop(
   log: (m: string) => void = () => {},
 ): Promise<void> {
   if (!policy.enabled) return;
-  // Persist what this tick observed so status views report PR state from
-  // disk instead of making their own forge calls. A PR merged or closed this
-  // tick is left out of `open`; the next recordMergeView notices it left the
-  // set and looks up its disposition.
   const observed: MergeViewPr[] = [];
   const observe = (pr: PrCandidate, gate: string): void => {
     const m = /^lobstah\/([0-9a-f-]{36})$/.exec(pr.headRef);
@@ -117,8 +88,6 @@ export async function mergeLoop(
       return;
     }
     if (!state.reviewRequested(prKey, pr.headSha)) {
-      // Record the head even if GitHub rejects the request. A refusal is not
-      // a reason to retry on every tick; a new head gets a new attempt.
       state.markReviewRequested(prKey, pr.headSha);
       try {
         await ms.requestReview(pr.number, reviewers);
@@ -141,7 +110,6 @@ export async function mergeLoop(
     if (stack.handled.has(candidate.number)) continue;
     const prKey = `${ms.name}#${candidate.number}`;
 
-    // A rebase chore in flight owns this PR until it completes.
     const rebase = state.rebase(prKey);
     if (rebase) {
       if (rebase.failed) {
@@ -162,7 +130,7 @@ export async function mergeLoop(
         continue;
       }
       if (verdict.pausedOnReview) log(`${prKey}: rebase chore ${rebase.uuid} paused on review — treating as finished; the merge gate owns the review wait`);
-      state.clearRebase(prKey); // done → the push invalidated approvals; gate re-enters below
+      state.clearRebase(prKey);
     }
 
     const provisional = qualifiedApproval(policy, candidate);
@@ -178,15 +146,15 @@ export async function mergeLoop(
       observe(candidate, 'stack-retry'); continue;
     }
     try {
-      // A failed merge response may have committed the merge on GitHub.
-      if (stackMember && state.stackRetry(retryKey) && await ms.disposition(candidate.number) !== 'open') {
+      const failedAttemptMergedAnyway = stackMember && state.stackRetry(retryKey) && await ms.disposition(candidate.number) !== 'open';
+      if (failedAttemptMergedAnyway) {
         state.consumeApproval(approvalDedupKey(candidate, provisional));
         state.clearStackAdvance(prKey);
         state.clearStackRetry(retryKey); continue;
       }
-      // Re-validate at the moment of merge, never on the poll tick's view.
       const pr = await ms.refresh(candidate.number);
-      if (!pr) continue; // left the open set mid-tick; disposition records it next tick
+      const leftTheOpenSetMidTick = !pr;
+      if (leftTheOpenSetMidTick) continue;
       const approval = qualifiedApproval(policy, pr);
       if (!approval) {
         log(`${prKey}: gate no longer holds on fresh fetch — skipping`);
@@ -213,9 +181,6 @@ export async function mergeLoop(
         }
       }
 
-      // Trust the forge's rollup: blocked means a required check failed;
-      // unstable means only non-required checks failed and the forge itself
-      // would allow the merge.
       switch (pr.mergeableState) {
         case 'blocked':
         case 'draft':
@@ -234,7 +199,6 @@ export async function mergeLoop(
               id: uuid,
               repo: ms.repoKey(),
               brief: withBriefHooks(rebaseBrief(pr, uuid, loadConfig().repos[ms.repoKey()]?.trunk), loadConfig(), ms.repoKey(), 'rebase'),
-              // The chore works on this PR: the runner pushes no other branch and opens no PR.
               pr: { url: pr.url, headRefName: pr.headRef, headSha: pr.headSha },
             },
             'chore',

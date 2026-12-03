@@ -7,26 +7,6 @@ import type { WorktreeLock } from './worktrees.js';
 import type { Config, PoolConfig } from './config.js';
 import type { Descriptor, Lane } from './types.js';
 
-/**
- * Worktree pools (`[pools.<name>]`): pre-warmed worktrees for one repo, with
- * no session attached. They live under `pools/<name>/<slot>`, outside
- * `worktrees/`, so no cull, merge release, or free-space pass ever removes
- * one. Each slot's bookkeeping sits next to it in `pools/<name>/.slots/`:
- *
- * - `<slot>.json`: written by the warm-up only. When the slot became ready,
- *   which claim it last checked after release, and the last warm-up error.
- * - `<slot>.claim.json`: written by whoever claims the slot, while holding
- *   the worktree's lock: the dispatch that last reset it (or a follow-up that
- *   reused it). A follow-up reuses a pool worktree only while the newest
- *   claim is still its own chain's.
- * - `<slot>.out.json`: the slot is out of rotation, and why. Written when a
- *   reset is refused (uncommitted or unpushed work); removed by the warm-up
- *   once the worktree is clean and pushed again.
- *
- * Who holds a slot right now is the worktree lock (worktrees.ts), the same
- * lock every headless dispatch takes: claiming a slot is taking its lock.
- */
-
 export function poolsRoot(): string {
   return path.join(lobstahHome(), 'pools');
 }
@@ -35,7 +15,6 @@ export function poolDir(pool: string): string {
   return path.join(poolsRoot(), pool);
 }
 
-/** The checkout of one pool slot. Slots are numbered from 1. */
 export function poolSlotPath(pool: string, slot: number): string {
   return path.join(poolDir(pool), String(slot));
 }
@@ -44,7 +23,6 @@ function slotsDir(pool: string): string {
   return path.join(poolDir(pool), '.slots');
 }
 
-/** The pool and slot a checkout path belongs to, when it is a pool slot. */
 export function poolSlotOf(p: string): { pool: string; slot: number } | undefined {
   const real = (x: string) => {
     try {
@@ -53,7 +31,6 @@ export function poolSlotOf(p: string): { pool: string; slot: number } | undefine
       return path.resolve(x);
     }
   };
-  // The plain paths first; then both resolved, for a home reached through a symlink.
   for (const [rootDir, dir] of [[poolsRoot(), path.resolve(p)], [real(poolsRoot()), real(p)]] as const) {
     const rel = path.relative(rootDir, dir);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
@@ -64,19 +41,14 @@ export function poolSlotOf(p: string): { pool: string; slot: number } | undefine
   return undefined;
 }
 
-/** `<pool>/<slot>`, the label a slot goes by in notes and views. */
 export function poolSlotLabel(pool: string, slot: number): string {
   return `${pool}/${slot}`;
 }
 
 export interface PoolSlotMeta {
-  /** When the warm-up finished creating the slot (its setup ran). Unset while it is being made. */
   readyAt?: string;
-  /** The claim id the warm-up last found clean and pushed after its dispatch finished. */
   verifiedClaim?: string;
-  /** When the warm-up last checked an out-of-rotation slot. */
   checkedAt?: string;
-  /** The warm-up's last failure creating this slot, and when. */
   error?: string;
   errorAt?: string;
 }
@@ -90,7 +62,6 @@ export interface PoolSlotClaim {
 export interface PoolSlotOut {
   reason: string;
   at: string;
-  /** The dispatch whose claim found it unsafe, when one did. */
   dispatch?: string;
 }
 
@@ -125,7 +96,6 @@ export function readSlotClaim(pool: string, slot: number): PoolSlotClaim | undef
   return readJson<PoolSlotClaim>(claimFile(pool, slot));
 }
 
-/** Record who claimed the slot. Only the lock holder writes it. */
 export function writeSlotClaim(pool: string, slot: number, claim: PoolSlotClaim): void {
   writeJson(claimFile(pool, slot), claim);
 }
@@ -142,7 +112,6 @@ export function clearSlotOut(pool: string, slot: number): void {
   fs.rmSync(outFile(pool, slot), { force: true });
 }
 
-/** Whether a slot is out of rotation now. `ref` is `<pool>/<slot>`. */
 export function poolSlotIsOut(ref: string): boolean {
   const m = /^(.+)\/([1-9][0-9]*)$/.exec(ref);
   return m ? readSlotOut(m[1]!, Number(m[2])) !== undefined : false;
@@ -154,11 +123,8 @@ export interface PoolSlotView {
   slot: number;
   path: string;
   state: PoolSlotState;
-  /** The dispatch holding the slot (claimed), or the one that found it unsafe (out). */
   dispatch?: string;
-  /** Why the slot is out of rotation, or why the warm-up could not make it. */
   reason?: string;
-  /** The newest claim on the slot, whatever its state. */
   lastClaim?: string;
 }
 
@@ -171,13 +137,11 @@ export interface PoolView {
   slots: PoolSlotView[];
 }
 
-/** The live dispatch lock on a slot, ignoring the warm-up's own brief holds. */
 function dispatchHolder(dir: string): WorktreeLock | undefined {
   const lock = readWorktreeLock(dir);
   return lock && lock.kind !== 'warm' && lockIsLive(lock) ? lock : undefined;
 }
 
-/** One slot's state, read from disk. */
 export function poolSlotView(pool: string, slot: number): PoolSlotView {
   const dir = poolSlotPath(pool, slot);
   const lastClaim = readSlotClaim(pool, slot)?.id;
@@ -201,17 +165,10 @@ export function poolView(name: string, pool: PoolConfig): PoolView {
   return { name, repo: pool.repo, size: pool.size, overflow: pool.overflow, free: slots.filter((s) => s.state === 'free').length, slots };
 }
 
-/** Every configured pool, as tend and status show it. */
 export function poolViews(cfg: Pick<Config, 'pools'>): PoolView[] {
   return Object.entries(cfg.pools ?? {}).map(([name, pool]) => poolView(name, pool));
 }
 
-/**
- * Claimed pool dispatches that have not taken a slot yet: active, headless,
- * asking for `pool`, with no worktree recorded. The daemon counts them as
- * holding a slot, so one tick never claims more queue-mode work than there
- * are free worktrees.
- */
 export function pendingPoolClaims(pool: string): number {
   let n = 0;
   for (const lane of ['work', 'chore'] as Lane[]) {
@@ -233,12 +190,6 @@ export function pendingPoolClaims(pool: string): number {
   return n;
 }
 
-/**
- * Whether the daemon leaves a queued descriptor in the queue for its pool:
- * a queue-mode pool with no free worktree (after the claims already in
- * flight). A headless-overflow pool never waits, and neither does work
- * addressed to a trap.
- */
 export function poolWaits(d: Descriptor, cfg: Pick<Config, 'pools'>): boolean {
   if (!d.pool || d.for) return false;
   const pool = cfg.pools?.[d.pool];
@@ -246,20 +197,14 @@ export function poolWaits(d: Descriptor, cfg: Pick<Config, 'pools'>): boolean {
   return poolView(d.pool, pool).free - pendingPoolClaims(d.pool) <= 0;
 }
 
-// ---------------------------------------------------------------------------
-// The warm-up process: one per pool at a time.
-
 export interface PoolWarmState {
-  /** When the warm-up last fetched trunk for the pool's repo. */
   fetchedAt?: string;
-  /** When a warm-up last finished. */
   finishedAt?: string;
 }
 
 const warmStateFile = (pool: string) => path.join(poolDir(pool), '.warm-state.json');
 const warmLockFile = (pool: string) => path.join(poolDir(pool), '.warm.lock');
 
-/** A warm-up holding its lock longer than this is stale whatever its pid. */
 export const POOL_WARM_MAX_MS = 60 * 60_000;
 
 export function readPoolWarmState(pool: string): PoolWarmState {
@@ -279,16 +224,11 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** Whether a warm-up for this pool runs now. */
 export function poolWarmRunning(pool: string, now = Date.now()): boolean {
   const lock = readJson<{ pid: number; at: string }>(warmLockFile(pool));
   return !!lock && pidAlive(lock.pid) && now - (Date.parse(lock.at) || 0) < POOL_WARM_MAX_MS;
 }
 
-/**
- * Take the pool's warm-up lock for this process. Returns a release
- * function, or undefined while another live warm-up holds it.
- */
 export function takePoolWarmLock(pool: string): (() => void) | undefined {
   const file = warmLockFile(pool);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -300,7 +240,6 @@ export function takePoolWarmLock(pool: string): (() => void) | undefined {
         try {
           if (fs.readFileSync(file, 'utf8') === mine) fs.rmSync(file, { force: true });
         } catch {
-          // gone already
         }
       };
     } catch (err) {
@@ -312,19 +251,10 @@ export function takePoolWarmLock(pool: string): (() => void) | undefined {
   return undefined;
 }
 
-/** How long a warm-up waits before retrying a slot it failed to create. */
 export const POOL_RETRY_MS = 10 * 60_000;
-/** How often idle pool worktrees are fetched. */
 export const POOL_FETCH_MS = 10 * 60_000;
-/** How often an out-of-rotation slot is checked for a return. */
 export const POOL_RECHECK_MS = 5 * 60_000;
 
-/**
- * Why the daemon should start a warm-up for this pool now, or undefined: a
- * slot is missing or half made (past its retry wait), a slot's dispatch
- * finished and its worktree is not yet checked, an out-of-rotation slot is
- * due a re-check, or the last fetch is old. Never while one runs.
- */
 export function poolWarmDue(name: string, pool: PoolConfig, now = Date.now()): string | undefined {
   if (poolWarmRunning(name, now)) return undefined;
   const age = (iso: string | undefined) => (iso ? now - (Date.parse(iso) || 0) : Infinity);

@@ -30,7 +30,6 @@ import { landedCatches } from '../src/tend.js';
 import { liveWatcher } from '../src/watchers.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end against the built CLI (`pnpm build` runs before `pnpm test`).
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const OLD_HELM = '0ld0ld00-0000-4000-8000-000000000001';
 const HELM = '7e740e13-0000-4000-8000-000000000002';
@@ -43,7 +42,6 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-helmcursor-'));
   process.env.LOBSTAH_HOME = home;
   ensureLayout();
-  // One repo, so the implicit "fleet" grounds covers dispatches in repo r.
   fs.writeFileSync(path.join(home, 'config.toml'), `[repos.r]\npath = "${home.replace(/\\/g, '/')}"\ntrunk = "main"\n`);
 });
 afterEach(() => {
@@ -52,13 +50,11 @@ afterEach(() => {
 });
 
 function lobstah(...args: string[]) {
-  // Never inherit the test runner's own harness session id.
   const env: NodeJS.ProcessEnv = { ...process.env, LOBSTAH_HOME: home };
   delete env.CLAUDE_CODE_SESSION_ID;
   return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, timeout: 15_000 });
 }
 
-/** A notice as it sits on disk after `atMs` — delivered to nobody. */
 function oldNotice(kind: Notice['kind'], text: string, atMs = DAYS_AGO, refId?: string): Notice {
   const n: Notice = { seq: `${String(atMs).padStart(15, '0')}-1-0`, kind, at: new Date(atMs).toISOString(), text, refId };
   fs.mkdirSync(noticesDir(), { recursive: true });
@@ -115,11 +111,9 @@ describe('helm sign-on starts its cursor at the sign-on', () => {
   it('--take from a live helm keeps its cursor, so an in-flight notice still wakes', () => {
     signOn(HELM);
     const floor = readHelm('fleet')!.wakesFrom!;
-    // Posted after the first helm signed on, before the take: in flight.
     postNotice({ kind: 'trap-start-failed', text: 'trap wt:inflight did not start' });
     const later = Date.now() + 5;
     while (Date.now() < later) {
-      // step past the millisecond so a reset would drop the notice
     }
     signOn(TAKER, '--take');
     expect(readHelm('fleet')).toMatchObject({ sessionId: TAKER, wakesFrom: floor });
@@ -231,8 +225,6 @@ describe('man wait reports only delivered catches', () => {
       const deadline = Date.now() + 4_000;
       while (!liveWatcher(HELM, 'man') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
       expect(liveWatcher(HELM, 'man')).toBeDefined();
-      // Registration is the readiness signal: no sleep to guess whether the
-      // child's gates and baseline scan have finished on a busy runner.
       const at = appendStatus(ID, 'work', 'done', 'landed').at;
       complete(ID, 'work');
       expect(unreported()).toBe(true);

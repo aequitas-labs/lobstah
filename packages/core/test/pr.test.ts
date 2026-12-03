@@ -23,7 +23,6 @@ import { removeTempDir } from '../../../test/temp-dir.js';
 const ref = parsePrRef('pr:acme/web#26')!;
 const SHA = 'b44dd399fd98058cc8f124054b0b49aae3655c82';
 
-// Fixture gh snapshots, shaped like `gh pr view --json` output.
 const run = (name: string, conclusion: string | null, status = 'COMPLETED') => ({
   __typename: 'CheckRun',
   name,
@@ -258,7 +257,6 @@ describe('prBadge — one derivation for tend, catch, and glass', () => {
   });
 
   it.each([
-    // Green checks and approval do not make a conflicting PR ready — conflicts comes first.
     ['conflicts', ev({ ...green, reviewDecision: 'APPROVED', mergeStateStatus: 'DIRTY' }), 'conflicts', 'bad', 'conflicts'],
     ['conflicts over failed checks', ev({ ...failedAndReviewed, mergeStateStatus: 'DIRTY' }), 'conflicts', 'bad', 'conflicts'],
     ['behind', ev({ ...green, reviewDecision: 'APPROVED', mergeStateStatus: 'BEHIND' }), 'behind', 'dim', 'behind'],
@@ -286,7 +284,6 @@ describe('prBadge — one derivation for tend, catch, and glass', () => {
 });
 
 describe('review fields (gh pr view reviews + the reviewThreads GraphQL count)', () => {
-  // Fixture shapes as gh 2.83 returns them (bodies present in the real output, never read).
   const reviews = [
     { author: { login: 'ana' }, state: 'COMMENTED', submittedAt: '2026-09-23T10:00:00Z', body: 'nit' },
     { author: { login: 'bo' }, state: 'CHANGES_REQUESTED', submittedAt: '2026-09-23T11:00:00Z', body: 'please fix' },
@@ -330,7 +327,6 @@ describe('review fields (gh pr view reviews + the reviewThreads GraphQL count)',
   });
 });
 
-// A `#!/bin/sh` gh stub on PATH: POSIX only.
 describe.skipIf(process.platform === 'win32')('degraded view: the App may not read check results', () => {
   let dir: string;
   let savedPath: string | undefined;
@@ -345,7 +341,6 @@ describe.skipIf(process.platform === 'win32')('degraded view: the App may not re
     reviews: [],
     updatedAt: '2026-09-28T00:00:00Z',
   };
-  /** A stubbed gh: statusCheckRollup is forbidden (or everything is), the rest answers. */
   function stubGh(mode: 'checks-forbidden' | 'all-forbidden') {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-ghstub-'));
     const gh = path.join(dir, 'gh');
@@ -383,7 +378,6 @@ ${mode === 'all-forbidden' ? `echo 'GraphQL: Resource not accessible by integrat
     expect(ev.state).toBe('OPEN');
     expect(ev.reviewDecision).toBe('APPROVED');
     expect(ev.mergeStateStatus).toBe('CLEAN');
-    // Approved and clean would be ready — but not with unknown checks.
     expect(prStandingKinds(ev)).not.toContain('pr:ready');
     expect(prStandingKinds({ ...ev, checks: { ...ev.checks, unknown: undefined } })).toContain('pr:ready');
     expect(prBadge(ev)).toMatchObject({ text: 'checks unknown', tone: 'warn' });
