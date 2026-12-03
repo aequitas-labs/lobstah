@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, 'originals')
 OUT = os.path.normpath(os.path.join(HERE, '..', 'assets'))
 MARK = (255, 0, 255)
-SHRINK = 2  # how far each edge is pulled in, in source pixels, to shed the ground's fringe
+SHRINK = 2
 
 
 def load(name):
@@ -121,7 +121,6 @@ def cut_buoy():
     w, h = im.size
     whole = ~flood(im, edges(w, h), 22)
     whole = component(whole, centre(whole))
-    # The flag hangs right of the pole (x >= 524) and above the body (y < 405).
     flag = whole.copy()
     flag[:, :524] = False
     flag[405:, :] = False
@@ -146,30 +145,23 @@ def cut_boat():
     ground = im.getpixel((6, 6))
     bg = flood(im, edges(w, h), 22)
     shadow = flood(im, [(512, 870), (840, 820), (200, 880), (700, 860), (350, 880)], 20)
-    # Ground-coloured gaps inside the rigging. The cabin wall and the life ring
-    # are close to the ground colour too, so only look above and left of them.
     gaps = near(im, ground, 16)
     gaps[430:, 520:] = False
     gaps[560:, :] = False
-    # one more pocket of ground: between the mast, its stay and the roof
     gaps[425:475, 548:612] = near(im, ground, 16)[425:475, 548:612]
     whole = ~(bg | shadow | gaps)
     whole = component(whole, centre(whole))
 
-    # The crane: its pulley and the boom down to where it goes behind the crate.
     pulley = disc(size, (272, 335), 25)
     boom = poly(size, [(254, 353), (290, 317), (518, 542), (482, 578)])
     crane = whole & (pulley | boom)
     crane = component(crane, (385, 448))
-    # The short rope and its hook hang free under the pulley.
     hang = whole & ~crane
     hang[:, :240] = False
     hang[:, 296:] = False
     hang[:352, :] = False
     hang[535:, :] = False
     hook = component(hang, (268, 500))
-    # The two strings of bunting, each side of the mast. Cut them free of the
-    # pulley and the mast, then keep the part that holds a pennant.
     rest = whole & ~crane & ~hook
     left = rest.copy()
     left[:, :296] = False
@@ -183,8 +175,6 @@ def cut_boat():
     right[:225, :] = False
     right[418:, :] = False
     right = component(right, (608, 344))
-    # The boom's last stretch, where it meets the crates, stays on the body too:
-    # the crane layer lies exactly over it, and no gap opens between the two.
     foot = crane.copy()
     foot[:, :452] = False
     body = whole & ~(crane & ~foot) & ~hook & ~left & ~right

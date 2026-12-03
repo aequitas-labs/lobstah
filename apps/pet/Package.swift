@@ -5,8 +5,6 @@ let package = Package(
   name: "LobstahPet",
   platforms: [.macOS(.v13)],
   targets: [
-    // Everything that runs without a window: child processes, the
-    // attention read, the state file, the log. Tested on its own.
     .target(
       name: "LobstahPetCore",
       path: "Sources/LobstahPetCore"

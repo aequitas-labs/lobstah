@@ -16,18 +16,14 @@ function readRequest(code: { requestData?: unknown }): BoatRequest {
   return JSON.parse(code.requestData) as BoatRequest;
 }
 const permissionList = z.array(z.enum(['work', 'read', 'helm', 'mirror', 'attention'])).max(5);
-/** A mirror boat's access: its glass on the hosted glass, and nothing to work or steer. */
 const MIRROR_PERMISSIONS: Permission[] = ['mirror', 'read'];
-/** A mirror boat that also walks every other boat's items on its pet. */
 const MIRROR_ATTENTION_PERMISSIONS: Permission[] = ['mirror', 'attention', 'read'];
 export function boatDevice(env: Env, glass: string) {
   const requestSchemaFields = {
         account: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
         name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/),
         steering: z.enum(['read', 'helm', 'none']).default('read'),
-        // A mirror boat asks for mirror and read only: it shows its fleet, and takes no work and no helm.
         mirror: z.boolean().default(false),
-        // A mirror boat may also ask to read every other mirror boat's walking list, for its pet.
         attention: z.boolean().default(false),
         boatToken: z.string().max(1024).optional(),
   };

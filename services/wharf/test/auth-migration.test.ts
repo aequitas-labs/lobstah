@@ -5,7 +5,6 @@ import schema from '../migrations/0001_auth.sql?raw';
 import { wharfAuth } from '../src/auth.js';
 
 it('the committed authentication migration satisfies the pinned native-D1 schema', async () => {
-  // D1 exec treats each line as a statement, including comment-only lines.
   const statements = schema.replace(/^--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
   await env.AUTH_DB.batch(statements.map((sql) => env.AUTH_DB.prepare(sql)));
   const migrations = await getMigrations(wharfAuth(env).options);

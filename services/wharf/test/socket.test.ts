@@ -6,12 +6,6 @@ import { MINIMUM_SOCKET_CLIENT, WHARF_SOCKET_PROTOCOL } from '../../../packages/
 import type { ServerSocketMessage } from '../../../packages/core/src/wharf-socket.js';
 import { authFixtures } from './auth-fixture.js';
 
-/**
- * The account's socket protocol (lobstah.2): resume after hibernation, pings
- * the runtime answers, commands applied once, pushes, and the one alarm that
- * observes what comes due with no request.
- */
-
 const ACCOUNT = 'socket';
 let sequence = 0;
 const stub = () => env.ACCOUNTS.getByName(ACCOUNT);
@@ -19,7 +13,6 @@ const api = (path: string, body?: unknown, token = 'test-helm-a') => SELF.fetch(
   method: body === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': `socket-${++sequence}`, 'X-Lobstah-Helm': 'helm' },
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 });
-/** A command as the helm (a private fixture), straight to the object. */
 const command = async (path: string, body?: unknown) => JSON.parse(await stub().handle(JSON.stringify({ account: ACCOUNT, helm: true, personId: 'a', token: 'test-helm-a',
   method: body === undefined ? 'GET' : 'POST', path, body: body ?? {}, key: `socket-${++sequence}`, session: 'helm' }))) as { status: number; value: unknown };
 async function boat(permissions = ['work', 'helm']) {
@@ -30,7 +23,6 @@ const upgrade = (token: string, protocol: string | null = WHARF_SOCKET_PROTOCOL)
   headers: { Upgrade: 'websocket', Authorization: `Bearer ${token}`, ...(protocol ? { 'Sec-WebSocket-Protocol': protocol } : {}) },
 });
 
-/** An open socket and every message it has received, in order. */
 type Client = { socket: WebSocket; received: string[]; closed: Promise<CloseEvent> };
 async function connect(token: string): Promise<Client> {
   const r = await upgrade(token); expect(r.status).toBe(101);
@@ -41,7 +33,6 @@ async function connect(token: string): Promise<Client> {
   const closed = new Promise<CloseEvent>((resolve) => socket.addEventListener('close', resolve, { once: true }));
   return { socket, received, closed };
 }
-/** Wait until a received message matches, and return it. */
 async function next<T extends ServerSocketMessage['t']>(client: Client, t: T, match: (m: Extract<ServerSocketMessage, { t: T }>) => boolean = () => true, ms = 3000): Promise<Extract<ServerSocketMessage, { t: T }>> {
   const deadline = Date.now() + ms;
   for (;;) {
@@ -79,7 +70,6 @@ it('refuses an upgrade without lobstah.2 with 426 and the minimum client version
   const r = await upgrade(b.token, null);
   expect(r.status).toBe(426);
   expect(await r.json()).toMatchObject({ minimumClient: MINIMUM_SOCKET_CLIENT });
-  // Read each refusal's body: an unread one holds the request open.
   const older = await upgrade(b.token, 'lobstah.1');
   expect(older.status).toBe(426); await older.text();
 });
@@ -90,9 +80,7 @@ it('keeps two boats on one account at the helm of different grounds over sockets
   const homeSeat = { session: 'mac-helm', grounds: 'home', mirror: true };
   expect((await send(home, 'helm/take', 'mac-helm', homeSeat)).status).toBe(200);
   expect((await send(cloud, 'helm/take', 'cloud-helm', { session: 'cloud-helm', grounds: 'helm-test', take: true })).status).toBe(200);
-  // The 0.8.19 mirror renews with take; its home lease must survive the cloud take.
   expect((await send(home, 'helm/take', 'mac-helm', homeSeat)).status).toBe(200);
-  // Hibernation keeps both leases and accepts both generations' renewal bodies.
   await evictDurableObject(stub(), { webSockets: 'hibernate' });
   for (const body of [{}, { grounds: 'helm-test' }]) {
     expect((await send(cloud, 'helm/renew', 'cloud-helm', body)).status).toBe(200);
@@ -101,7 +89,6 @@ it('keeps two boats on one account at the helm of different grounds over sockets
   expect((await send(cloud, 'helm/release', 'cloud-helm', { grounds: 'home' })).status).toBe(409);
   const sharedRepo = { repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'Shared repo' };
   expect((await send(cloud, 'dispatches', 'cloud-helm', { id: 'cloud-job', grounds: 'helm-test', ...sharedRepo })).status).toBe(200);
-  // An old boat's empty release body releases only its own seat.
   expect((await send(cloud, 'helm/release', 'cloud-helm', {})).status).toBe(200);
   expect((await send(home, 'helm/take', 'mac-helm', homeSeat)).status).toBe(200);
   expect((await send(cloud, 'helm/renew', 'cloud-helm', {})).status).toBe(409);
@@ -109,8 +96,6 @@ it('keeps two boats on one account at the helm of different grounds over sockets
 });
 
 it('accepts grounds-addressed boat commands on the existing socket protocol', async () => {
-  // This contract also runs against the pre-scoping Account implementation:
-  // it accepts grounds in renew/release bodies but still has one account lease.
   const b = await boat(['read', 'helm']), client = await connect(b.token);
   expect((await api('helm/take', { session: 'helm', grounds: 'home' }, b.token)).status).toBe(200);
   expect((await send(client, 'helm/renew', 'helm', { grounds: 'home' })).status).toBe(200);
@@ -128,7 +113,6 @@ it('requires grounds when one boat session holds more than one lease', async () 
   for (const grounds of ['home', 'helm-test']) {
     expect((await send(client, 'helm/take', 'helm', { session: 'helm', grounds })).status).toBe(200);
   }
-  // An old client's empty body cannot choose between these leases safely.
   expect((await send(client, 'helm/renew', 'helm', {})).status).toBe(409);
   expect((await send(client, 'helm/release', 'helm', {})).status).toBe(409);
   expect((await send(client, 'helm/renew', 'helm', { grounds: 'home' })).status).toBe(200);
@@ -149,9 +133,7 @@ it('resumes after hibernation: every event after the cursor, then hello with the
   client.socket.send(JSON.stringify({ t: 'resume', after: start.cursor }));
   const hello = await next(client, 'hello');
   const replayed = client.received.map((t) => JSON.parse(t) as ServerSocketMessage).filter((m) => m.t === 'event');
-  // Every event after the cursor, in order: the helm, the queued work, and that no worker serves it yet.
   expect(replayed.flatMap((m) => (m.t === 'event' ? m.events.map((e) => e.kind) : []))).toEqual(['helm-taken', 'queued', 'unservable']);
-  // hello comes after the events, at the newest event's cursor.
   expect(client.received.at(-1)).toContain('"t":"hello"');
   const last = replayed.at(-1);
   expect(last?.t === 'event' ? last.cursor : undefined).toBe(hello.cursor);
@@ -167,7 +149,6 @@ it('answers ping with pong from the runtime, without running the object', async 
     const check = () => (client.received.includes('pong') ? resolve() : Date.now() > deadline ? reject(new Error('no pong')) : setTimeout(check, 10));
     check();
   });
-  // The runtime records when it auto-answered: the ping never reached webSocketMessage.
   expect(await runInDurableObject(stub(), (_instance: Account, state) => state.getWebSocketAutoResponseTimestamp(state.getWebSockets()[0]!))).not.toBeNull();
   client.socket.close();
 }, 20_000);
@@ -187,7 +168,6 @@ it('applies a command sent twice with one id once, and answers both times with t
     signOns: state.storage.sql.exec("SELECT count(*) AS n FROM events WHERE kind='worker-signed-on'").one().n,
   }));
   expect(counted).toEqual({ workers: 1, signOns: 1 });
-  // Claims mint a credential: they stay HTTP.
   client.socket.send(JSON.stringify({ t: 'command', id: 'claim-1', method: 'POST', path: 'claims', body: { worker: 'w1' } }));
   expect((await next(client, 'result', (m) => m.id === 'claim-1')).status).toBe(400);
   client.socket.close();
@@ -202,9 +182,7 @@ it('requeues a claimed dispatch when its lease passes with no request, and pushe
   const { lease, alarm } = await runInDurableObject(stub(), async (_instance: Account, state) => ({
     lease: state.storage.sql.exec<{ lease: number }>("SELECT lease FROM dispatches WHERE id='job'").one().lease, alarm: await state.storage.getAlarm(),
   }));
-  // The alarm is set for the lease's end itself.
   expect(alarm).toBe(lease);
-  // The lease passes: no boat renews, nobody reads.
   await runInDurableObject(stub(), (_instance: Account, state) => {
     state.storage.sql.exec("UPDATE dispatches SET lease=? WHERE id='job'", Date.now() - 1);
     state.storage.sql.exec("UPDATE workers SET seen=? WHERE id='w1'", Date.now() - LEASE_MS - 1);
@@ -220,11 +198,9 @@ it('sets no alarm while nothing is due, and removes it when the due thing goes',
   expect((await command('helm/take', { session: 'helm' })).status).toBe(200);
   const alarm = () => runInDurableObject(stub(), (_instance: Account, state) => state.storage.getAlarm());
   expect(await alarm()).toBeNull();
-  // Untargeted work and a live worker: the worker going stale is due.
   expect((await api('workers/sign-on', { worker: 'w1', repo: 'repo', repoRemote: 'github.com/test/repo' }, b.token)).status).toBe(200);
   expect((await command('dispatches', { id: 'job', repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'work' })).status).toBe(200);
   expect(await alarm()).not.toBeNull();
-  // The work is cancelled: nothing is due any more.
   expect((await command('dispatches/job/cancel', {})).status).toBe(200);
   expect(await alarm()).toBeNull();
 });
@@ -237,7 +213,6 @@ it('closes a revoked boat’s socket with 1008 before sending it anything more',
   expect((await command(`boats/${b.id}/revoke`, {})).status).toBe(200);
   const closed = await client.closed;
   expect(closed.code).toBe(1008);
-  // The revocation's own event never reached the revoked boat.
   expect(kinds(client)).toHaveLength(before);
 });
 
@@ -250,7 +225,6 @@ it('lets a work-only boat listen for work, showing it each event without its not
   expect((await command('dispatches/job/cancel', {})).status).toBe(200);
   const cancelled = await next(client, 'event', (m) => m.events.some((e) => e.kind === 'cancelled'));
   expect(cancelled.events.find((e) => e.kind === 'cancelled')).toEqual({ cursor: expect.any(String), kind: 'cancelled', dispatchId: 'job', at: expect.any(String) });
-  // A boat with read sees the same event with its note.
   const reader = await boat(['read']); const watching = await connect(reader.token);
   watching.socket.send(JSON.stringify({ t: 'resume', after: '0.0' }));
   await next(watching, 'hello');

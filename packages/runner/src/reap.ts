@@ -1,14 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { WINDOWS_PROCESS_SNAPSHOT } from './windows-processes.js';
 
-/** One row of the process table. `pgid` is absent on Windows. */
 export interface ProcRow {
   pid: number;
   ppid: number;
   pgid?: number;
 }
 
-/** The process table: `ps` on POSIX, a native Tool Help snapshot on Windows. */
 export function listProcesses(): ProcRow[] {
   if (process.platform === 'win32') {
     const out = execFileSync(
@@ -39,11 +37,6 @@ export function listProcesses(): ProcRow[] {
     .map(([pid, ppid, pgid]) => ({ pid: pid!, ppid: ppid!, pgid: pgid! }));
 }
 
-/**
- * The processes `root` started: every descendant, and, when `root` leads its
- * process group, every other member of that group. A group member whose
- * parent already exited is still in the group. `root` itself is never listed.
- */
 export function startedBy(root: number, rows: ProcRow[]): number[] {
   const children = new Map<number, number[]>();
   for (const r of rows) {
@@ -61,8 +54,8 @@ export function startedBy(root: number, rows: ProcRow[]): number[] {
       stack.push(child);
     }
   }
-  const leads = rows.find((r) => r.pid === root)?.pgid === root;
-  if (leads) for (const r of rows) if (r.pgid === root && r.pid !== root) found.add(r.pid);
+  const rootLeadsItsProcessGroup = rows.find((r) => r.pid === root)?.pgid === root;
+  if (rootLeadsItsProcessGroup) for (const r of rows) if (r.pgid === root && r.pid !== root) found.add(r.pid);
   return [...found];
 }
 
@@ -75,40 +68,30 @@ const alive = (pid: number): boolean => {
   }
 };
 
-/**
- * Stop `pids`. On Windows, `taskkill /T /F` stops each process and its tree.
- * On POSIX, SIGTERM first, then SIGKILL for any still alive after `graceMs`.
- */
-export async function stopPids(pids: number[], graceMs = 2000): Promise<void> {
+export async function stopPids(pids: number[], sigkillAfterMs = 2000): Promise<void> {
   if (pids.length === 0) return;
   if (process.platform === 'win32') {
     for (const pid of pids) {
       try {
         execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 30_000 });
       } catch {
-        // already gone
       }
     }
     return;
   }
-  const signal = (pid: number, sig: NodeJS.Signals) => {
+  const signalUnlessAlreadyGone = (pid: number, sig: NodeJS.Signals) => {
     try {
       process.kill(pid, sig);
     } catch {
-      // already gone
     }
   };
-  for (const pid of pids) signal(pid, 'SIGTERM');
-  const deadline = Date.now() + graceMs;
+  for (const pid of pids) signalUnlessAlreadyGone(pid, 'SIGTERM');
+  const deadline = Date.now() + sigkillAfterMs;
   while (pids.some(alive) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-  for (const pid of pids.filter(alive)) signal(pid, 'SIGKILL');
+  for (const pid of pids.filter(alive)) signalUnlessAlreadyGone(pid, 'SIGKILL');
 }
 
-/**
- * Stop every process `root` started (see `startedBy`) and return how many.
- * A process table that cannot be read stops nothing.
- */
-export async function reapStarted(root: number = process.pid, graceMs?: number): Promise<number> {
+export async function reapStarted(root: number = process.pid, sigkillAfterMs?: number): Promise<number> {
   let rows: ProcRow[];
   try {
     rows = listProcesses();
@@ -116,6 +99,6 @@ export async function reapStarted(root: number = process.pid, graceMs?: number):
     return 0;
   }
   const pids = startedBy(root, rows);
-  await stopPids(pids, graceMs);
+  await stopPids(pids, sigkillAfterMs);
   return pids.length;
 }

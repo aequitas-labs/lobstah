@@ -9,14 +9,6 @@ import type { MirrorHelmRequestPayload, WharfHumanRequest, WharfMirrorCall } fro
 import { encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import type { ServerSocketMessage } from '../../../packages/core/src/wharf-socket.js';
 
-/**
- * A person has one helm, and every Slack DM goes to it. A Mac's own helm
- * takes the wharf's seat over its mirror socket; a DM then goes wharf → the
- * boat's socket → a helm thread there. The boat says whether its helm has it
- * or it waits, and what changed, so the Slack thread gets a link. With no
- * helm holding the seat, a DM waits up to 7 days for the next one.
- */
-
 let sequence = 0;
 const person = 'test-helm-a';
 const call = (path: string, body?: unknown, token = person, session = 'helm') => SELF.fetch(`https://state.test/v1/accounts/a/${path}`, {
@@ -41,9 +33,7 @@ const deliver = () => env.ACCOUNTS.getByName('a').deliverSlack();
 type Posted = { method: string; body: { channel: string; ts?: string; thread_ts?: string; text?: string; blocks?: Array<{ text?: { text: string }; elements?: Array<{ action_id: string; url?: string }> }> } };
 let posted: Posted[] = [];
 const receipts = () => posted.filter((p) => p.body.text?.startsWith('Request:'));
-/** What the request's receipt says now: its newest post or update. */
 const receipt = () => receipts().at(-1)!.body.blocks!.map((b) => b.text?.text ?? '').join('\n');
-/** The new messages the request's thread got after its receipt: what each says, and the glass page it opens. */
 const reposts = () => posted.filter((p) => p.method === 'chat.postMessage' && p.body.thread_ts && !p.body.text?.startsWith('Request:')).map((p) => ({
   thread: p.body.thread_ts, said: p.body.blocks!.map((b) => b.text?.text ?? '').join(''), opens: p.body.blocks!.flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'open-glass')?.url,
 }));
@@ -55,9 +45,7 @@ async function enrol(name: string, permissions = ['mirror', 'read']): Promise<Bo
   return result.value as Boat;
 }
 type BoatSocket = { socket: WebSocket; received: ServerSocketMessage[] };
-/** A Mac's helm session ids, as Claude Code names them. */
 const MAC_SESSION = '3f2a1b9c-7d4e-4f10-9a2b-5c6d7e8f9a01', OTHER_SESSION = '8b7c6d5e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
-/** A mirror boat's socket; with `grounds`, its Mac's helm takes the seat on it, as `lobstah man helm` there does. */
 async function boatSocket(boat: Boat, grounds?: string, session = MAC_SESSION): Promise<BoatSocket> {
   const r = await SELF.fetch('https://state.test/v1/accounts/a/wake', { headers: { Upgrade: 'websocket', Authorization: `Bearer ${boat.token}`, 'Sec-WebSocket-Protocol': 'lobstah.2' } });
   expect(r.status).toBe(101);
@@ -68,23 +56,19 @@ async function boatSocket(boat: Boat, grounds?: string, session = MAC_SESSION): 
   if (grounds) expect((await takeSeat(b, session, grounds)).status).toBe(200);
   return b;
 }
-/** The Mac's helm takes the seat on its mirror socket, and the wharf's answer. */
 async function takeSeat(b: BoatSocket, session: string, grounds: string, take = false): Promise<{ status: number; value: unknown }> {
   const id = `take-${++sequence}`;
   b.socket.send(JSON.stringify({ t: 'command', id, method: 'POST', path: 'helm/take', body: { session, grounds, mirror: true, ...(take ? { take } : {}) } }));
   await until(() => b.received.some((m) => m.t === 'result' && m.id === id));
   return b.received.find((m) => m.t === 'result' && m.id === id) as Extract<ServerSocketMessage, { t: 'result' }>;
 }
-/** The helm seat as the account holds it. */
 const seat = () => runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) =>
   JSON.parse(state.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='helm'").toArray()[0]?.value ?? 'null'));
-/** A helm in the cloud: a boat with helm, signing on as `lobstah man helm` on a wharf grounds does. */
 async function cloudHelm(take = false, session = OTHER_SESSION, grounds = 'away') {
   const b = await enrol('cloud-helm', ['work', 'helm']);
   return { boat: b, taken: await call('helm/take', { session, grounds, ...(take ? { take } : {}) }, b.token, session) };
 }
 const calls = (b: BoatSocket) => b.received.filter((m) => m.t === 'call');
-/** What the app posted in the DM's own thread. */
 const threadPosts = () => posted.filter((p) => p.method === 'chat.postMessage' && p.body.thread_ts === '1700000000.000100');
 async function until(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 300; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 10)); }
@@ -94,11 +78,9 @@ async function helmCall(b: BoatSocket, n = 1): Promise<WharfMirrorCall> {
   await until(() => b.received.filter((m) => m.t === 'call').length >= n);
   return (b.received.filter((m) => m.t === 'call')[n - 1] as Extract<ServerSocketMessage, { t: 'call' }>).call;
 }
-/** The boat's answer to a call, in a frame on its socket, as the daemon sends it. */
 const answer = (b: BoatSocket, id: string, status: number, body: unknown) =>
   b.socket.send(encodeFrame({ t: 'answer', id, status, contentType: 'application/json' }, encode(JSON.stringify(body))));
 const THREAD = '6f1c2a7e-3b4d-4c5e-8f9a-0b1c2d3e4f50';
-/** Where the receipt's Open in glass button goes. */
 const opens = () => receipts().at(-1)!.body.blocks!.flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'open-card')?.url;
 const update = (boat: Boat, body: unknown) => call(`mirror/requests/${requestId}`, body, boat.token);
 
@@ -135,14 +117,11 @@ it('hr-mac-seat: a Mac’s helm takes the seat over its mirror socket, and the s
   expect(await seat()).toMatchObject({ session: MAC_SESSION, actor: `boat:${mac.id}`, boat: 'chriss-macbook-pro', grounds: 'home', mirror: true });
   expect((await seat()).until).toBeGreaterThan(Date.now());
   expect(Date.now() - started).toBeLessThan(30_000);
-  // A Mac's helm steers its own boat: the wharf's helm routes stay closed to it.
   expect(await (await call('glass')).json()).toMatchObject({ helmLive: false });
-  // Taking it again renews it, and only a new holder is news.
   const taken = () => runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec("SELECT seq FROM events WHERE kind='helm-taken'").toArray().length);
   expect(await taken()).toBe(1);
   expect((await takeSeat(b, MAC_SESSION, 'home')).status).toBe(200);
   expect(await taken()).toBe(1);
-  // Only a mirror boat takes the seat for its Mac, and only with its grounds named.
   const reader = await enrol('reader', ['read']);
   expect((await call('helm/take', { session: OTHER_SESSION, grounds: 'home', mirror: true }, reader.token, OTHER_SESSION)).status).toBe(403);
   expect((await call('helm/take', { session: OTHER_SESSION, grounds: 'home', mirror: true }, person, OTHER_SESSION)).status).toBe(403);
@@ -156,12 +135,9 @@ it('hr-seat-dm: while a Mac’s helm holds the seat, a DM goes to it at once wit
   expect(relayed.write).toEqual({ kind: 'helm-request', payload: expect.objectContaining({ request: requestId, grounds: 'home', text: 'Investigate the flaky checkout', by: 'a' }) });
   await deliver();
   expect(receipt()).toContain('Sent to home · chriss-macbook-pro');
-  // Its context line names the Mac it went to.
   expect(JSON.stringify(receipts().at(-1)!.body.blocks)).toContain('Request · home · chriss-macbook-pro');
-  // One message in the thread: the receipt. Nothing asks the person anything.
   expect(threadPosts()).toEqual([receipts()[0]]);
   expect(JSON.stringify(posted)).not.toContain('Which grounds');
-  // The wharf's own helm never sees it.
   expect(await (await call('requests')).json()).toEqual([]);
 });
 
@@ -181,16 +157,13 @@ it('hr-seat-dm: while the wharf’s helm holds the seat, a DM wakes it on its gr
 it('hr-second: a second helm without take is refused, naming the one that holds the seat', async () => {
   const mac = await enrol('chriss-macbook-pro'); await boatSocket(mac, 'home');
   const held = 'The helm is held by session 3f2a1b9c on chriss-macbook-pro. Sign on with --take to take it over, or leave it.';
-  // From the cloud.
   const cloud = await cloudHelm(false, OTHER_SESSION, 'home');
   expect(cloud.taken.status).toBe(409);
   expect(await cloud.taken.json()).toMatchObject({ error: held, holder: { session: MAC_SESSION, boat: 'chriss-macbook-pro' } });
-  // From another Mac, or another session on the same Mac.
   const other = await boatSocket(await enrol('studio-mac'));
   expect(await takeSeat(other, OTHER_SESSION, 'home')).toMatchObject({ status: 409, value: { error: held } });
   expect(await takeSeat(await boatSocket(mac), OTHER_SESSION, 'home')).toMatchObject({ status: 409, value: { error: held } });
   expect(await seat()).toMatchObject({ session: MAC_SESSION, boat: 'chriss-macbook-pro' });
-  // A cloud helm holding the seat is named too.
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec("DELETE FROM meta WHERE key='helm' OR key LIKE 'helm:%'"));
   expect((await call('helm/take', { session: OTHER_SESSION, grounds: 'home' }, cloud.boat.token, OTHER_SESSION)).status).toBe(200);
   expect(await takeSeat(other, MAC_SESSION, 'home')).toMatchObject({ status: 409, value: { error: 'The helm is held by session 8b7c6d5e on cloud-helm. Sign on with --take to take it over, or leave it.' } });
@@ -201,17 +174,14 @@ it('hr-take: a second helm with take displaces the first, the first learns it, a
   const cloud = await cloudHelm(true, OTHER_SESSION, 'home');
   expect(cloud.taken.status).toBe(200);
   expect(await seat()).toMatchObject({ session: OTHER_SESSION, boat: 'cloud-helm' });
-  // The Mac's next renewal is refused, naming the new holder: its helm stands down.
   expect(await takeSeat(first, MAC_SESSION, 'home')).toMatchObject({ status: 409, value: { holder: { session: OTHER_SESSION } } });
   expect((await slack(message())).status).toBe(200);
   expect(await (await call('requests')).json()).toMatchObject([{ id: requestId, grounds: 'home', waitingForHelm: false }]);
   expect(calls(first)).toEqual([]);
 
-  // A Mac's helm takes it back with take: the next DM reaches that Mac.
   const studio = await boatSocket(await enrol('studio-mac'));
   expect((await takeSeat(studio, MAC_SESSION, 'home', true)).status).toBe(200);
   expect((await call('helm/renew', {}, cloud.boat.token, OTHER_SESSION)).status).toBe(409);
-  // The request the cloud helm never took goes with the seat; the next DM follows it.
   expect((await helmCall(studio)).write).toMatchObject({ payload: { request: requestId, grounds: 'home' } });
   expect((await slack(message({ ts: '1700000000.000900', text: 'Ship the release notes' }))).status).toBe(200);
   expect((await helmCall(studio, 2)).write).toMatchObject({ payload: { request: 'slack-D1-1700000000-000900', grounds: 'home' } });
@@ -228,7 +198,6 @@ it('hr-queued: with no helm the receipt says Queued, and the request reaches the
   expect(receipt()).toContain('Queued — the helm will pick this up when it’s back');
   await slack(message({ ts: '1700000000.000200', thread_ts: '1700000000.000100', text: 'It fails on Safari only' }));
 
-  // Six days on, a Mac's helm signs on: the request, with what the person added, goes to it.
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => {
     const r = { ...queued, expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
     state.storage.sql.exec("UPDATE human_requests SET data=json_set(data,'$.expiresAt',?) WHERE id=?", r.expiresAt, requestId);
@@ -238,7 +207,6 @@ it('hr-queued: with no helm the receipt says Queued, and the request reaches the
   expect(await stored()).toMatchObject({ grounds: 'home', mirror: { boat: mac.id, name: 'chriss-macbook-pro', state: 'sent' } });
   await deliver();
   expect(receipt()).toContain('Sent to home · chriss-macbook-pro');
-  // It went once: taking the seat again sends nothing more.
   expect((await takeSeat(b, MAC_SESSION, 'home')).status).toBe(200);
   await new Promise((r) => setTimeout(r, 50));
   expect(calls(b)).toHaveLength(1);
@@ -272,26 +240,21 @@ it('relays a DM to the boat’s helm, says it is queued while no helm holds the 
   const relayed = await helmCall(b);
   expect(relayed.write).toEqual({ kind: 'helm-request', payload: expect.objectContaining({ request: requestId, grounds: 'away', text: 'Investigate the flaky checkout', by: 'a' }) });
   expect(await stored()).toMatchObject({ state: 'queued', mirror: { boat: north.id, name: 'north', state: 'sent' } });
-  // The wharf's own helm never sees a mirror grounds' request.
   expect(await (await call('requests')).json()).toEqual([]);
 
   answer(b, relayed.id, 201, { ok: true, thread: THREAD, state: 'queued' });
   await until(async () => (await stored())?.mirror?.state === 'queued');
   await deliver();
   expect(receipt()).toContain('Queued — the helm will pick this up when it’s back');
-  // The receipt opens the helm thread the request opened on its boat.
   expect(await stored()).toMatchObject({ mirror: { thread: THREAD } });
   expect(opens()).toBe(`${env.GLASS_ORIGIN}/#thread/${THREAD}`);
 
-  // A helm signs on at the boat: the daemon says the helm has it now.
   expect((await update(north, { state: 'delivered' })).status).toBe(200);
   await deliver();
   expect(await stored()).toMatchObject({ state: 'received', mirror: { state: 'delivered' } });
   expect(receipt()).toContain('Sent to away · north');
-  // Where the request stands edits the one receipt; it is no update to the thread.
   expect(receipts().filter((p) => p.method === 'chat.postMessage')).toHaveLength(1);
   expect(reposts()).toEqual([]);
-  // A late queued answer never sends it back to waiting.
   expect((await update(north, { state: 'queued' })).status).toBe(200);
   expect((await stored())?.mirror?.state).toBe('delivered');
 });
@@ -303,12 +266,10 @@ it('posts one receipt that says where the request went and opens its glass threa
   answer(b, first.id, 201, { ok: true, thread: THREAD, state: 'delivered' });
   await until(async () => (await stored())?.mirror?.state === 'delivered');
   await deliver();
-  // One message, edited as the request moves: never a second receipt.
   expect(receipts().filter((p) => p.method === 'chat.postMessage')).toEqual([expect.objectContaining({ body: expect.objectContaining({ channel: 'D1', thread_ts: '1700000000.000100' }) })]);
   expect(receipt()).toContain('Sent to away · north');
   expect(opens()).toBe(`${env.GLASS_ORIGIN}/#thread/${THREAD}`);
 
-  // A boat from before updates still sends its helm's words: they count as an update, and are kept nowhere.
   expect((await update(north, { reply: 'Which branch?' })).status).toBe(200);
   await deliver();
   expect(receipts().filter((p) => p.method === 'chat.postMessage')).toHaveLength(1);
@@ -329,17 +290,14 @@ it('posts one new message for each update of the glass thread, and one per dispa
   expect((await update(north, { updated: 1, dispatches: [] })).status).toBe(200);
   await deliver();
   expect(reposts()).toEqual([{ ...thread, said: 'Updated' }]);
-  // The same update again, as after a lost answer: nothing new.
   expect((await update(north, { updated: 1, dispatches: [] })).status).toBe(200);
   await deliver();
   expect(reposts()).toHaveLength(1);
 
-  // The helm started a dispatch: that is the message, with the dispatch's link.
   expect((await update(north, { updated: 2, dispatches: ['fix-checkout'] })).status).toBe(200);
   expect((await update(north, { updated: 2, dispatches: ['fix-checkout'] })).status).toBe(200);
   await deliver();
   expect(reposts().slice(1)).toEqual([{ thread: '1700000000.000100', said: 'Dispatch started', opens: `${env.GLASS_ORIGIN}/#job/fix-checkout` }]);
-  // A later update names the same dispatch: it is an update, not a new dispatch.
   expect((await update(north, { updated: 3, dispatches: ['fix-checkout'] })).status).toBe(200);
   await deliver();
   expect(reposts().slice(2)).toEqual([{ ...thread, said: 'Updated' }]);
@@ -390,7 +348,6 @@ it('while the seat holder’s socket is away a DM waits as Queued, and reaches t
   expect(await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec('SELECT id FROM mirror_calls').toArray())).toEqual([]);
   await deliver();
   expect(receipt()).toContain('Queued — the helm will pick this up when it’s back');
-  // The Mac's socket resumes while its helm still holds the seat.
   const back = await boatSocket(north);
   back.socket.send(JSON.stringify({ t: 'resume' }));
   expect((await helmCall(back)).write).toMatchObject({ payload: { request: requestId, grounds: 'away' } });
@@ -410,7 +367,6 @@ it('keeps leases independent for two boats on one account with a shared repo', a
   const cloud = await cloudHelm(true, OTHER_SESSION, 'helm-test');
   expect(cloud.taken.status).toBe(200);
   expect((await takeSeat(socket, MAC_SESSION, 'home')).status).toBe(200);
-  // The cloud grounds can enqueue the very same repo that home oversees.
   const sharedRepo = { repo: 'lobstah-pond', repoRemote: 'github.com/chrishsu/lobstah-pond', brief: 'Shared repo' };
   expect((await call('dispatches', { id: 'shared-b', grounds: 'helm-test', ...sharedRepo }, cloud.boat.token, OTHER_SESSION)).status).toBe(200);
   expect((await call('helm/renew', { grounds: 'helm-test' }, cloud.boat.token, OTHER_SESSION)).status).toBe(200);
@@ -461,7 +417,6 @@ it('accepts 0.8.19 renew and release bodies after migrating a named account leas
   expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(200);
   expect((await call('helm/release', {}, cloud.boat.token, OTHER_SESSION)).status).toBe(200);
   expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(200);
-  // A repeat migration must never copy the Slack preference over the scoped seat.
   expect((await call('helm/release', {}, home.token, MAC_SESSION)).status).toBe(200);
   expect((await call('helm/renew', {}, home.token, MAC_SESSION)).status).toBe(409);
 });

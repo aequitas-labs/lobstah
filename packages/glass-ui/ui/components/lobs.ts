@@ -7,16 +7,7 @@ import type { GlassState } from '../store.js';
 import { PetArt } from './pet-art.js';
 import { reviewLink } from './common.js';
 
-/** Where a lob's text is cut: past a stack's title, count and state. */
 const LOB_TEXT_MAX = 60;
-
-/**
- * The crawling lobs: attention walking along the bottom of the page.
- * prefs.lobs gates the lobs; acked items don't walk, and a new state
- * re-shows them. lobItems (glass-lobs.ts) makes that decision. A click
- * acknowledges the item, as a pet click does, so it stops walking on the
- * pet and every glass; this browser hides it at once (hideLob).
- */
 
 function lob(it: LobItem, i: number) {
   const style = 'animation-duration:' + ((innerWidth + 180) / (100 + i * 12)).toFixed(1) + 's;animation-delay:-' + ((i * 9) % 14) + 's';
@@ -27,10 +18,7 @@ function lob(it: LobItem, i: number) {
     html`<div class="bub">${it.label && [html`<span class="badge dim">${it.label}</span>`, ' ']}<span>${it.text.length > LOB_TEXT_MAX ? it.text.slice(0, LOB_TEXT_MAX - 1) + '…' : it.text}</span></div>`,
     html`<${PetArt} />`,
   ];
-  // A PR lob is a plain link out (read-only: the glass opens, never acts);
-  // a question lob opens its dispatch modal.
   const open = it.open;
-  // A decision or question goes to its card on the deck, scrolled to and flashed.
   if (it.hash)
     return html`<a key=${it.key} class="lob" style=${style} title=${it.hash.startsWith('#pr/') ? 'open the PR' : 'open the decision'} href=${it.hash} onClick=${hide}>${body}</a>`;
   return it.href
@@ -57,8 +45,6 @@ export function Lobs({ state }: { state: GlassState }) {
     preview: state.preview,
     previewHelm: d && d.helms.length ? d.helms[0]!.grounds : undefined,
   });
-  // The lobs re-render only when which lobs walk changes, so
-  // a poll never restarts their crawl.
   const key = items.map((i) => i.key).join('|');
   return useMemo(() => items.map((it, i) => lob(it, i)), [key, JSON.stringify(d?.reviewTools)]);
 }

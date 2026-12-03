@@ -43,14 +43,12 @@ async function until(check: () => boolean, ms: number): Promise<boolean> {
   return check();
 }
 
-/** A live stand-in runner in its own process group, as the daemon spawns it. */
 function runnerProcess(): number {
   const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true, windowsHide: true });
   children.push(c);
   return c.pid!;
 }
 
-/** An active dispatch whose worker reported done `agoSecs` ago, with a live runner. */
 function finished(id: string, agoSecs: number): ActiveState {
   enqueue({ id, repo: 'r', brief: 'do the thing' });
   claimNext('work');
@@ -75,7 +73,6 @@ describe('the daemon and a runner alive after its dispatch finished', () => {
 
     expect(await until(() => !alive(st.runner!.pid), 10_000)).toBe(true);
     expect(logs.join('\n')).toMatch(/done .* but its runner is alive — stopping group/);
-    // The next pass finds it dead: finalized, never respawned, still done.
     reconcileOne(st, cfg, () => {}, (s) => { spawned.push(s.id); });
     expect(spawned).toEqual([]);
     expect(fs.existsSync(path.join(laneDirs('work').done, 'late'))).toBe(true);

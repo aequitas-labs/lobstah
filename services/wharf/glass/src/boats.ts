@@ -15,7 +15,6 @@ import { Button } from '../../../../packages/glass-ui/ui/components/button.js';
 import { SectionHead } from '../../../../packages/glass-ui/ui/components/section-head.js';
 import { NewTrap } from '../../../../packages/glass-ui/ui/components/common.js';
 
-/** online, asleep or revoked, from its mirror snapshot's age where it mirrors, else its last check-in. */
 function boatState(b: Boat, mirror: MirrorBoatView | undefined, now = Date.now()): CardState {
   const asleep = mirror ? mirror.stale : !b.lastCheckIn || now - Date.parse(b.lastCheckIn) > MIRROR_STALE_MS;
   const word = b.revoked ? 'revoked' : asleep ? 'asleep' : 'online';
@@ -28,12 +27,6 @@ function boatState(b: Boat, mirror: MirrorBoatView | undefined, now = Date.now()
   };
 }
 
-/**
- * The Boats tab: one card per boat. Its name and state chip, then its access
- * and how old its mirror (or last check-in) is, then revoke and request trap
- * on a line of their own. A tap shows its repos and last check-in above
- * them, and the trap request.
- */
 export function Boats({
   boats,
   mirrors = [],

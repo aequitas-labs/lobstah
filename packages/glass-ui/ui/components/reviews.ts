@@ -21,7 +21,6 @@ import { Dialog } from './dialog.js';
 import { unansweredReviewDecisions } from '../../../core/src/review-decisions.js';
 import { reviewUnreadReason, reviewUpdating } from '../review-attention.js';
 
-/** Review failures use the shared toast without exposing CLI keys or diagnostics. */
 function showReviewError(reason: string): void {
   const why = reason.replace(/^review:[^\s]+:\s*/, '');
   if (/draft is stale|PR head changed|re-draft it before publishing/i.test(why)) {
@@ -50,23 +49,12 @@ function showReviewError(reason: string): void {
   showToast(message);
 }
 
-/**
- * The Reviews tab: one row or card per PR that asked for your review,
- * the ones waiting on him first. A row opens the PR in its review tool
- * ([repos.<key>].reviewTool), where the drafted review waits as the identity's pending
- * review, to edit and send. A card opens the review's modal, with who asked,
- * the findings, the reason and the actions; its Open draft goes to the review
- * tool. On-demand jobs follow the repo’s draft/publish setting.
- */
-
 const OPEN = new Set(['requested', 'drafting', 'drafted', 'stale', 'failed']);
-/** The state as a person reads it: a staged draft is waiting in the review tool. */
 export const reviewState = (r: Pick<GlassReview, 'state' | 'decisions' | 'decisionAnswers'>): string =>
   r.state === 'drafted' && unansweredReviewDecisions(r).length ? 'needs your call' : r.state;
 
 export { reviewUpdating } from '../review-attention.js';
 
-/** Prefer the PR lifecycle over round status; older payloads retain merged/closed and otherwise use open. */
 export function reviewPrState(r: Pick<GlassReview, 'prState' | 'prDraft' | 'state'>, draft = false): PrIconState {
   const state = r.prState ?? (r.state === 'merged' ? 'MERGED' : r.state === 'closed' ? 'CLOSED' : 'OPEN');
   return state === 'MERGED' ? 'merged' : state === 'CLOSED' ? 'closed' : (r.prDraft ?? draft) ? 'draft' : 'open';
@@ -76,7 +64,6 @@ export const openReview = (r: Pick<GlassReview, 'reviewUrl'> & { key?: string })
   window.open(r.reviewUrl, '_blank', 'noopener');
 };
 
-/** The meta line: who asked, when, and why the round is where it is. */
 export function reviewMeta(r: GlassReview): { nodes: unknown[]; text: string } {
   const asked =
     r.askerName || r.asker || r.requestedBy
@@ -100,10 +87,8 @@ export function reviewMeta(r: GlassReview): { nodes: unknown[]; text: string } {
   };
 }
 
-/** The rounds a boat can still dismiss: not yet posted or dismissed. */
 const DISMISSABLE = ['requested', 'drafting', 'drafted', 'stale', 'failed'];
 
-/** Dismiss, for a source whose boats carry it out (the wharf): the boat that drafted the round deletes its pending draft. */
 function Dismiss({ r }: { r: GlassReview }) {
   if (!DISMISSABLE.includes(r.state)) return null;
   const dismiss = async (e: Event) => {
@@ -113,7 +98,6 @@ function Dismiss({ r }: { r: GlassReview }) {
   return html`<${Button} onError=${showReviewError} action=${dismiss} done="Sent to the boat that drafted it">Dismiss<//>`;
 }
 
-/** Mute or unmute every review round for this PR. */
 function MuteAction({ r }: { r: GlassReview }) {
   if (r.mutedAt ? !can('review-unmute') : !can('review-mute')) return null;
   const change = async (e: Event) => {
@@ -123,7 +107,6 @@ function MuteAction({ r }: { r: GlassReview }) {
   return html`<${Button} onError=${showReviewError} action=${change} done=${r.mutedAt ? 'Unmuted' : 'Muted'}>${r.mutedAt && ActionIcon.unmute}${r.mutedAt ? 'Unmute' : 'Mute this PR'}<//>`;
 }
 
-/** Mute belongs in the card's menu; Unmute stays on the bar. */
 function muteMenuAction(r: GlassReview): MenuAction | undefined {
   if (r.mutedAt || !can('review-mute')) return undefined;
   return {
@@ -139,20 +122,14 @@ function muteMenuAction(r: GlassReview): MenuAction | undefined {
   };
 }
 
-/** Sending a drafted review: the request, the button, and what a card's second tap says it posts. */
 const SEND = {
   approve: { kind: 'review-approve', label: 'Approve', posts: 'approval' },
   request_changes: { kind: 'review-request-changes', label: 'Request changes', posts: 'changes request' },
   comment: { kind: 'review-comment', label: 'Publish comment', posts: 'comment' },
 } as const satisfies Record<string, { kind: ReviewRequestKind; label: string; posts: string }>;
 
-/** The icon beside each verdict's send button: approve, request changes, publish a comment. */
 const SEND_ICON = { approve: ActionIcon.approve, request_changes: ActionIcon.changes, comment: ActionIcon.publish } as const;
 
-/**
- * The review's actions. A card keeps its main action on the bar and puts
- * Skip and Mute PR in its menu; the modal keeps its actions beside findings.
- */
 export function ReviewActions({
   r,
   canDraft,
@@ -164,16 +141,12 @@ export function ReviewActions({
   r: GlassReview;
   canDraft: boolean;
   publish: boolean;
-  /** A card's bar: the main action as a big button; Skip and Mute PR in its menu. */
   split?: boolean;
-  /** View actions keep secondary choices in the split menu. */
   inView?: boolean;
-  /** The PR view is saving an answer; post only once it reaches disk. */
   decisionSaving?: boolean;
 }) {
   const [confirmApproval, setConfirmApproval] = useState(false);
   const pending = getState().reviewActions?.[r.key];
-  // A source without review actions may still dismiss or mute through its boat.
   if (!can('review-request')) {
     if (r.mutedAt) return html`<span class="rv-actions"><${MuteAction} r=${r} /></span>`;
     if (!split) return html`<${MuteAction} r=${r} />${can('review-dismiss') && html`<${Dismiss} r=${r} />`}`;
@@ -304,7 +277,6 @@ export function ReviewActions({
   </span>`;
 }
 
-/** Review tags use the same lifecycle colors and status renderer as PR cards and details. */
 export function ReviewTags({ r, state = reviewPrState(r) }: { r: GlassReview; state?: PrIconState }): Children {
   const status = reviewStatus(r);
   return html`<${PrTags} state=${state} tags=${[
@@ -319,7 +291,6 @@ const findings = (r: GlassReview) =>
 
 export { initials } from './card.js';
 
-/** Who asked for a review, as its card's avatar chip shows them. */
 export function reviewPerson(r: GlassReview): CardPerson {
   const login = r.asker ?? r.requestedBy ?? r.author;
   return {
@@ -340,7 +311,6 @@ const staged = (r: GlassReview) =>
   r.staged &&
   html`<a class="rv-staged" href=${r.stagedReviewUrl ?? r.reviewUrl} target="_blank" rel="noopener" onClick=${(event: Event) => event.stopPropagation()}>Open draft</a>`;
 
-/** Read the same PR authorization that the PRs page renders. */
 const mergePr = (r: GlassReview) => getState().snapshot?.prs.find((p) => p.key === r.key.replace(/^review:/, 'pr:'));
 
 function row(r: GlassReview, canDraft: boolean, publish: boolean) {
@@ -359,17 +329,11 @@ function row(r: GlassReview, canDraft: boolean, publish: boolean) {
   </tr>`;
 }
 
-/** A posted review's verdict, as its card's status. */
 const POSTED: Record<string, string> = { approve: 'approved', request_changes: 'changes requested' };
 const posted = (r: GlassReview) =>
   r.postedAt &&
   html`<a href=${r.postedReviewUrl ?? r.reviewUrl} target="_blank" rel="noopener" onClick=${(e: Event) => e.stopPropagation()}>Posted ${Age(r.postedAt)}</a>`;
 
-/**
- * A review's status, as its card's chip says it: "draft ready" once drafted;
- * "approved" or "changes requested" once posted with that verdict, else
- * "posted"; otherwise its round's state (requested, drafting, stale, failed).
- */
 export function reviewStatus(
   r: Pick<
     GlassReview,
@@ -391,7 +355,6 @@ export function reviewStatus(
   return { word: reviewState(r), tone: 'warn' };
 }
 
-/** Red when it waits on you or failed, amber while lobstah works on it, green once posted, grey once closed another way. */
 function reviewTone(r: GlassReview): CardTone {
   if (reviewUpdating(r)) return 'dim';
   if (r.reReview) return 'bad';
@@ -401,7 +364,6 @@ function reviewTone(r: GlassReview): CardTone {
   return 'warn';
 }
 
-/** Acknowledge the notification state shown, keeping the pending review intact. */
 export function markReviewOpened(r: GlassReview): void {
   if (!reviewUnreadReason(r)) return;
   const attention = getState().snapshot?.attention.find((a) => a.kind === 'review' && a.key === r.key);
@@ -409,23 +371,15 @@ export function markReviewOpened(r: GlassReview): void {
   else void reviewRequest('review-seen', { key: r.key });
 }
 
-/** Opening a review clears its notification and opens the PR view. */
 const showReview = (r: GlassReview) => () => {
   showModal('review', r.key);
 };
 
 const PHASE: Record<PrIconState, ReviewLifecyclePhase> = { open: 'active', draft: 'draft', merged: 'completed', closed: 'closed' };
 const PHASE_LABEL: Record<PrIconState, string> = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' };
-// Review tones are never info; it maps to the dim edge and chip.
 const ATTENTION: Record<CardTone, ReviewAttention> = { bad: 'needs-you', warn: 'working', ok: 'ready', dim: 'none', info: 'none' };
 const MEANING: Record<CardTone, ReviewStatusMeaning> = { bad: 'needs-you', warn: 'pending', ok: 'done', dim: 'neutral', info: 'neutral' };
 
-/**
- * A GitHub review request as a review item: the PR's lifecycle, the
- * round's status chip and the muted chip, repo · age · #number · 🪤 the
- * trap drafting it, who asked, and Open (Open draft once there is one).
- * The chips, edge and order are the ones the review card always showed.
- */
 export function githubReviewRequestItem(r: GlassReview): ReviewRequestItem {
   const state = reviewPrState(r);
   const status = reviewStatus(r);
@@ -440,7 +394,6 @@ export function githubReviewRequestItem(r: GlassReview): ReviewRequestItem {
     glyph: { kind: 'pull-request' },
     lifecycle: { phase: PHASE[state], label: PHASE_LABEL[state] },
     statuses: [
-      // The lifecycle chip already says merged or closed.
       ...(status.word.toLowerCase() === state
         ? []
         : [{ label: status.word, meaning: MEANING[status.tone], unread: !reviewUpdating(r) && !!reviewUnreadReason(r) }]),
@@ -466,14 +419,6 @@ export function githubReviewRequestItem(r: GlassReview): ReviewRequestItem {
   };
 }
 
-/**
- * A review card, through the item card: the PR icon and title; the PR
- * lifecycle and review status chips; the GitHub logo, then repo · age ·
- * #number · 🪤 the trap drafting it; then its main action as a big button
- * (draft, or send the drafted verdict) with Skip in its ▾ menu, or dismiss
- * on a wharf; then the Open icon at the bar's right, named Open draft once
- * there is one. Who asked, the findings and the reason are in its modal.
- */
 function card(r: GlassReview, canDraft: boolean, publish: boolean) {
   return html`<${ItemCard}
     key=${r.key}
@@ -490,7 +435,6 @@ function card(r: GlassReview, canDraft: boolean, publish: boolean) {
   />`;
 }
 
-/** What leaves a review's card: the asker, findings, reason, pending review and every action. */
 export function reviewModal(r: GlassReview) {
   const setup = getState().snapshot?.reviewSetup;
   const effective = (r.repoKey && setup?.perRepo?.[r.repoKey]) || setup;
@@ -506,7 +450,6 @@ export function reviewModal(r: GlassReview) {
   ];
 }
 
-/** The mode names shown beside read-only review settings. */
 const REVIEW_MODE_LABELS: Record<NonNullable<GlassSnapshot['reviewSetup']>['mode'], string> = {
   notify: 'Notify',
   'on-demand': 'On-demand',
@@ -514,7 +457,6 @@ const REVIEW_MODE_LABELS: Record<NonNullable<GlassSnapshot['reviewSetup']>['mode
   'auto-review': 'Auto review',
 };
 
-/** Review rounds and the current repo's settings; all settings are read-only. */
 export function Reviews({ inp, setup, repo = '' }: { inp: SectionInputs['reviews']; setup?: GlassSnapshot['reviewSetup']; repo?: string }) {
   const effective = (repo && setup?.perRepo?.[repo]) || setup;
   const canDraft = effective?.mode !== 'notify';
@@ -543,7 +485,6 @@ export function Reviews({ inp, setup, repo = '' }: { inp: SectionInputs['reviews
           }}
           members=${() => reviews.map((review) => card(review, canDraft, publish))}
         />`;
-      // Cards: one grid per section, a stack one card among the others, as on the PRs page. Table: a stack's card between the tables.
       const contents =
         inp.view === 'cards'
           ? html`<section class="rv-group"><div class="cards">${groups.flatMap(({ stack, reviews }) =>
@@ -572,7 +513,6 @@ export function Reviews({ inp, setup, repo = '' }: { inp: SectionInputs['reviews
   ];
 }
 
-/** Group visible reviews using the watch detector's order; standalone PRs retain their layout. */
 export function reviewGroups(reviews: readonly GlassReview[]): Array<{ stack?: GlassReview['stack']; reviews: GlassReview[] }> {
   const groups: Array<{ stack?: GlassReview['stack']; reviews: GlassReview[] }> = [];
   const seen = new Set<string>();
@@ -587,23 +527,15 @@ export function reviewGroups(reviews: readonly GlassReview[]): Array<{ stack?: G
   return groups;
 }
 
-/** Where a review sits on the Reviews tab: it needs the viewer, it waits on the author's response, or it is done. */
 export type ReviewSectionId = 'needs' | 'waiting' | 'done';
 
-/** One section of the Reviews tab and the number its heading shows. */
 export interface ReviewSection {
   id: ReviewSectionId;
   title: string;
   groups: ReturnType<typeof reviewGroups>;
-  /**
-   * Needs your review and Waiting on response count every row they hold,
-   * whatever has been seen, acknowledged or muted. Done shows no number, so it
-   * has none.
-   */
   count?: number;
 }
 
-/** A whole stack follows its most urgent PR, so its review order stays intact. */
 export function reviewSections(reviews: readonly GlassReview[]): ReviewSection[] {
   const needs: ReviewSection = { id: 'needs', title: 'Needs your review', groups: [] };
   const waiting: ReviewSection = { id: 'waiting', title: 'Waiting on response', groups: [] };
@@ -615,7 +547,6 @@ export function reviewSections(reviews: readonly GlassReview[]): ReviewSection[]
     return review.state === 'posted' && !review.reReview ? 1 : 0;
   };
   const recent = (review: GlassReview): string => review.updatedAt ?? review.postedAt ?? review.requestedAt;
-  // Keep standalone reviews independent while assigning urgency, then coalesce their layouts.
   const groups = reviewGroups(reviews).flatMap((group) => (group.stack ? [group] : group.reviews.map((review) => ({ reviews: [review] }))));
   groups.sort((left, right) => {
     const latest = (group: { reviews: GlassReview[] }): string => group.reviews.map(recent).sort().at(-1) ?? '';

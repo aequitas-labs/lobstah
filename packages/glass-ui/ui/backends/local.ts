@@ -3,11 +3,6 @@ import { decisionFileUrl, dispatchFileUrl, reportFileUrl, reportMarkdownUrl, tra
 import { ALL_CAPABILITIES } from '../backend.js';
 import type { GlassBackend, GlassPoll, GlassRead, GlassVerdict, GlassWrite } from '../backend.js';
 
-/**
- * The local glass's backend: the daemon that serves the page, on the same
- * origin. Reads are `/data*`, `/report/*` and `/api/checklist`; writes are
- * `POST /requests` (and `/api/focus`), each carrying the page's write token.
- */
 export const localBackend: GlassBackend = {
   capabilities: ALL_CAPABILITIES,
   async poll(etag) {
@@ -66,19 +61,16 @@ export const localBackend: GlassBackend = {
   },
 };
 
-/** A GET-style read: the JSON body only when the server answered it. */
 async function read<T>(url: string, init?: RequestInit): Promise<GlassRead<T>> {
   const r = await fetch(url, init);
   return r.ok ? { ok: true, status: r.status, data: (await r.json()) as T } : { ok: false, status: r.status };
 }
 
-/** A write: the JSON body whatever the status, since a refusal carries its reason. */
 async function write<T extends GlassVerdict>(url: string, init: RequestInit): Promise<GlassWrite<T>> {
   const r = await fetch(url, init);
   return { ok: r.ok, status: r.status, body: (await r.json()) as T };
 }
 
-/** The beats an unchanged (304) answer carries in its header. */
 function beatsOf(r: Response): GlassBeats | undefined {
   const raw = r.headers?.get('x-lobstah-beats');
   if (!raw) return undefined;

@@ -1,6 +1,3 @@
-// Build the publishable `lobstah` package: two esbuild bundles (CLI+daemon,
-// runner) with workspace packages inlined, harness SDKs left external as
-// optional dependencies.
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -19,7 +16,6 @@ execFileSync('npx', ['esbuild', 'apps/cli/src/main.ts', ...common, `--outfile=${
 execFileSync('npx', ['esbuild', 'packages/runner/src/index.ts', ...common, `--outfile=${out}/dist/runner.js`], { cwd: root, stdio: 'inherit' });
 execFileSync('npx', ['esbuild', 'apps/cli/src/wharf-trap-runner.ts', ...common, `--outfile=${out}/dist/wharf-trap-runner.js`], { cwd: root, stdio: 'inherit' });
 
-// Default to the CLI's version: every published artifact carries one version.
 const version = process.argv[2] ?? JSON.parse(fs.readFileSync(path.join(root, 'apps/cli/package.json'), 'utf8')).version;
 fs.writeFileSync(
   path.join(out, 'package.json'),
@@ -52,12 +48,7 @@ const readme = fs
   .replaceAll('](LICENSE)', '](https://github.com/aequitas-labs/lobstah/blob/main/LICENSE)');
 fs.writeFileSync(path.join(out, 'README.md'), readme);
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(out, 'LICENSE'));
-// `lobstah init` points at docs/configuration.md — ship the docs so the
-// reference resolves on an installed copy, not just in the repo.
 fs.cpSync(path.join(root, 'docs'), path.join(out, 'docs'), { recursive: true });
-// `lobstah pet install` builds the desktop pet from these sources, so an
-// installed lobstah gets the pet of its own version. Tests ship too: the
-// manifest names the test target, and SwiftPM refuses a missing target path.
 for (const part of ['Package.swift', 'Sources', 'Tests']) {
   fs.cpSync(path.join(root, 'apps/pet', part), path.join(out, 'pet', part), { recursive: true });
 }

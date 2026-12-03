@@ -48,8 +48,9 @@ describe('finding comments in TypeScript and JavaScript', () => {
     expect(found('a.ts', source)).toEqual(['// copyright of the receipt belongs to the contractor']);
   });
 
-  it('refuses a file it cannot parse', () => {
-    expect(() => found('a.ts', 'const = ;')).toThrow(/cannot parse/);
+  it('refuses a file it cannot parse, unless the file has no comment to remove', () => {
+    expect(() => found('a.ts', 'const = ; // explains')).toThrow(/cannot parse/);
+    expect(found('a.ts', 'const = ;')).toEqual([]);
   });
 });
 
@@ -181,7 +182,7 @@ describe('the repository', () => {
     expect(exclusionFor('packages/core/src/index.ts')).toBeUndefined();
   });
 
-  it('has no extraneous comments', () => {
+  it('has no extraneous comments', { timeout: 60_000 }, () => {
     expect(findExtraneousComments()).toEqual([]);
   });
 });

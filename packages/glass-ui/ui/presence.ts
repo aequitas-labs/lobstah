@@ -1,28 +1,16 @@
 import { validShowHash } from '../src/glass-diff.js';
 import { backend, can } from './backend.js';
 
-/**
- * Presence: this page tells the glass server it is open, so the desktop pet
- * can show an item here instead of opening a new tab (glass-presence.ts).
- * The glass page reports with every 2 s poll (poll.ts); a report's page on
- * its own 2 s timer. While hidden, either sends a heartbeat every 30 s. The
- * server reads the user agent from the request. A show queued for this page
- * comes back in the answer; each show id applies once.
- */
-
 export const HIDDEN_HEARTBEAT_MS = 30_000;
-const PAGE_KEY = 'lobstah-glass-page';
-const SHOWN_KEY = 'lobstah-glass-shown';
-const SHOWN_MAX = 20;
+const PAGE_ID_SESSION_KEY = 'lobstah-glass-page';
+const APPLIED_SHOWS_SESSION_KEY = 'lobstah-glass-shown';
+const APPLIED_SHOWS_KEPT = 20;
 
-/** The page id survives this tab's navigations (a report's page and back) in sessionStorage. */
 function newPageId(): string {
   try {
-    const known = sessionStorage.getItem(PAGE_KEY);
+    const known = sessionStorage.getItem(PAGE_ID_SESSION_KEY);
     if (known && /^[A-Za-z0-9_-]{8,64}$/.test(known)) return known;
-  } catch {
-    // no sessionStorage: a fresh id per load
-  }
+  } catch {}
   let id = '';
   try {
     id = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -31,48 +19,36 @@ function newPageId(): string {
     id = id.slice(0, 24);
   }
   try {
-    sessionStorage.setItem(PAGE_KEY, id);
-  } catch {
-    // kept in memory only
-  }
+    sessionStorage.setItem(PAGE_ID_SESSION_KEY, id);
+  } catch {}
   return id;
 }
 
 let pageId: string | null = null;
 const id = (): string => (pageId ??= newPageId());
 
-let shownInMemory: string[] = [];
-function shown(): string[] {
+let appliedShowsInMemory: string[] = [];
+function appliedShowIds(): string[] {
   try {
-    const list = JSON.parse(sessionStorage.getItem(SHOWN_KEY) ?? '[]') as unknown;
+    const list = JSON.parse(sessionStorage.getItem(APPLIED_SHOWS_SESSION_KEY) ?? '[]') as unknown;
     if (Array.isArray(list)) return list.filter((x): x is string => typeof x === 'string');
-  } catch {
-    // fall back to memory
-  }
-  return shownInMemory;
+  } catch {}
+  return appliedShowsInMemory;
 }
-function remember(showId: string): void {
-  shownInMemory = [...shown(), showId].slice(-SHOWN_MAX);
+function rememberAppliedShow(showId: string): void {
+  appliedShowsInMemory = [...appliedShowIds(), showId].slice(-APPLIED_SHOWS_KEPT);
   try {
-    sessionStorage.setItem(SHOWN_KEY, JSON.stringify(shownInMemory));
-  } catch {
-    // memory holds it
-  }
+    sessionStorage.setItem(APPLIED_SHOWS_SESSION_KEY, JSON.stringify(appliedShowsInMemory));
+  } catch {}
 }
 
-/**
- * Apply a show the server handed over: move this page to its hash, once per
- * show id. Returns true when it applied. The hash is checked as
- * `location.hash` is read; anything else is ignored.
- */
 export function applyShow(show: unknown): boolean {
   if (!show || typeof show !== 'object') return false;
   const { id: showId, hash } = show as { id?: unknown; hash?: unknown };
   if (typeof showId !== 'string' || !showId || !validShowHash(hash)) return false;
-  if (shown().includes(showId)) return false;
-  remember(showId);
+  if (appliedShowIds().includes(showId)) return false;
+  rememberAppliedShow(showId);
   if (hash === '') return true;
-  // A report's hash opens its sheet on the glass, as a tab's hash opens the tab.
   if (location.pathname !== '/') {
     location.assign(`/${hash}`);
   } else if (location.hash !== hash) {
@@ -83,7 +59,6 @@ export function applyShow(show: unknown): boolean {
 
 let inflight = false;
 
-/** Tell the server this page is open, and apply any show it holds for us. */
 export async function sendPresence(): Promise<void> {
   if (inflight || !can('presence')) return;
   inflight = true;
@@ -93,19 +68,12 @@ export async function sendPresence(): Promise<void> {
     if (!r.ok) return;
     applyShow(r.data?.show);
   } catch {
-    // the next poll or heartbeat tries again
   } finally {
     inflight = false;
   }
 }
 
-/**
- * Report presence now and on visibility changes, heartbeat every 30 s while
- * hidden, and say goodbye on pagehide. `visibleEveryMs` adds a timer while
- * visible, for a page with no poll of its own.
- */
 export function startPresence(visibleEveryMs?: number): () => void {
-  // A source with no pet to show items (the wharf) is told nothing.
   if (!can('presence')) return () => {};
   let timer: ReturnType<typeof setInterval> | null = null;
   let timerMs = 0;
@@ -123,9 +91,7 @@ export function startPresence(visibleEveryMs?: number): () => void {
   const gone = () => {
     try {
       navigator.sendBeacon?.(`/api/presence?page=${id()}&vis=gone`);
-    } catch {
-      // the page ages out instead
-    }
+    } catch {}
   };
   document.addEventListener('visibilitychange', visibility);
   window.addEventListener('pagehide', gone);

@@ -18,10 +18,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 OUT = Path(__file__).parent / "card"
 
-# The glass's stack, in order, as files on a Mac: ui-monospace is SF Mono there.
 FONTS = [("/System/Library/Fonts/SFNSMono.ttf", "Bold"), ("/System/Library/Fonts/Menlo.ttc", None)]
 
-# name: (lines, size in pixels, space between lines as a share of the size)
 WORDS = {
     "tagline": (["Nobody stares", "at the water."], 68, 1.2),
     "name": (["lobstah"], 34, 1.2),

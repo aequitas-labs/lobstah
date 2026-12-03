@@ -1,34 +1,14 @@
-/*
- * The marketing page's styles. scripts/build-site.mjs puts the glass's design
- * tokens (:root) and its card, badge, button and lobster rules in front of
- * this file, so the page wears the glass's theme and cannot drift from it.
- *
- * The story is one scene, pinned behind the copy. A single number, --p, says
- * how far through it we are: 0 at sunrise, 1 when the traps are set, 2 at
- * night, 3 close on one buoy with its question answered, 4 at the haul. Every
- * moving thing takes its place from --p, so the scene is the same picture
- * whichever way --p is driven:
- *
- *   - by the scroll itself, where the browser can tie an animation to it;
- *   - by a short transition from beat to beat, where it cannot;
- *   - by a plain jump from beat to beat, for reduced motion and "still water".
- *
- * Loops (the bob, the drifting waves, the thinking dots, the lobsters' walk)
- * run only under `:root.motion`.
- */
 @property --p {
   syntax: '<number>';
   inherits: true;
   initial-value: 0;
 }
 :root {
-  /* the sea: the glass's ground, one step toward blue */
   --sea: #121a27;
   --sea-line: var(--line-hover);
   --rope: #c9a56b;
   --rope-edge: #6b3f22;
   --page: 1080px;
-  /* the height of the bar at the top */
   --bar: 44px;
 }
 body {
@@ -111,13 +91,6 @@ p {
   font-size: 17px;
 }
 
-/*
- * The bar at the top. At first it lies over the top of the scene with no
- * ground of its own and scrolls away with the hero. It stays away for the
- * whole story. Once the story has passed, the script fixes it to the screen
- * (.stuck) on a dark see-through ground. It is out of the page's flow both
- * ways, so nothing moves when it changes.
- */
 .top {
   position: absolute;
   inset: 0 0 auto;
@@ -166,7 +139,6 @@ p {
 .top .count {
   gap: 3px;
 }
-/* a small star before the count, drawn here */
 .top .count::before {
   content: '';
   width: 11px;
@@ -183,7 +155,6 @@ p {
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
-/* On a narrow phone the mark stands for the word, and on the narrowest the count goes too. */
 @media (max-width: 400px) {
   .top .gh-name {
     display: none;
@@ -195,7 +166,6 @@ p {
   }
 }
 
-/* The glass's card, as a page element: not clickable. */
 .card {
   cursor: default;
 }
@@ -238,7 +208,6 @@ p {
   padding: 0;
   background: none;
 }
-/* A product's own mark, small, with its name beside it. */
 .ico {
   width: 18px;
   height: 18px;
@@ -252,7 +221,6 @@ p {
   color: #5e6ad2;
 }
 
-/* ---- the install control: four tabs, one thing to paste ---- */
 .handoff {
   max-width: 34rem;
   margin: 14px 0 10px;
@@ -350,23 +318,18 @@ p {
   border-color: var(--lobstah);
   text-decoration: none;
 }
-/* the lobster's own star, kept as crisp pixels */
 .pixstar {
   width: 18px;
   height: 18px;
   image-rendering: pixelated;
 }
 
-/* ================= the story ================= */
 .story {
   position: relative;
-  /* the scene runs edge to edge, past the page's side padding */
   margin-inline: calc(var(--space-4) * -1);
   --p: 0;
-  /* one beat's worth of scroll */
   --beat: 130svh;
 }
-/* Where the scroll cannot drive --p, each beat sets it. */
 .story[data-beat='1'] {
   --p: 1.22;
 }
@@ -384,15 +347,12 @@ p {
   top: 0;
   height: 100svh;
   overflow: hidden;
-  /* lets sizes be worked out from the scene's width (cqw) */
   container-type: inline-size;
-  /* where the water's surface sits, from the top: low on a phone, where the hero's copy is tall */
   --wl: 70%;
-  --fw: 9cqw; /* the buoy drawing's width; the buoy itself is about half of it */
-  --tw: 15cqw; /* a trap's width */
-  --bw: 40cqw; /* the boat's width */
-  --zoom: 2; /* how much closer the camera comes: 1 + zoom */
-  /* Each part of the story as a 0 to 1 dial, read off --p. */
+  --fw: 9cqw;
+  --tw: 15cqw;
+  --bw: 40cqw;
+  --zoom: 2;
   --boat: clamp(0, (var(--p) - 0.2) / 0.9, 1);
   --s1: clamp(0, (var(--p) - 0.55) / 0.25, 1);
   --s2: clamp(0, (var(--p) - 0.74) / 0.25, 1);
@@ -404,18 +364,14 @@ p {
   --work: calc(clamp(0, (var(--p) - 2.3) / 0.15, 1) - clamp(0, (var(--p) - 2.7) / 0.08, 1));
   --asked: clamp(0, (var(--p) - 2.78) / 0.12, 1);
   --pick: clamp(0, (var(--p) - 3) / 0.08, 1);
-  /* the question card leaves once its answer is picked, before the haul */
   --gone: clamp(0, (var(--p) - 3.2) / 0.1, 1);
   --haul: clamp(0, (var(--p) - 3.5) / 0.4, 1);
   --got: clamp(0, (var(--p) - 3.85) / 0.1, 1);
-  /* which caption is up */
   --c1: calc(clamp(0, (var(--p) - 0.5) / 0.15, 1) - clamp(0, (var(--p) - 1.25) / 0.15, 1));
   --c2: calc(clamp(0, (var(--p) - 1.5) / 0.15, 1) - clamp(0, (var(--p) - 2.12) / 0.12, 1));
   --c4: clamp(0, (var(--p) - 3.6) / 0.15, 1);
-  /* how big the camera makes things right now */
   --cam: calc(1 + var(--zoom) * var(--z));
 }
-/* The camera: everything in the world grows about the middle buoy on the waterline. */
 .world {
   position: absolute;
   inset: 0;
@@ -436,12 +392,10 @@ p {
   -webkit-user-drag: none;
 }
 
-/* ---- sky ---- */
 .sky {
   position: absolute;
   inset: 0 0 calc(100% - var(--wl));
 }
-/* Sunrise: a red glow low over the water. It fades as the sun goes down. */
 .sky.warm {
   background:
     radial-gradient(ellipse 60% 55% at 72% 100%, rgb(235 102 68 / 0.5), transparent 72%),
@@ -474,18 +428,9 @@ p {
   opacity: calc(1 - var(--night));
 }
 
-/*
- * The sea is two layers. Things in the water sit between them, so the front
- * one dims what is under the surface. Each layer is a box with a wave on top.
- * The front layer is drawn solid and made see-through as a whole: were the
- * box and the wave see-through one by one, the row where they overlap would
- * be darker, and that row would be a straight line that never moves. The only
- * line at the surface is the back wave's own, and it drifts.
- */
 .sea {
   position: absolute;
   inset: var(--wl) 0 0;
-  /* it runs down into the page's ground, so the scene has no bottom edge */
   background: linear-gradient(var(--sea) 55%, var(--bg));
   z-index: 1;
 }
@@ -499,7 +444,6 @@ p {
   bottom: 100%;
   width: 200%;
   height: 12px;
-  /* the fill laps over the box below it, so no seam can open between them */
   margin-bottom: -2px;
   fill: var(--sea);
   stroke: none;
@@ -511,7 +455,6 @@ p {
   vector-effect: non-scaling-stroke;
 }
 
-/* Anything that floats hangs from a zero-height anchor on the waterline. */
 .at-water {
   position: absolute;
   top: var(--wl);
@@ -520,13 +463,11 @@ p {
 }
 .buoy-art {
   position: relative;
-  /* 62% of the buoy drawing is above the water */
   transform: translateY(-62%);
 }
 .boat-art {
   position: relative;
   aspect-ratio: 718 / 694;
-  /* the waterline crosses the hull 86% of the way down the drawing */
   transform: translateY(-86%);
 }
 .rock {
@@ -535,7 +476,6 @@ p {
   transform-origin: 50% 86%;
 }
 
-/* ---- the boat crosses ---- */
 .track {
   position: absolute;
   inset: 0;
@@ -547,7 +487,6 @@ p {
   width: var(--bw);
 }
 
-/* ---- three traps, each under its own buoy ---- */
 .d1 {
   --x: 18%;
   --s: var(--s1);
@@ -567,7 +506,6 @@ p {
   --flag: var(--got);
 }
 .float {
-  /* the pole stands a quarter of the way across the drawing: put the pole, not the box, on --x, so the rope hangs from it */
   left: calc(var(--x) - var(--fw) * 0.25);
   width: var(--fw);
   opacity: min(1, calc(var(--s) * 10));
@@ -580,7 +518,6 @@ p {
   width: var(--tw);
   z-index: 2;
   opacity: min(1, calc(var(--s) * 10));
-  /* how far down the sea the trap is now: it sinks to --d, then the haul brings it up near the surface */
   --depth: calc(var(--d) * var(--s) - (var(--d) - 0.1) * var(--haul));
 }
 .sink {
@@ -588,7 +525,6 @@ p {
   inset: 0;
   transform: translateY(calc(var(--depth) * 100%));
 }
-/* The rope runs from the foot of the buoy's pole down to the trap's handle. */
 .rope {
   position: absolute;
   left: 50%;
@@ -601,7 +537,6 @@ p {
   transform-origin: top;
   transform: scaleY(calc(var(--depth) + 0.02));
 }
-/* The lobster in each hauled trap, drawn in front of the water so it stays bright. */
 .drop.riders {
   z-index: 6;
   opacity: var(--haul);
@@ -629,15 +564,12 @@ p {
   background-image: url(assets/lob-sprite.png);
   animation: none;
 }
-/* A flag goes up when a buoy has something for you: a question, then a catch. */
 .buoy-art .flag {
-  /* the flag's edge on the pole */
   transform-origin: 30% 18%;
   scale: var(--flag) calc(0.6 + 0.4 * var(--flag));
   opacity: min(1, calc(var(--flag) * 4));
 }
 
-/* ---- labels and notes: outside the world, so the zoom leaves their text alone ---- */
 .notes {
   position: absolute;
   inset: 0;
@@ -649,7 +581,6 @@ p {
 .note {
   position: absolute;
 }
-/* A work label sits just under its trap. */
 .tag {
   top: calc(var(--wl) + (100% - var(--wl)) * var(--d) + var(--tw) * 0.772 + 4px);
   color: var(--fg);
@@ -665,12 +596,10 @@ p {
 .tag.d3 {
   right: 4%;
 }
-/* A note stands just above its buoy, wherever the camera has put it. */
 .note {
   padding: 6px 9px;
   font-size: 12px;
   line-height: 1.35;
-  /* the top of the buoy drawing on screen */
   bottom: calc(100% - var(--wl) + var(--fw) * 1.24 * var(--cam) + 8px);
 }
 .note b {
@@ -722,7 +651,6 @@ p {
   padding: 2px 8px 2px 24px;
   background: var(--inset);
 }
-/* the selection box, and its tick once an answer is picked */
 .opts li::before {
   content: '';
   position: absolute;
@@ -745,7 +673,6 @@ p {
     color-mix(in srgb, var(--ok) 14%, transparent);
   opacity: var(--pick);
 }
-/* At the haul, each buoy's note says something different. */
 .note.end {
   opacity: var(--got);
   max-width: 30cqw;
@@ -761,10 +688,8 @@ p {
   right: 3%;
 }
 
-/* ---- captions: fixed in the sky, one at a time, clear of every buoy ---- */
 .caps {
   position: absolute;
-  /* under the bar, however short the screen */
   inset: max(9svh, var(--bar) + 12px) var(--space-4) auto;
   z-index: 7;
   max-width: var(--page);
@@ -794,7 +719,6 @@ p {
   z-index: 2;
   margin-top: -100svh;
   padding-inline: var(--space-4);
-  /* the scene shows through; only the controls take clicks */
   pointer-events: none;
 }
 .beats a,
@@ -805,7 +729,6 @@ p {
   min-height: var(--beat);
 }
 .beat.hero {
-  /* clear of the bar */
   padding-top: calc(var(--bar) + 8px);
 }
 .beat.last {
@@ -817,15 +740,12 @@ p {
 .hero .sub {
   font-size: 17px;
 }
-/* The headline is not held to the copy's narrow column. */
 .beats .cap > h1 {
   max-width: none;
 }
 
-/* ================= sections under the story ================= */
 .sec {
   margin-top: 72px;
-  /* a jump to a section lands clear of the bar */
   scroll-margin-top: calc(var(--bar) + 12px);
 }
 .flow {
@@ -878,7 +798,6 @@ p {
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
-/* The harness section: the trap, with a sign for each harness on it. */
 .harness {
   display: grid;
   gap: var(--space-4);
@@ -915,19 +834,12 @@ p {
   right: 0;
   bottom: 0;
 }
-/*
- * A row that runs edge to edge and can be swiped or scrolled sideways. With
- * motion on, the script adds a second copy of the cards and the row drifts by
- * itself, slowly, and stops under a pointer or the keyboard's focus.
- */
 .scroller {
-  /* out to both edges of the window; the first card still lines up with the page */
   margin: 0 calc(50% - 50vw);
   padding: 4px 0 14px;
   overflow-x: auto;
   scrollbar-width: thin;
 }
-/* Where a mouse or trackpad would show a standing scrollbar, the row hides it; it still scrolls by trackpad, shift and the wheel, and the keyboard. */
 @media (hover: hover) and (pointer: fine) {
   .scroller {
     scrollbar-width: none;
@@ -946,13 +858,11 @@ p {
   gap: var(--space-3);
   width: max-content;
   margin: 0;
-  /* the gap after the last card too, so two copies in a row make a whole number of steps */
   padding: 0 var(--space-3) 0 max(var(--space-4), calc(50vw - var(--page) / 2));
 }
 .scroller .row > li {
   flex: 0 0 auto;
 }
-/* The second copy exists only to make the drift seamless. */
 :root:not(.motion) .scroller .copy {
   display: none;
 }
@@ -978,14 +888,6 @@ p {
   width: 24px;
   height: 24px;
 }
-/*
- * The fleet, from a little above the water. The view never moves. Three lanes
- * of water lie one behind another, the far one small and high, the near one
- * large and low; each has its buoys and one boat that crosses it. Things float
- * on a lane's line, and the lane's own water is painted solid in front of
- * them, so a hull or a buoy sits in the water and its foot is out of sight.
- * The nearer lanes are painted later, so they lie over the farther ones.
- */
 .fleet {
   position: relative;
   margin: 0 0 10px;
@@ -994,7 +896,6 @@ p {
   overflow: hidden;
   background: var(--sea);
   aspect-ratio: 6 / 5;
-  /* lets sizes be worked out from the scene's width (cqw) */
   container-type: inline-size;
 }
 .fleet img {
@@ -1004,7 +905,6 @@ p {
   user-select: none;
   -webkit-user-drag: none;
 }
-/* A strip of night sky above the far water. */
 .fleet-sky {
   position: absolute;
   inset: 0 0 82%;
@@ -1013,7 +913,6 @@ p {
 .lane {
   position: absolute;
   inset: 0;
-  /* its own layer, so its front water covers only what is farther away */
   isolation: isolate;
 }
 .lane.far {
@@ -1053,10 +952,8 @@ p {
 .fbuoy {
   left: calc(var(--x) - var(--fw) * 0.25);
   width: var(--fw);
-  /* a raised flag, for the buoys that have one */
   --flag: 1;
 }
-/* A boat crosses its lane. At rest, with motion off, it sits where --rest puts it. */
 .sail {
   position: absolute;
   inset: 0;
@@ -1067,7 +964,6 @@ p {
   left: 0;
   width: var(--bw);
 }
-/* The far boat sails the other way, so it is turned to face where it is going. */
 .lane.far .boat-art {
   scale: -1 1;
 }
@@ -1079,7 +975,6 @@ p {
   font-size: 11px;
   color: var(--fg);
 }
-/* A note stands over its buoy, as in the story: the same card, the same colour for each state. */
 .fnote {
   position: absolute;
   z-index: 8;
@@ -1101,7 +996,6 @@ p {
 .fnote.ask {
   border-color: var(--bad);
 }
-/* each note takes its lane's waterline and buoy size, and its own buoy's place along it */
 .fnote.nc {
   --wl: 30%;
   --fw: 3.4cqw;
@@ -1126,7 +1020,6 @@ footer p {
   margin: 0 0 8px;
 }
 
-/* ---- the lobster strip: at the very bottom of the page ---- */
 .strip {
   position: relative;
   height: 76px;
@@ -1136,7 +1029,6 @@ footer p {
 .lob {
   position: absolute;
   cursor: default;
-  /* still: the lobsters stand in a row */
   left: 8%;
   animation: none;
 }
@@ -1199,7 +1091,6 @@ footer p {
     padding: 6px 9px;
     font-size: 12px;
   }
-  /* The night caption stands to the right, and the haul's in the middle. */
   .caps .c2 {
     margin-left: auto;
     text-align: right;
@@ -1213,7 +1104,6 @@ footer p {
   }
 }
 
-/* ================= motion ================= */
 @keyframes bob {
   0%,
   100% {
@@ -1271,7 +1161,6 @@ footer p {
     transform: translateX(var(--to));
   }
 }
-/* On each round a trap gets to work, one hauls a catch, one asks; the notes and flags stay up until the round starts again. */
 @keyframes note-a {
   0%,
   22% {
@@ -1335,7 +1224,6 @@ footer p {
   }
 }
 
-/* Loops: one wave motion from the first screen to the last, a gentle bob, a slow rock. */
 .motion .bob {
   animation: bob 5s ease-in-out infinite;
 }
@@ -1366,14 +1254,12 @@ footer p {
 .motion .pet-art.small .sprite {
   animation: step-small 0.5s steps(4) infinite;
 }
-/* The bar fades in when it is fixed to the screen, and out when it lets go; with motion off it is simply there or not. */
 .motion .top.stuck {
   animation: bar-in 0.3s ease-out;
 }
 .motion .top.stuck.leaving {
   animation: bar-out 0.25s ease-in forwards;
 }
-/* The integrations drift by, and wait while a pointer or the keyboard is on them. */
 .motion .scroller.auto .row {
   animation: drift-row 48s linear infinite;
 }
@@ -1383,11 +1269,9 @@ footer p {
 .motion .scroller.off .row {
   animation-play-state: paused;
 }
-/* The fleet works by itself while it is in view: the boats cross, and notes and flags come up on a 26 second round. */
 .motion .fleet .sail {
   animation: sail 44s linear infinite;
 }
-/* Each boat keeps its own time, and starts part of the way across, so the three are never in step. */
 .motion .lane.far .sail {
   animation-duration: 70s;
   animation-delay: -6s;
@@ -1418,7 +1302,6 @@ footer p {
 .motion .fleet .nc {
   animation: note-c 26s linear infinite;
 }
-/* The lobsters walk: the glass's own crawl and step, each at the pace the script gives it. */
 .motion .lob {
   left: 0;
   animation: crawl var(--pace, 18s) linear var(--head, 0s) infinite;
@@ -1434,7 +1317,6 @@ footer p {
 .motion .lob .sprite {
   animation: step 0.5s steps(4) infinite;
 }
-/* Nothing loops while nobody can see it. */
 .motion .off .bob,
 .motion .off .drift,
 .motion .off .rock,
@@ -1447,11 +1329,9 @@ footer p {
   animation-play-state: paused !important;
 }
 
-/* Without scroll-driven animation, the scene moves from beat to beat in one easy step. */
 .motion .story {
   transition: --p 2.4s ease-in-out;
 }
-/* With it, the scroll is the clock: --p runs from 0 to 4 while the scene is pinned. */
 @supports (animation-timeline: view()) {
   .motion .story {
     transition: none;
@@ -1461,7 +1341,6 @@ footer p {
   }
 }
 
-/* On a wide screen the headline runs the full width of the page on one line, sized to fit it. */
 @media (min-width: 1024px) {
   .beats .cap > h1 {
     font-size: min(66px, calc((100vw - 2 * var(--space-4)) / 16.4));

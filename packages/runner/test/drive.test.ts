@@ -42,18 +42,10 @@ function claimed(id: string): void {
 }
 
 interface TurnApi {
-  /** Report live background work, as the Claude adapter does from background_tasks_changed. */
   bg(live: number): void;
-  /** End this turn with a result subtype, e.g. an error the harness cannot continue from. */
   endWith(subtype: string): void;
 }
 
-/**
- * A harness stand-in: each turn runs `turns[n]` (which may report status),
- * then emits turn-end and waits for input like the real adapters' InputGate.
- * `wake()` starts the next turn with no message, as the harness does when
- * background work settles.
- */
 function fakeRun(turns: Array<(api: TurnApi) => void>) {
   const events = new AsyncQueue<NormalizedEvent>();
   const sent: string[] = [];
@@ -186,7 +178,7 @@ describe('drive — a headless worker waiting on a question stays alive', () => 
     const driving = drive(f.run, { id: 'w4', lane: 'work', pollMs: 10, stopped: () => stopped });
     await sleep(50);
     stopped = true;
-    f.run.kill(); // what the runner's wall timer does
+    f.run.kill();
     await driving;
     settle('w4', 'work', { cancelled: false, wallClockHit: true,
       budgetNote: 'checkpoint committed (2 files); lobstah/w4@abc123; draft PR https://github.com/example/repo/pull/7' });
@@ -216,7 +208,6 @@ describe('drive — a headless worker waiting on a question stays alive', () => 
     const f = fakeRun([() => appendStatus('w7', 'work', 'needs-decision', 'proceed?')]);
     const driving = drive(f.run, { id: 'w7', lane: 'work', pollMs: 10 });
     await sleep(50);
-    // Age the stream as if the wait had been silent for an hour.
     const before = lastEventAt('w7', 'work')!;
     const stale = new Date(Date.now() - 3_600_000);
     fs.utimesSync(eventsPath('w7', 'work'), stale, stale);
@@ -253,16 +244,14 @@ describe("drive — only the worker's report finishes a dispatch", () => {
   });
 
   it('a quiet turn with live background work is held open, and the woken worker finishes', async () => {
-    // BAS-1056: the push ran past the tool timeout into the background, the
-    // worker ended its turn to wait, and ending the session killed the push.
     claimed('q3');
     const f = fakeRun([(api) => api.bg(1), () => appendStatus('q3', 'work', 'done', 'PR opened')]);
     const driving = drive(f.run, { id: 'q3', lane: 'work', pollMs: 10, backgroundWaitMs: 60_000 });
     await sleep(80);
     expect(f.state().ended).toBe(false);
-    expect(f.sent).toEqual([]); // held, not nudged
+    expect(f.sent).toEqual([]);
     f.bg(0);
-    f.wake(); // the push settled; the harness wakes the worker
+    f.wake();
     await driving;
     expect(f.state().ended).toBe(true);
     settle('q3', 'work', { cancelled: false, wallClockHit: false });
@@ -270,7 +259,7 @@ describe("drive — only the worker's report finishes a dispatch", () => {
   });
 
   it('background work that never settles is bounded by the window', async () => {
-    claimed('q4'); // a dev server left running
+    claimed('q4');
     const f = fakeRun([(api) => api.bg(1), () => {}]);
     await drive(f.run, { id: 'q4', lane: 'work', pollMs: 10, backgroundWaitMs: 50 });
     expect(f.sent).toEqual([unreportedNudge('q4')]);
@@ -282,7 +271,7 @@ describe("drive — only the worker's report finishes a dispatch", () => {
     const f = fakeRun([(api) => api.bg(1), () => appendStatus('q5', 'work', 'done')]);
     const driving = drive(f.run, { id: 'q5', lane: 'work', pollMs: 10, backgroundWaitMs: 60_000, settleGraceMs: 50 });
     await sleep(30);
-    f.bg(0); // settled, but no wake follows
+    f.bg(0);
     await driving;
     expect(f.sent).toEqual([unreportedNudge('q5')]);
     expect(verbs('q5').at(-1)).toBe('done');
@@ -364,8 +353,6 @@ describe("drive — only the worker's report finishes a dispatch", () => {
   });
 
   it('a turn the harness ended in error is ended, not nudged', async () => {
-    // A refused resume: an error result before any work. The runner's cold
-    // fallback needs this session to end, and the harness cannot take a turn.
     claimed('q9');
     const f = fakeRun([(api) => api.endWith('error_during_execution')]);
     await drive(f.run, { id: 'q9', lane: 'work', pollMs: 10 });

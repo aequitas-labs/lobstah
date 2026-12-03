@@ -25,13 +25,6 @@ import { main } from '../src/run.js';
 import type { RunnerDeps } from '../src/run.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A headless worker that reports `paused` parks: the runner ends the
- * session, stops what the harness started, and exits without a verb. The
- * dispatch stays active and keeps its worktree lock. The daemon's wake
- * resumes the session with what ended the wait.
- */
-
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-park-test-'));
@@ -53,7 +46,6 @@ afterEach(() => {
 const at = () => new Date().toISOString();
 const verbs = (id: string) => readStatusLog(id, 'work').map((e) => e.verb);
 
-/** A harness with one turn that closes its stream when the session ends. */
 function harness(turn: (id: string) => void) {
   const calls = { end: 0, kill: 0, starts: [] as AdapterStartOpts[] };
   const adapter: Adapter = {
@@ -133,7 +125,6 @@ describe('a paused headless dispatch parks without a harness', () => {
     expect(claimNext('work')).toBe('p1');
     const dir = path.join(laneDirs('work').active, 'p1');
 
-    // First run: the worker pauses on a review.
     const first = harness((id) => appendStatus(id, 'work', 'paused', 'waiting on review', undefined, { waitingOn: 'review' }));
     const reaps = { n: 0 };
     await main(dir, 'work', deps(first.adapter, reaps));
@@ -141,13 +132,11 @@ describe('a paused headless dispatch parks without a harness', () => {
     expect(first.calls.end).toBe(1);
     expect(first.calls.kill).toBe(0);
     expect(reaps.n).toBe(1);
-    // Still active, still holding its worktree, with the session to resume.
     expect(fs.existsSync(dir)).toBe(true);
     expect(fs.existsSync(path.join(laneDirs('work').done, 'p1'))).toBe(false);
     expect(readWorktreeLock(worktreePath('p1'))?.id).toBe('p1');
     expect(readEvidence('p1', 'work').sessionId).toBe('sess');
 
-    // The wake: the daemon resumes the session with the reason.
     sendMessage('p1', 'work', 'approved: merge when green');
     process.env.LOBSTAH_RESUME = 'sess';
     process.env.LOBSTAH_WAKE = '1 operator message(s) arrived';

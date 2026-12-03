@@ -18,19 +18,8 @@ import { TerminalOutput } from './terminal.js';
 import { RunStatusIcon, runStatus } from './run-status.js';
 import { Button } from './button.js';
 
-/**
- * A run card's body in the decision modal: the script in full, with every
- * character a reader could miss shown and named; what runs it, where, for
- * how long, and what the agent gets back; one field per declared input; and
- * Run. The script is the stored copy the glass would run, never a summary.
- * Run renders only where the source runs things (the local glass): the
- * hosted glass on the wharf shows the card without it.
- */
-
-/** A minute count for a time limit: `5m`, or seconds under a minute. */
 const limit = (secs: number): string => (secs % 60 === 0 ? `${secs / 60}m` : `${secs}s`);
 
-/** One script line, with each flagged character replaced by a visible, named mark. */
 function scriptLine(text: string, lineNo: number, warnings: ScriptWarning[]) {
   const marks = warnings.filter((w) => w.line === lineNo);
   if (!marks.length) return text;
@@ -46,7 +35,6 @@ function scriptLine(text: string, lineNo: number, warnings: ScriptWarning[]) {
     }
     if (run) out.push(run);
     run = '';
-    // A visible stand-in: invisible and direction-changing characters can't redraw the line.
     const shown = w.kind === 'non-ascii' ? ch : '';
     out.push(
       html`<mark class=${'runwarn ' + w.kind} title=${`${w.codePoint} ${w.name}`}>${shown}<span class="runcp">${w.codePoint}</span></mark>`,
@@ -56,13 +44,11 @@ function scriptLine(text: string, lineNo: number, warnings: ScriptWarning[]) {
   return out;
 }
 
-/** The script, line by line, as a code block. */
 function Script({ run }: { run: GlassRunCard }) {
   const lines = run.script.replace(/\n$/, '').split('\n');
   return html`<pre class="runscript"><code>${lines.map((l, i) => html`<span key=${i} class="runline">${scriptLine(l, i + 1, run.warnings)}${'\n'}</span>`)}</code></pre>`;
 }
 
-/** Each flagged character by line and column, named. */
 function Warnings({ warnings }: { warnings: ScriptWarning[] }) {
   if (!warnings.length) return null;
   return html`<div class="runwarnings bad" role="note"><b>${warnings.length} character${warnings.length === 1 ? '' : 's'} to check:</b><ul>${warnings.map(
@@ -70,18 +56,11 @@ function Warnings({ warnings }: { warnings: ScriptWarning[] }) {
   )}</ul></div>`;
 }
 
-/**
- * Why Run can't be pressed yet, or undefined when it can. On the hosted
- * glass (the card names its boat) Run needs a phone passkey paired with that
- * boat.
- */
 export function runBlocked(run: GlassRunCard, passkeys?: number): string | undefined {
   const hosted = run.boat !== undefined;
   const count = passkeys ?? (hosted ? getState().snapshot?.runPasskeys?.hosted : getState().snapshot?.runPasskeys?.count) ?? 0;
   if (run.altered) return "This script changed after it was proposed, so it can't run.";
-  // Lines typed on the hosted glass are sealed to the boat's key too: a boat that publishes none runs interactive cards from the Mac.
   if (hosted && run.interactive && !run.sealKey) return 'Interactive cards run from the Mac.';
-  // A secret typed on the hosted glass is sealed to the boat's key; a boat that publishes none takes none.
   if (hosted && !run.sealKey && run.inputs.some((i) => i.secret)) return 'Secret inputs are typed on the Mac for now.';
   if (!count)
     return hosted
@@ -90,24 +69,15 @@ export function runBlocked(run: GlassRunCard, passkeys?: number): string | undef
   return undefined;
 }
 
-/**
- * The secret lines sent from this tab, by card key, so the eye beside each
- * can show it again. Only this module's memory holds them: not the store,
- * browser storage, the URL, or any request but the one that sent the line.
- * A reload, another tab or another device has none, and shows no eye.
- */
 const sentSecrets = new Map<string, string[]>();
 
-/** What a hidden secret shows: the same length whatever the value, so it gives away nothing. */
 const SECRET_MASK = '••••••••';
 
-/** The eye that shows or hides a secret; slashed while the secret shows. */
 function Eye({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
   const label = shown ? 'Hide secret' : 'Show secret';
   return html`<button type="button" class="runeye" aria-label=${label} title=${label} onClick=${onToggle}><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" />${shown ? html`<path d="M3 3l18 18" />` : null}</svg></button>`;
 }
 
-/** A secret line sent from this tab: masked until its eye shows it. */
 function SentSecret({ value, n }: { value: string; n: number }) {
   const [shown, setShown] = useState(false);
   return html`<li class="runsentline">
@@ -117,13 +87,6 @@ function SentSecret({ value, n }: { value: string; n: number }) {
   </li>`;
 }
 
-/**
- * The console line under an interactive run's output: Chris answers at the
- * prompt, Enter sends the line, and the secret toggle masks it and has the
- * glass scrub its value from everything printed after. A secret line has
- * the eye to check it before it goes; once sent, `onSent` hands it to the
- * card so its eye can show it again.
- */
 function ConsoleLine({ cardKey, onSent }: { cardKey: string; onSent: (secret: string) => void }) {
   const [line, setLine] = useState('');
   const [secret, setSecret] = useState(false);
@@ -136,7 +99,6 @@ function ConsoleLine({ cardKey, onSent }: { cardKey: string; onSent: (secret: st
     setShown(false);
     const refused = await sendRunLine(cardKey, text, masked);
     setError(refused);
-    // A line that didn't reach the run comes back to the field, so Enter sends it again.
     if (refused) setLine(text);
     else if (masked && text) onSent(text);
   };
@@ -165,7 +127,6 @@ function ConsoleLine({ cardKey, onSent }: { cardKey: string; onSent: (secret: st
   </div>`;
 }
 
-/** The run's scrubbed output on the card, how it ended, the secret lines sent from this tab, and the console line while an interactive run waits. */
 function RunOutput({
   view,
   cardKey,
@@ -177,7 +138,6 @@ function RunOutput({
   interactive: boolean;
   output: GlassRunCard['output'];
 }) {
-  // Re-render when a secret line is sent: the list lives outside the store, in sentSecrets.
   const [, setSentCount] = useState(0);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -207,16 +167,9 @@ function RunOutput({
   </div>`;
 }
 
-/**
- * What has been typed into a run card's inputs, by card key, until Run sends
- * it or the card leaves the modal. Only this module's memory holds it, as the
- * card's own state once did: the card body shows the fields, and the dock's
- * Run button needs to know what is missing.
- */
 const typed = new Map<string, Record<string, string>>();
 const typedListeners = new Set<() => void>();
 
-/** A card's typed inputs and the setter both the body and the dock share; either re-renders on a change. */
 function useTyped(cardKey: string): [Record<string, string>, (values: Record<string, string>) => void] {
   const [, bump] = useState(0);
   useEffect(() => {
@@ -234,7 +187,6 @@ function useTyped(cardKey: string): [Record<string, string>, (values: Record<str
   return [typed.get(cardKey) ?? {}, set];
 }
 
-/** A run card's live state: this tab's run, else the attempt its record saved. */
 function runViewOf(cardKey: string, run: GlassRunCard): RunView | undefined {
   const saved = run.latest;
   const local = getState().runs?.[cardKey];
@@ -248,7 +200,6 @@ function runViewOf(cardKey: string, run: GlassRunCard): RunView | undefined {
         finishedAt: saved.finishedAt,
       }
     : undefined;
-  // A failed output poll must still offer Stop while the saved attempt is running.
   return local?.error && !local.result && restored
     ? { ...local, ...restored, output: local.output, error: local.error }
     : (local ?? restored);
@@ -262,7 +213,6 @@ export function RunCardBody({ cardKey, run, readOnly = false }: { cardKey: strin
   useEffect(() => {
     if (saved && can('run')) void followRunCard(cardKey);
   }, [cardKey, saved?.id, saved?.state]);
-  // Typed values never outlive the card on screen.
   useEffect(
     () => () => {
       typed.delete(cardKey);
@@ -304,13 +254,6 @@ export function RunCardBody({ cardKey, run, readOnly = false }: { cardKey: strin
   </div>`;
 }
 
-/**
- * A run card's actions, one row of large buttons in the decision's dock:
- * Run (Run again once it ran), Stop while it runs, and beside it Decline
- * before a run or Dismiss after one. Why Run can't be pressed yet, or how
- * long a passkey confirmation lasts, sits on the line above. Run renders
- * only where the source runs things; elsewhere the row holds Decline alone.
- */
 export function RunActions({
   cardKey,
   run,
@@ -320,7 +263,6 @@ export function RunActions({
   cardKey: string;
   run: GlassRunCard;
   readOnly?: boolean;
-  /** The decision's Decline button, while the card can still be declined. */
   decline?: unknown;
 }) {
   const [values, setValues] = useTyped(cardKey);

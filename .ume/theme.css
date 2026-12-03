@@ -1,33 +1,22 @@
-/*
- * lobstah's look for ume artifacts (plans, specs, asks), taken from the glass
- * (packages/glass-ui/ui/glass.css): its dark palette, its monospace type and
- * its radii. The glass is dark only, so both color modes get the dark values.
- * Keep these in step with glass.css when its palette changes.
- */
 :root,
 :root[data-theme='light'],
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  /* surfaces: the glass's page, card and inset */
   --bg: #0e1116;
   --surface: #161b22;
   --sunken: #10151c;
 
-  /* text */
   --ink: #dbe2ea;
   --muted: #8b96a5;
 
-  /* lines */
   --line: #2b3240;
   --line-strong: #3a455a;
 
-  /* links and the primary action: the glass's link blue */
   --accent: #6cb2e2;
   --accent-hover: #8ec5ea;
   --on-accent: #0e1116;
 
-  /* status: the glass's ok, warn and bad, as a tint on a card plus the full color for text */
   --ok-bg: color-mix(in srgb, #4fc17c 16%, #161b22);
   --ok-ink: #4fc17c;
   --warn-bg: color-mix(in srgb, #e2b93d 16%, #161b22);
@@ -35,7 +24,6 @@
   --risk-bg: color-mix(in srgb, #e26d5c 16%, #161b22);
   --risk-ink: #e26d5c;
 
-  /* metrics and type */
   --radius: 6px;
   --font: ui-monospace, SFMono-Regular, Menlo, monospace;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;

@@ -13,14 +13,6 @@ import { DetailFrame } from './detail-frame.js';
 import { Button } from './button.js';
 import { MetaLine } from './detail-parts.js';
 
-/** The overlay's one modal: dispatch, trap, helm, PR or report. */
-
-/**
- * The glass's own settings, for this device and this view: cards or table,
- * and the crawling lobs. lobstah's settings (the daemon, grounds and
- * config.toml, attention kinds and helm chat among them) are Configuration,
- * which it links to where this page has it.
- */
 export function SettingsBody({ prefs }: { prefs: GlassPrefs }) {
   const viewOptions = html`<span class="seg" role="group" aria-label="view">${(['table', 'cards'] as const).map((view) => html`<${Button} pressed=${view === prefs.view} onClick=${() => setPrefs({ view })}>${view}<//>`)}</span>`;
   const lobOptions = html`<span class="seg" role="group" aria-label="lobs">${([true, false] as const).map((lobs) => html`<${Button} pressed=${lobs === prefs.lobs} onClick=${() => setPrefs({ lobs })}>${lobs ? 'on' : 'off'}<//>`)}</span>`;
@@ -41,7 +33,6 @@ export function HelmBody({ helm: h }: { helm: GlassHelm }) {
   ];
 }
 
-/** The open modal's body, or nothing. Preact keeps every unchanged node across ticks. */
 export function Modal({
   snapshot,
   modal,
@@ -55,11 +46,9 @@ export function Modal({
 }) {
   if (!snapshot || !modal) return null;
   const item = modalItem(snapshot, modal, detail);
-  // A dispatch the poll left out: its detail is on its way.
   if (!item && modal.type === 'dispatch' && detail?.key === modal.key)
     return html`<${DetailFrame} identity=${modal.key.slice(modal.key.indexOf(':') + 1, modal.key.indexOf(':') + 9)}><p class=${detail.error ? 'bad' : 'dim'}>${detail.error ?? 'Loading dispatch…'}</p><//>`;
   if (!item) return null;
-  // Settings open in a Dialog of their own (app.ts).
   if (modal.type === 'settings') return null;
   if (modal.type === 'pr') return html`<${PrView} snapshot=${snapshot} prKey=${modal.key} />`;
   if (modal.type === 'review') return html`<${PrView} snapshot=${snapshot} prKey=${modal.key.replace('review:', 'pr:')} />`;
