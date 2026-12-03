@@ -4,28 +4,11 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { atomicRenameSync, lobstahHome, uniqueTempPath } from '@lobstah/core';
 import type { MirrorStatus } from '@lobstah/core';
 
-/**
- * Pairing a phone's passkey with this boat (ume 2ec9c88b-193, intent
- * run-access). `lobstah run passkey add --hosted`, after the macOS
- * administrator dialog, issues one pairing code and opens the hosted glass's
- * pairing page with it. The page makes a passkey for the hosted glass and
- * sends it, through the wharf's relay, with the code. The boat stores the
- * passkey only under the code it issued, within five minutes, once.
- *
- * The code alone pairs nothing: the passkey's own client data must name the
- * hosted glass's origin, which only a page served from it can produce. The
- * wharf relays the code and the registration but can't make a passkey.
- */
-
-/** How long a pairing code may be used. */
 export const PAIRING_MS = 5 * 60_000;
 
-/** The pairing waiting for its phone: the code's hash, never the code, and the hosted glass it is for. */
 interface PendingPairing {
   codeHash: string;
-  /** The hosted glass's origin (`https://glass.lobstah.dev`): the passkey's client data must name it. */
   origin: string;
-  /** Its host name: the passkey's relying party. */
   rpId: string;
   issuedAt: string;
 }
@@ -36,7 +19,6 @@ export function pairingFile(): string {
 
 const hash = (code: string): string => createHash('sha256').update(code).digest('base64url');
 
-/** A hosted glass's origin, as the wharf named it: https, or http on this machine for tests. */
 export function pairingOrigin(value: string): { origin: string; rpId: string } | undefined {
   try {
     const u = new URL(value);
@@ -48,12 +30,6 @@ export function pairingOrigin(value: string): { origin: string; rpId: string } |
   }
 }
 
-/**
- * This boat's name for the pairing link, which the hosted glass's pairing page
- * looks up among its mirror boats. The mirror's status doesn't record the
- * name, so ask the wharf, as `lobstah wharf whoami` does. Undefined when this
- * Mac doesn't mirror to a hosted glass.
- */
 export async function pairingBoatName(status: MirrorStatus | undefined, askWharf: (wharf: string) => Promise<unknown>): Promise<string | undefined> {
   if (!status?.glass) return undefined;
   if (status.boat) return status.boat;
@@ -62,7 +38,6 @@ export async function pairingBoatName(status: MirrorStatus | undefined, askWharf
   return typeof name === 'string' && name.trim() ? name.trim() : undefined;
 }
 
-/** Issue a pairing code for this hosted glass. A newer code replaces any older one. */
 export function issuePairing(glassOrigin: string, now = Date.now(), file = pairingFile()): string {
   const target = pairingOrigin(glassOrigin);
   if (!target) throw new Error(`${glassOrigin} is not a hosted glass address`);
@@ -75,7 +50,6 @@ export function issuePairing(glassOrigin: string, now = Date.now(), file = pairi
   return code;
 }
 
-/** The pairing a code names, while it is fresh; otherwise undefined. */
 export function pendingPairing(code: unknown, now = Date.now(), file = pairingFile()): Omit<PendingPairing, 'codeHash'> | undefined {
   if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(code)) return undefined;
   let pending: PendingPairing;
@@ -91,7 +65,6 @@ export function pendingPairing(code: unknown, now = Date.now(), file = pairingFi
   return { origin: pending.origin, rpId: pending.rpId, issuedAt: pending.issuedAt };
 }
 
-/** Spend the pairing: its code works once. */
 export function endPairing(file = pairingFile()): void {
   fs.rmSync(file, { force: true });
 }

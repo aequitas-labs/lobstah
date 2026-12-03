@@ -4,12 +4,10 @@ import { safeHref } from '../../src/glass-markdown.js';
 import { LinkedText } from './links.js';
 import { html } from '../html.js';
 
-/** A card timestamp as the person’s locale displays it. */
 function cardTime(iso: string): string {
   return new Date(iso).toLocaleString();
 }
 
-/** How a card stands, in words: its end, or whether a person has seen it. */
 export function cardState(card: GlassCard): string {
   if (card.terminal)
     return [card.terminal.state, card.terminal.outcome, card.terminal.by && `by ${card.terminal.by}`, cardTime(card.terminal.at)]
@@ -19,10 +17,6 @@ export function cardState(card: GlassCard): string {
   return card.quiet ? 'in progress' : 'standing';
 }
 
-/**
- * A card the wharf keeps, opened by its id. A card about a wharf record opens
- * that record's own page; a card from a boat's glass shows here as it is.
- */
 export function CardDetail({
   id,
   load,

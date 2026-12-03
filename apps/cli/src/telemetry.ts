@@ -22,7 +22,6 @@ function statusFields(s: TelemetryStatus): Record<string, string> {
   };
 }
 
-/** `lobstah telemetry [status [--json] | enable | disable | show]`. */
 export function telemetryCommand(sub: string, opts: { json?: boolean; env?: NodeJS.ProcessEnv } = {}): string {
   const env = opts.env ?? process.env;
   switch (sub) {
@@ -36,7 +35,6 @@ export function telemetryCommand(sub: string, opts: { json?: boolean; env?: Node
       disableTelemetry();
       return toonKV(statusFields(telemetryStatus(env)));
     case 'show':
-      // Exactly the bytes a send would POST, whether or not sharing is on.
       return serializeTelemetryPayload(buildTelemetryPayload(ensureTelemetryState().installId));
     default: {
       const s = telemetryStatus(env);

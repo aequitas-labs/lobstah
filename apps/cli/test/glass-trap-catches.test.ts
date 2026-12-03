@@ -6,11 +6,6 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, acceptanceFleet } from './fixtures/glass-snapshots.js';
 
-/**
- * /data names each trap's catches by dispatch id instead of sending a copy of
- * each dispatch; the page resolves the ids against `dispatches`.
- */
-
 let open: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(open.map((g) => g.close()));
@@ -54,7 +49,6 @@ describe('trap catches by id', () => {
     const view = trapView(d, { ...d.traps[0]!, catches: ids });
     expect(view.catches.map((c) => c.id)).toEqual(ids);
     expect(view.catches[0]).toBe(d.dispatches.find((x) => x.id === ids[0]));
-    // The snapshot's own trap is untouched.
     expect(d.traps[0]!.catches.every((c) => typeof c === 'string')).toBe(true);
   });
 

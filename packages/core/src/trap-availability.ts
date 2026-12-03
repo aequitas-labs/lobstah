@@ -16,7 +16,6 @@ export interface TrapAvailability {
   text: string;
 }
 
-/** Terminal reports release availability even before the stale claimed pointer is cleared. */
 export function trapAvailability(reg: TrapRegistration, now = Date.now()): TrapAvailability {
   const limit = trapUsageLimit(reg);
   if (limit) return { state: 'limited', dispatch: reg.claimed, verb: 'limited', text: `limited: ${limit.reason}${limit.resetAt ? ` · resets ${limit.resetAt}` : ''}` };
@@ -30,7 +29,6 @@ export function trapAvailability(reg: TrapRegistration, now = Date.now()): TrapA
     const verb = last?.verb ?? 'working';
     return { state: 'busy', dispatch: id, verb, text: `busy on ${id} (${verb}, ${age})` };
   }
-  // A queued sticky assignment reserves the free worker before its next park.
   for (const lane of ['chore', 'work'] as const) {
     for (const id of pendingIds(lane)) {
       const d = queuedDescriptor(id, lane);
@@ -44,26 +42,15 @@ export function trapAvailability(reg: TrapRegistration, now = Date.now()): TrapA
 
 export interface RepoTrapCount {
   repo: string;
-  /** Traps in use: signed on (free or busy) or starting. The cap counts these. */
   used: number;
   limit?: number;
-  /** The in-use traps' names. */
   names: string[];
-  /** Roster traps not in use: stowed, and ghosted (the ghost sweep released them). The cap does not count them. */
   stowed: number;
   ghosted: number;
-  /** Ghosted traps whose harness session is still open: held, not in use. The helm can end the session. */
   held: string[];
   text: string;
 }
 
-/**
- * A repo's traps against its cap (`[repos.<key>].traps`). The cap counts the
- * traps in use: signed on and listening, free or busy, plus those starting.
- * Stowed and ghosted traps don't count: they hold a roster place and a
- * checkout, not a slot. A ghosted trap whose session is still open is named
- * apart, as held, so the helm can end that session.
- */
 export function repoTrapCount(cfg: Config, repo: string): RepoTrapCount {
   const inUse = new Map<string, string>();
   for (const r of [...listTraps(), ...listReservations()]) {
@@ -91,13 +78,11 @@ export function repoTrapCount(cfg: Config, repo: string): RepoTrapCount {
   return { repo, used, limit, names: [...inUse.values()].sort(), stowed, ghosted, held: held.sort(), text };
 }
 
-/** Whether one more trap may come into use for a repo: new, or returning from stowed or ghosted. */
 export function trapCapReached(cfg: Config, repo: string): boolean {
   const count = repoTrapCount(cfg, repo);
   return count.limit !== undefined && count.used >= count.limit;
 }
 
-/** Existing candidates to show before an explicit --new, including unavailable ghosted checkouts. */
 export function reusableTraps(cfg: Config, repo: string, now = Date.now()): Array<{ name: string; trap: string; state: string; harness: string; why: string }> {
   const live = listTraps();
   const starting = new Set(listReservations().map((r) => r.trapId));
@@ -118,14 +103,12 @@ export type TrapSelection =
   | { action: 'return'; row: ThrowPlanRow; why: string }
   | { action: 'new' | 'wait'; why: string; harness?: string };
 
-/** Reuse a fresh free registration, then a safely returnable roster entry, then capacity for a new trap. */
 export function selectRepoTrap(cfg: Config, repo: string, harness?: string, now = Date.now(), failedStarts: ReadonlySet<string> = new Set()): TrapSelection {
   if (!cfg.repos[repo]) throw new Error(`no repo "${repo}" is configured`);
   const live = listTraps().filter((r) => r.repo === repo && (!harness || r.harness === harness) &&
     now - trapLastSeen(r) <= cfg.soak.ttlSecs * 1000 && trapAvailability(r, now).state === 'free')
     .sort((a, b) => Number(!!b.firstParkedAt) - Number(!!a.firstParkedAt) || (a.name ?? a.trapId).localeCompare(b.name ?? b.trapId));
   if (live[0]) return { action: 'reuse', registration: live[0], why: `free live ${repo} trap${harness ? ` (${harness})` : ''}` };
-  // A stowed or ghosted trap coming back takes a slot, like a new one: at the cap, the work waits.
   if (trapCapReached(cfg, repo)) return { action: 'wait', why: trapCapacityReason(cfg, repo, harness, now) };
   const rows = planThrow(cfg, { repo }, { now });
   const returning = rows.find((r) => !trapUsageLimit({ harness: r.harness ?? 'claude' }) && !failedStarts.has(r.trapId) && (r.action === 'resume' || r.action === 'cold') && (!harness || r.harness === harness));
@@ -145,7 +128,6 @@ export function trapCapacityReason(cfg: Config, repo: string, harness?: string, 
   return `${repo}: ${count.text}; waiting for a suitable free trap${harness ? ` (${harness})` : ''}; check man roster / man throw --plan --repo ${repo} for traps to stow or starting traps`;
 }
 
-/** Preflight explicit new throws, including dry runs: a reason never overrides capacity. */
 export function guardNewTraps(cfg: Config, repo: string, count: number, reason?: string): void {
   const capacity = repoTrapCount(cfg, repo);
   if (capacity.limit !== undefined && capacity.used + count > capacity.limit) {

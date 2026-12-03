@@ -21,7 +21,6 @@ afterEach(() => {
   removeTempDir(tmp);
 });
 
-/** A copy of the repo's version-bearing files, to break and fix without touching the tree. */
 function fixtureRepo(): string {
   const root = path.join(tmp, 'repo');
   for (const rel of ['apps/cli/package.json', ...(TARGETS as string[])]) {
@@ -61,7 +60,7 @@ describe('plugin versions track the CLI', () => {
     expect(checkVersions(root)).toEqual([]);
     expect(fs.readFileSync(claude, 'utf8')).toBe(before.replace(/"version": "[^"]*"/, '"version": "9.1.0"'));
     expect(JSON.parse(fs.readFileSync(codex, 'utf8'))).toMatchObject({ version: '9.1.0', interface: beforeInterface });
-    expect(syncVersions(root)).toEqual([]); // idempotent
+    expect(syncVersions(root)).toEqual([]);
   });
 
   it('a marketplace entry that grows a version is kept in step too', () => {
@@ -76,7 +75,6 @@ describe('plugin versions track the CLI', () => {
   });
 });
 
-/** A fake ~/.claude with lobstah@lobstah installed at `version` (the cache layout Claude Code uses). */
 function claudeHome(version: string): string {
   const home = path.join(tmp, `home-${version}`);
   const install = path.join(home, '.claude/plugins/cache/lobstah/lobstah', version);
@@ -196,17 +194,11 @@ describe('man brief: the one-line drift warning', () => {
         encoding: 'utf8',
         env: {
           PATH: process.env.PATH,
-          // Point the child at the fixture through Claude Code's own
-          // override. HOME alone is POSIX-only: on Windows os.homedir()
-          // reads USERPROFILE, so a HOME-only fixture silently looked up the
-          // runner's real profile. Both home variables aim at an empty dir,
-          // so the lookup can only succeed through CLAUDE_CONFIG_DIR.
           CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
           HOME: nowhere,
           USERPROFILE: nowhere,
           ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
           LOBSTAH_HOME: lobstahHome,
-          // The version a release stamps (as build-binaries does); a workspace build is 0.0.0-dev by design.
           LOBSTAH_BUILD_VERSION: cliVersion(repo),
         },
         timeout: 10_000,

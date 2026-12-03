@@ -8,7 +8,6 @@ import { sendSessionPrompt } from '../src/usage-limit-watch.js';
 import type { TmuxRunner } from '../src/tmux-terminal.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// A swap reads dispatch state: keep it in a temporary home, never ~/.lobstah.
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-trap-compact-'));

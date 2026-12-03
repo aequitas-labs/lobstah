@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { renderTerminal, terminalText } from '../src/terminal-render.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-/** An interactive wharf deploy's output.log, with its ids and paths replaced. */
 const wharfDeploy = fs.readFileSync(path.join(here, 'fixtures', 'wharf-deploy-run.output'), 'utf8');
 
 describe('terminalText on a real wharf deploy', () => {
@@ -58,11 +57,9 @@ describe('renderTerminal', () => {
     expect(text('abc\x1b[2K\x1b[1Gx')).toBe('x');
     expect(text('hello\x1b[3Gy')).toBe('heylo');
     expect(text('one\ntwo\x1b[1A\x1b[2K\x1b[1Gdone')).toBe('done\ntwo');
-    // Nothing is above the first line: the cursor stays where it was.
     expect(text('a\x1b[1A\x1b[1Ab')).toBe('ab');
     expect(text('ab\bc')).toBe('ac');
     expect(text('a\tb')).toBe('a       b');
-    // vite and vercel redraw their status line this way.
     expect(text('building…\n\x1b[2K\x1b[1A\x1b[2K\x1b[Gbuilt in 3s\n')).toBe('built in 3s');
   });
 

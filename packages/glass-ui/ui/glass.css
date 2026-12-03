@@ -1,11 +1,5 @@
-/*
- * The spyglass's styles. Design tokens first: every color, the spacing
- * scale, and the card and badge metrics live here as custom properties; the
- * rules below refer to them instead of repeating literals.
- */
 :root {
   color-scheme: dark;
-  /* palette */
   --bg: #0e1116;
   --card: #161b22;
   --line: #2b3240;
@@ -20,19 +14,14 @@
   --warn: #e2b93d;
   --bad: #e26d5c;
   --link: #6cb2e2;
-  /* Needs a decision: the one blue state. */
   --info: #58a6ff;
-  /* text on a filled badge */
   --on-fill: #fff;
-  /* GitHub's dark-mode PR state colors */
   --pr-merged: #8957e5;
   --pr-merged-fg: #ab7df8;
   --pr-open: #238636;
   --pr-draft: #6e7681;
   --pr-closed: #da3633;
-  /* the lobster's own red (the pet sprite's shell) */
   --lobstah: #eb6644;
-  /* The ANSI palette run output's colors map to: black and white lifted off the dark inset. */
   --ansi-0: #6e7681;
   --ansi-1: #ff7b72;
   --ansi-2: #3fb950;
@@ -49,7 +38,6 @@
   --ansi-13: #d2a8ff;
   --ansi-14: #56d4dd;
   --ansi-15: #f0f6fc;
-  /* the Stats heatmap's five steps: none, then the accent at rising strength */
   --heat-0: var(--inset);
   --heat-1: color-mix(in srgb, var(--lobstah) 30%, var(--card));
   --heat-2: color-mix(in srgb, var(--lobstah) 55%, var(--card));
@@ -58,11 +46,9 @@
   --heat-cell: 11px;
   --heat-gap: 3px;
 
-  /* type */
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-size: 13px;
 
-  /* spacing scale */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -70,34 +56,25 @@
   --page-pad-block: 14px;
   --radius: 6px;
 
-  /* cards */
   --card-radius: 8px;
   --card-pad: 12px 14px;
   --card-min: 300px;
   --deck-card-min: 240px;
 
-  /* badges */
   --badge-radius: 5px;
   --badge-pad: 1px 7px;
   --badge-font: 11px;
 
-  /* modal */
   --modal-radius: 10px;
   --modal-width: 780px;
-  /* stacking: every modal's layer, the decision modal above it, and the new-decision alert always below both */
   --layer-modal: 10;
   --layer-decision-modal: 15;
-  /* A report's sheet: over the tabs and their modal, under the decision modal and the image overlay. */
   --layer-sheet: 12;
   --layer-alert: calc(var(--layer-modal) - 1);
-  /* A conversation's sheet: over the tabs and the phone bar, under the modal its cards open and a report's sheet. */
   --layer-thread-sheet: var(--layer-alert);
-  /* the phone's bottom bar: its row's height, above the safe-area inset */
   --bottombar-height: 44px;
-  /* the new-decision alert's fixed height and bottom offset, so the message button can stack above it */
   --dalert-height: 44px;
   --dalert-bottom: var(--space-4);
-  /* an unread decision: a red-ish tint mixed from the palette, so it follows the theme */
   --unread-bg: color-mix(in srgb, var(--bad) 16%, var(--card));
 }
 * {
@@ -110,7 +87,6 @@ body {
   font: var(--font-size)/1.45 var(--font-mono);
   padding-block: var(--page-pad-block);
   padding-inline: var(--space-4);
-  /* sticky footer: a full-height column whose active tab grows, so the footer sits at the viewport bottom on short pages */
   display: flex;
   flex-direction: column;
   min-height: 100vh;
@@ -128,14 +104,12 @@ h2 {
   color: var(--dim);
   margin: 20px 0 6px;
 }
-/* Merge when green on a PR row: its buttons in a row, and the note a standing request puts on the line. */
 .prmerge {
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
 }
-/* Asking which merge: the buttons take the card's line to themselves, so a phone shows both. */
 .gcontext:has(.prmerge.asking) {
   flex-wrap: wrap;
 }
@@ -154,7 +128,6 @@ h2 {
   font-size: 12px;
   line-height: 18px;
 }
-/* The PRs tab's Other PRs: its heading sits on the disclosure arrow's line. */
 .otherprs > summary {
   margin: 20px 0 6px;
   color: var(--dim);
@@ -210,8 +183,6 @@ h2 {
   height: 14px;
   accent-color: var(--link);
 }
-/* The tab bar: On deck and Reviews always; the other tabs inline from 1200px, where all twelve
-   with their icons fit on one line (about 1150px), else behind More at the bar's right. */
 .navbar {
   display: flex;
   align-items: stretch;
@@ -300,9 +271,6 @@ h2 {
     left: 0;
   }
 }
-/* A phone (under 700px): the name and the helm pill, one strip of numbers, and a bar at the bottom
-   with On deck, Reviews, Search and Menu. The chips, tabs and repo/search filters give way to it.
-   Wider screens never show the phone parts. */
 .phone-helm,
 .phone-strip,
 .bottombar {
@@ -345,7 +313,6 @@ h2 {
   left: 0;
   right: 0;
   bottom: 0;
-  /* Under every modal and the decision alert. */
   z-index: calc(var(--layer-alert) - 1);
   flex-direction: column;
   background: var(--card);
@@ -378,7 +345,6 @@ h2 {
   position: relative;
   display: inline-flex;
 }
-/* A count sits on its icon's corner, so the label keeps one line. */
 .bbicon .dbadge {
   position: absolute;
   top: -6px;
@@ -392,7 +358,6 @@ h2 {
 .bblabel {
   white-space: nowrap;
 }
-/* Search and Menu: an icon with no label, still a thumb's width (its name is its aria-label). */
 .bbitem.bbiconly {
   flex: 0 0 48px;
 }
@@ -491,11 +456,9 @@ h2 {
   #f-q {
     display: none;
   }
-  /* Only the Dispatches and Notices tabs keep a filter row: their own lane, verb, chain and kind. */
   .controls:not(.tab-dispatches, .tab-notices) {
     display: none !important;
   }
-  /* Room for the bar, so the page's end isn't under it. */
   body {
     padding-bottom: calc(var(--bottombar-height) + env(safe-area-inset-bottom) + var(--space-4));
   }
@@ -523,7 +486,6 @@ h2 {
 #settings-slot #gearbtn {
   margin-left: 0;
 }
-/* Card treatment and the helm-message accent, without decision/alert behavior. */
 .goals-callout {
   background: var(--card);
   border: 1px solid var(--line);
@@ -565,7 +527,6 @@ h2 {
   display: grid;
   grid-template-columns: 1.1em minmax(0, 1fr);
 }
-/* Todos are one compact list row each, in table and card views alike. */
 .todo-check {
   position: relative;
   display: block;
@@ -609,8 +570,6 @@ h2 {
     transition: none;
   }
 }
-/* Read-only boxes drawn by hand: a done goal or Todo shows a green check,
-   not the browser's greyed-out disabled checkbox. */
 .goal-check input,
 .todo-check input {
   flex: 0 0 auto;
@@ -667,7 +626,6 @@ h2 {
 .todo-pass > .dim {
   flex: 1;
 }
-/* Todos done today sit apart from the open ones, and no count includes them. */
 .todo-done-today {
   display: block;
   margin-top: var(--space-2);
@@ -682,7 +640,6 @@ h2 {
 .todo-text {
   display: block;
 }
-/* A chip can name several triggers: let it wrap instead of widening a phone's page. */
 .todo-content .badge {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -896,7 +853,6 @@ tr.rowhead:hover {
   grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), 100%), 1fr));
   gap: var(--space-3);
 }
-/* One card style for every tab: even inner padding, and a top row whose badge never touches the id or the edge. */
 .card {
   background: var(--card);
   border: 1px solid var(--line);
@@ -904,14 +860,12 @@ tr.rowhead:hover {
   padding: var(--card-pad);
   cursor: pointer;
   min-width: 0;
-  /* Nothing inside a card extends past its padding box. */
   overflow: hidden;
   overflow-wrap: anywhere;
 }
 .card:hover {
   border-color: var(--line-hover);
 }
-/* The shared card (components/card.ts): up to four lines, each part in the same place on every card. */
 .gcard {
   background: var(--card);
   border: 1px solid var(--line);
@@ -931,7 +885,6 @@ tr.rowhead:hover {
 .gcard.quiet {
   opacity: 0.55;
 }
-/* State you act on: a colored left edge. */
 .gcard-edge {
   border-left-width: 4px;
 }
@@ -953,12 +906,6 @@ tr.rowhead:hover {
 .gcontext {
   min-height: 28px;
 }
-/*
- * The source logo and the context text (components/card.ts lead): one group,
- * centered in the row like a bare context, whose parts share the text's
- * first baseline. The logo has no baseline of its own, so its bottom edge
- * sits on the text's; it drops 1px and is 12px, as the repo icon does.
- */
 .gctx {
   display: flex;
   align-items: baseline;
@@ -1002,12 +949,10 @@ tr.rowhead:hover {
   width: 12px;
   height: 12px;
 }
-/* The source's name: shown on hover, keyboard focus or a tap, above the logo. */
 .srctip {
   display: none;
   position: absolute;
   bottom: calc(100% + 6px);
-  /* Start at the logo, not centered on it: the card's edge would clip a centered tip. */
   left: -6px;
   padding: 2px 6px;
   border: 1px solid var(--line);
@@ -1025,12 +970,10 @@ tr.rowhead:hover {
 .srclogo.tip .srctip {
   display: block;
 }
-/* The repo icon (components/card.ts) sits on the text's baseline, a little apart from the name. */
 .repoicon {
   vertical-align: -1px;
   margin-right: 4px;
 }
-/* Under the title: the older glass's subtitle gray, one type step below body. Links keep their color. */
 .gcontext .gtext,
 .gnow .gtext,
 .gfoot .gtext,
@@ -1047,7 +990,6 @@ tr.rowhead:hover {
   overflow: hidden;
 }
 .gtitle {
-  /* The title gives way first: the icon, state and action never shrink. */
   flex: 0 1000000 auto;
   font-size: 14px;
 }
@@ -1062,7 +1004,6 @@ tr.rowhead:hover {
 .gfill {
   flex: 1 1 auto;
 }
-/* What a grant or boat card shows once tapped open. */
 .gmore {
   display: grid;
   gap: var(--space-2);
@@ -1082,7 +1023,6 @@ tr.rowhead:hover {
   margin-right: -14px;
   padding: var(--space-2) 14px 0;
 }
-/* State you read: a lowercase word in a pill. */
 .gchip,
 .gword {
   flex: 0 0 auto;
@@ -1106,7 +1046,6 @@ tr.rowhead:hover {
   padding: 0 8px;
   font-size: 12px;
 }
-/* A status word over 12 characters (class long, full word in its title) may shrink, never below 12. */
 .gchip.long,
 .gword.long {
   flex: 0 1 auto;
@@ -1132,7 +1071,6 @@ tr.rowhead:hover {
 .gword.info {
   color: var(--info);
 }
-/* PR and review cards (components/prs.ts prShapedCard): the PR icon in its state's color, before the title. */
 .prstate {
   display: inline-flex;
 }
@@ -1148,7 +1086,6 @@ tr.rowhead:hover {
 .prstate.pr-closed {
   color: var(--bad);
 }
-/* A PR's state chip, filled in GitHub's color. */
 .gchip.pr-open,
 .gchip.pr-draft,
 .gchip.pr-merged,
@@ -1177,11 +1114,9 @@ tr.rowhead:hover {
 .prcard .gtop {
   align-items: flex-start;
 }
-/* The icon sits on the title's first line. */
 .prcard .gtop .gicon {
   margin-top: 3px;
 }
-/* The card's buttons, in a bar along its bottom under a thin divider. */
 .gactions {
   flex-wrap: wrap;
   margin-top: auto;
@@ -1191,11 +1126,9 @@ tr.rowhead:hover {
   border-top: 1px solid var(--line);
   cursor: default;
 }
-/* In the bar the bar's gap spaces the buttons; Ack drops the margin it has beside a stack heading. */
 .gactions .prack {
   margin-left: 0;
 }
-/* Asking which merge or which review to post: the buttons may wrap their words, so a phone shows both. */
 .gactions .prmerge.asking .btn,
 .gactions .rv-actions.asking .btn {
   white-space: normal;
@@ -1257,12 +1190,6 @@ tr.rowhead:hover {
   align-items: center;
   min-height: 22px;
 }
-/*
- * The title shrinks first, down to a minimum that keeps its identity whole
- * with its ellipsis (#99999…, an 8-character id…). Its shrink factor dwarfs a
- * long badge's, so the badge's share rounds to nothing and it gives up space
- * only after the title has reached that minimum.
- */
 .card .top > b,
 .card .top > .prname {
   flex: 1 1000000 auto;
@@ -1271,7 +1198,6 @@ tr.rowhead:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A PR's name is what the card is for: two lines before the ellipsis. */
 .card .top > .prname {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1292,11 +1218,9 @@ tr.rowhead:hover {
 .desktop-start .dim {
   font-size: 12px;
 }
-/* A badge of up to 12 characters (done, claude, working) never shrinks. */
 .card .top .badge {
   flex: 0 0 auto;
 }
-/* A longer badge (class `long`, full text in its title) truncates, but never below 12 characters or past the card. */
 .card .top .badge.long {
   flex: 0 1 auto;
   min-width: min(12ch, 100%);
@@ -1347,20 +1271,12 @@ tr.rowhead:hover {
 .card .foot > * {
   min-width: 0;
 }
-/* The trap's window action sits at the right end of its foot line. */
 .card .foot .footact {
   margin-left: auto;
 }
-/* A trap's catch count: the lobster stays with its number. */
 .catchn {
   white-space: nowrap;
 }
-/*
- * The Button atom (components/button.ts): every button on the glass, local
- * and hosted. Touch pointers keep md at 32px and lg at 40px; fine pointers
- * use 26px and 32px. The menu variant is a full-width row; molecules (a split button,
- * an option card, a segmented control) add layout only.
- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1380,7 +1296,6 @@ tr.rowhead:hover {
   white-space: nowrap;
   cursor: pointer;
 }
-/* Pressed: a toggle that is on, a chosen option. */
 .btn.on,
 .btn[aria-pressed='true'] {
   background: var(--seg-on);
@@ -1397,7 +1312,6 @@ tr.rowhead:hover {
   border-color: var(--bad);
   color: var(--bg);
 }
-/* An icon alone: a square, named by its label. */
 .btn-icon {
   min-width: 32px;
   padding: 0;
@@ -1420,7 +1334,6 @@ tr.rowhead:hover {
   background: transparent;
   border-color: transparent;
 }
-/* A menu action: its whole row is the target, with the icon and words centered together. */
 .btn-menu {
   display: flex;
   justify-content: center;
@@ -1489,7 +1402,6 @@ tr.rowhead:hover {
 .v-done {
   color: var(--ok);
 }
-/* A verb in the table, colored as its icon is: amber working, blue needs a decision, red blocked or failed, grey paused. */
 .v-working {
   color: var(--warn);
 }
@@ -1546,7 +1458,6 @@ tr.rowhead:hover {
   color: var(--dim);
   padding: 6px 2px;
 }
-/* Under a list whose history pages in from /data/older. */
 .older {
   padding: 8px 2px;
 }
@@ -1558,12 +1469,10 @@ a {
   color: var(--link);
   text-decoration: none;
 }
-/* A link that leaves the glass (html.ts adds the class): a new tab, marked ↗. */
 a.extlink::after {
   content: '\2197';
   margin-left: 0.2em;
 }
-/* A lobster is a picture, not a label: it carries no mark. */
 a.lob.extlink::after {
   content: none;
 }
@@ -1599,7 +1508,6 @@ a.lob.extlink::after {
 #overlay.open {
   display: block;
 }
-/* A dialog (components/dialog.ts): a centered modal on a desktop, a sheet from the bottom on a phone. */
 .dialog-scrim {
   position: fixed;
   inset: 0;
@@ -1668,7 +1576,6 @@ a.lob.extlink::after {
     padding-bottom: calc(16px + env(safe-area-inset-bottom));
   }
 }
-/* A menu icon (components/icons.ts) before its words; alone in the gear and the bottom bar. */
 .navicon {
   flex: 0 0 auto;
   width: 16px;
@@ -1681,7 +1588,6 @@ a.lob.extlink::after {
   height: 18px;
   margin: 0;
 }
-/* A button already spaces its icon from its words. */
 .btn .navicon {
   margin-right: 0;
 }
@@ -1762,7 +1668,6 @@ a.lob.extlink::after {
   flex-wrap: wrap;
   align-items: baseline;
 }
-/* A machine name can be long, and table cells don't wrap: keep this note inside the window column. */
 .offmachine {
   display: inline-block;
   min-width: 18ch;
@@ -1772,7 +1677,6 @@ a.lob.extlink::after {
 #modalbox .offmachine {
   max-width: none;
 }
-/* The trap modal's ways in: one per line, each control with where it works beside it. */
 .route {
   display: flex;
   flex-wrap: wrap;
@@ -1938,7 +1842,6 @@ a.lob {
   margin-top: 2px;
 }
 
-/* The deck's decisions: a compact row each; the decision modal takes the answer (components/decisions.ts). */
 .dlist {
   list-style: none;
   margin: 0;
@@ -1947,7 +1850,6 @@ a.lob {
   flex-direction: column;
   gap: 6px;
 }
-/* A decision on the deck: one row, the whole of it the button that opens the decision. */
 .drow {
   background: var(--card);
   border: 1px solid var(--line);
@@ -1960,11 +1862,9 @@ a.lob {
 .drow.answered {
   opacity: 0.7;
 }
-/* A row someone followed a link to: it flashes once, then settles. */
 .drow.focus {
   animation: dflash 1.6s ease-out 1;
 }
-/* The question, then its repo and age, boat and status on the same line; they wrap under it when it is narrow. */
 .drow .dopen {
   display: flex;
   flex-wrap: wrap;
@@ -2000,14 +1900,12 @@ a.lob {
 .drow .dsent {
   flex: 0 0 auto;
 }
-/* A run card's terminal, before its title (components/run-status.ts RunKindIcon). */
 .drow .runkind {
   flex: 0 0 auto;
   display: inline-flex;
   align-self: center;
   color: var(--dim);
 }
-/* A dispatch on the deck's list view: two lines, the same parts as its card. */
 .deckrow {
   display: flex;
   flex-direction: column;
@@ -2026,7 +1924,6 @@ a.lob {
 .dmodal .dlink {
   color: var(--link);
 }
-/* The unread count: on the deck tab and the decisions heading. */
 .dbadge {
   display: inline-block;
   margin-left: 6px;
@@ -2039,13 +1936,11 @@ a.lob {
   background: var(--bad);
   color: var(--on-fill);
 }
-/* The Reviews tab: a row's actions. */
 .rv-actions {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-/* The decision modal, above any other modal and below the image overlay. */
 #doverlay {
   position: fixed;
   inset: 0;
@@ -2057,7 +1952,6 @@ a.lob {
 .dmodal:focus {
   outline: none;
 }
-/* The card's head, body and dock: one box from 700px up (the wrappers add nothing), a page of its own on a phone. */
 .dhead,
 .dbody,
 .ddock {
@@ -2068,7 +1962,6 @@ a.lob {
     padding: 0;
     overflow: hidden;
   }
-  /* The whole viewport; --dvh follows the visual viewport, so an open keyboard never covers the dock. */
   .dmodal {
     display: flex;
     flex-direction: column;
@@ -2109,7 +2002,6 @@ a.lob {
     border-top: 1px solid var(--line);
     background: var(--card);
   }
-  /* Each option a full-width button: long options read whole, and every one is a big target. */
   .ddock .doptions {
     flex-direction: column;
     flex-wrap: nowrap;
@@ -2154,14 +2046,12 @@ a.lob {
   font-size: 15px;
   margin-bottom: var(--space-2);
 }
-/* Shared dismissal behavior, with the original compact notice and feedback positions. */
 .glass-toasts {
   position: fixed;
   inset: 0;
   z-index: var(--layer-alert);
   pointer-events: none;
 }
-/* Action feedback stays visible over dialogs; the decision notice stays below them. */
 .toast-feedback-host {
   z-index: calc(var(--layer-decision-modal) + 1);
 }
@@ -2210,7 +2100,6 @@ a.lob {
   flex: 1;
   min-width: 0;
 }
-/* A toast that opens its item: the message is the button. */
 .glass-toast.toast-action {
   border-color: var(--bad);
 }
@@ -2237,7 +2126,6 @@ a.lob {
   transform: translateY(-50%);
   display: flex;
 }
-/* Its message can fill the width, so its close sits inside it. */
 .glass-toast.toast-action > .toast-close {
   position: static;
   transform: none;
@@ -2252,7 +2140,6 @@ a.lob {
     bottom: calc(var(--bottombar-height) + env(safe-area-inset-bottom) + 5 * var(--space-4));
   }
 }
-/* On a phone the bottom bar is pinned: the alert and the lobsters run just above it, never behind it. After their own rules, so this wins. */
 @media (max-width: 699px) {
   :root {
     --dalert-bottom: calc(var(--bottombar-height) + env(safe-area-inset-bottom) + var(--space-4));
@@ -2299,7 +2186,6 @@ a.lob {
     box-shadow: 0 0 10px 3px var(--bad);
   }
 }
-/* No pulsing for reduced motion: the red stays. */
 @media (prefers-reduced-motion: reduce) {
   .dcount,
   .drow.focus {
@@ -2315,7 +2201,6 @@ a.lob {
   white-space: nowrap;
 }
 
-/* The decision modal's body: detail, files, options, and the answer form. */
 @keyframes dflash {
   0%,
   35% {
@@ -2375,7 +2260,6 @@ a.lob {
   gap: 6px;
   margin: 8px 0 6px;
 }
-/* An option card: an option's words, wrapping inside the atom; its key badge stays on the first line. */
 .btn.dopt {
   align-items: baseline;
   justify-content: flex-start;
@@ -2390,7 +2274,6 @@ a.lob {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* What an option covers, as a permission card's "Allow always" says it. */
 .btn.dopt .dnote {
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -2399,7 +2282,6 @@ a.lob {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* A permissions proposal lists only the changing rules, one row each: sign, harness, rule. */
 .mdpage ul.proposal-changes {
   list-style: none;
   padding-left: 0;
@@ -2437,7 +2319,6 @@ a.lob {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* Two full lines and padding; the right padding keeps text clear of the key badge. */
 .danswer {
   display: block;
   width: 100%;
@@ -2454,7 +2335,6 @@ a.lob {
   border-radius: var(--radius);
   font: inherit;
 }
-/* A key hint: the number that chooses an option or focuses the text box. */
 .dkey,
 .dlegend kbd {
   display: inline-block;
@@ -2480,7 +2360,6 @@ a.lob {
 .danswer-wrap {
   position: relative;
 }
-/* The dock's composer: one bordered box, the text box across its full width, a slim toolbar under it. */
 .dcompose {
   margin: 6px 0;
   background: var(--inset);
@@ -2504,7 +2383,6 @@ a.lob {
 .dattach {
   position: relative;
 }
-/* The file input stays focusable for the keyboard, unseen; the label around it opens it on a click. */
 .dattach input {
   position: absolute;
   inset: 0;
@@ -2519,7 +2397,6 @@ a.lob {
 }
 .danswer-wrap .dkey-text {
   position: absolute;
-  /* Centred on the first line: border and padding (7px), then half of a line (18.85px) less the badge (16px). */
   top: 8px;
   right: 8px;
   pointer-events: none;
@@ -2550,11 +2427,9 @@ a.lob {
 .dfoot .derr {
   font-size: 11px;
 }
-/* Send sits at the toolbar's right. */
 .btn.dsend {
   margin-left: auto;
 }
-/* The send shortcut's hint (send-key.ts), quiet beside Send in the subtitle gray. */
 .sendhint {
   flex: 0 0 auto;
   color: var(--dim);
@@ -2567,7 +2442,6 @@ a.lob {
 .dtools .sendhint + .dsend {
   margin-left: 0;
 }
-/* The helm message's button with its hint. */
 .jobsend {
   display: flex;
   align-items: center;
@@ -2582,7 +2456,6 @@ a.lob {
   margin-top: 6px;
 }
 
-/* An image that opens in the in-page overlay (components/lightbox.ts). */
 .thumb,
 .dimg,
 .mdimg {
@@ -2631,7 +2504,6 @@ a.lob {
   font-size: 12px;
 }
 
-/* A report page: markdown rendered as elements (components/report.ts). */
 .mdpage {
   background: var(--inset);
   border: 1px solid var(--line);
@@ -2676,7 +2548,6 @@ a.lob {
   border-radius: 3px;
   padding: 0 3px;
 }
-/* A code block keeps its lines and scrolls sideways inside its own box. */
 .mdpage pre.mdcode {
   background: var(--card);
   border: 1px solid var(--line);
@@ -2691,7 +2562,6 @@ a.lob {
   padding: 0;
   background: none;
 }
-/* Copy controls change no layout: the button floats over its block's corner, and inline code copies when clicked. */
 .mdcodewrap {
   position: relative;
 }
@@ -2725,7 +2595,6 @@ a.lob {
   border: 0;
   border-top: 1px solid var(--line);
 }
-/* A table scrolls sideways inside its wrapper; its cells wrap, each at least 12ch wide (most words fit whole). */
 .mdpage .mdtable {
   max-width: 100%;
   overflow-x: auto;
@@ -2744,7 +2613,6 @@ a.lob {
   min-width: 12ch;
 }
 
-/* Ack stack (or Ack, for a lone PR): beside each stack group's heading, on the PR tab and the deck. */
 .prack {
   display: inline-flex;
   gap: 6px;
@@ -2754,7 +2622,6 @@ a.lob {
   vertical-align: middle;
 }
 
-/* New trap: a button on the Traps tab and the deck's traps heading, opening a small form. */
 .tabhead {
   margin: 0 0 8px;
 }
@@ -2768,23 +2635,12 @@ a.lob {
   text-transform: none;
   letter-spacing: normal;
 }
-/* A starting trap's start commands: copy one, paste it in a terminal. */
 .startcmds {
   margin: 6px 0;
   font-size: 11px;
   cursor: default;
 }
 
-/*
- * A report on its own page (/report/<key>): full width, rendered once. A
- * definite width, so a wide table or code line scrolls in its own box and
- * never widens the page; long tokens (paths, hashes, URLs) wrap.
- */
-/*
- * A report's sheet over the glass (components/sheet.ts Sheet): a
- * bar with Back and the title, then the report, scrolling on its own so the
- * tab underneath keeps its place.
- */
 .rsheet {
   position: fixed;
   inset: 0;
@@ -2814,7 +2670,6 @@ a.lob {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-/* The report keeps the page's side gutter inside the sheet, at every width. */
 .rbody .reportview {
   padding: var(--space-3) var(--space-4) 48px;
 }
@@ -2844,7 +2699,6 @@ a.lob {
 .reportview .mdpage {
   padding: 12px 20px;
 }
-/* A phone: the body's gutter is the page's only one. */
 @media (max-width: 600px) {
   .reportview {
     padding: 12px 0 32px;
@@ -2854,7 +2708,6 @@ a.lob {
   }
 }
 
-/* The Stats tab: headline tiles, the catch heatmap, its legend, the top traps. */
 .stats {
   display: flex;
   flex-direction: column;
@@ -2900,7 +2753,6 @@ a.lob {
   padding: var(--card-pad);
   min-width: 0;
 }
-/* A window narrower than 53 weeks scrolls the weeks; it opens on the newest. */
 .heat-scroll {
   overflow-x: auto;
   padding: 2px 0 4px;
@@ -2913,7 +2765,6 @@ a.lob {
   background: none;
   border: 0;
   border-radius: 0;
-  /* the day tooltips reach past their cells */
   overflow: visible;
 }
 .heatmap td {
@@ -2928,14 +2779,12 @@ a.lob {
   position: relative;
   height: 14px;
 }
-/* A label never widens its column: the last month's may span one week. */
 .heatmap .month span {
   position: absolute;
   left: 0;
   bottom: 3px;
   white-space: nowrap;
 }
-/* The weekday labels stay in view while a narrow window scrolls the weeks. */
 .heatmap .wd {
   position: sticky;
   left: 0;
@@ -2977,7 +2826,6 @@ a.lob {
 .l4 {
   background: var(--heat-4);
 }
-/* A day's tooltip on hover or keyboard focus: its count and date. */
 .heatmap .day:hover::after,
 .heatmap .day:focus::after {
   content: attr(data-tip);
@@ -3076,7 +2924,6 @@ a.lob {
   color: var(--dim);
   white-space: nowrap;
 }
-/* Review and PR sections use the shared spacing scale from headings through card actions. */
 .rv-section,
 .pr-section {
   margin-block: calc(2 * var(--space-4));
@@ -3175,7 +3022,6 @@ a.lob {
 .rv-staged {
   font-size: 12px;
 }
-/* The same transparent lobster-and-star mark in both glasses. */
 .glass-brand {
   width: 24px;
   height: 24px;
@@ -3216,7 +3062,6 @@ footer .glass-brand {
   overflow-wrap: anywhere;
 }
 
-/* The trap is the primary identity; repo/profile stays on the secondary action line. */
 .trap-deckline {
   white-space: normal;
 }
@@ -3255,7 +3100,6 @@ footer .glass-brand {
   overflow-wrap: anywhere;
 }
 
-/* Settings: each row is a key, its value and where it came from; on a phone the key sits above. */
 .cfg h2 {
   letter-spacing: normal;
   text-transform: none;
@@ -3300,7 +3144,6 @@ footer .glass-brand {
   }
 }
 
-/* A standing grant: what it covers, on as many lines as it takes. */
 .standing-grants {
   margin-bottom: 12px;
 }
@@ -3332,11 +3175,6 @@ footer .glass-brand {
   overflow-wrap: anywhere;
 }
 
-/*
- * A run card: the script in full, what runs it, its inputs and Run. A long
- * path, hash, URL or name breaks anywhere, so nothing in it pushes the modal
- * past a phone's width.
- */
 .runcard {
   margin: var(--space-3) 0;
   display: flex;
@@ -3368,7 +3206,6 @@ footer .glass-brand {
   white-space: pre;
   max-height: 50vh;
 }
-/* A flagged character: shown and named, so nothing in the script is invisible or reordered. */
 .runwarn {
   background: color-mix(in srgb, var(--bad) 22%, var(--card));
   color: var(--fg);
@@ -3422,7 +3259,6 @@ footer .glass-brand {
   max-width: 420px;
   box-sizing: border-box;
 }
-/* A run card's actions in the dock: why Run waits, if it does, then one row of large buttons. */
 .runfoot {
   display: flex;
   flex-direction: column;
@@ -3440,11 +3276,9 @@ footer .glass-brand {
 .runactions .btn {
   flex: 1 1 0;
 }
-/* Decline keeps its number key's hint, quietly. */
 .runactions .btn.dopt .dkey {
   font-size: 11px;
 }
-/* A run's status as an icon (components/run-status.ts), its words in its name and tooltip. */
 .runicon {
   display: inline-flex;
   align-items: center;
@@ -3463,7 +3297,6 @@ footer .glass-brand {
     transform: rotate(360deg);
   }
 }
-/* Less motion: a still amber dot instead of the spin. */
 @media (prefers-reduced-motion: reduce) {
   .runicon .runspin {
     display: none;
@@ -3472,7 +3305,6 @@ footer .glass-brand {
     display: inline;
   }
 }
-/* A dispatch's verb icon (components/run-status.ts VerbIcon), in a pill of its color. */
 .verbicon {
   border: 1px solid currentColor;
   border-radius: 999px;
@@ -3484,7 +3316,6 @@ footer .glass-brand {
   align-items: center;
   gap: var(--space-2);
 }
-/* In the card the icon stands in for the status line, so it is a size larger than in a deck row. */
 .runout .runicon svg {
   width: 20px;
   height: 20px;
@@ -3499,7 +3330,6 @@ footer .glass-brand {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* Run output's terminal styles (components/terminal.ts); its colors are the --ansi-<n> palette. */
 .runlog .tb {
   font-weight: 700;
 }
@@ -3512,7 +3342,6 @@ footer .glass-brand {
 .runlog .tu {
   text-decoration: underline;
 }
-/* An interactive run's console line: it reads as the next line of the terminal above it. */
 .runconsole {
   display: flex;
   flex-wrap: wrap;
@@ -3543,7 +3372,6 @@ footer .glass-brand {
   border-color: var(--warn);
   color: var(--warn);
 }
-/* The eye beside a secret: on the console line before it is sent, and on each secret line sent from this tab. */
 .runeye {
   flex: none;
   background: none;
@@ -3580,7 +3408,6 @@ footer .glass-brand {
   white-space: nowrap;
 }
 
-/* Finished runs that left the decisions: closed until opened, and quieter than a standing card. */
 .recent-runs {
   margin-top: var(--space-2);
 }
@@ -3600,7 +3427,6 @@ footer .glass-brand {
   min-width: 0;
 }
 
-/* A card's person: a small round avatar at the top right, named only on hover. */
 .gavatar {
   flex: 0 0 auto;
   display: inline-flex;
@@ -3624,11 +3450,9 @@ footer .glass-brand {
   color: var(--dim);
   line-height: 1;
 }
-/* An open stack takes its row, so its members never stretch the cards beside it. */
 .cards > .stackcard.open {
   grid-column: 1 / -1;
 }
-/* An open stack: its members' own cards below it, joined to it by a thin line on their left. */
 .stackcard .stackmembers {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), 100%), 1fr));
@@ -3639,19 +3463,13 @@ footer .glass-brand {
   cursor: default;
 }
 
-/* Open is last in a card's bottom bar and pushed to its right: the same corner on every card. */
 .gactions .gopenbtn {
   margin-left: auto;
 }
-/*
- * Card buttons keep the shared pointer sizes, with 6px gaps in a tighter
- * bar. Open follows the same size rule as the other card actions.
- */
 .gactions {
   gap: 6px;
   padding-top: 6px;
 }
-/* Still the bar's right-hand corner on every card. */
 .gactions .gopenbtn {
   margin-left: auto;
 }
@@ -3661,7 +3479,6 @@ footer .glass-brand {
 .gactions .rv-menu-only + .gopenbtn {
   margin-left: 0;
 }
-/* A trap's Open, at the right of its boat line. */
 .gfoot .gright {
   margin-left: auto;
 }
@@ -3671,7 +3488,6 @@ footer .glass-brand {
 .gactions .acticon {
   flex: 0 0 auto;
 }
-/* The big button joined to its ▾, which opens the other actions upward. */
 .split {
   position: relative;
   display: inline-flex;
@@ -3704,7 +3520,6 @@ footer .glass-brand {
   right: 0;
   left: auto;
 }
-/* A report card's way out: a small arrow at the far right of its top line. */
 .gopen {
   flex: 0 0 auto;
   display: inline-flex;
@@ -3786,7 +3601,6 @@ footer .glass-brand {
   margin: 0;
 }
 
-/* Fine pointers get compact controls and larger hit areas for small links. */
 @media (pointer: fine) {
   .btn {
     min-height: 26px;
@@ -3817,7 +3631,6 @@ footer .glass-brand {
   }
 }
 
-/* Shared PR, dispatch and trap detail frame. Its dock stays outside the scrolling body. */
 .modal.view-modal {
   width: min(780px, 100%);
   max-height: calc(100dvh - 56px);
@@ -4114,7 +3927,6 @@ footer .glass-brand {
   vertical-align: baseline;
 }
 
-/* The Traps page groups existing rows and cards without changing their contents. */
 .trap-controls,
 .trap-group h3 {
   display: flex;
@@ -4282,7 +4094,6 @@ footer .glass-brand {
   margin: 0;
 }
 
-/* A report row's way out remains at the right in either list view. */
 .deckline:has(> .report-chevron) {
   display: flex;
   align-items: center;
@@ -4307,7 +4118,6 @@ footer .glass-brand {
   #reports td:last-child .gopen {
     margin-left: 0;
   }
-  /* Keep the report title, age and disclosure inside the phone's gutter. */
   #reports table {
     table-layout: fixed;
   }
@@ -4331,7 +4141,6 @@ footer .glass-brand {
   }
 }
 
-/* One message entry, above the phone navigation and outside its hit targets. */
 .message-fab {
   position: fixed;
   right: 24px;
@@ -4342,7 +4151,6 @@ footer .glass-brand {
   height: 52px;
   box-shadow: 0 4px 18px #0008;
 }
-/* The accent orange, so the one way to message the helm stands out. */
 .message-fab,
 .message-fab:hover {
   background: var(--lobstah);
@@ -4356,7 +4164,6 @@ footer .glass-brand {
   width: 28px;
   height: 28px;
 }
-/* A conversation opens in the report's sheet (components/sheet.ts), with the report's gutter. */
 .tsheet {
   z-index: var(--layer-thread-sheet);
 }
@@ -4367,11 +4174,6 @@ footer .glass-brand {
   max-width: 760px;
   margin: 0 auto;
 }
-/*
- * The conversation: one chat top to bottom, the person on the right, the
- * helm on the left, each with their round icon at the top of the bubble.
- * Linked work and cards sit between them at the conversation's full width.
- */
 .thread-timeline {
   display: flex;
   flex-direction: column;
@@ -4397,11 +4199,6 @@ footer .glass-brand {
   white-space: pre-wrap;
   word-break: break-word;
 }
-/*
- * A message's Markdown (components/helm.ts MessageText): the report's styles
- * without its box. Code sits on the page's inset color, and a code block
- * wraps instead of scrolling, so a narrow screen never scrolls sideways.
- */
 .thread-text.mdpage {
   margin: 0;
   padding: 0;
@@ -4452,7 +4249,6 @@ footer .glass-brand {
 .thread-new {
   color: var(--link);
 }
-/* Who wrote a message: a round icon in their color, the helm's wheel blue and the person lobster red. */
 .thread-avatar {
   --who: var(--link);
   flex: 0 0 auto;
@@ -4473,16 +4269,10 @@ footer .glass-brand {
   height: 13px;
   margin: 0;
 }
-/*
- * Linked work (components/helm.ts WorkCard): a compact card at the
- * conversation's width, its kind's round icon (components/icons.ts
- * WORK_ICON), its title and details, and its state with words at the right.
- */
 .thread-linked {
   align-self: stretch;
   min-width: 0;
 }
-/* A run of linked items between two messages reads as one stack. */
 .thread-linked + .thread-linked {
   margin-top: -6px;
 }
@@ -4503,7 +4293,6 @@ footer .glass-brand {
 .thread-work.removed .thread-work-title {
   color: var(--dim);
 }
-/* A report keeps its own card beside its icon, without a second box around it. */
 .thread-work-embed {
   align-items: flex-start;
   padding: 0;
@@ -4537,7 +4326,6 @@ a.thread-work-title:hover {
   width: 13px;
   height: 13px;
 }
-/* Each kind of work in its own color, on a tint of it. */
 .thread-work-icon {
   --kind: var(--dim);
   flex: 0 0 auto;
@@ -4605,7 +4393,6 @@ a.thread-work-title:hover {
   box-sizing: border-box;
   overflow-wrap: anywhere;
 }
-/* A linked card's title wraps over as many lines as it needs, within the card. */
 .thread-card-entry > .thread-card-title {
   flex: 1 1 0;
   min-width: 0;
@@ -4624,7 +4411,6 @@ a.thread-work-title:hover {
 .thread-card-answer .doptions {
   margin-top: 0;
 }
-/* A conversation the helm opened: its wheel and words lead the row's meta. */
 .thread-starter {
   color: var(--link);
 }
@@ -4662,12 +4448,10 @@ a.thread-work-title:hover {
   }
 }
 
-/* With the new-decision alert showing, the button sits above it with a gap, at every width. */
 .message-fab.above-alert {
   bottom: calc(var(--dalert-bottom) + var(--dalert-height) + var(--space-3));
 }
 
-/* Conversation summaries share the decision row and its unread treatment. */
 .drow .dpreview {
   flex: 1 0 100%;
   min-width: 0;
@@ -4701,7 +4485,6 @@ a.thread-work-title:hover {
   cursor: pointer;
   margin-bottom: 12px;
 }
-/* The helm's notes: decided lines with a check, open lines with a question mark. */
 .thread-notes-box {
   margin: 12px 0;
   padding: 10px 12px;
@@ -4727,7 +4510,6 @@ a.thread-work-title:hover {
   align-items: baseline;
   margin: 3px 0;
 }
-/* Message the helm opens over the dispatch page it was chosen on. */
 .dialog-scrim:has(.message-dialog) {
   z-index: calc(var(--layer-modal) + 1);
 }
@@ -4739,10 +4521,6 @@ a.thread-work-title:hover {
   flex-wrap: wrap;
   gap: 12px;
 }
-/*
- * The work box (components/helm.ts WorkBox): counts by state in its summary,
- * then every linked item as a chip, what needs you first.
- */
 .thread-tracked {
   margin: 12px 0;
   border: 1px solid var(--line);
@@ -4804,11 +4582,9 @@ a.thread-work-title:hover {
   width: 13px;
   height: 13px;
 }
-/* Each item's state icon, right-aligned in its chip. */
 .thread-tracked li > .workstate {
   justify-self: end;
 }
-/* A card's thread, above its question: its title beside the helm's wheel, then the conversation's pieces. */
 .thread-notes-title {
   display: flex;
   align-items: center;

@@ -6,7 +6,6 @@ export function appendEvent(id: string, lane: Lane, ev: NormalizedEvent): void {
   fs.appendFileSync(eventsPath(id, lane), `${JSON.stringify(ev)}\n`);
 }
 
-/** Millisecond timestamp of the last event, from file mtime. Undefined when absent. */
 export function lastEventAt(id: string, lane: Lane): number | undefined {
   try {
     return fs.statSync(eventsPath(id, lane)).mtimeMs;
@@ -27,11 +26,6 @@ export function readEvents(id: string, lane: Lane): NormalizedEvent[] {
   }
 }
 
-/**
- * Refresh the event stream's mtime without appending — the activity signal
- * `lastEventAt` reads. A runner waiting on the inbox calls this so a live
- * wait is visible to the wedge detector without bloating the stream.
- */
 export function touchEvents(id: string, lane: Lane, at = new Date()): void {
   const file = eventsPath(id, lane);
   try {

@@ -198,8 +198,6 @@ it('does not apply a late save response to a different card with the same task t
 
 
 it('builds the hosted glass after the packages it bundles', () => {
-  // The hosted glass bundles the shared UI, which reads core's compiled types and goal-line helper.
-  // Declared as workspace dependencies, `pnpm -r build` builds core and glass-ui before the wharf.
   const wharf = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../../../services/wharf/package.json', import.meta.url)), 'utf8'));
   const glassUi = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../../../packages/glass-ui/package.json', import.meta.url)), 'utf8'));
   expect({ ...wharf.dependencies, ...wharf.devDependencies }).toMatchObject({ '@lobstah/core': 'workspace:*', '@lobstah/glass-ui': 'workspace:*' });

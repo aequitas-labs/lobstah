@@ -34,37 +34,23 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return stdout.trim();
 }
 
-/**
- * What git prints when another git process won a race for a ref or lock this
- * one needs. Each pattern is the stable part of the message, not a whole line.
- */
+const REF_LOCK_HELD_OR_REF_MOVED = /cannot lock ref/;
+const FETCH_REF_UPDATE_FAILED = /unable to update local ref/;
+const LOCK_FILE_HELD_BY_ANOTHER_PROCESS = /Unable to create '[^']*\.lock': File exists/;
+const BATCHED_FETCH_REF_MOVED_SINCE_READ_GIT_2_51 = /incorrect old value provided/;
+const BATCHED_FETCH_REF_LOCK_HELD_GIT_2_51 = /reference already exists/;
+const WINDOWS_LOOSE_OBJECT_HELD_OPEN_BY_PARALLEL_FETCH =
+  /unable to write file \S*objects[\\/][0-9a-f]{2}[\\/][0-9a-f]{38,}: Permission denied/;
+
 const LOCK_CONTENTION = [
-  // All versions: the ref's lock file is held, or the ref moved under us
-  // ("cannot lock ref '<ref>': is at <a> but expected <b>").
-  /cannot lock ref/,
-  // All versions: fetch's per-ref summary line when a ref update failed.
-  /unable to update local ref/,
-  // All versions: another process holds a lock file (index, config, a ref).
-  /Unable to create '[^']*\.lock': File exists/,
-  // git 2.51 and later: fetch batches its ref updates and reports a loser as
-  // "error: fetching ref <ref> failed: incorrect old value provided". The
-  // reason is git's untranslated ref-transaction text; it means another
-  // process moved the ref between our read and our write, which on a shared
-  // fetch is the same benign race as "cannot lock ref" above.
-  /incorrect old value provided/,
-  // git 2.51 and later: the same batched report when the ref's lock file is
-  // held by another process ("fetching ref <ref> failed: reference already
-  // exists"). The files backend maps the lock's EEXIST to this reason; older
-  // git printed "Unable to create '<ref>.lock': File exists" instead.
-  /reference already exists/,
-  // Windows: two fetches unpack the same loose object, and one cannot write
-  // the file the other holds open ("unable to write file
-  // .git/objects/<xx>/<rest>: Permission denied", then "unpack-objects
-  // failed"). Only an object path matches, not any denied write.
-  /unable to write file \S*objects[\\/][0-9a-f]{2}[\\/][0-9a-f]{38,}: Permission denied/,
+  REF_LOCK_HELD_OR_REF_MOVED,
+  FETCH_REF_UPDATE_FAILED,
+  LOCK_FILE_HELD_BY_ANOTHER_PROCESS,
+  BATCHED_FETCH_REF_MOVED_SINCE_READ_GIT_2_51,
+  BATCHED_FETCH_REF_LOCK_HELD_GIT_2_51,
+  WINDOWS_LOOSE_OBJECT_HELD_OPEN_BY_PARALLEL_FETCH,
 ];
 
-/** git's stderr, falling back to the error message. */
 function gitStderr(err: unknown): string {
   const stderr = (err as { stderr?: string }).stderr;
   return (stderr ?? (err instanceof Error ? err.message : String(err))).trim();
@@ -76,17 +62,14 @@ export function isLockContention(err: unknown): boolean {
 }
 
 const ATTEMPTS = 6;
+const FIRST_RETRY_DELAY_MS = 100;
 
-/**
- * git against the shared repo, retrying lock contention. Each dispatch
- * allocates in its own runner process, so dispatches claimed in one poll
- * fetch into the same repo at once. Git lets one of them update
- * refs/remotes/origin/<trunk>, and the rest fail ("cannot lock ref", or on
- * git 2.51+ "incorrect old value provided") with nothing wrong: they all
- * want the same result, so the losers wait and retry.
- * Anything else still fails at once.
- */
-/** @internal Shared with pool.ts. */
+function jitteredBackoffMs(attempt: number): number {
+  const doubledPerAttempt = FIRST_RETRY_DELAY_MS * 2 ** (attempt - 1);
+  const jitterSoRetriesDoNotCollideAgain = 0.5 + Math.random();
+  return doubledPerAttempt * jitterSoRetriesDoNotCollideAgain;
+}
+
 export async function gitShared(cwd: string, ...args: string[]): Promise<string> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -94,24 +77,15 @@ export async function gitShared(cwd: string, ...args: string[]): Promise<string>
     } catch (err) {
       if (!isLockContention(err)) throw err;
       if (attempt >= ATTEMPTS) {
-        // Name the cause and keep git's words, so a new wording or a stuck
-        // lock is visible at once, not a generic allocation failure.
         throw new Error(`git ${args.join(' ')}: lock contention, ${attempt} attempts\n${gitStderr(err)}`, { cause: err });
       }
-      // 100ms doubling to 3.2s, jittered so retries do not collide again.
-      await new Promise((r) => setTimeout(r, 100 * 2 ** (attempt - 1) * (0.5 + Math.random())));
+      await new Promise((r) => setTimeout(r, jitteredBackoffMs(attempt)));
     }
   }
 }
 
-/**
- * How long a git step waits for another process's step in the same repo. A
- * holder older than this is stale, and after it the waiter runs anyway (the
- * lock-contention retry covers a collision then).
- */
 const REPO_LOCK_WAIT_MS = 5 * 60_000;
 
-/** The in-process tail of each repo's queue, by canonical git common dir. */
 const repoQueues = new Map<string, Promise<void>>();
 
 interface RepoLock {
@@ -128,22 +102,16 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** Codes a lock-file create or read hits while another process deletes it (Windows). */
-const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const LOCK_FILE_BEING_DELETED_ON_WINDOWS = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const UNREADABLE_LOCK_STALE_AFTER_MS = 5_000;
 
-/**
- * One attempt at `lobstah-git.lock` in the git common dir: `held` when this
- * call took it, `retry` when a stale holder was just cleared, `wait` while
- * a live holder has it. A lock whose process is gone, or older than
- * REPO_LOCK_WAIT_MS, is stale. `holder` is the live holder's pid.
- */
 function takeRepoLock(file: string, mine: string): { state: 'held' | 'retry' | 'wait'; holder?: number } {
   try {
     fs.writeFileSync(file, mine, { flag: 'wx' });
     return { state: 'held' };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code ?? '';
-    if (code !== 'EEXIST' && !BUSY.has(code)) throw err;
+    if (code !== 'EEXIST' && !LOCK_FILE_BEING_DELETED_ON_WINDOWS.has(code)) throw err;
   }
   let raw = '';
   let age = 0;
@@ -151,40 +119,33 @@ function takeRepoLock(file: string, mine: string): { state: 'held' | 'retry' | '
     raw = fs.readFileSync(file, 'utf8');
     age = Date.now() - fs.statSync(file).mtimeMs;
   } catch {
-    return { state: 'retry' }; // released (or being deleted) between our create and our read
+    return { state: 'retry' };
   }
   let holder: RepoLock | undefined;
   try {
     holder = JSON.parse(raw) as RepoLock;
   } catch {
-    holder = undefined; // being written, or torn: stale only when old
+    holder = undefined;
   }
-  const stale = age > REPO_LOCK_WAIT_MS || (holder ? !pidAlive(holder.pid) : age > 5_000);
+  const holderGone = () => (holder ? !pidAlive(holder.pid) : age > UNREADABLE_LOCK_STALE_AFTER_MS);
+  const stale = age > REPO_LOCK_WAIT_MS || holderGone();
   if (stale) {
     try {
       if (fs.readFileSync(file, 'utf8') === raw) fs.rmSync(file, { force: true });
     } catch {
-      // gone already
     }
     return { state: 'retry' };
   }
   return { state: 'wait', ...(holder ? { holder: holder.pid } : {}) };
 }
 
-/** Release the lock when this holder still owns it. */
 function releaseRepoLock(file: string, mine: string): void {
   try {
     if (fs.readFileSync(file, 'utf8') === mine) fs.rmSync(file, { force: true, recursive: true, maxRetries: 5 });
   } catch {
-    // gone already
   }
 }
 
-/**
- * Run `fn` while holding `lobstah-git.lock` in the git common dir, so runner
- * processes allocating in one repo take turns. After REPO_LOCK_WAIT_MS the
- * waiter runs anyway (the lock-contention retry covers a collision then).
- */
 async function withRepoLock(common: string, fn: () => Promise<void>): Promise<void> {
   const file = path.join(common, 'lobstah-git.lock');
   const mine = JSON.stringify({ pid: process.pid, at: new Date().toISOString() } satisfies RepoLock);
@@ -205,19 +166,12 @@ async function withRepoLock(common: string, fn: () => Promise<void>): Promise<vo
   }
 }
 
-/**
- * `withRepoLock` for synchronous callers (the release pass): `fn` runs while
- * holding the same lock, so a fetch there takes turns with runner
- * allocations in the same repo. It blocks while it waits. A holder in this
- * same process cannot release while this call blocks, so it runs without
- * waiting then. `cwd` is any checkout of the repo.
- */
 export function withRepoLockSync<T>(cwd: string, fn: () => T): T {
   let common: string;
   try {
     common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
-    return fn(); // not a git checkout: nothing to take turns with
+    return fn();
   }
   const file = path.join(common, 'lobstah-git.lock');
   const mine = JSON.stringify({ pid: process.pid, at: new Date().toISOString() } satisfies RepoLock);
@@ -242,13 +196,6 @@ export function withRepoLockSync<T>(cwd: string, fn: () => T): T {
   }
 }
 
-/**
- * Run `fn` alone in the repo that holds `cwd`: one at a time within this
- * process (a queue) and across processes (withRepoLock). Parallel fetches
- * collide on the repo's ref locks and, on Windows, on the loose objects they
- * unpack; a parallel `git worktree add` can read another's half-written
- * `.git/worktrees/<id>`. `fn` gets the git common dir.
- */
 export async function oneAtATime(cwd: string, fn: (common: string) => Promise<void>): Promise<void> {
   const common = await git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const key = realpath(common);
@@ -262,7 +209,6 @@ export async function oneAtATime(cwd: string, fn: (common: string) => Promise<vo
   }
 }
 
-/** When each `<remote> <ref>` fetch that succeeded last started, in ms. */
 function fetchStamps(common: string): Record<string, number> {
   try {
     return JSON.parse(fs.readFileSync(path.join(common, 'lobstah-fetch.json'), 'utf8')) as Record<string, number>;
@@ -271,11 +217,6 @@ function fetchStamps(common: string): Record<string, number> {
   }
 }
 
-/**
- * `git fetch <remote> <ref>`, one at a time per repo. A caller that asked
- * before a fetch of the same ref started reuses that fetch instead of
- * fetching again: it would get the same answer.
- */
 export async function fetchShared(cwd: string, remote: string, ref: string): Promise<void> {
   const asked = Date.now();
   const key = `${remote} ${ref}`;
@@ -288,11 +229,6 @@ export async function fetchShared(cwd: string, remote: string, ref: string): Pro
   });
 }
 
-/**
- * A fresh worktree for a dispatch, branched from trunk. Never allocate a
- * second one for the same id. (A follow-up may instead reuse its chain's
- * worktree: see chooseWorktree.)
- */
 export async function allocate(repo: RepoConfig, id: string, fromRemoteBranch = repo.trunk): Promise<string> {
   const dir = worktreePath(id);
   if (fs.existsSync(dir)) {
@@ -303,9 +239,6 @@ export async function allocate(repo: RepoConfig, id: string, fromRemoteBranch = 
     await run('git', ['clone', repo.origin, repo.path], { env: process.env });
   }
   await fetchShared(repo.path, 'origin', fromRemoteBranch);
-  // --no-track: an upstream of origin/<trunk> under another branch name is
-  // never useful, and writing it takes .git/config's lock, which concurrent
-  // allocations contend for too.
   await oneAtATime(repo.path, async () => {
     await gitShared(repo.path, 'worktree', 'add', '--no-track', dir, '-b', `lobstah/${id}`, `origin/${fromRemoteBranch}`);
   });
@@ -313,24 +246,13 @@ export async function allocate(repo: RepoConfig, id: string, fromRemoteBranch = 
   return dir;
 }
 
-/** How `restoreWorktree` brought a trap's checkout back. */
 export interface RestoredWorktree {
   dir: string;
   branch: string;
-  /** True when the branch was created at the protected ref; false when an existing branch was checked out. */
   createdBranch: boolean;
-  /** The remote branch set as upstream, when one exists. */
   upstream?: string;
 }
 
-/**
- * Add a trap's checkout back at `dir` from its protected ref. An existing
- * local branch is checked out only when it already contains the ref's
- * commit (it holds the same work or newer); a branch that moved elsewhere
- * refuses rather than being reset. A missing branch is created at the ref,
- * with `origin/<branch>` as its upstream when that exists. The repo's
- * `setup` commands run in the new checkout.
- */
 export async function restoreWorktree(repo: RepoConfig, dir: string, opts: { branch: string; ref: string }): Promise<RestoredWorktree> {
   if (fs.existsSync(dir)) throw new Error(`${dir} already exists — a restore never writes over a checkout`);
   const commit = await git(repo.path, 'rev-parse', '--verify', '-q', `${opts.ref}^{commit}`);
@@ -357,11 +279,6 @@ export async function restoreWorktree(repo: RepoConfig, dir: string, opts: { bra
   return { dir, branch: opts.branch, createdBranch, ...(upstream ? { upstream } : {}) };
 }
 
-/**
- * Recover an allocation whose dispatch record was lost or never written.
- * The exact dispatch branch in a linked checkout of the configured repo is
- * ownership evidence. A directory name alone is not. Never reset or clean it.
- */
 export async function recoverWorktree(repo: RepoConfig, id: string): Promise<string> {
   const dir = worktreePath(id);
   try {
@@ -372,31 +289,23 @@ export async function recoverWorktree(repo: RepoConfig, id: string): Promise<str
       const mine = await git(repo.path, 'rev-parse', '--path-format=absolute', '--git-common-dir');
       if (branch === `refs/heads/lobstah/${id}` && realpath(root) === realpath(dir) && realpath(common) === realpath(mine)) return dir;
     }
-  } catch { /* unreadable or non-git paths do not prove ownership */ }
+  } catch { }
   throw new Error(
     `unrecorded worktree at ${dir} for ${id} — ownership not proven (expected lobstah/${id} in ${repo.path}); ` +
     'inspect and preserve it, then relocate the conflicting checkout before retrying',
   );
 }
 
-/**
- * The environment `setup` commands run in. No person is at their terminal,
- * so a tool must not stop at a prompt: pnpm asks before it purges a
- * node_modules it would rebuild, and without a TTY it aborts instead
- * (ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY). `CI=true` is what pnpm,
- * npm and yarn read to never prompt; pnpm needs it even with the purge
- * prompt turned off. The repo's own env wins.
- */
+const NO_PERSON_AT_THE_TERMINAL_SO_NEVER_PROMPT = { CI: 'true', npm_config_confirm_modules_purge: 'false' };
+
 export function setupEnv(repo: RepoConfig): NodeJS.ProcessEnv {
-  return { ...process.env, CI: 'true', npm_config_confirm_modules_purge: 'false', ...(repo.env ?? {}) };
+  return { ...process.env, ...NO_PERSON_AT_THE_TERMINAL_SO_NEVER_PROMPT, ...(repo.env ?? {}) };
 }
 
-/** A `setup` command that exited non-zero, with the end of what it printed. */
 export class SetupCommandError extends Error {
   constructor(
     readonly command: string,
     readonly exitCode: number | undefined,
-    /** The last lines it printed on stdout (where pnpm reports its errors) and stderr, on one line. */
     readonly outputTail: string,
   ) {
     super(`setup command \`${command}\` failed${exitCode !== undefined ? ` (exit ${exitCode})` : ''}${outputTail ? `: ${outputTail}` : ''}`);
@@ -404,14 +313,12 @@ export class SetupCommandError extends Error {
   }
 }
 
-/** The last few lines a failed command printed on each stream, joined on one line. */
 function outputTail(stdout: string, stderr: string): string {
   const last = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-3);
   const tail = [...last(stdout), ...last(stderr)].join(' / ');
   return tail.length > 600 ? `…${tail.slice(-600)}` : tail;
 }
 
-/** Run the repo's `setup` commands in `dir`, with stdin closed, and record that they ran. */
 export async function runSetup(repo: RepoConfig, dir: string): Promise<void> {
   applyHeavyHooks(dir);
   for (const cmd of repo.setup ?? []) {
@@ -427,10 +334,6 @@ export async function runSetup(repo: RepoConfig, dir: string): Promise<void> {
   recordSetup(repo, dir);
 }
 
-/**
- * Lockfiles whose change means the repo's `setup` commands (a dependency
- * install) must run again in a reused worktree.
- */
 export const LOCKFILES = [
   'pnpm-lock.yaml',
   'package-lock.json',
@@ -448,7 +351,6 @@ export const LOCKFILES = [
   'Package.resolved',
 ];
 
-/** A hash of the setup commands and every lockfile at the worktree's root. */
 export function setupHash(repo: RepoConfig, dir: string): string {
   const h = createHash('sha256');
   h.update(JSON.stringify(repo.setup ?? []));
@@ -466,7 +368,6 @@ function setupRecordFile(dir: string): string | undefined {
   return gitDir ? path.join(gitDir, 'lobstah-setup.json') : undefined;
 }
 
-/** Record the setup hash in the worktree's git dir, after setup ran. */
 function recordSetup(repo: RepoConfig, dir: string): void {
   const file = setupRecordFile(dir);
   if (file) fs.writeFileSync(file, JSON.stringify({ hash: setupHash(repo, dir), at: new Date().toISOString() }, null, 2));
@@ -481,26 +382,20 @@ function recordedSetupHash(dir: string): string | undefined {
   }
 }
 
-/** Whether a follow-up reuses its chain's worktree, and why not when it does not. */
 export type WorktreeChoice =
   | {
       reuse: true;
       path: string;
-      /** The dispatch that allocated the directory. */
       owner: string;
-      /** The newest chain member that ran in it. */
       from: string;
     }
   | { reuse: false; reason: string };
 
 export interface ChooseInput {
-  /** The follow-up's own id and lane: the lock is taken in its name. */
   id: string;
   lane: Lane;
-  /** The repo key the follow-up runs against. */
   repoKey: string;
   repo: RepoConfig;
-  /** descriptor.followUp */
   followUp: string;
 }
 
@@ -511,7 +406,6 @@ function poolReused(slot: { pool: string; slot: number }, by: string | undefined
   return by ? `origin pool worktree ${label} was reused by ${short(by)}` : `origin pool worktree ${label} cannot be traced to it`;
 }
 
-/** Canonical path: native realpath (expands Windows 8.3 names), lowercased on Windows. */
 function realpath(p: string): string {
   let r: string;
   try {
@@ -522,7 +416,6 @@ function realpath(p: string): string {
   return process.platform === 'win32' ? r.toLowerCase() : r;
 }
 
-/** A path from `git status --porcelain`, normalized for comparison with scratch paths. */
 function norm(p: string): string {
   return p
     .replace(/^"(.*)"$/, '$1')
@@ -531,7 +424,6 @@ function norm(p: string): string {
     .replace(/\/+$/, '');
 }
 
-/** True when every line is an untracked file under a scratch path. */
 export function onlyScratch(porcelain: string, scratch: string[] | undefined): boolean {
   const lines = porcelain.split('\n').filter((l) => l.trim() !== '');
   if (lines.length === 0) return true;
@@ -544,15 +436,6 @@ export function onlyScratch(porcelain: string, scratch: string[] | undefined): b
   });
 }
 
-/**
- * Decide whether a follow-up reuses the worktree of the newest dispatch in
- * its chain whose worktree still exists. It reuses only when all hold: the
- * worktree exists, belongs to the same repo, no other active dispatch runs
- * in it, and `git status --porcelain` is clean (untracked files under the
- * repo's `scratch` paths excepted). On reuse the worktree's lock is taken in
- * the follow-up's name, so a second follow-up allocates fresh. A dirty
- * worktree is never cleaned or reset: it is left alone.
- */
 export async function chooseWorktree(input: ChooseInput): Promise<WorktreeChoice> {
   const { id, lane, repoKey, repo, followUp } = input;
   const found = chainWorktree(followUp);
@@ -568,23 +451,18 @@ export async function chooseWorktree(input: ChooseInput): Promise<WorktreeChoice
   } catch {
     return { reuse: false, reason: 'origin worktree is not a readable git checkout' };
   }
-  // A pool worktree is the chain's only while the newest claim on it is the
-  // dispatch that last ran there. Once a pool dispatch has reset it, it
-  // holds someone else's branch: the follow-up falls back as for a worktree
-  // that is gone.
   const slot = poolSlotOf(found.path);
   if (slot) {
     const claim = readSlotClaim(slot.pool, slot.slot);
-    // The follow-up's own claim stands too: its restarted runner comes back here.
-    if (claim?.id !== found.from && claim?.id !== id) return { reuse: false, reason: poolReused(slot, claim?.id) };
+    const chainStillHoldsPoolSlot = claim?.id === found.from || claim?.id === id;
+    if (!chainStillHoldsPoolSlot) return { reuse: false, reason: poolReused(slot, claim?.id) };
   }
   const here = realpath(found.path);
-  // A trap works in its own checkout; lobstah never reuses one, even one a
-  // trap anchored inside a dispatch's worktree.
-  for (const t of listTraps()) {
-    if (typeof t.worktree !== 'string') continue;
-    const rel = path.relative(here, realpath(t.worktree));
-    if (!rel.startsWith('..') && !path.isAbsolute(rel)) return { reuse: false, reason: 'origin worktree is a trap’s' };
+  for (const trap of listTraps()) {
+    if (typeof trap.worktree !== 'string') continue;
+    const rel = path.relative(here, realpath(trap.worktree));
+    const trapAnchoredInsideOriginWorktree = !rel.startsWith('..') && !path.isAbsolute(rel);
+    if (trapAnchoredInsideOriginWorktree) return { reuse: false, reason: 'origin worktree is a trap’s' };
   }
   for (const l of ['work', 'chore'] as Lane[]) {
     for (const other of activeIds(l)) {
@@ -608,9 +486,9 @@ export async function chooseWorktree(input: ChooseInput): Promise<WorktreeChoice
   const held = acquireWorktreeLock(found.path, id, lane);
   if (held) return { reuse: false, reason: `origin worktree is in use by ${short(held.id)}` };
   if (slot) {
-    // Checked again under the lock: a pool dispatch may have claimed it since.
     const claim = readSlotClaim(slot.pool, slot.slot);
-    if (claim?.id !== found.from && claim?.id !== id) {
+    const poolDispatchClaimedItWhileWeLocked = claim?.id !== found.from && claim?.id !== id;
+    if (poolDispatchClaimedItWhileWeLocked) {
       releaseWorktreeLock(found.path, id);
       return { reuse: false, reason: poolReused(slot, claim?.id) };
     }
@@ -619,12 +497,6 @@ export async function chooseWorktree(input: ChooseInput): Promise<WorktreeChoice
   return { reuse: true, path: found.path, owner: found.owner, from: found.from };
 }
 
-/**
- * Ready a reused worktree: fetch trunk, and run the repo's `setup` commands
- * again only when a lockfile (or the commands) changed since they last ran
- * there. The checked-out branch and HEAD are left alone. Returns whether
- * setup ran.
- */
 export async function prepareReuse(repo: RepoConfig, dir: string): Promise<{ setupRan: boolean }> {
   applyHeavyHooks(dir);
   await fetchShared(dir, 'origin', repo.trunk);
@@ -640,14 +512,12 @@ export async function collectEvidence(repo: RepoConfig, dir: string): Promise<{ 
   return { branch, commits: log ? log.split('\n') : [] };
 }
 
-/** Remove the worktree a dispatch allocated (its own `worktrees/<id>`). */
 export async function remove(repo: RepoConfig, id: string): Promise<void> {
   const dir = worktreePath(id);
   if (!fs.existsSync(dir)) return;
   await git(repo.path, 'worktree', 'remove', '--force', dir);
 }
 
-/** git that never throws: exit status and trimmed output. */
 export async function tryGit(cwd: string, ...args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
   try {
     const { stdout, stderr } = await run('git', args, { cwd, env: process.env });
@@ -657,11 +527,6 @@ export async function tryGit(cwd: string, ...args: string[]): Promise<{ ok: bool
   }
 }
 
-/**
- * Undo a worktree that `allocate` left half made (its setup failed): remove
- * the checkout, prune git's record of it, and delete the branch allocate
- * created. Only for a worktree lobstah itself just created: it forces.
- */
 export async function discard(repo: RepoConfig, dir: string, branch: string): Promise<void> {
   await tryGit(repo.path, 'worktree', 'remove', '--force', dir);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -669,20 +534,15 @@ export async function discard(repo: RepoConfig, dir: string, branch: string): Pr
   await tryGit(repo.path, 'branch', '-D', branch);
 }
 
-/** What `removeIfSafe` did with a worktree. */
 export type SafeRemoval =
   | {
       removed: true;
-      /** The primary checkout the removal ran from. */
       primary: string;
-      /** Branches deleted because they held nothing unique. */
       deletedBranches: string[];
-      /** Branches kept, each with its reason. */
       keptBranches: Array<{ branch: string; reason: string }>;
     }
   | { removed: false; reason: string; primary?: string };
 
-/** Commits reachable from `ref` that no ref in `exclude` (or no remote, when empty) reaches. */
 async function uniqueCommits(cwd: string, ref: string, exclude?: string): Promise<number | undefined> {
   const res = exclude
     ? await tryGit(cwd, 'rev-list', '--count', ref, '--not', exclude)
@@ -690,21 +550,6 @@ async function uniqueCommits(cwd: string, ref: string, exclude?: string): Promis
   return res.ok ? Number(res.out) : undefined;
 }
 
-/**
- * Remove a worktree only when it holds no work that exists nowhere else: no
- * uncommitted changes, no untracked files that are not ignored, and no
- * commit that its upstream lacks (or a branch without an upstream).
- * Only an explicit `force` bypasses these checks. Paths in `ignore`
- * (relative to the worktree root, e.g. lobstah's own anchor file) do not
- * count as untracked work; they are deleted before the removal and put back
- * when it fails.
- *
- * The removal runs from the primary checkout, and this process leaves the
- * worktree first when it stands inside it. Afterwards each branch in
- * `branches` (and the branch the worktree had checked out) is deleted when
- * it has no commit that is not on its upstream (without an upstream: on any
- * remote branch), and kept otherwise.
- */
 export async function removeIfSafe(dir: string, opts: { ignore?: string[]; branches?: string[]; force?: boolean } = {}): Promise<SafeRemoval> {
   if (!fs.existsSync(dir)) return { removed: false, reason: 'the worktree is already gone' };
   const common = await tryGit(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir');
@@ -738,19 +583,15 @@ export async function removeIfSafe(dir: string, opts: { ignore?: string[]; branc
   const head = await tryGit(dir, 'symbolic-ref', '--short', '-q', 'HEAD');
   const branches = [...new Set([...(head.ok && head.out ? [head.out] : []), ...(opts.branches ?? [])])];
 
-  // Our own files go first (git refuses untracked files without --force),
-  // and come back if the removal fails.
-  const saved = new Map<string, Buffer>();
+  const ownFilesSetAsideUntilRemoved = new Map<string, Buffer>();
   for (const rel of ignore) {
     const file = path.join(dir, rel);
     try {
-      saved.set(file, fs.readFileSync(file));
+      ownFilesSetAsideUntilRemoved.set(file, fs.readFileSync(file));
       fs.rmSync(file, { force: true });
     } catch {
-      // not there
     }
   }
-  // A process cannot remove the directory it stands in on every platform.
   const real = (p: string) => {
     try {
       const r = fs.realpathSync.native(p);
@@ -759,11 +600,13 @@ export async function removeIfSafe(dir: string, opts: { ignore?: string[]; branc
       return path.resolve(p);
     }
   };
-  const rel = path.relative(real(dir), real(process.cwd()));
-  if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) process.chdir(primary);
+  const cwdRelativeToWorktree = path.relative(real(dir), real(process.cwd()));
+  const processStandsInsideWorktree = cwdRelativeToWorktree === ''
+    || (!cwdRelativeToWorktree.startsWith('..') && !path.isAbsolute(cwdRelativeToWorktree));
+  if (processStandsInsideWorktree) process.chdir(primary);
   const removed = await tryGit(primary, '--git-dir', commonDir, 'worktree', 'remove', ...(opts.force ? ['--force'] : []), dir);
   if (!removed.ok) {
-    if (fs.existsSync(dir)) for (const [file, content] of saved) fs.writeFileSync(file, content);
+    if (fs.existsSync(dir)) for (const [file, content] of ownFilesSetAsideUntilRemoved) fs.writeFileSync(file, content);
     return { removed: false, reason: `git worktree remove refused: ${removed.err}`, primary };
   }
 

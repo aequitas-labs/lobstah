@@ -10,7 +10,6 @@ import { reportCard } from './reports.js';
 import { prCard } from './prs.js';
 import { opener } from './common.js';
 
-/** The detail visit pushes its own history entry; Back reopens this decision and its draft. */
 const leaveDecision = () => {
   history.replaceState({ ...history.state, decisionEmbed: true }, '', location.href);
   routeDecision(null);
@@ -43,7 +42,6 @@ export function ReportEmbed({ reference, onOpen }: { reference: DecisionReferenc
     : html`<div class="dim" role="status">${pending ? 'Loading report' : 'Report unavailable'} · <code>${reference.key}</code></div>`;
 }
 
-/** Referenced cards use their existing renderer and never submit the surrounding decision. */
 export function DecisionEmbeds({ references }: { references: readonly DecisionReference[] }) {
   const view = viewOf(getState());
   return html`<section class="decision-embeds cards" aria-label="Reports and PRs">${references.map((reference, i) => {
@@ -56,11 +54,6 @@ export function DecisionEmbeds({ references }: { references: readonly DecisionRe
   })}</section>`;
 }
 
-/**
- * A tag per PR the card was asked about with `--pr`, beside its title: the
- * PR as `owner/repo#N`, linking to that PR's own card in the glass. In a
- * stack it is the PR named, never the stack.
- */
 export function DecisionPrTags({ card }: { card: PrLinkableCard }) {
   return linkedPrKeys(card).map((key) => {
     const open = (e: Event) => {

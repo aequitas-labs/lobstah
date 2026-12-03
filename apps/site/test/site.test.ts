@@ -21,7 +21,6 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const assets = path.join(here, '..', 'assets');
 
-/** The words a visitor reads: tags, styles and scripts removed. */
 function visibleText(html: string): string {
   return html
     .replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ')
@@ -111,7 +110,6 @@ describe('the built page', () => {
   });
 
   it('loads nothing from another origin and no animation runtime', () => {
-    // Links may leave the page; anything fetched to draw it may not.
     const fetched = [...built.html.matchAll(/(?:\ssrc|srcset)="([^"]+)"|url\(([^)]+)\)/g)].map((m) => m[1] ?? m[2]);
     expect(fetched.length).toBeGreaterThan(10);
     for (const ref of fetched) expect(ref).not.toMatch(/^\s*(https?:)?\/\//);
@@ -126,7 +124,6 @@ describe('the built page', () => {
   it('keeps the wharf out of the published page', () => {
     expect(built.html).not.toMatch(/wharf/i);
     expect(visibleText(withWharf.html)).toContain('A wharf manages a fleet of machines, each working its own traps.');
-    // the fleet from above plays on its own, and only with motion on
     expect(withWharf.html).toContain('class="fleet"');
   });
 
@@ -140,7 +137,6 @@ describe('the built page', () => {
     ]);
     const panels = (built.html.match(/<pre\s+class="panel[^>]*>[\s\S]*?<\/pre>/g) ?? []).map((p) => p.replace(/&amp;/g, '&'));
     expect(panels).toHaveLength(8);
-    // Each harness tab is a prompt to paste into that agent, in Chris's words; by hand is the real commands.
     const text = (panel: string) => panel.replace(/<[^>]+>/g, '');
     const [claude, codex, openclaw, hand] = panels.map(text);
     const setUp = 'Install lobstah from npm, set it up for my repos, install its daemon, and add its plugin. Then take the helm as ';
@@ -178,7 +174,6 @@ describe('the built page', () => {
   it('keeps the lobster strip at the very bottom of the page, not fixed to the screen', () => {
     expect(built.html.indexOf('class="strip"')).toBeGreaterThan(built.html.indexOf('</footer>'));
     const css = built.html.slice(built.html.indexOf('<style>'), built.html.indexOf('</style>'));
-    // The glass fixes its lobsters to the window; here they belong to the strip.
     expect(css).toMatch(/\.lob\{[^}]*position:absolute/);
     expect(css).toMatch(/\.strip\{[^}]*position:relative/);
   });
@@ -194,13 +189,11 @@ describe('the built page', () => {
     const beats = [...built.html.matchAll(/class="beat[^"]*" id="([a-z]+)"/g)].map((m) => m[1]);
     expect(beats).toEqual(['hero', 'set', 'away', 'buoy', 'haul']);
     const css = built.html.slice(built.html.indexOf('<style>'), built.html.indexOf('</style>'));
-    // Each later beat has a place on the story's dial, for browsers the scroll cannot drive.
     for (const beat of [1, 2, 3, 4]) expect(css).toMatch(new RegExp(`\\.story\\[data-beat="?'?${beat}'?"?\\]\\{--p:`));
   });
 
   it('stands still unless motion is switched on', () => {
     const css = built.html.slice(built.html.indexOf('<style>'), built.html.indexOf('</style>'));
-    // Every loop the page starts sits under `.motion`; the glass's own lobster rules are switched off outside it.
     const rules = topLevelRules(css).filter(
       (r: { selector: string; text: string }) => !r.selector.startsWith('@') && /animation(-name)?:/.test(r.text),
     );
@@ -210,7 +203,6 @@ describe('the built page', () => {
     expect(always.map((r: { selector: string }) => r.selector).sort()).toEqual(['.lob', '.pet-art .sprite']);
     expect(css).toMatch(/\.lob\{[^}]*animation:none/);
     expect(css).toMatch(/\.pet-art \.sprite\{[^}]*animation:none/);
-    // The scroll drives the scene only where the browser supports it, and only with motion on.
     const scroll = topLevelRules(css).filter((r: { text: string }) => r.text.includes('animation-timeline'));
     expect(scroll).toHaveLength(1);
     expect(scroll[0].selector).toMatch(/^@supports/);

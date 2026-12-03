@@ -3,29 +3,17 @@ import * as path from 'node:path';
 import type { Lane, NormalizedEvent } from './types.js';
 import { uniqueTempPath, atomicRenameSync, activityPath } from './paths.js';
 
-/**
- * Activity: what a worker is doing right now, derived from its event stream
- * (headless) or from a post-tool hook (a trap). It never depends on the
- * model remembering to report. The worker's own report (verb and note) stays
- * the primary line; activity sits under it.
- */
 export const ACTIVITY_KINDS = ['tool', 'message', 'thinking', 'waiting'] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 export interface Activity {
   at: string;
   kind: ActivityKind;
-  /** A short, safe description: tool name and primary target. Never tool input, contents, or secrets. */
   summary: string;
 }
 
 export const ACTIVITY_SUMMARY_MAX = 80;
 
-/**
- * Words that look like credentials: known token prefixes, JWTs, bearer
- * values, `key=value` pairs with a secret-sounding key, and long runs of
- * mixed letters and digits.
- */
 const SECRET_PATTERNS: RegExp[] = [
   /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}/i,
   /\b(?:gh[posur]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_)[A-Za-z0-9_-]{16,}/,
@@ -35,16 +23,19 @@ const SECRET_PATTERNS: RegExp[] = [
   /(?:token|secret|passw(?:or)?d|pwd|api[-_]?key|auth|credential|private[-_]?key)[^\s]*[=:]/i,
 ];
 
+const LONG_KEY_LIKE_RUN = /[A-Za-z0-9+/_=-]{24,}/g;
+const ENV_ASSIGNMENT_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SHELL_COMMAND_FLAG = /^(-\w*c|\/c|-command)$/i;
+
 function looksSecret(word: string): boolean {
   if (SECRET_PATTERNS.some((re) => re.test(word))) return true;
-  // A long run with letters and digits mixed is a key, not a word.
-  for (const run of word.match(/[A-Za-z0-9+/_=-]{24,}/g) ?? []) {
-    if (/[0-9]/.test(run) && /[A-Za-z]/.test(run)) return true;
+  for (const longRun of word.match(LONG_KEY_LIKE_RUN) ?? []) {
+    const lettersAndDigitsMixed = /[0-9]/.test(longRun) && /[A-Za-z]/.test(longRun);
+    if (lettersAndDigitsMixed) return true;
   }
   return false;
 }
 
-/** Replace every secret-looking word, collapse whitespace, and cap the length. */
 export function redactSummary(s: string, max = ACTIVITY_SUMMARY_MAX): string {
   const clean = s
     .replace(/[\r\n\t]+/g, ' ')
@@ -57,11 +48,9 @@ export function redactSummary(s: string, max = ACTIVITY_SUMMARY_MAX): string {
 
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'fish', 'pwsh', 'powershell', 'cmd']);
 
-/** The first word of a command, as a bare program name. Env assignments and shell wrappers are skipped. */
 export function commandWord(command: string): string | undefined {
   let words = command.trim().split(/\s+/).filter(Boolean);
-  // `FOO=bar cmd`: the assignment carries a value, never shown.
-  while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!)) words = words.slice(1);
+  while (words.length > 0 && ENV_ASSIGNMENT_PREFIX.test(words[0]!)) words = words.slice(1);
   if (words[0] === 'env') {
     words = words.slice(1);
     while (words.length > 0 && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!) || words[0]!.startsWith('-'))) words = words.slice(1);
@@ -69,8 +58,8 @@ export function commandWord(command: string): string | undefined {
   const first = words[0];
   if (!first) return undefined;
   const name = baseName(first.replace(/^["']|["']$/g, '')).replace(/\.(exe|cmd|bat)$/i, '');
-  // `bash -lc 'git status'`: the wrapped command is the one that matters.
-  if (SHELLS.has(name.toLowerCase()) && words[1] && /^(-\w*c|\/c|-command)$/i.test(words[1])) {
+  const shellWrapsCommand = SHELLS.has(name.toLowerCase()) && words[1] && SHELL_COMMAND_FLAG.test(words[1]);
+  if (shellWrapsCommand) {
     return commandWord(words.slice(2).join(' ').replace(/^["']/, '')) ?? name;
   }
   return name || undefined;
@@ -85,10 +74,6 @@ function isWindowsPath(p: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\');
 }
 
-/**
- * A file path relative to the worktree, with forward slashes. A path outside
- * the worktree shows as its last segment only.
- */
 export function relativeTarget(p: string, root?: string): string {
   if (!root) return baseName(p);
   const win = isWindowsPath(p) || isWindowsPath(root);
@@ -99,7 +84,6 @@ export function relativeTarget(p: string, root?: string): string {
   return rel.replace(/\\/g, '/');
 }
 
-/** The host of a URL. Credentials, path, and query are dropped. */
 export function urlHost(u: string): string | undefined {
   try {
     return new URL(u).host || undefined;
@@ -108,11 +92,6 @@ export function urlHost(u: string): string | undefined {
   }
 }
 
-/**
- * The primary target of a tool call, from its input: a file path, a
- * command's first word, a URL's host, or a named sub-agent or skill. Returns
- * undefined when the input has none of these. Never the full input.
- */
 export function toolTarget(input: unknown): string | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const i = input as Record<string, unknown>;
@@ -131,14 +110,12 @@ export function toolTarget(input: unknown): string | undefined {
   return str('subagent_type') ?? str('skill');
 }
 
-/** A summary for one tool call: its name and primary target, relative to the worktree, redacted. */
 export function toolSummary(name: string, target: string | undefined, root?: string): string {
   const looksPath = target !== undefined && (/[\\/]/.test(target) || isWindowsPath(target));
   const shown = target === undefined ? '' : looksPath ? relativeTarget(target, root) : target;
   return redactSummary(shown ? `${name} ${shown}` : name);
 }
 
-/** The activity one normalized event implies, or undefined for events that change nothing. */
 export function activityFromEvent(ev: NormalizedEvent, root?: string): Omit<Activity, 'at'> | undefined {
   const data = ev.data ?? {};
   switch (ev.type) {
@@ -178,15 +155,13 @@ export function readActivity(id: string, lane: Lane): Activity | undefined {
     const parsed = JSON.parse(fs.readFileSync(activityPath(id, lane), 'utf8')) as Activity;
     if (typeof parsed.at !== 'string' || typeof parsed.summary !== 'string') return undefined;
     if (!(ACTIVITY_KINDS as readonly string[]).includes(parsed.kind)) return undefined;
-    // Treat on-disk activity as untrusted too: old or externally written
-    // records may predate writeActivity's redaction.
-    return { ...parsed, summary: redactSummary(parsed.summary) };
+    const untrustedSummary = parsed.summary;
+    return { ...parsed, summary: redactSummary(untrustedSummary) };
   } catch {
     return undefined;
   }
 }
 
-/** A compact age: 45s, 12m, 3.5h, 2d. */
 export function ageLabel(ms: number): string {
   const s = Math.max(0, ms / 1000);
   if (s < 90) return `${Math.round(s)}s`;
@@ -195,7 +170,6 @@ export function ageLabel(ms: number): string {
   return `${Math.round(s / 86400)}d`;
 }
 
-/** Activity as a reader sees it: the record, its age, and whether it passed the wedge threshold. */
 export interface ActivityView extends Activity {
   ageSecs: number;
   stale: boolean;
@@ -207,25 +181,16 @@ export function activityView(a: Activity | undefined, staleSecs: number, now = D
   return { ...a, ageSecs, stale: ageSecs > staleSecs };
 }
 
-/** One line: `Edit src/a.ts (12s ago)`, or `stale: Edit src/a.ts (14m ago)`. */
 export function activityLine(v: ActivityView): string {
   return `${v.stale ? 'stale: ' : ''}${v.summary} (${ageLabel(v.ageSecs * 1000)} ago)`;
 }
 
 export interface ActivityTrackerOpts {
-  /** Minimum interval between writes of the same kind. */
   throttleMs?: number;
-  /** Worktree root: file targets show relative to it. */
   root?: string;
   now?: () => number;
 }
 
-/**
- * Throttled activity writer: at most one write per window, plus one on
- * every change of kind. A record held back by the window is written when
- * the window closes, so the file never lags the stream by more than one
- * window. Write errors are swallowed: activity is display, never control.
- */
 export class ActivityTracker {
   private lastWriteAt = -Infinity;
   private lastKind: ActivityKind | undefined;
@@ -263,7 +228,6 @@ export class ActivityTracker {
     }
   }
 
-  /** Write a held record now. */
   flush(): void {
     if (!this.pending) return;
     const a = this.pending;
@@ -287,7 +251,6 @@ export class ActivityTracker {
     try {
       this.write(a);
     } catch {
-      // display only
     }
   }
 }

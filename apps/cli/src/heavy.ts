@@ -13,13 +13,10 @@ import type { Descriptor, HeavyJoin, Lane } from '@lobstah/core';
 
 const POLL_MS = 2000;
 const TICK_MS = 5000;
-/** A holder that lost its place exits with this, having run nothing. */
 const EXIT_CANCELLED = 75;
 const LOG_KEEP_MS = 7 * 86_400_000;
-/** Set on the detached holder `--bg` starts: where its log goes. */
 const BG_ENV = 'LOBSTAH_HEAVY_BG';
 const TICKET_ENV = 'LOBSTAH_HEAVY_TICKET';
-/** The output relay owns the command's pipes even if its queue holder exits. */
 const RELAY_ENV = 'LOBSTAH_HEAVY_RELAY';
 
 const say = (line: string): void => {
@@ -52,7 +49,6 @@ function descriptorRepo(id: string, lane: Lane): string | undefined {
   }
 }
 
-/** Who is asking, from the worktree: its trap, or the dispatch whose runner holds it. */
 export function heavyIdentity(cwd: string, env: NodeJS.ProcessEnv = process.env): Omit<HeavyJoin, 'pid' | 'command'> {
   const out: Omit<HeavyJoin, 'pid' | 'command'> = {};
   const session = (env.CLAUDE_CODE_SESSION_ID ?? env.CODEX_THREAD_ID ?? env.CODEX_SESSION_ID)?.trim();
@@ -96,21 +92,14 @@ function exitCodeOf(code: number | null, signal: NodeJS.Signals | null): number 
   return n ? 128 + n : 1;
 }
 
-/**
- * Windows finds `npx` and `pnpm` only through the shell, which joins arguments
- * unquoted, so quote them here. An `.exe` needs no shell. Elsewhere, no shell.
- */
 export function windowsCommand(argv: string[], platform: NodeJS.Platform = process.platform): [string, string[], boolean] {
   if (platform !== 'win32' || /\.exe$/i.test(argv[0]!)) return [argv[0]!, argv.slice(1), false];
   const quote = (arg: string) => (/^[\w\-./\\:=@]+$/.test(arg) ? arg : `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`);
   return [quote(argv[0]!), argv.slice(1).map(quote), true];
 }
 
-/** Run `argv`, wired to this process. Resolves with its exit code. */
 function runChild(argv: string[], env: NodeJS.ProcessEnv, hooks: { input?: Buffer; log?: string; relay?: boolean; onGroup?: (group: number) => void; onTick?: () => void } = {}): Promise<number> {
-  // Its own process group, so a killed wrapper leaves a command whose load is
-  // still visible to the line. A command on a terminal stays in the foreground.
-  const detached = !hooks.relay && process.platform !== 'win32' && !process.stdin.isTTY;
+  const ownProcessGroup = !hooks.relay && process.platform !== 'win32' && !process.stdin.isTTY;
   return new Promise((resolve) => {
     const relay = hooks.log && !hooks.relay;
     const self = COMPILED_BINARY ? [] : [fs.realpathSync(process.argv[1]!)];
@@ -119,7 +108,7 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv, hooks: { input?: Buffe
     const output = hooks.relay && hooks.log ? fs.createWriteStream(hooks.log, { flags: 'a', mode: 0o600 }) : undefined;
     output?.on('error', error => say(`could not retain output: ${error.message}`));
     const stdio: StdioOptions = [hooks.input ? 'pipe' : 'inherit', output ? 'pipe' : 'inherit', output ? 'pipe' : 'inherit'];
-    const child = spawn(file, args, { stdio, env: relay ? { ...env, [RELAY_ENV]: '1' } : env, detached, shell, windowsHide: true });
+    const child = spawn(file, args, { stdio, env: relay ? { ...env, [RELAY_ENV]: '1' } : env, detached: ownProcessGroup, shell, windowsHide: true });
     if (output) {
       child.stdout?.pipe(process.stdout, { end: false });
       child.stderr?.pipe(process.stderr, { end: false });
@@ -127,16 +116,14 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv, hooks: { input?: Buffe
       child.stderr?.pipe(output, { end: false });
     }
     if (hooks.input) {
-      // A hook that never reads its stdin closes the pipe: not an error.
       child.stdin?.on('error', () => {});
       child.stdin?.end(hooks.input);
     }
     const forward = (signal: NodeJS.Signals) => () => {
-      if (!detached || child.pid === undefined) return;
+      if (!ownProcessGroup || child.pid === undefined) return;
       try {
         process.kill(-child.pid, signal);
       } catch {
-        /* already gone */
       }
     };
     const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
@@ -152,7 +139,7 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv, hooks: { input?: Buffe
       if (output && !output.destroyed) output.end(() => resolve(code));
       else resolve(code);
     };
-    if (detached && child.pid !== undefined) hooks.onGroup?.(child.pid);
+    if (ownProcessGroup && child.pid !== undefined) hooks.onGroup?.(child.pid);
     child.once('error', (err) => {
       say(`could not start ${argv[0]}: ${err.message}`);
       finish(127);
@@ -163,7 +150,6 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv, hooks: { input?: Buffe
 
 type Outcome = { exit: number; ranCommand: boolean; seq?: number; reason?: string };
 
-/** Wait for a slot, run the command, free the slot. A queue failure runs the command without one. */
 export async function runInLine(
   argv: string[],
   baseEnv: NodeJS.ProcessEnv = process.env,
@@ -189,23 +175,21 @@ export async function runInLine(
     return unqueued(err);
   }
 
-  // A person's Ctrl-C leaves the line. A tool's kill keeps the place for a retry.
-  const leave = () => {
+  const personLeavesLine = () => {
     try {
       releaseHeavyTicket(seq);
     } catch {
-      /* the next check clears it */
     }
     process.exit(130);
   };
-  const killed = (code: number) => () => process.exit(code);
-  const onTerm = killed(143);
-  const onHup = killed(129);
-  process.on('SIGINT', leave);
+  const exitKeepingPlaceForRetry = (code: number) => () => process.exit(code);
+  const onTerm = exitKeepingPlaceForRetry(143);
+  const onHup = exitKeepingPlaceForRetry(129);
+  process.on('SIGINT', personLeavesLine);
   process.on('SIGTERM', onTerm);
   process.on('SIGHUP', onHup);
   const stopWaitingHandlers = () => {
-    process.off('SIGINT', leave);
+    process.off('SIGINT', personLeavesLine);
     process.off('SIGTERM', onTerm);
     process.off('SIGHUP', onHup);
   };
@@ -248,7 +232,6 @@ export async function runInLine(
   try {
     workers = heavyWorkers(loadConfig().heavy);
   } catch {
-    /* no limit is better than no run */
   }
   const env = { ...baseEnv, [TICKET_ENV]: String(seq), ...(workers ? heavyWorkerEnv(workers, baseEnv) : {}) };
   let exit: number | undefined;
@@ -260,14 +243,12 @@ export async function runInLine(
         try {
           setHeavyGroup(seq, group);
         } catch {
-          /* the wrapper's own pid still holds the ticket */
         }
       },
       onTick: () => {
         try {
           if (tickHeavyTicket(seq)) say('past the time limit: this keeps running, without a slot');
         } catch {
-          /* a missed tick only delays the limit */
         }
       },
     });
@@ -276,7 +257,6 @@ export async function runInLine(
     try {
       releaseHeavyTicket(seq, exit);
     } catch {
-      /* the next check clears it once this process is gone */
     }
   }
 }
@@ -287,12 +267,10 @@ function pruneLogs(dir: string, now = Date.now()): void {
     try {
       if (now - fs.statSync(file).mtimeMs > LOG_KEEP_MS) fs.rmSync(file, { force: true });
     } catch {
-      /* someone else pruned it */
     }
   }
 }
 
-/** Allocate retained output for an owned command or a detached holder. */
 function createLog(): string {
   const dir = path.join(heavyDir(), 'logs');
   fs.mkdirSync(dir, { recursive: true });
@@ -317,7 +295,6 @@ function startBackground(argv: string[]): void {
   console.log(toonKV({ heavy: 'in the background', command: commandLabel(argv), log, result: "this dispatch's inbox" }));
 }
 
-/** The background holder is done: tell the dispatch, or the trap between dispatches. */
 function postResult(who: ReturnType<typeof heavyIdentity>, argv: string[], log: string, outcome: Outcome): void {
   const text = outcome.ranCommand
     ? heavyResultText({ command: commandLabel(argv), exit: outcome.exit, log })
@@ -336,11 +313,11 @@ function postResult(who: ReturnType<typeof heavyIdentity>, argv: string[], log: 
 
 const NO_COMMIT = /^0+$/;
 
-/** What this ref's push changes, or undefined when that can't be told. */
 function changedPaths(cwd: string, remote: string, localSha: string, remoteSha: string): string[] | undefined {
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000, maxBuffer: 64 * 1024 * 1024 });
   let base = remoteSha;
-  if (NO_COMMIT.test(remoteSha)) {
+  const createsBranch = NO_COMMIT.test(remoteSha);
+  if (createsBranch) {
     const found = [`refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/main`, `refs/remotes/${remote}/master`].flatMap((ref) => {
       try {
         return [git('merge-base', localSha, ref).trim()];
@@ -354,21 +331,18 @@ function changedPaths(cwd: string, remote: string, localSha: string, remoteSha: 
   try {
     return git('diff', '--name-only', '-z', base, localSha).split('\0').filter(Boolean);
   } catch {
-    return undefined; // the remote commit isn't here: unknown, so not light
+    return undefined;
   }
 }
 
-/**
- * A push the repo's hook handles cheaply, so waiting in line would be for
- * nothing. The hook still runs in full, so a wrong setting costs only load.
- */
 export function isLightPush(refs: string, remote: string, cwd: string, light: { lightRefs: string[]; lightPaths: string[] } | undefined): boolean {
   const lines = refs.split('\n').map((l) => l.trim()).filter(Boolean);
   if (lines.length === 0) return false;
   return lines.every((line) => {
     const [, localSha, remoteRef, remoteSha] = line.split(/\s+/);
     if (!localSha || !remoteRef || !remoteSha) return false;
-    if (NO_COMMIT.test(localSha)) return true; // deleting a branch checks nothing
+    const deletesBranch = NO_COMMIT.test(localSha);
+    if (deletesBranch) return true;
     if (light?.lightRefs.includes(remoteRef)) return true;
     if (!light?.lightPaths.length) return false;
     const changed = changedPaths(cwd, remote, localSha, remoteSha);
@@ -376,7 +350,6 @@ export function isLightPush(refs: string, remote: string, cwd: string, light: { 
   });
 }
 
-/** The shim's pre-push: a slot, unless the push is light, then the repo's real hook. */
 export async function heavyPushHook(argv: string[]): Promise<void> {
   const input = fs.readFileSync(0);
   const cwd = process.cwd();
@@ -385,7 +358,6 @@ export async function heavyPushHook(argv: string[]): Promise<void> {
     const repo = heavyIdentity(cwd).repo;
     light = isLightPush(input.toString('utf8'), argv[1] ?? 'origin', cwd, repo ? loadConfig().heavy.repos[repo] : undefined);
   } catch {
-    /* unknown counts as heavy */
   }
   const { exit } = light
     ? { exit: await runChild(argv, process.env, { input }) }
@@ -402,7 +374,7 @@ export async function heavyCommand(argv: string[], opts: { bg?: boolean; json?: 
     const env = { ...process.env };
     delete env[RELAY_ENV];
     const exit = await runChild(argv, env, { log: ticket.log, relay: true });
-    try { releaseHeavyTicket(seq, exit); } catch { /* The holder or daemon retries delivery. */ }
+    try { releaseHeavyTicket(seq, exit); } catch { }
     process.exit(exit);
   }
   if (argv.length === 0) {
@@ -419,7 +391,6 @@ export async function heavyCommand(argv: string[], opts: { bg?: boolean; json?: 
   if (log) {
     const env = { ...process.env };
     delete env[BG_ENV];
-    // Named now: by the time this ends, the trap may have moved to other work.
     const who = heavyIdentity(process.cwd(), env);
     const outcome = await runInLine(argv, env, process.cwd(), { log });
     postResult(who, argv, log, outcome);

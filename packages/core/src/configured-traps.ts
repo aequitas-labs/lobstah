@@ -5,7 +5,6 @@ import * as path from 'node:path';
 import type { ConfiguredTrapProfile } from './configured-trap-model.js';
 export type { ConfiguredTrapProfile, ConfiguredTrapLocation, ConfiguredTrapTarget, RepoDispatchTarget } from './configured-trap-model.js';
 
-/** Validate all configured profiles before creating folders or reserving workers. */
 export function parseConfiguredTraps(raw: unknown, grounds: Record<string, unknown>): Record<string, ConfiguredTrapProfile> {
   if (raw === undefined) return {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('[traps] must be a table');

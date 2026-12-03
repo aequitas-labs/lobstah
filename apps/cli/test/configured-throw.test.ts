@@ -123,7 +123,6 @@ it('refuses a live session held by another trap and starts cold after a stale du
   stowTrap(first.trapId);
   const other = withConfiguredTrapSlot('other', config.traps!.other!, undefined, slot => slot);
   const second = signOn(other);
-  // Reproduce a persisted duplicate from before the roster ownership repair.
   const rosterFile = path.join(home, 'roster', `${original.trapId}.json`);
   fs.writeFileSync(rosterFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(rosterFile, 'utf8')), sessionId: savedSession }));
   const launches: TerminalLaunch[] = [];

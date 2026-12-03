@@ -7,12 +7,6 @@ import { buildGlassSnapshot } from '../src/glass.js';
 import { compareByLastUpdate, lastRealUpdateMs } from '../src/dispatch-order.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * The glass orders dispatches by their last real update. A poll where only
- * live activity or a heartbeat changed keeps the order; a status entry or a
- * send moves its row to the top.
- */
-
 const A = 'aaaaaaaa-0000-4000-8000-000000000001';
 const B = 'bbbbbbbb-0000-4000-8000-000000000002';
 const C = 'cccccccc-0000-4000-8000-000000000003';
@@ -30,22 +24,18 @@ afterEach(() => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** Three dispatches in flight, each with one status entry: A oldest, C newest. */
 function inFlight(times: Record<string, number> = { [A]: 1, [B]: 2, [C]: 3 }): void {
   for (const id of [A, B, C]) enqueue({ id, repo: 'web', brief: `work ${id.slice(0, 1)}` });
   for (let i = 0; i < 3; i++) claimNext('work');
   for (const [id, minutes] of Object.entries(times)) appendStatus(id, 'work', 'working', `started ${id.slice(0, 1)}`, at(minutes));
 }
 
-/** The in-flight ids in the order the glass lists them. */
 const inFlightOrder = (): string[] => buildGlassSnapshot().dispatches.filter((d) => d.bucket === 'active').map((d) => d.id);
 
-/** What a live worker does between polls without a real update: activity, and file writes that bump its directory's mtime. */
 function liveTick(id: string, minutes: number): void {
   writeActivity(id, 'work', { at: at(minutes), kind: 'tool', summary: 'Bash cd' });
   const dir = path.join(laneDirs('work').active, id);
   fs.writeFileSync(path.join(dir, 'heartbeat.tmp'), String(minutes));
-  // A write lands now, so the directory becomes the newest on disk.
   const when = new Date(Date.now() + minutes * 1000);
   fs.utimesSync(dir, when, when);
 }
@@ -55,7 +45,6 @@ describe('the glass dispatch order', () => {
     inFlight();
     const first = inFlightOrder();
     expect(first).toEqual([C, B, A]);
-    // The oldest dispatch is the busiest one: its activity and directory are now the newest.
     liveTick(A, 30);
     liveTick(B, 20);
     expect(inFlightOrder()).toEqual(first);

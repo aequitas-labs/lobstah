@@ -31,42 +31,15 @@ import {
 import type { DecisionAnswerPayload, DecisionMeta, HarnessProcess, RunAttempt, RunCard, RunResult } from '@lobstah/core';
 export type { RunResult } from '@lobstah/core';
 
-/**
- * Running a run card (ume 3ef69c1d-026, intent run-execute). The glass
- * server runs the card's stored script, which run-routes.ts has just checked
- * against the card's hash and a passkey assertion, as Chris's user:
- * under the interpreter its `#!` line names (`/bin/bash --noprofile --norc
- * <copy>` for a script without one) in the card's cwd, in its own process
- * group, with a minimal environment (never the glass's own). The inputs go
- * to stdin, one line each in declared order, and stdin then closes: never
- * argv (`ps` shows it) or the environment (`ps -E` shows it), never a file
- * or a log. Both output streams pass through the scrubber before any byte
- * leaves this process. Each attempt is saved, and its outcome wakes the
- * helm. A terminal outcome answers the card and awaits the helm's ack.
- */
-
-/** The answer keeps this much of the scrubbed output's tail. */
 export const RUN_ANSWER_OUTPUT_MAX = 16 * 1024;
-/** The live view on the card keeps this much. */
+const RAW_ANSWER_TAIL_KEEP = RUN_ANSWER_OUTPUT_MAX * 4;
+const RAW_ANSWER_TAIL_TRIM_AT = RUN_ANSWER_OUTPUT_MAX * 8;
 export const RUN_LIVE_OUTPUT_MAX = 256 * 1024;
-/** After the time limit, how long a run has to stop before it is killed outright. */
 export const RUN_KILL_GRACE_MS = 3_000;
-/** The exit code a run that hit its time limit records, as timeout(1) does. */
 export const RUN_TIMEOUT_EXIT = 124;
-/** The longest value one input, or one console line, may carry. */
 export const RUN_INPUT_MAX_CHARS = 8192;
-/** What a secret console line is scrubbed as. */
 export const RUN_SECRET_LINE_NAME = 'secret';
 
-/**
- * The terminal relay for an interactive run (`--interactive`), run by
- * expect(1): it spawns the script under a pseudo-terminal, sends each line
- * of its own stdin to it, copies the terminal's output to stdout, and exits
- * with the script's status. On SIGTERM (the time limit) it kills the script,
- * which runs in its own session, and exits 124. Its channels are binary, so
- * bytes pass through as they are: expect 5.45 (macOS) otherwise turns each
- * byte of a 4-byte UTF-8 character, such as an emoji, into a Latin-1 one.
- */
 export const RUN_RELAY_SCRIPT = `log_user 1
 set timeout -1
 trap { catch {exec /bin/kill -KILL -- -[exp_pid]}; exit 124 } {SIGTERM}
@@ -87,7 +60,6 @@ lassign [wait] pid spawnid oserr status
 exit $status
 `;
 
-/** The relay script on disk, rewritten from RUN_RELAY_SCRIPT before each interactive run. */
 function relayFile(): string {
   const file = path.join(lobstahHome(), 'run', 'relay.exp');
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -95,20 +67,16 @@ function relayFile(): string {
   return file;
 }
 
-/** A run in progress or just ended, as the card's live view reads it. */
 export interface LiveRun {
   key: string;
   attempt: RunAttempt;
   startedAt: number;
-  /** The scrubbed output so far (its tail, past RUN_LIVE_OUTPUT_MAX). */
   output: string;
-  /** Characters dropped from the front of `output`. */
   dropped: number;
   result?: RunResult;
   error?: string;
 }
 
-/** Check the typed inputs against the card: exactly its names, single-line strings. Returns the stdin text or a reason. */
 export function runStdin(
   card: RunCard,
   inputs: unknown,
@@ -122,14 +90,12 @@ export function runStdin(
     const value = given[name];
     if (typeof value !== 'string' || !value) return { reason: `${name} is required.` };
     if (value.length > RUN_INPUT_MAX_CHARS) return { reason: `${name} is longer than ${RUN_INPUT_MAX_CHARS} characters.` };
-    // One line per input: a newline would shift every later input.
     if (/[\r\n\0]/.test(value)) return { reason: `${name} must be one line.` };
     values.push({ name, value });
   }
   return { stdin: values.map((v) => `${v.value}\n`).join(''), values };
 }
 
-/** The environment a run gets: enough to find tools, nothing of the glass's. */
 export function runEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return {
     PATH: source.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',
@@ -140,11 +106,6 @@ export function runEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.
   };
 }
 
-/**
- * Why the card's script can't run on this Mac, for the person at the card:
- * its `#!` interpreter is not installed on the run's PATH, or its `#!` line
- * names no usable program. Undefined when it can run.
- */
 export function runInterpreterRefusal(scriptText: string, env: NodeJS.ProcessEnv = runEnvironment()): string | undefined {
   try {
     resolveScriptInterpreter(scriptText, env.PATH);
@@ -159,11 +120,6 @@ export function runInterpreterRefusal(scriptText: string, env: NodeJS.ProcessEnv
 const elapsed = (ms: number): string =>
   ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
 
-/**
- * The card's answer: how the run ended, and the scrubbed output's tail unless
- * the card withholds it. The output reads as a terminal showed it: plain
- * text, with no escape sequences.
- */
 export function runAnswerText(card: RunCard, result: RunResult, raw: string): string {
   const head = result.interrupted
     ? `Run failed because the glass stopped (exit ${result.exitCode}).`
@@ -179,15 +135,12 @@ export function runAnswerText(card: RunCard, result: RunResult, raw: string): st
   return `${head}\n\nScrubbed output:\n${cut}\`\`\`\n${tail.replace(/```/g, '`​``')}\n\`\`\``;
 }
 
-/** A live interactive run's console: where a line goes, and the scrubbers a secret line joins. */
 interface RunConsole {
   write: (line: string) => void;
   scrubbers: OutputScrubber[];
-  /** For a run started from the hosted glass: the page key that may type into it, and the next line's number. */
   relayed?: { attempt: string; lineKey?: string; next: number };
 }
 
-/** Store the terminal answer before waking the helm. Withdrawn cards still deliver their outcome. */
 function recordRunOutcome(meta: DecisionMeta & { run: RunCard }, attempt: RunAttempt, output: string): void {
   const result = attempt.result;
   if (!result || attempt.state === 'running') throw new Error('A running command has no terminal answer.');
@@ -210,12 +163,10 @@ function recordRunOutcome(meta: DecisionMeta & { run: RunCard }, attempt: RunAtt
   if (readDecision(meta.key)) {
     answerDecision({ key: meta.key, text: payload.text, run: payload.run, by: 'glass', maxBytes: 0 });
   } else {
-    // Withdrawal moves the card out of the decision lifecycle while its command may still finish.
     writeRequest('decision-answer', payload as unknown as Record<string, unknown>, 'glass');
   }
 }
 
-/** Serialize start and restart recovery so two glass processes cannot claim the same card. */
 function withRunLock<T>(key: string, action: () => T): T {
   const dir = path.join(lobstahHome(), 'run', 'locks');
   fs.mkdirSync(dir, { recursive: true });
@@ -226,9 +177,8 @@ function withRunLock<T>(key: string, action: () => T): T {
   });
 }
 
-/** Snapshot descendants before signalling: children can leave the script's process group. */
 function runDescendants(roots: number[]): HarnessProcess[] {
-  if (process.platform === 'win32') return []; // Run scripts require /bin/bash.
+  if (process.platform === 'win32') return [];
   const table = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 5000 });
   const children = new Map<number, number[]>();
   for (const line of table.split('\n')) {
@@ -250,7 +200,6 @@ function runDescendants(roots: number[]): HarnessProcess[] {
   return found;
 }
 
-/** Runs the glass started, by card key; one at a time per card. */
 export class RunRegistry {
   private readonly runs = new Map<string, LiveRun>();
   private readonly consoles = new Map<string, RunConsole>();
@@ -286,7 +235,6 @@ export class RunRegistry {
     return saved;
   }
 
-  /** End an interrupted owner process's attempt after stopping only its recorded process identities. */
   private recover(live: LiveRun): void {
     const meta = readDecision(live.key) ?? readArchivedDecision(live.key);
     if (!meta?.run) return;
@@ -298,7 +246,6 @@ export class RunRegistry {
         try {
           process.kill(-child.pid, value);
         } catch {
-          /* The process ended between inspection and the signal. */
         }
       }
     };
@@ -336,7 +283,6 @@ export class RunRegistry {
     void recovery.finally(() => this.pending.delete(recovery));
   }
 
-  /** Stop this card's process groups, including the interactive terminal's children. */
   stop(key: string): string | undefined {
     const stop = this.stops.get(key);
     if (!stop) return 'This card has no running command to stop.';
@@ -344,19 +290,12 @@ export class RunRegistry {
     return undefined;
   }
 
-  /**
-   * Send one line to a card's live interactive run. A secret line's value is
-   * scrubbed from everything the run prints after it, its echo included.
-   * Returns why it was refused, or undefined when sent.
-   */
-  /** A live interactive run started from the hosted glass: its attempt, the page key that may type into it, and the number it takes next. */
   relayedConsole(key: string): { attempt: string; lineKey?: string; next: number } | undefined {
     const live = this.runs.get(key);
     const console = this.consoles.get(key);
     return live && !live.result && console?.relayed ? { ...console.relayed } : undefined;
   }
 
-  /** Send a line to a card's live interactive run. A relayed line names its number, which must be the next one. */
   sendLine(key: string, line: unknown, secret: boolean, seq?: number): string | undefined {
     const live = this.runs.get(key);
     const console = this.consoles.get(key);
@@ -371,15 +310,10 @@ export class RunRegistry {
     return undefined;
   }
 
-  /** Wait until every attempt has ended and its outcome has been recorded. */
   async settled(): Promise<void> {
     await Promise.all([...this.pending]);
   }
 
-  /**
-   * Start the card's stored script with the typed inputs. Resolves when the
-   * run has ended, its outcome is saved and the helm has been notified.
-   */
   start(
     meta: DecisionMeta & { run: RunCard },
     values: Array<{ name: string; value: string }>,
@@ -404,7 +338,6 @@ export class RunRegistry {
     const unrunnable = runInterpreterRefusal(stored.text, runEnv);
     if (unrunnable) throw new Error(unrunnable);
     const relay = card.interactive ? relayFile() : undefined;
-    // Keep the verified execution copy stable if the card is withdrawn while bash opens it.
     const executionDir = path.join(lobstahHome(), 'run', 'active', attempt.id);
     fs.mkdirSync(executionDir, { recursive: true, mode: 0o700 });
     const scriptFile = path.join(executionDir, 'script');
@@ -440,7 +373,6 @@ export class RunRegistry {
             terminalRecorded = true;
           }
         } catch {
-          /* The terminal has not started yet. */
         }
       }
       try {
@@ -459,19 +391,15 @@ export class RunRegistry {
         live.dropped += live.output.length - RUN_LIVE_OUTPUT_MAX;
         live.output = live.output.slice(-RUN_LIVE_OUTPUT_MAX);
       }
-      // The raw tail the answer renders from. Escape sequences make it longer than the text it renders to, so keep more,
-      // and cut at a line start so no sequence is cut in half.
-      if (all.length > RUN_ANSWER_OUTPUT_MAX * 8) {
-        const from = all.indexOf('\n', all.length - RUN_ANSWER_OUTPUT_MAX * 4);
-        all = from < 0 ? all.slice(-RUN_ANSWER_OUTPUT_MAX * 4) : all.slice(from + 1);
+      if (all.length > RAW_ANSWER_TAIL_TRIM_AT) {
+        const endOfCutLine = all.indexOf('\n', all.length - RAW_ANSWER_TAIL_KEEP);
+        all = endOfCutLine < 0 ? all.slice(-RAW_ANSWER_TAIL_KEEP) : all.slice(endOfCutLine + 1);
       }
       if (!persistTimer) persistTimer = setTimeout(persist, 200);
     };
     const done = new Promise<RunResult>((resolve) => {
       let outputBytes = 0;
-      // The interpreter comes from the verified script's own #! line, never bash for a script that names another.
       const script = runScriptCommand(stored.text, scriptFile);
-      // An interactive run gets a terminal through the relay; a plain one reads EOF after its inputs.
       const [command, ...args] = relay ? [RUN_RELAY, '-f', relay, pidFile, ...script] : script;
       const child = spawn(command!, args, {
         cwd: card.cwd,
@@ -486,7 +414,6 @@ export class RunRegistry {
       let timedOut = false;
       let stopped = false;
       let killTimer: NodeJS.Timeout | undefined;
-      // Keep identities after the wrapper exits and its children are reparented.
       const descendants = new Map<number, HarnessProcess>();
       const group = (signal: NodeJS.Signals) => {
         let terminal: number | undefined;
@@ -494,7 +421,6 @@ export class RunRegistry {
           try {
             terminal = Number(fs.readFileSync(pidFile, 'utf8').trim());
           } catch {
-            /* The relay has not spawned yet. */
           }
         }
         const roots = [terminal, child.pid].filter((pid): pid is number => !!pid && Number.isSafeInteger(pid) && pid > 1);
@@ -504,14 +430,11 @@ export class RunRegistry {
         } catch (error) {
           console.error(`Run ${meta.key}: descendants could not be inspected`, error);
         }
-        // Signal the run's groups before single descendants. A shell whose child dies first prints "Terminated" into the
-        // output; one signal to the whole group stops the shell with its child.
         for (const pid of roots) {
           if (!pid || !Number.isSafeInteger(pid) || pid < 2) continue;
           try {
             process.kill(-pid, signal);
           } catch {
-            /* Already gone. */
           }
         }
         for (const proc of [...descendants.values()].reverse()) {
@@ -519,7 +442,6 @@ export class RunRegistry {
           try {
             process.kill(proc.pid, signal);
           } catch {
-            /* Already gone. */
           }
         }
       };
@@ -544,7 +466,6 @@ export class RunRegistry {
         outputBytes += b.length;
         take(err.push(b));
       });
-      // A script that never reads stdin closes it early: that is not an error.
       child.stdin.on('error', () => {});
       if (card.interactive) {
         child.stdin.write(stdin);

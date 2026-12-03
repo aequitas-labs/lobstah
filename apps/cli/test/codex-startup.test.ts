@@ -67,7 +67,6 @@ describe("a Codex trap's project hooks", () => {
   let file: string;
   const sh = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { stdio: 'ignore' });
   beforeEach(() => {
-    // git reports real paths; macOS temp dirs sit behind a /var symlink.
     const base = fs.realpathSync.native(home);
     main = path.join(base, 'repo');
     worktree = path.join(base, 'trap');
@@ -135,17 +134,14 @@ describe("a Codex trap's project hooks", () => {
       "Codex needs you to review ume@ume's hooks — in that session press Esc to start without them, or trust them there",
     );
     const repos = { web: { path: main }, api: { path: main } };
-    // The default skips them at launch: a warning, named once for every repo.
     const row = codexTrapHooksRow(repos, { env: { CODEX_HOME: home }, listed });
     expect(row.status).toBe('warn');
     expect(row.detail).toBe(
       "Codex wants ume@ume's hooks reviewed (2 hooks). Traps in tmux start without them; in other terminals, press Esc at \"Hooks need review\". To run them in traps, trust them once in Codex's /hooks",
     );
-    // `ask` leaves the review to a person: the trap can't start until then.
     const ask = codexTrapHooksRow(repos, { env: { CODEX_HOME: home }, listed, pluginHooks: 'ask' });
     expect(ask.status).toBe('fail');
     expect(ask.detail).toContain("so Codex traps can't start until you answer");
-    // `trust` names each hook it couldn't trust.
     const trust = codexTrapHooksRow(repos, { env: { CODEX_HOME: home }, listed, pluginHooks: 'trust' });
     expect(trust.status).toBe('fail');
     expect(trust.detail.match(/ume@ume:hooks\/hooks\.json:stop:0:0/g)).toHaveLength(1);

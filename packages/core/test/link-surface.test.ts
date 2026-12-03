@@ -8,11 +8,8 @@ const CODEX = 'codex://threads/019a0000-0000-7000-8000-000000000001';
 describe('a session link fits its surface', () => {
   it('a vscode:// link fits only the VS Code extension', () => {
     expect(linkMismatch(VSCODE, { entrypoint: 'claude-vscode', bundleId: 'com.microsoft.VSCode' })).toBeUndefined();
-    // The trap that prompted this: a CLI in the Claude desktop app's terminal panel.
     expect(linkMismatch(VSCODE, { entrypoint: 'cli', bundleId: 'com.anthropic.claudefordesktop', termProgram: 'claude-desktop' })).toMatch(/needs the VS Code extension; this session's entrypoint is cli/);
-    // A CLI in VS Code's own terminal is still a CLI.
     expect(linkMismatch(VSCODE, { entrypoint: 'cli', bundleId: 'com.microsoft.VSCode', termProgram: 'vscode' })).toBeDefined();
-    // An older registration without an entrypoint is judged by its app.
     expect(linkMismatch(VSCODE, { bundleId: 'com.anthropic.claudefordesktop', termProgram: 'claude-desktop' })).toMatch(/runs in com\.anthropic\.claudefordesktop/);
     expect(linkMismatch(VSCODE, { bundleId: 'com.todesktop.230313mzl4w4u92' })).toBeDefined();
     expect(linkMismatch(VSCODE, { bundleId: 'com.microsoft.VSCode' })).toBeUndefined();

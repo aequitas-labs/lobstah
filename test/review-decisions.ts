@@ -1,6 +1,5 @@
 import type { ReviewDecision } from '../packages/core/src/review-decisions.js';
 
-/** Product calls shared by the draft, posting, and Glass behavior tests. */
 export const REVIEW_DECISIONS: ReviewDecision[] = [{
   id: 'rollout-owner',
   question: 'Who should own the rollout?',

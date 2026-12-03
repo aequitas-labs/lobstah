@@ -31,8 +31,6 @@ import {
   RepoName,
 } from './common.js';
 
-/** The Traps tab: live seats, reserved (starting) ones, and the history of signed-off ones. */
-
 const dim = (t: GlassTrap): string => (t.live || t.starting ? '' : ' dim');
 
 function row(t: GlassTrap, grants: Grant[]) {
@@ -40,7 +38,6 @@ function row(t: GlassTrap, grants: Grant[]) {
   return html`<tr key=${t.trapId} class=${'rowhead' + dim(t)} onClick=${opener('trap', t.trapId)}><td><b title=${`wt:${t.trapId}`}>${trapDisplayName(t)}</b><div class="trap-address dim">wt:${t.trapId}</div></td><td>${t.configured ? `trap:${t.configured.profile} · ${t.configured.grounds}` : (t.repo ?? '—')}</td><td class="grow">${t.worktree ?? ''}</td><td>${t.harness && html`<${Harness} worker=${t} cls="" compact />`}</td><td>${(t.sessionId ?? '').slice(0, 8)}<${GrantChip} session=${t.sessionId} grants=${grants} /></td><td>${trapNow(t)}${startCommands(t)}</td><td>${r.listen}</td><td>${r.hb}</td><td>${mailCell(t)}</td><td class="catchn" title="catches">🦞 ${catchCount(t.totalCatches ?? 0)}</td><td>${windowAction(t)}</td></tr>`;
 }
 
-/** A real trap link also reopens an already-selected route after its modal was closed. */
 export function trapTitleLink(trap: GlassTrap): Children {
   const open = (event: MouseEvent): void => {
     event.stopPropagation();
@@ -52,12 +49,6 @@ export function trapTitleLink(trap: GlassTrap): Children {
   return html`<a href=${trapPageUrl(trap.trapId)} onClick=${open}>${trapDisplayName(trap)}</a>`;
 }
 
-/**
- * A trap as a card, the same on every glass and at every width: its name,
- * harness and state chip; its repo and catches; what it is doing now; and
- * the boat it runs on, with the Open icon at the right of that line. The session, worktree, heartbeat, mail
- * and grants are in the trap's modal.
- */
 export function trapCard(t: GlassTrap, attention?: TrapAttentionReason): Children {
   const status = attention
     ? {
@@ -67,7 +58,6 @@ export function trapCard(t: GlassTrap, attention?: TrapAttentionReason): Childre
     : trapStatus(t);
   const boat = trapBoat(t);
   const scope = trapScope(t) || (t.live ? 'addressed bait only' : '');
-  // Open, as its icon, at the right of the boat's line: the card has no bar of its own.
   const open = trapOpen(t, OpenIcon);
   return html`<${Card}
     key=${t.trapId}
@@ -91,12 +81,10 @@ export function trapCard(t: GlassTrap, attention?: TrapAttentionReason): Childre
   />`;
 }
 
-/** A failed start or a departed registration belongs in the collapsed history, never the live list. */
 function inactiveTrap(trap: GlassTrap): boolean {
   return !!trap.starting?.failedAt || (!trap.live && !trap.starting && !trap.requested);
 }
 
-/** Keep the existing card or table intact inside each selected group. */
 function groupedTraps(traps: GlassTrap[], grouping: TrapGrouping, view: SectionInputs['traps']['view'], grants: Grant[]): Children {
   const groups = new Map<string, GlassTrap[]>();
   for (const trap of traps) {
@@ -140,7 +128,6 @@ function groupedTraps(traps: GlassTrap[], grouping: TrapGrouping, view: SectionI
     );
 }
 
-/** The Traps page owns grouping and history; the deck keeps its existing trap preview. */
 export function Traps({ inp, grants = [] }: { inp: SectionInputs['traps']; grants?: Grant[] }): Children {
   const list = inp.list.map((seat) => seat.x);
   const active = list.filter((trap) => !inactiveTrap(trap));

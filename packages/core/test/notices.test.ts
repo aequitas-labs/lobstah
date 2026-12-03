@@ -54,7 +54,6 @@ describe('helm notices', () => {
   });
 
   it('a per-notice quiet flag persists and consumes without changing other notices of the same kind', () => {
-    // trap-ghosted: a kind that wakes unless the notice itself is quiet.
     postNotice({ kind: 'trap-ghosted', text: 'quiet', quiet: true });
     postNotice({ kind: 'trap-ghosted', text: 'normal' });
     expect(listNotices()[0]?.quiet).toBe(true);
@@ -79,10 +78,8 @@ describe('helm notices', () => {
     expect(unseenNotices(false)).toEqual([]);
     expect(unseenNotices(true)).toEqual([]);
     expect(listNotices().map((n) => n.kind)).toEqual(['trap-starting', 'trap-signed-on', 'trap-listening', 'trap-stowed']);
-    // Simulate a later event after consuming the initial quiet batch.
     const ms = Date.now();
     while (Date.now() === ms) {
-      // wait for the next millisecond
     }
     postNotice({ kind: 'trap-available', text: 'available' });
     postNotice({ kind: 'trap-available', text: 'available in a batch', quiet: true });
@@ -96,8 +93,8 @@ describe('helm notices', () => {
 
   it('unseen consumes on read; a peek does not', () => {
     postNotice({ kind: 'trap-ghosted', text: 'gone' });
-    expect(unseenNotices(false)).toHaveLength(1); // peek
-    expect(unseenNotices(true)).toHaveLength(1); // consume
+    expect(unseenNotices(false)).toHaveLength(1);
+    expect(unseenNotices(true)).toHaveLength(1);
     expect(unseenNotices(true)).toHaveLength(0);
     postNotice({ kind: 'trap-ghosted', text: 'another' });
     expect(unseenNotices(true).map((n) => n.text)).toEqual(['another']);
@@ -150,7 +147,7 @@ describe('helm notices', () => {
     const wakes = (n: { text: string }) => n.text !== 'old';
     expect(unseenNotices(true, mine, wakes).map((n) => n.text)).toEqual(['new']);
     expect(unseenNotices(true, mine, wakes)).toEqual([]);
-    expect(listNotices().map((n) => n.text)).toEqual(['old', 'new']); // still listed
+    expect(listNotices().map((n) => n.text)).toEqual(['old', 'new']);
   });
 });
 

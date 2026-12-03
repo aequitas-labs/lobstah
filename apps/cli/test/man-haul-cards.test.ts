@@ -71,7 +71,6 @@ function stop(...args: string[]): string {
   return JSON.parse(result.stdout).reason ?? '';
 }
 
-/** Runs `lobstah man tend` with the given flags and returns its stdout. */
 function tend(...args: string[]): string {
   const result = spawnSync(process.execPath, [cli, 'man', 'tend', ...args], {
     encoding: 'utf8',
@@ -139,7 +138,6 @@ it('lists an unbound run and a paused dispatch card, excluding answered, settled
   expect(reason).toContain(`http://127.0.0.1:4949/#decision/decision%3A${run.key.slice('decision:'.length)}`);
   expect(listedCards).not.toMatch(/Already answered|Finished run|Withdrawn card|Other grounds card/);
   expect(reason.split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
-  // The unacked answer blocks again; the list still names every open card.
   const again = stop();
   expect(again).toContain(`run,${run.key},Publish the package,`);
   expect(again).toContain(`card,${regular.key},Choose the release,`);

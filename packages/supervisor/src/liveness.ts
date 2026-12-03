@@ -5,12 +5,10 @@ import type { Verb } from '@lobstah/core';
 export type Classification = 'terminal' | 'busy' | 'wedged' | 'dead' | 'parked' | 'unclaimed' | 'unknown';
 
 export interface ClassifyInput {
-  /** A persisted resumable park, including an unanswered person wait past its deadline. */
   parked?: boolean;
   hasRunner: boolean;
   alive?: boolean;
   lastVerb?: Verb;
-  /** The last report is `paused` with `--waiting-on`: waiting on something external, so never wedged. */
   pausedWaiting?: boolean;
   lastEventAt?: number;
   startedAt?: number;
@@ -18,25 +16,20 @@ export interface ClassifyInput {
   wedgeThresholdMs: number;
 }
 
-/**
- * Three signal levels, none derived from another: runner liveness (pid),
- * agent activity (event stream), task state (declared verb). Missing,
- * malformed, stale, or unverified data is `unknown`, never idle.
- */
 export function classify(input: ClassifyInput): Classification {
   const { hasRunner, alive, lastVerb, lastEventAt, startedAt, now, wedgeThresholdMs } = input;
   if (lastVerb && TERMINAL_VERBS.includes(lastVerb)) return 'terminal';
   if (!hasRunner) return 'unclaimed';
   if (alive === undefined) return 'unknown';
-  // A runner exits when its worker pauses: the dispatch is parked, not dead.
-  if (!alive) return lastVerb === 'paused' || input.parked ? 'parked' : 'dead';
-  if (input.pausedWaiting) return 'busy';
-  const baseline = lastEventAt ?? startedAt;
-  if (baseline === undefined) return 'unknown';
-  return now - baseline > wedgeThresholdMs ? 'wedged' : 'busy';
+  const runnerExitedBecauseWorkerPaused = lastVerb === 'paused' || input.parked;
+  if (!alive) return runnerExitedBecauseWorkerPaused ? 'parked' : 'dead';
+  const waitingOnSomethingExternal = input.pausedWaiting;
+  if (waitingOnSomethingExternal) return 'busy';
+  const lastSignOfActivityAt = lastEventAt ?? startedAt;
+  if (lastSignOfActivityAt === undefined) return 'unknown';
+  return now - lastSignOfActivityAt > wedgeThresholdMs ? 'wedged' : 'busy';
 }
 
-/** Pid liveness with start-time verification, defeating pid reuse. */
 export function processStartTime(pid: number): string | undefined {
   try {
     if (process.platform === 'win32') {
@@ -60,27 +53,26 @@ export function pidAlive(pid: number, recordedStart?: string): boolean {
     return false;
   }
   if (!recordedStart) return true;
-  const current = processStartTime(pid);
-  return current !== undefined && current === recordedStart;
+  const currentStart = processStartTime(pid);
+  const pidNotReusedSinceRecorded = currentStart !== undefined && currentStart === recordedStart;
+  return pidNotReusedSinceRecorded;
 }
 
-/** Kill the runner's whole process tree — harnesses spawn children a bare kill orphans. */
 export function killGroup(pid: number, signal: NodeJS.Signals = 'SIGTERM'): void {
   if (process.platform === 'win32') {
     try {
       execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
     } catch {
-      // already gone
     }
     return;
   }
+  const wholeProcessGroup = -pid;
   try {
-    process.kill(-pid, signal);
+    process.kill(wholeProcessGroup, signal);
   } catch {
     try {
       process.kill(pid, signal);
     } catch {
-      // already gone
     }
   }
 }

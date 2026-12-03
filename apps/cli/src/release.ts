@@ -21,21 +21,6 @@ import { mergedWorktreeUnsafe } from './merged-worktree-safety.js';
 import { applyCull, trapWorktreeIds, worktreeUsage } from './cull.js';
 import type { CullItem } from './cull.js';
 
-/**
- * `[limits].releaseOnMerge`: once a PR watch records a merge, the daemon's
- * cull pass removes the worktree of the dispatch that owns the PR and of
- * every dispatch in its follow-up chain that ran on that PR, through the
- * same removal path as the retention cull. Branches, done entries, state,
- * and evidence stay; only the worktree goes.
- *
- * Nothing is released unless every check holds: every dispatch in the chain
- * and every user of the worktree is finished (done or failed); the worktree
- * is clean; and no commits are newer than its recorded merged PR heads or trunk. A worktree that
- * fails a check is kept, with the reason recorded for `lobstah doctor`.
- * A PR closed without merge releases nothing. A trap's worktree is never
- * touched.
- */
-
 const DAY = 86_400_000;
 
 interface Known {
@@ -63,7 +48,6 @@ function allDispatches(): Map<string, Known> {
   return out;
 }
 
-/** Follow-up chains: every dispatch id mapped to the ids linked to it by followUp, either way. */
 function chainComponents(all: Map<string, Known>): Map<string, Set<string>> {
   const parent = new Map<string, string>();
   const find = (x: string): string => {
@@ -91,7 +75,7 @@ function chainComponents(all: Map<string, Known>): Map<string, Set<string>> {
 }
 
 function finished(k: Known | undefined): boolean {
-  if (!k) return true; // culled already: nothing runs
+  if (!k) return true;
   if (k.bucket !== 'done') return false;
   const verb = readStatusLog(k.id, k.lane).at(-1)?.verb;
   return verb === 'done' || verb === 'failed' || verb === undefined;
@@ -101,7 +85,6 @@ function prUrlOf(ev: Evidence): string | undefined {
   return ev.pr?.url ?? ev.prUrl;
 }
 
-/** A merged PR and the dispatches that own it. */
 interface MergedPr {
   url: string;
   key: string;
@@ -130,7 +113,6 @@ function mergedPrs(all: Map<string, Known>): Map<string, MergedPr> {
     const ref = url ? parsePrRef(url) : undefined;
     if (!ref) continue;
     const record = readPr(ref.key);
-    // The record wins when both exist: it is the newer observation.
     const state = record?.state ?? ev.pr?.state;
     if (state === 'MERGED') add(ref.url, ref.key, record?.headRefName ?? ev.pr?.headRefName, k.id, record ? [...(record.observedHeadShas ?? []), record.headSha] : ev.pr?.headSha ? [ev.pr.headSha] : []);
   }
@@ -138,17 +120,11 @@ function mergedPrs(all: Map<string, Known>): Map<string, MergedPr> {
 }
 
 export interface ReleasePlan {
-  /** Worktrees to remove now (kind 'worktree', id = the owner id). */
   items: CullItem[];
-  /** Per released owner: the dispatches whose evidence records the release. */
   users: Map<string, Known[]>;
-  /** Merged-PR worktrees kept, with why. */
   kept: KeptWorktree[];
 }
 
-/**
- * Plan one release pass, oldest first, each through git. Returns what to remove and keep.
- */
 export function planMergeRelease(now = Date.now()): ReleasePlan {
   const plan: ReleasePlan = { items: [], users: new Map(), kept: [] };
   if (!loadConfig().limits.releaseOnMerge) return plan;
@@ -164,9 +140,7 @@ export function planMergeRelease(now = Date.now()): ReleasePlan {
     return ownerOf.get(id)!;
   };
 
-  // Candidate owners, each with the PR and the chain it was reached through.
   const candidates = new Map<string, { pr: MergedPr; chain: Set<string> }>();
-  // A dispatch with several PRs keeps its worktree while one of them is open.
   const openSibling = (id: string): boolean => {
     const k = all.get(id);
     const urls = k ? dispatchPrUrls(readEvidence(id, k.lane)) : [];
@@ -204,7 +178,6 @@ export function planMergeRelease(now = Date.now()): ReleasePlan {
 
   const fetched = new Map<string, boolean>();
   for (const { o, c, from } of ordered) {
-    // Every user of the worktree, and every dispatch in the chain, finished.
     const users = [...all.values()].filter((k) => k.id === o || owner(k.id) === o);
     if (usage.live.has(o)) continue;
     if (![...c.chain].every((id) => finished(all.get(id))) || !users.every((k) => finished(k))) continue;
@@ -221,11 +194,6 @@ export function planMergeRelease(now = Date.now()): ReleasePlan {
   return plan;
 }
 
-/**
- * Run one release pass: remove the planned worktrees through the cull's
- * removal path, record the release in each user's evidence, and update the
- * kept list. Returns the released owner ids.
- */
 export function runMergeRelease(now = Date.now()): { released: string[]; kept: KeptWorktree[] } {
   const plan = planMergeRelease(now);
   const at = new Date(now).toISOString();
@@ -236,7 +204,6 @@ export function runMergeRelease(now = Date.now()): { released: string[]; kept: K
     released.push(item.id);
     for (const k of plan.users.get(item.id) ?? []) mergeEvidence(k.id, k.lane, { worktreeReleased: at });
   }
-  // Keep entries this pass did not re-check; replace the ones it did.
   const checked = new Set([...plan.kept.map((k) => k.id), ...released]);
   const kept = [...readKeptWorktrees().filter((k) => !checked.has(k.id)), ...plan.kept];
   writeKeptWorktrees(kept);

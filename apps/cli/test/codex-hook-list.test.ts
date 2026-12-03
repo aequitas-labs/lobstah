@@ -22,7 +22,6 @@ const COMMANDS: Record<string, string> = {
   session_end: 'lobstah hook session-end',
 };
 
-/** What Codex 0.166 reports: a two-part hash for every lobstah plugin hook. */
 const listing = (fields: Partial<CodexListedHook> = {}): CodexHookList =>
   new Map(Object.entries(COMMANDS).map(([event, command]) => [pluginKey(event), { key: pluginKey(event), command, currentHash: `${HOOK_HASH}/${CONTENT_HASH}`, trustStatus: 'modified', ...fields }]));
 
@@ -129,7 +128,6 @@ describe.skipIf(process.platform === 'win32')('asking Codex over its own protoco
 
   it('keeps stdin open until the reply, because the real server exits when stdin closes', async () => {
     const reply = JSON.stringify({ id: 2, result: { data: [{ hooks: [] }] } });
-    // Like the real server: it answers a moment later, and exits first if stdin closes.
     fakeCodex(`read -r a; read -r b; read -r c; (/bin/sleep 0.3; printf '%s\\n' '${reply}') & while read -r d; do :; done; exit 0`);
     expect((await listCodexHooks(cwd))?.size).toBe(0);
   });

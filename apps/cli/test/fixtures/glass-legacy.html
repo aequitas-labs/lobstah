@@ -3,11 +3,9 @@
 <link rel="icon" type="image/png" href="/icon.png">
 <style>
 :root{--bg:#0e1116;--card:#161b22;--line:#2b3240;--fg:#dbe2ea;--dim:#8b96a5;--ok:#4fc17c;--warn:#e2b93d;--bad:#e26d5c;--link:#6cb2e2;
- /* GitHub's dark-mode PR state colors (light: merged #8250df, open #1f883d, draft #6e7781, closed #cf222e) */
  --pr-merged:#8957e5;--pr-merged-fg:#ab7df8;--pr-open:#238636;--pr-draft:#6e7681;--pr-closed:#da3633}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;padding-block:14px;padding-inline:16px;
- /* sticky footer: a full-height column whose active tab grows, so the footer sits at the viewport bottom on short pages */
  display:flex;flex-direction:column;min-height:100vh}
 h1{font-size:15px;margin:0 0 10px}h1 .dim{color:var(--dim);font-weight:normal}
 h2{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;margin:20px 0 6px}
@@ -44,7 +42,6 @@ td.grow{white-space:normal;word-break:break-word;min-width:140px}
 th{color:var(--dim);font-weight:normal;border-top:none;font-size:11px}
 tr.rowhead{cursor:pointer}tr.rowhead:hover{background:#1c2330}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:12px}
-/* One card style for every tab: even inner padding, and a top row whose badge never touches the id or the edge. */
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;cursor:pointer;min-width:0}
 .card:hover{border-color:#3a455a}
 .card .top{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:22px}
@@ -133,18 +130,11 @@ a.lob{color:inherit}
 const esc=(s)=>String(s??'').replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const age=(iso)=>{if(!iso)return '';const s=Math.max(0,(Date.now()-Date.parse(iso))/1000);
  if(s<90)return Math.round(s)+'s';if(s<5400)return Math.round(s/60)+'m';if(s<172800)return (s/3600).toFixed(1)+'h';return Math.round(s/86400)+'d'};
-// Ages tick in place (refreshAges) so a quiet section never needs a rewrite.
 const ageEl=(iso)=>'<span data-age="'+esc(iso)+'">'+age(iso)+'</span>';
 function refreshAges(){for(const el of document.querySelectorAll('[data-age]')){const t=age(el.dataset.age);if(el.textContent!==t)el.textContent=t}}
 
-// On deck's Landed section: the newest LANDED_MAX catches (done or failed)
-// within the last LANDED_WINDOW_MS, whatever the report cursor says.
 const LANDED_MAX=8,LANDED_WINDOW_MS=86400000;
 const STALE_DAEMON_MS=90000,STALE_SEAT_MS=1800000;
-// A PR state badge's class: GitHub's state colors (.pr-merged purple,
-// .pr-open green, .pr-draft grey, .pr-closed red). An open PR whose badge
-// carries news (failed checks, changes requested, pending) keeps that tone;
-// a merge-state badge fills: conflicts in GitHub's red, behind grey.
 function prBadgeClass(b){if(!b)return 'dim';const state=b.state||'open';
  if(state==='open'&&b.merge)return 'pr-'+b.merge;
  return state==='open'&&b.tone&&b.tone!=='ok'?b.tone:'pr-'+state}
@@ -198,11 +188,7 @@ function sectionInputs(d,ui,now){
    watches:(d.watches||[]).filter(w=>!String(w.key).startsWith('pr:'))},
   notices:{list:(d.notices||[]).filter(n=>(!st.repo||!n.repo||n.repo===st.repo)&&(!st.noticeKind||n.kind===st.noticeKind)&&hasQuery(n.kind,n.text,n.repo))},
   foot:{version:d.version,repoUrl:d.repoUrl},
-  // The settings modal re-renders when a preference it shows changes.
   modal:{modal:ui.modal,item:item&&seat(item),prefs:ui.modal&&ui.modal.type==='settings'?{view:st.view,lobs:st.lobs}:undefined}}}
-// The PR modal's data: the PR, where it sits in its stack, the dispatch
-// chain (linked to their modals when still on disk), and the watch, whose
-// cursor is shown only here, never in the PRs table.
 function prModalView(d,key){
  const p=(d.prs||[]).find(x=>x.key===key);if(!p)return null;
  const s=(d.stacks||[]).find(x=>x.id===p.stackId);
@@ -215,7 +201,6 @@ function prModalView(d,key){
    nextMergeable:!!p.nextMergeable,blockedBy:p.blockedBy}:null,
   chain,
   watch:w?{key:w.key,owner:w.owner||'',lastCheckedAt:w.lastCheckedAt||null,lastError:w.lastError||null,cursor:w.cursor}:null}}
-// What the PRs table says about a watch: a short state, never the cursor.
 function watchState(w){return w?{text:'watching',at:w.lastCheckedAt||null}:{text:'no watch',at:null}}
 function hashInputs(inputs){const out={};
  for(const k of Object.keys(inputs))out[k]=hashStr(stableStringify(inputs[k]));
@@ -226,7 +211,6 @@ const open=new Set();
 let modal=null;
 let st={view:'table',lane:'',repo:'',verb:'',q:'',lobs:true,chain:false,noticeKind:''};
 try{Object.assign(st,JSON.parse(localStorage.getItem('spyglass')||'{}'))}catch(e){}
-// A stored value this page doesn't understand falls back to the default.
 if(st.view!=='table'&&st.view!=='cards')st.view='table';
 st.lobs=st.lobs!==false;
 const save=()=>{try{localStorage.setItem('spyglass',JSON.stringify(st))}catch(e){}};
@@ -273,7 +257,6 @@ function dispatchCards(list){if(!list.length)return '<div class="empty">no dispa
   +'<div class="meta">'+esc(x.repo)+' · '+x.lane+' '+x.bucket+' · '+ageEl(x.verbAt)+'</div>'
   +(x.note?'<div class="note">'+esc(x.note)+'</div>':'')
   +'<div class="foot">'+addrCell(x)+' '+prCell(x)+'</div></div>'}).join('')+'</div>'}
-// Attention kinds (tend's contract): the short label shown in lobs, the pet, and the table.
 const KIND_LABEL={'pr:draft':'draft','pr:review':'review','pr:checks':'checks','pr:conflict':'conflicts','pr:ready':'ready',landed:'landed',watch:'watch'};
 const KIND_TONE={'pr:review':'bad','pr:checks':'bad','pr:conflict':'pr-conflicts','pr:ready':'ok','pr:draft':'dim',watch:'warn'};
 const kindLabel=(k)=>KIND_LABEL[k]||'';
@@ -281,8 +264,6 @@ function kindCell(x){
  if(x.kind==='question')return '<span class="v-'+x.verb+'">'+x.verb+'</span>';
  const tone=x.kind==='landed'?(x.verb==='failed'?'bad':'ok'):(KIND_TONE[x.kind]||'dim');
  return '<span class="badge '+tone+'">'+esc(kindLabel(x.kind)||x.kind)+'</span>'+(x.kind==='landed'?' <span class="dim">'+esc(x.verb)+'</span>':'')}
-// On deck's dispatch, trap, and landed items follow the site-wide view.
-// Attention is always a notices table; PRs have their own stack presentation.
 function deckItem(it,view){
  const badge=it.badge?'<span class="badge '+esc(it.badge.tone||'dim')+'">'+esc(it.badge.text)+'</span>':'';
  const click=it.open?' onclick="'+it.open+'"':'';
@@ -373,7 +354,6 @@ function renderModal(d){
  if(!item){modal=null;ov.classList.remove('open');return}
  let html='';
  if(modal.type==='settings'){
-  // Per-browser preferences (localStorage, save()); the kinds line is read-only config.
   const seg=(name,opts,cur)=>'<span class="seg">'+opts.map(([v,l])=>'<button class="'+(v===cur?'on':'')+'" onclick="'+name+'(\''+v+'\')">'+l+'</button>').join('')+'</span>';
   html='<span class="x" onclick="closeModal()">×</span><h3>⚙ settings <span class="dim" style="font-weight:normal">· this browser only</span></h3>'
    +'<div class="settings">'
@@ -435,12 +415,10 @@ function renderModal(d){
    +(t.catches.length?t.catches.map(c=>'<div class="catch"><div class="hdr"><b>'+esc(c.id.slice(0,8))+'</b><span class="badge v-'+c.verb+'">'+c.verb+'</span><span class="dim">'+ageEl(c.verbAt)+'</span>'+prCell(c)+'</div>'
      +'<div class="loglines">'+c.log.map(e=>esc(e.at)+'  '+esc(e.verb)+(e.note?'  '+esc(e.note):'')).join('\n')+'</div></div>').join(''):'<div class="empty">none yet</div>');
  }
- // The overlay is the scroll container; keep the reader's place across a rebuild.
  const top=ov.scrollTop,boxTop=box.scrollTop;
  box.innerHTML=html;ov.classList.add('open');
  ov.scrollTop=top;box.scrollTop=boxTop;
 }
-// Rewrite one section, keeping any horizontal/vertical scroll inside it.
 function setHTML(id,html){const el=document.getElementById(id);
  const sc=[...el.querySelectorAll('.wrap')].map(w=>[w.scrollLeft,w.scrollTop]);
  el.innerHTML=html;
@@ -449,8 +427,6 @@ const setText=(el,t)=>{if(el.textContent!==t)el.textContent=t};
 const TABS=GLASS_TABS;
 const activeTab=()=>tabFromHash(location.hash);
 let hashes={};
-// Render only what changed: each section is keyed on a hash of its inputs,
-// so a quiet tick touches nothing but ticking ages and the clock.
 function render(d){
  const inp=sectionInputs(d,{st,open,modal},Date.now());
  const next=hashInputs(inp);
@@ -487,7 +463,6 @@ function render(d){
  if(dirty.has('foot'))setHTML('foot',
   '🦞✨ lobstah v'+esc(d.version)+' · <a href="'+esc(d.repoUrl)+'" target="_blank">'+esc(d.repoUrl.replace('https://github.com/',''))+'</a>');
  renderLobs(d.attention||[]);
- // The open modal is rebuilt only when its own item (or which one) changed.
  if(dirty.has('modal'))renderModal(d);
  refreshAges();
 }
@@ -500,7 +475,6 @@ let lobKey='';
 function lobItems(att, opts) {
     if (!opts.lobs)
         return [];
-    // The same labels the attention table and the desktop pet use.
     const labels = {
         'pr:draft': 'draft',
         'pr:review': 'review',
@@ -535,23 +509,16 @@ function lobItems(att, opts) {
         items[3] = { ...items[3], text: '…and ' + extra + ' more — see attention', label: '' };
     return items;
 }
-// Per-browser lob hides: {itemKey: stateHash}. localStorage only, guarded like st.
 let lobHidden={};
 try{lobHidden=JSON.parse(localStorage.getItem('spyglass-lob-hidden')||'{}')||{}}catch(e){lobHidden={}}
 window.hideLob=(key,hash)=>{lobHidden[key]=hash;try{localStorage.setItem('spyglass-lob-hidden',JSON.stringify(lobHidden))}catch(e){}lobKey='';setTimeout(()=>tick(true),0)};
 const hideCall=(it)=>it.hideKey?"hideLob("+esc(JSON.stringify(it.hideKey)).replace(/'/g,'&#39;')+","+esc(JSON.stringify(it.hideHash))+");":'';
 function renderLobs(att){
- // st.lobs gates the lobs; acked items (the pet's shared ack) and lobs this
- // browser already clicked (hidden by item key + state hash) don't walk; a
- // new state re-shows them. lobItems (glass-lobs.ts) makes that decision;
- // the glass writes nothing to lobstah — the hide is localStorage.
  const items=lobItems(att,{lobs:st.lobs,hidden:lobHidden,preview:new URLSearchParams(location.search).has('lob'),
   previewClick:last&&last.helms.length?"showModal('helm','"+last.helms[0].grounds+"')":''});
  const key=items.map(i=>i.key).join('|')+(spriteOk===null?'?':spriteOk?'s':'e');
  if(key===lobKey)return;
  lobKey=key;
- // A PR lob is a plain link out (read-only: the glass opens, never acts);
- // a question lob opens its dispatch modal.
  document.getElementById('lobs').innerHTML=items.map((it,i)=>{
   const style='animation-duration:'+(((innerWidth+180)/(100+i*12)).toFixed(1))+'s;animation-delay:-'+((i*9)%14)+'s';
   const body='<div class="bub">'+(it.label?'<span class="badge dim">'+esc(it.label)+'</span> ':'')+'<span>'+esc(it.text.length>48?it.text.slice(0,47)+'…':it.text)+'</span></div>'
@@ -566,9 +533,6 @@ window.showModal=(type,key)=>{modal={type,key};tick(true)};
 window.closeModal=()=>{modal=null;if(hashes)hashes.modal=null;document.getElementById('overlay').classList.remove('open')};
 document.getElementById('overlay').addEventListener('click',(e)=>{if(e.target.id==='overlay')closeModal()});
 document.addEventListener('keydown',(e)=>{if(e.key==='Escape')closeModal()});
-// ⚙ opens the settings modal — the same overlay as every other modal (Escape
-// and click-outside close it). Its two preferences are this browser's own:
-// localStorage via save(); view applies to every tab.
 document.getElementById('gearbtn').addEventListener('click',()=>showModal('settings','browser'));
 window.setView=(v)=>{if(v!=='table'&&v!=='cards')return;st.view=v;save();tick(true)};
 window.setLobs=(v)=>{st.lobs=v==='on';save();lobKey='';tick(true)};
@@ -582,7 +546,6 @@ q.addEventListener('input',()=>{st.q=q.value;save();tick(true)});
 window.addEventListener('hashchange',()=>tick(true));
 let last,inflight=false,timer=null;
 const setStale=(on)=>{const el=document.getElementById('stale');const v=on?'inline':'none';if(el.style.display!==v)el.style.display=v};
-// User-driven ticks render synchronously from last; polls fetch one at a time.
 async function tick(rerender){
  if(rerender&&last){render(last);return}
  if(inflight)return;

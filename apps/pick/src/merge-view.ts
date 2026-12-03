@@ -27,10 +27,6 @@ export function writeMergeView(view: MergeView): void {
 
 const RECENT_RETENTION_MS = 48 * 3600_000;
 
-/**
- * Fold this tick's observation into the persisted view: replace the open set,
- * and record a disposition for every PR that left it since last tick.
- */
 export async function recordMergeView(
   repo: string,
   open: MergeViewPr[],
@@ -43,17 +39,16 @@ export async function recordMergeView(
   for (const was of prev?.open ?? []) {
     if (stillOpen.has(was.number)) continue;
     try {
-      const d = await disposition(was.number);
-      if (d === 'open') continue; // transient listing gap — keep it out of recent, it will reappear
-      recent.push({ number: was.number, url: was.url, disposition: d, at: now.toISOString() });
+      const leftAs = await disposition(was.number);
+      const transientListingGap = leftAs === 'open';
+      if (transientListingGap) continue;
+      recent.push({ number: was.number, url: was.url, disposition: leftAs, at: now.toISOString() });
     } catch {
-      // forge blip: skip; next tick retries the disposition
     }
   }
   writeMergeView({ updatedAt: now.toISOString(), repo, open, recent });
 }
 
-/** The pickup mapping (tracker key → dispatch), read-only, for status views. */
 export function readPickupMap(): Record<string, { uuid: string; kind: string; lastReported?: string }> {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(lobstahHome(), 'pickup', 'state.json'), 'utf8')) as {

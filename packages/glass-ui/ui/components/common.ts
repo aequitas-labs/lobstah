@@ -24,19 +24,14 @@ import { Button } from './button.js';
 import { Dialog } from './dialog.js';
 import { ITEM_ICON } from './icons.js';
 
-/** Shared pieces every section renders with: ages, tables, copyable commands, PR and kind badges. */
-
 export { ageText };
 
-/** An age ("3m"), recomputed each render; unchanged text leaves the node alone. */
 export const Age = (iso: string | undefined | null) => html`<span data-age=${iso ?? ''} title=${iso || undefined}>${ageText(iso)}</span>`;
 
-/** The same pass age beside goals and todos, recomputed when the glass refreshes. */
 export function lastPassText(at: string | undefined): string {
   return at ? `last pass ${Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 60000))} min ago` : 'No pass recorded';
 }
 
-/** The shared harness tooltip, also used by buoy links and status controls on hover, focus or tap. */
 export function HoverInfo({
   text,
   label = text,
@@ -79,7 +74,6 @@ export function HoverInfo({
 
 type WorkerInfo = { harness?: string | null; model?: string | null; config?: WorkerConfig; observedAt?: string };
 
-/** Only the existing harness indicator at rest; model/effort on hover or focus. */
 export function Harness({
   worker,
   label,
@@ -91,7 +85,6 @@ export function Harness({
   label?: Children;
   cls?: string;
   compact?: boolean;
-  /** Show the harness name beside its icon, with both included in its accessible name. */
   withIcon?: boolean;
 }): Children {
   const w = workerMetadata(worker);
@@ -102,7 +95,6 @@ export function Harness({
 }
 export const WorkerIndicator = (x: Pick<GlassDispatchSummary, 'worker'>) => x.worker && html`<${Harness} worker=${x.worker} />`;
 
-/** One details section in the modal, including headless launch observations. */
 export function WorkerDetails({ worker, headless = false }: { worker: WorkerInfo | WorkerMetadata; headless?: boolean }) {
   const w = workerMetadata(worker);
   return html`<section class="worker-details"><div class="sec">${headless ? 'headless worker · launch / observation' : 'worker observation'}</div><dl>
@@ -114,15 +106,12 @@ export function WorkerDetails({ worker, headless = false }: { worker: WorkerInfo
   </dl></section>`;
 }
 
-/** The activity line under a dispatch's verb and note: what it is doing now, and how long ago. Stale shows dim. */
 export const ActivityLine = (x: Pick<GlassDispatchSummary, 'activity'>) =>
   x.activity &&
   html`<div class=${'activity' + (x.activity.stale ? ' stale' : '')} title=${x.activity.stale ? 'no activity past the wedge threshold' : x.activity.kind}>${x.activity.stale ? 'stale · ' : ''}${LinkedText(x.activity.summary)} · ${Age(x.activity.at)} ago</div>`;
 
-/** An http(s) link, or undefined: the page never renders any other scheme as a link. */
 const safeHref = (u: string | undefined): string | undefined => (u && /^https?:\/\//i.test(u) ? u : undefined);
 
-/** `paused: waiting on review · 12m · <link>`: what the worker waits on outside lobstah, and for how long. */
 export const WaitingLine = (x: Pick<GlassDispatchSummary, 'waiting' | 'verb'>, ago = false) => {
   const w = x.waiting;
   if (!w) return undefined;
@@ -138,34 +127,24 @@ export const WaitingLine = (x: Pick<GlassDispatchSummary, 'waiting' | 'verb'>, a
   }</div>`;
 };
 
-/**
- * A card badge of up to this many characters always shows whole. A longer one
- * carries the `long` class, may truncate with an ellipsis once the title has
- * reached its minimum, and keeps its full text in its title attribute.
- */
 export const BADGE_WHOLE_CHARS = 12;
 const longBadge = (text: string | undefined): boolean => text !== undefined && text.length > BADGE_WHOLE_CHARS;
 export const badgeTitle = (text: string | undefined): string | undefined => (longBadge(text) ? text : undefined);
-/** ' long' for a badge that may truncate, else ''. */
 export const badgeLong = (text: string | undefined): string => (longBadge(text) ? ' long' : '');
 
-/** A click handler that opens a modal (and never bubbles to a row that opens another). */
 export const opener = (type: ModalType, key: string) => () => showModal(type, key);
 export const stop = (e: Event) => e.stopPropagation();
 
-/** This device can use a copied command. A phone can't, and off the machine an unknown device isn't assumed to. */
 export function viewerHasTerminal(): boolean {
   const viewer = getState().snapshot?.viewer;
   return !!viewer && (viewer.onMachine ? viewer.device !== 'phone' : viewer.device === 'desktop');
 }
 
-/** Session links open an app on the trap's machine, so they only work for a viewer there. */
 export function sessionLinkOpens(): boolean {
   const viewer = getState().snapshot?.viewer;
   return !!viewer?.onMachine && viewer.device !== 'phone';
 }
 
-/** The configured app-start action, sized and spaced like the other decision controls. */
 export function DesktopStartAction({ url, decision = false }: { url: string; decision?: boolean }): Children {
   return html`<div class="desktop-start" onClick=${stop}>
     ${
@@ -177,13 +156,11 @@ export function DesktopStartAction({ url, decision = false }: { url: string; dec
   </div>`;
 }
 
-/** The notice for a page whose actions the server refuses: off the machine, with no way to write. A hosted glass writes from anywhere. */
 export function readOnlyNotice(): Children {
   const snapshot = getState().snapshot;
   return snapshot?.viewer?.onMachine === false && !snapshot.focusToken && html`<div class="dim">${READ_ONLY_REASON}</div>`;
 }
 
-/** What the live link does, said once in the modal: which client takes it depends on the device. */
 export function liveLinkNote(t: GlassTrap): Children {
   if (t.live && t.sessionWriters)
     return html`<div class="bad">Processes ${t.sessionWriters.join(' and ')} both hold this session, so its live link is hidden. End one to get it back</div>`;
@@ -194,28 +171,13 @@ export function liveLinkNote(t: GlassTrap): Children {
   );
 }
 
-/**
- * One way to open a trap from this page, best first. A row shows only the
- * first as its one ↗ Open; the trap modal lists them all, each under its own
- * label.
- */
 export interface TrapRoute {
   kind: 'raise' | 'live' | 'link';
-  /** The modal's button text. */
   name: string;
-  /** Where it works, beside the modal's button. */
   where: string;
-  /** The control, with the text it carries. */
   control: (text: Children) => Children;
 }
 
-/**
- * The ways this page can open a trap, best first: raise its window on this
- * Mac, open it live in Claude (any device), or its session link (an app on
- * this Mac). A desktop session's own link is the modal's session row, so it
- * isn't repeated here. Presentation only: the server refuses what a page
- * may not do.
- */
 export function trapRoutes(t: GlassTrap): TrapRoute[] {
   if (t.requested || t.starting || !t.live) return [];
   const viewer = getState().snapshot?.viewer;
@@ -257,22 +219,11 @@ export function trapRoutes(t: GlassTrap): TrapRoute[] {
   return routes;
 }
 
-/**
- * Whether this page runs on the trap's machine. A trap that names a boat
- * runs elsewhere, even when the page is on a machine of the fleet (the
- * hosted glass on one of several mirror boats).
- */
 const onThisMachine = (t: GlassTrap): boolean => !!getState().snapshot?.viewer?.onMachine && !t.boat;
 
-/** Where a live trap runs, for a page off its machine. */
 const runningOn = (t: GlassTrap): string => `Running on ${t.boat ?? getState().snapshot?.viewer?.machine ?? 'its machine'}`;
 
-/**
- * A live trap seen from a page that isn't on its machine and has no route to
- * it: where it runs, instead of a button that can't help.
- */
 function offMachineNote(t: GlassTrap): Children {
-  // Same machine by another name. The server can't accept actions at this address, but the page can point at the one it does.
   if (location.hostname === 'localhost') {
     const address = `127.0.0.1${location.port ? ':' + location.port : ''}`;
     return html`<span class="winaction"><span class="dim">Open controls need</span> <a href=${'http://' + address} onClick=${stop}>${address}</a></span>`;
@@ -280,31 +231,22 @@ function offMachineNote(t: GlassTrap): Children {
   return html`<span class="dim offmachine">${t.attachCommand && viewerHasTerminal() ? runningOn(t) : `${runningOn(t)}, only reachable from there`}</span>`;
 }
 
-/** What a live trap with no route to it says, or nothing. */
 function noRouteNote(t: GlassTrap): Children {
   const viewer = getState().snapshot?.viewer;
   if (!onThisMachine(t)) return offMachineNote(t);
   return can('focus') && !viewer!.windowFocus && !t.link ? html`<span class="dim">Window focus is not supported here</span>` : null;
 }
 
-/** The answer to the last raise of this trap's window. */
 const focusResult = (t: GlassTrap): Children => {
   const result = getState().focusResults[t.trapId];
   return result && [' ', html`<span class="dim">${result}</span>`];
 };
 
-/**
- * The one ↗ Open wherever a trap is a row (table, card, deck), or a state
- * note, or nothing. It takes the trap's best route: its window on this Mac,
- * else its live link, else its session link. Every route, and the resume
- * and attach commands, are in the trap modal.
- */
 export function windowAction(t: GlassTrap): Children {
   if (t.requested) return html`<span class="dim">Requested — no window yet</span>`;
   if (t.starting) return html`<span class="dim">${t.starting.failedAt ? 'Did not start' : 'Starting — no window yet'}</span>`;
   if (!t.live) {
     if (!(desktopSession(t) && t.link) || !sessionLinkOpens()) return null;
-    // The server focuses live traps only; a signed-off app session opens its stored link.
     return html`<span class="winaction"><${Button} class="open" href=${t.link} title="Open this session in its app" onClick=${stop}>↗ Open<//></span>`;
   }
   const [best] = trapRoutes(t);
@@ -313,7 +255,6 @@ export function windowAction(t: GlassTrap): Children {
   return html`<span class=${'winaction' + (where ? ' offmachine' : '')}>${where}${best.control('↗ Open')}${focusResult(t)}</span>`;
 }
 
-/** The trap modal's open section: every route under its label, or the row's note when there is none. */
 export function trapOpenRoutes(t: GlassTrap): Children {
   const routes = trapRoutes(t);
   if (!routes.length) return windowAction(t) ?? html`<span class="dim">Signed off — no window</span>`;
@@ -331,14 +272,12 @@ export function Table(headers: readonly string[], rows: Children[], empty: strin
   return html`<div class="wrap"><table><tbody><tr>${headers.map((h) => html`<th>${h}</th>`)}</tr>${rows}</tbody></table></div>`;
 }
 
-/** Paging in history /data leaves out: how many are left, and whether a page is on its way. */
 export interface OlderControl {
   left: number;
   loading: boolean;
   error?: string;
 }
 
-/** `show 50 older (of 212)` under a list whose history pages in; nothing when none is left. */
 export function ShowOlder({ kind, more }: { kind: GlassOlderKind; more: OlderControl }) {
   if (!can('older') || (!more.left && !more.error)) return null;
   return html`<div class="older">${
@@ -349,7 +288,6 @@ export function ShowOlder({ kind, more }: { kind: GlassOlderKind; more: OlderCon
   }${more.error && html` <span class="bad">${more.error}</span>`}</div>`;
 }
 
-/** A command the reader copies (the glass never runs anything): click the text or ⧉. */
 function CmdRow({ text, label, href }: { text: string; label?: string; href?: string }) {
   const [copied, setCopied] = useState<'code' | 'button' | null>(null);
   const copy = (which: 'code' | 'button') => async (e: Event) => {
@@ -370,18 +308,11 @@ function CmdRow({ text, label, href }: { text: string; label?: string; href?: st
 export const cmdRow = (text: string, key?: string, label?: string, href?: string) =>
   html`<${CmdRow} key=${key} text=${text} label=${label} href=${href} />`;
 
-/**
- * How the modal offers a trap's session. A live trap never offers resume,
- * which would start a second process on a session still in use: it offers its
- * attach command or its desktop link, or nothing when neither exists or works
- * on this device.
- */
 export const trapSessionRow = (t: GlassTrap): Children => {
   if (t.live && !desktopSession(t)) return t.attachCommand && viewerHasTerminal() ? cmdRow(t.attachCommand, undefined, 'attach:') : null;
   return t.sessionId || (t.link && desktopSession(t)) ? resumeRow(t, 'resume:') : null;
 };
 
-/** A session's resume row; `label` names it where it sits among other routes (the trap modal). */
 export const resumeRow = (session: ResumeSession, label?: string): Children => {
   if (desktopSession(session)) {
     if (!sessionLinkOpens()) return null;
@@ -394,7 +325,6 @@ export const resumeRow = (session: ResumeSession, label?: string): Children => {
   return command ? cmdRow(command, undefined, label) : html`<span class="dim">Resume command unavailable</span>`;
 };
 
-/** A clickable image that opens in the in-page overlay. */
 export const ImageThumb = (src: string, name: string, cls = 'thumb') =>
   html`<button
     type="button"
@@ -408,11 +338,6 @@ export const ImageThumb = (src: string, name: string, cls = 'thumb') =>
     <img src=${src} alt=${name} loading="lazy" />
   </button>`;
 
-/**
- * Attachment rows: name, type, size, and the path to copy. With `fileUrl`
- * (where the glass serves this list's files), an image also shows a thumb
- * that opens in the overlay.
- */
 export const attachmentRows = (items: readonly Attachment[], fileUrl?: (name: string) => string) =>
   items.map((a) => [
     html`<div class="sub">${a.name} · ${a.type} · ${a.bytes} bytes</div>`,
@@ -420,40 +345,31 @@ export const attachmentRows = (items: readonly Attachment[], fileUrl?: (name: st
     cmdRow(a.path),
   ]);
 
-/** A `wt:<id>` address in free text. */
 const TRAP_ADDRESS = /\bwt:([a-z0-9][a-z0-9-]*)/g;
 
-/** The trap's name from the snapshot (the live registration's, else the name registry's), if known. */
 const knownTrapName = (trapId: string): string | undefined =>
   getState().snapshot?.trapNames?.[trapId] ?? getState().snapshot?.traps.find((trap) => trap.trapId === trapId)?.name;
 
-/** Text with each `wt:<id>` shown by the trap's name; `wt:<id>` stays where no name is known. */
 export const namedText = (text: string): string =>
   text.replace(TRAP_ADDRESS, (whole: string, id: string, at: number) => {
     const name = knownTrapName(id);
     return name && !labelled(text, at, whole.length, name) ? name : whole;
   });
 
-/** The address at `at` already sits in its label, `<name> (wt:<id>)`: the name is shown. */
 const labelled = (text: string, at: number, length: number, name: string): boolean =>
   text.slice(Math.max(0, at - name.length - 2), at) === `${name} (` && text[at + length] === ')';
 
-/** The trap's own name leads glass labels; its address is the fallback when no name is known. */
 export function trapDisplayName(trap: Pick<GlassTrap, 'trapId' | 'name' | 'label'>): string {
   return trap.name ?? knownTrapName(trap.trapId) ?? trap.label?.replace(/\s*\(wt:[^)]+\)$/, '') ?? `wt:${trap.trapId}`;
 }
 
-/** The repo or configured profile belongs below the trap name, never in its title. */
 export function trapScope(trap: Pick<GlassTrap, 'repo' | 'configured'>): string {
   return trap.configured ? `trap:${trap.configured.profile} · ${trap.configured.grounds}` : (trap.repo ?? '');
 }
 
-/** The mark before a trap's name everywhere but the trap's own card, as the trap modal and deck show it. */
 export const TRAP_MARK = '🪤';
-/** A repo, as every card names it: the Octicon repo icon (RepoIcon), then its name as the text. */
 export const RepoName = (repo: string): Children => html`<span class="reponame">${RepoIcon}${repo}</span>`;
 
-/** A trap shown by name, its full `wt:<id>` in the title. A click opens the trap's modal. A card puts TRAP_MARK before it. */
 export function TrapName(trapId: string): Children {
   const address = 'wt:' + trapId;
   const name = knownTrapName(trapId) ?? address;
@@ -466,35 +382,23 @@ export function TrapName(trapId: string): Children {
   return html`<a class="trapname" href="#traps" title=${address} onClick=${open}>${name}</a>`;
 }
 
-/** A dispatch verb as a card's status word: lowercase, spaced ("needs decision"). */
 export const verbWord = (verb: string): string => verb.replace(/-/g, ' ');
 
-/**
- * A dispatch verb's tone, one meaning everywhere: amber working, blue needs a
- * decision, red blocked or failed, grey paused, green done, grey queued or unknown.
- */
 export function verbTone(verb: string): VerbTone {
   if (verb === 'limited') return 'bad';
   return isIconVerb(verb) ? VERB_TONE[verb] : 'dim';
 }
 
-/**
- * A dispatch's state for its card: its verb's icon in a pill, named with the
- * verb, how long it has been in it, and what it waits on. Queued, limited
- * and unknown dispatches use their own icons.
- */
 export function verbState(verb: string, at?: string, waitingOn?: string): CardState {
   const icon = isIconVerb(verb) ? html`<${VerbIcon} verb=${verb} at=${at} waitingOn=${waitingOn} />` : undefined;
   return { word: verbWord(verb), tone: verbTone(verb), mark: 'chip', icon };
 }
 
-/** verbState on its own, for a deck row: the icon, else the word in a chip. */
 export function VerbChip(verb: string, at?: string, waitingOn?: string): Children {
   const s = verbState(verb, at, waitingOn);
   return s.icon ?? html`<span class=${'gchip ' + s.tone}>${s.word}</span>`;
 }
 
-/** A dispatch's context line: 📁 its repo, 🪤 the trap that has it, and how long ago it last moved. */
 export function dispatchContext(repo: string | undefined, trap: string | undefined, at?: string): Children {
   const parts: Children[] = [repo && RepoName(repo), trap && [`${TRAP_MARK} `, WorkerAddress(trap)], at && [Age(at), ' ago']].filter(
     Boolean,
@@ -502,17 +406,11 @@ export function dispatchContext(repo: string | undefined, trap: string | undefin
   return parts.flatMap((p, i) => (i ? [' · ', p] : [p]));
 }
 
-/** A worker address: a `wt:<id>` shows as TrapName; any other address shows as it is. */
 export const WorkerAddress = (address: string): Children => {
   const m = /^wt:([a-z0-9][a-z0-9-]*)$/.exec(address);
   return m ? TrapName(m[1]!) : address;
 };
 
-/**
- * Free text with each `wt:<id>` shown as TrapName and each bare http(s) URL
- * as a link (LinkedText's rules). Past `max` shown characters it is cut with
- * an ellipsis, counting names as shown; a cut URL still links to all of it.
- */
 export function NamedText(text: string, max = Infinity): Children[] {
   const parts: Array<{ text: string; trapId?: string; url?: string }> = [];
   for (const seg of linkParts(text)) {
@@ -544,11 +442,9 @@ export function NamedText(text: string, max = Infinity): Children[] {
   return out;
 }
 
-/** A dispatch's status log, one line per entry, each trap shown by name that opens its modal. */
 export const LogLines = (x: Pick<GlassDispatch, 'log'>): Children[] =>
   x.log.flatMap((e, i) => [i ? '\n' : '', e.at + '  ' + e.verb, ...(e.note ? ['  ', ...NamedText(e.note)] : [])]);
 
-/** Whether a dispatch modal's item has its detail: the brief, log, and full evidence. */
 export const hasDetail = (x: GlassDispatchSummary | GlassDispatch): x is GlassDispatch => 'brief' in x;
 
 export function detailBody(x: GlassDispatchSummary | GlassDispatch, detail?: DispatchDetail | null) {
@@ -564,9 +460,6 @@ export function detailBody(x: GlassDispatchSummary | GlassDispatch, detail?: Dis
     .filter(Boolean)
     .join('\n');
   const head = html`${x.waiting && [html`<div class="sec">waiting</div>`, WaitingLine(x)]}${x.activity && [html`<div class="sec">activity</div>`, ActivityLine(x)]}${progress && [html`<div class="sec">progress</div>`, html`<pre>${LinkedText(progress)}</pre>`]}`;
-  // The brief, log, inbox, and evidence come with the detail, fetched when the modal opens.
-  // Worker fields have a single labeled section above; don't repeat them in
-  // the raw evidence dump. Leave all other evidence intact.
   const evidence: Record<string, unknown> | undefined = x.evidence && { ...x.evidence };
   if (evidence?.worker) {
     delete evidence.worker;
@@ -607,11 +500,6 @@ export function addrCell(x: GlassDispatchSummary) {
   return x.claimedBy ? WorkerAddress(x.claimedBy) : '';
 }
 
-/**
- * The PR a dispatch leads with (prHead): the current work's PR and how many
- * more are open. None while it builds a new PR after an earlier one ended;
- * its modal keeps the whole PR list.
- */
 export function prHeadCell(x: GlassDispatchSummary) {
   const h = x.prHead;
   if (!h) return '';
@@ -627,7 +515,6 @@ export function prHeadCell(x: GlassDispatchSummary) {
 }
 
 export function prCell(x: GlassDispatchSummary) {
-  // Several PRs: each in stack order with its own state; one not yet observed shows none.
   if (x.prList && x.prList.length > 1) {
     return [
       x.prList.map((p, i) => [
@@ -655,7 +542,6 @@ export function prCell(x: GlassDispatchSummary) {
   ];
 }
 
-// Attention kinds (tend's contract): the short label shown in lobs, the pet, and the table.
 export const KIND_LABEL: Record<string, string> = {
   'pr:draft': 'draft',
   'pr:review': 'review',
@@ -692,14 +578,11 @@ export const prLink = (p: Pick<GlassPr, 'url' | 'number'>) =>
 
 export const reviewLink = (url: string) => prReviewUrl(url, getState().snapshot?.reviewTools);
 
-/** A PR card's name: the number bold, then the title; the number alone when there is no title. */
 export const prName = (p: Pick<GlassPr, 'number' | 'title'>) =>
   html`<span class="prname" title=${p.title || undefined}><b>#${p.number}</b>${p.title && [' ', LinkedText(p.title)]}</span>`;
 
-/** What a stack is about, as its heading's lead; nothing when it has no title. */
 export const stackTitle = (s: GlassStack) => s.title && [html`<b class="stacktitle">${LinkedText(s.title)}</b>`, ' '];
 
-/** A stack's numbers, `#98 → #101`, each carrying its PR's title as a title attribute. `bold` marks one number. */
 export function stackNumbers(numbers: number[], titles: Map<number, string | undefined>, bold?: number) {
   return numbers.flatMap((n, i) => {
     const t = titles.get(n) || undefined;
@@ -777,7 +660,6 @@ export function trapRow(t: GlassTrap): TrapRowView {
   };
 }
 
-/** A trap's state: starting, start failed, signed off, idle (listening or not), parked on a wait, or working a catch. */
 type TrapState =
   | { kind: 'limited'; reason: string; resetAt?: string }
   | { kind: 'requested'; helmOn: boolean }
@@ -803,11 +685,6 @@ function trapState(t: GlassTrap): TrapState {
   return { kind: 'working', current };
 }
 
-/**
- * The state dot's tone, as a dispatch's verb is colored: amber working or
- * starting, green idle and listening, red start failed, and grey parked (a
- * turn in the heavy line too), not listening, signed off or requested.
- */
 export function trapDotTone(t: GlassTrap): 'ok' | 'warn' | 'bad' | 'dim' {
   const s = trapState(t);
   if (s.kind === 'limited') return 'bad';
@@ -817,13 +694,11 @@ export function trapDotTone(t: GlassTrap): 'ok' | 'warn' | 'bad' | 'dim' {
   return 'dim';
 }
 
-/** A trap's state for its card's chip: one lowercase word, in the state dot's tone. */
 export function trapStatus(t: GlassTrap): { word: string; tone: 'ok' | 'warn' | 'bad' | 'dim' } {
   const s = trapState(t);
   return { word: s.kind === 'parked' ? 'waiting' : s.kind, tone: trapDotTone(t) };
 }
 
-/** What a trap is doing now, without its state word: its card's third line. */
 export function trapWork(t: GlassTrap): Children {
   const s = trapState(t);
   if (s.kind === 'limited')
@@ -843,7 +718,6 @@ export function trapWork(t: GlassTrap): Children {
   ];
 }
 
-/** trapWork as plain text: the hover title of its line. */
 export function trapWorkText(t: GlassTrap): string {
   const s = trapState(t);
   if (s.kind === 'limited') return `${s.reason}${s.resetAt ? ` · resets ${s.resetAt}` : ''}`;
@@ -860,16 +734,10 @@ export function trapWorkText(t: GlassTrap): string {
     .join(' · ');
 }
 
-/** The boat a trap runs on: its own, or this page's machine. */
 export function trapBoat(t: GlassTrap): string | undefined {
   return t.boat ?? getState().snapshot?.viewer?.machine;
 }
 
-/**
- * A trap card's ↗ Open: the trap's best route, or nothing. Unlike
- * windowAction it never shows a note in place of the button; the card's
- * boat line already says where the trap runs, and the modal has every route.
- */
 export function trapOpen(t: GlassTrap, label: Children = '↗ Open'): Children {
   if (t.requested || t.starting) return null;
   if (!t.live) {
@@ -881,7 +749,6 @@ export function trapOpen(t: GlassTrap, label: Children = '↗ Open'): Children {
   return html`<span class="winaction gopenbtn">${best.control(label)}${focusResult(t)}</span>`;
 }
 
-/** A trap's or worker's place in the heavy line: `in line, 1st`, `running, 6m`, `over limit`. */
 export function heavyPlace(match: { trap?: string; dispatch?: string }): string | undefined {
   const tickets = getState().snapshot?.heavy?.tickets ?? [];
   const t = tickets.find((x) => (match.dispatch && x.dispatch === match.dispatch) || (match.trap && x.trap === match.trap));
@@ -895,9 +762,9 @@ const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ([
 const minutesSince = (iso?: string) => (iso ? Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60_000)) : 0);
 
 const parkedText = (c: GlassDispatchSummary) => (c.waiting ? `waiting on ${c.waiting.on}` : c.note || 'waiting');
-const workTitle = (c: GlassDispatchSummary) => c.title.slice(0, 40) || '(no title)';
+const WORK_TITLE_MAX = 40;
+const workTitle = (c: GlassDispatchSummary) => c.title.slice(0, WORK_TITLE_MAX) || '(no title)';
 
-/** One current activity line for deck and traps tab, from the shared snapshot, led by the state dot. */
 export function trapNow(t: GlassTrap): Children {
   const s = trapState(t);
   const dot = html`<span class=${'dot trapdot ' + trapDotTone(t)}></span>`;
@@ -929,16 +796,13 @@ export function trapNow(t: GlassTrap): Children {
 const requestedText = (t: GlassTrap, helmOn: boolean): string =>
   `requested · ${t.repo ?? ''} · ${t.harness ?? ''} · ${helmOn ? 'waiting for the helm' : 'waiting for a helm'}`;
 
-/** A reserved trap's start commands, each copyable: the way to start it by hand. Only a starting card has them. */
 export function startCommands(t: GlassTrap): Children {
   const commands = t.starting?.commands;
   if (!commands?.length) return null;
   return html`<div class="startcmds" onClick=${stop}><div class="dim">start it: run one in a terminal</div>${commands.map((c) => cmdRow(c.command, c.harness))}</div>`;
 }
 
-/** The New trap button and its dialog: a repo and a harness, filed as a request for the helm. */
 export function NewTrap() {
-  // Constant for the page's life, so the hooks below always run in the same order.
   if (!can('trap-request')) return null;
   const d = getState().snapshot;
   const repos = d?.repoKeys ?? [];
@@ -955,7 +819,6 @@ export function NewTrap() {
     return error;
   };
   const trigger = html`<${Button} variant="icon" class="new-trap" label="New trap" onClick=${(e: Event) => (stop(e), setOpen(true), setResult(null))}>+<//>`;
-  // A modal on a desktop, a sheet on a phone (Dialog); the form's fields stack in it.
   return html`<span class="newtrap">${trigger}${
     open &&
     html`<${Dialog} title="New trap" icon=${ITEM_ICON.newTrap} onClose=${() => setOpen(false)}>
@@ -969,7 +832,6 @@ export function NewTrap() {
   }</span>`;
 }
 
-/** trapNow as plain text: the hover title of a clamped meta line. */
 export function trapNowText(t: GlassTrap): string {
   const s = trapState(t);
   if (s.kind === 'limited') return `limited · ${trapWorkText(t)}`;
@@ -990,7 +852,6 @@ export function trapNowText(t: GlassTrap): string {
     .join(' · ');
 }
 
-/** A trap's mail count, or null when it has none. */
 export function mailCell(t: GlassTrap) {
   const p = t.messages.filter((m) => m.state === 'pending').length;
   return t.messages.length ? ['✉ ' + t.messages.length, p > 0 && [' ', html`<span class="warn">(${p} pending)</span>`]] : null;

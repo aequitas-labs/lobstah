@@ -11,18 +11,16 @@ function repository(dir: string): string {
   return process.platform === 'win32' ? common.toLowerCase() : common;
 }
 
-/** Resolve by Git identity so orphaned checkouts also get their repository's policy. */
 function ignoredPaths(dir: string): string[] {
   const repos = Object.values(loadConfig().repos).filter((repo) => repo.ignoreDirty?.length);
   if (!repos.length) return [];
   const common = repository(dir);
   return repos.flatMap((repo) => {
     try { return repository(repo.path) === common ? repo.ignoreDirty! : []; }
-    catch { return []; } // An unavailable configured clone cannot identify this checkout.
+    catch { return []; }
   });
 }
 
-/** Count changes that must protect a checkout during cull and disk cleanup. Throws on unreadable Git state. */
 export function cleanupModifiedFiles(dir: string): number {
   const roots = ignoredPaths(dir).map((root) => root.replace(/\/$/, ''));
   const ignored = (file: string, untracked: boolean): boolean => {

@@ -5,7 +5,6 @@ import { loadGlass } from './glass-dom.js';
 import { FIXTURES, NOW } from './fixtures/glass-snapshots.js';
 
 it('uses the transparent lobster-and-star brand and keeps the animated sprite only on the crawler', async () => {
-  // This fixture has no asset server: both pieces must travel in the page.
   const g = await loadGlass(GLASS_PAGE, FIXTURES.empty!(), { now: NOW, search: '?lob' });
   const embedded = (name: string) => 'data:image/png;base64,' + fs.readFileSync(new URL(`../../../docs/assets/${name}`, import.meta.url)).toString('base64');
   try {

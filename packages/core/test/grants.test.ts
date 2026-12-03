@@ -101,7 +101,6 @@ describe('what a grant covers', () => {
     for (const extra of ['--dry-run=false', '--no-dry-run', '--dry-run false', '--dryRun=false', '--noDryRun', '--dry-run=true', '"--dry-run=false"']) {
       expect(grantCovers(g, bash(`${command} --outdir tmp ${extra}`)), extra).toBe(false);
     }
-    // Exact approval of an explicit command still means that exact command.
     const explicit = `${command} --no-dry-run`;
     expect(grantCovers(grant({ command: explicit, match: 'exact' }), bash(explicit))).toBe(true);
   });
@@ -133,7 +132,6 @@ describe('the ledger', () => {
     expect(g).toMatchObject({ command: 'npm publish', match: 'exact', mode: 'always', harness: 'any', by: 'local:chris', uses: 0 });
     expect(g.expiresAt).toBeUndefined();
     expect(listGrants().grants.map((x) => x.id)).toEqual([g.id]);
-    // Readable by its owner only, where the platform has POSIX modes.
     if (process.platform !== 'win32') expect(fs.statSync(path.join(grantsDir(), 'ledger.jsonl')).mode & 0o777).toBe(0o600);
   });
 
@@ -180,12 +178,10 @@ describe('the ledger', () => {
     addGrant({ command: 'npm publish', mode: 'always', by: 'glass' });
     const file = path.join(grantsDir(), 'ledger.jsonl');
     const lines = fs.readFileSync(file, 'utf8').trimEnd().split('\n');
-    // An agent widening a grant by editing the file.
     fs.writeFileSync(file, `${lines[0]}\n${lines[1]!.replace('npm publish', 'rm -rf ~')}\n`);
     expect(readLedger()).toMatchObject({ intact: false });
     expect(useGrant(bash('npm test'))).toBeUndefined();
     expect(() => addGrant({ command: 'z', mode: 'always', by: 'glass' })).toThrow(/damaged/);
-    // Removing a line breaks the chain too.
     fs.writeFileSync(file, `${lines[1]}\n`);
     expect(readLedger().intact).toBe(false);
   });
@@ -209,7 +205,6 @@ describe('always-grants follow the repo, not one worktree', () => {
   const write = (p: string, extra: Partial<GrantRequest> = {}): GrantRequest => ({ harness: 'claude', tool: 'Write', path: p, ...extra });
 
   beforeEach(() => {
-    // Real paths: git records worktrees by their resolved path (macOS's /var is /private/var; Windows' long names, not RUNNER~1).
     const base = fs.realpathSync.native(home);
     main = path.join(base, 'homebase');
     other = path.join(base, 'other');
@@ -243,7 +238,6 @@ describe('always-grants follow the repo, not one worktree', () => {
     expect(g).toMatchObject({ path: 'apps/deploy/apply.sh', repo: 'homebase' });
     for (const root of [wtA, wtB, main]) expect(grantCovers(g, write(path.join(root, 'apps/deploy/apply.sh')), roots), root).toBe(true);
     expect(grantCovers(g, write(path.join(wtB, 'apps/deploy/other.sh')), roots)).toBe(false);
-    // The same relative path in another repo is not covered.
     expect(grantCovers(g, write(path.join(other, 'apps/deploy/apply.sh')), roots)).toBe(false);
     expect(useGrant(write(path.join(wtB, 'apps/deploy/apply.sh')))?.id).toBe(g.id);
   });
@@ -302,7 +296,6 @@ describe('always-grants follow the repo, not one worktree', () => {
     expect(grantCovers(g, bash(`cd ${main}/bao/ios && bundle exec fastlane ios signing`), roots)).toBe(true);
     expect(grantCovers(g, bash(`cd ${other}/bao/ios && bundle exec fastlane ios signing`), roots)).toBe(false);
     expect(grantCovers(g, bash(`cd ${wtB}/bao/ios && bundle exec fastlane ios signing --force`), roots)).toBe(false);
-    // Spelling out the placeholder is not the granted command.
     expect(grantCovers(g, bash('cd {repo:homebase}/bao/ios && bundle exec fastlane ios signing'), roots)).toBe(false);
   });
 
@@ -321,7 +314,6 @@ describe('always-grants follow the repo, not one worktree', () => {
     expect(grantCovers(legacyMain, write(path.join(wtB, '.temp/exterior-prod/apply.sh')), roots)).toBe(true);
     const legacyCmd = grant({ command: `cd ${wtA}/bao/ios && fastlane`, match: 'exact' });
     expect(grantCovers(legacyCmd, bash(`cd ${wtB}/bao/ios && fastlane`), roots)).toBe(true);
-    // A legacy once-grant stays exact; one outside every repo too.
     expect(grantCovers({ ...legacy, mode: 'once' }, write(path.join(wtB, 'apps/deploy/apply.sh')), roots)).toBe(false);
     const gone = grant({ path: path.join(fs.realpathSync.native(home), 'worktrees', 'soak-gone', 'apps/x.sh') });
     expect(grantCovers(gone, write(path.join(wtB, 'apps/x.sh')), roots)).toBe(false);

@@ -7,7 +7,6 @@ import type { GhApi } from '../src/doctor.js';
 const REPOS = [{ key: 'web', forgeRepo: 'acme/web', trunk: 'main' }];
 const FORBIDDEN = 'Resource not accessible by integration (HTTP 403)';
 
-/** A stubbed `gh api`: each path answers, or fails with the given reason. */
 function api(answers: Record<string, string | { err: string }>): { api: GhApi; calls: string[] } {
   const calls: string[] = [];
   return {

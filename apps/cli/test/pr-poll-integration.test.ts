@@ -65,14 +65,11 @@ it('publishes changed snapshots even when another poller checked those watches j
   });
   syncPrWatches(now, { run });
   expect(readPr(ref(2).key)).toMatchObject({ headSha: 'old-head', mergeStateStatus: 'DIRTY' });
-  // A second poller consumes the old cycle immediately before the next batch.
-  // The batch has another due watch, but these two are no longer individually due.
   for (const n of [1, 2]) runWatchCheck(readWatch(ref(n).key)!, new Date(now + 44_000));
   changed = true;
   vi.setSystemTime(now + 45_000);
   syncPrWatches(now + 45_000, { run });
   expect(run).toHaveBeenCalledTimes(2);
-  // Their next checks must consume the NEW batch, never the previous snapshot.
   const merged = runWatchCheck(readWatch(ref(1).key)!, new Date(now + 89_000));
   runWatchCheck(readWatch(ref(2).key)!, new Date(now + 89_000));
   expect(readPr(ref(1).key)).toMatchObject({ state: 'MERGED', observedAt: new Date(now + 45_000).toISOString() });
@@ -142,7 +139,6 @@ it('the shipped subprocess consumes one batch for mixed owners, records a termin
       pr1: snapshot(1, merged ? 'MERGED' : 'OPEN'),
       pr2: snapshot(2, 'OPEN', merged ? 'FAILURE' : 'SUCCESS'),
     };
-    // Negative stack links are in this batch; no child gh calls are needed.
     for (const m of query.matchAll(/(link\d+):pullRequests/g)) repository[m[1]!] = { nodes: [] };
     return { status: 0, stdout: JSON.stringify({ data: { repository } }) };
   });

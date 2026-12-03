@@ -13,7 +13,6 @@ const repo = path.join(here, '..', '..', '..');
 const read = (...parts: string[]) => fs.readFileSync(path.join(repo, ...parts), 'utf8').replace(/\r\n/g, '\n');
 const json = (...parts: string[]) => JSON.parse(read(...parts));
 
-/** The words a visitor reads in the page's body: tags, styles and scripts removed. */
 function visibleText(html: string): string {
   return html
     .slice(html.indexOf('<body'))
@@ -23,7 +22,6 @@ function visibleText(html: string): string {
     .trim();
 }
 
-/** Every `lobstah …` command a document shows, in its code blocks and its code spans. */
 function lobstahCommands(doc: string): string[] {
   const found: string[] = [];
   for (const block of doc.matchAll(/```[a-z]*\n([\s\S]*?)```/g)) {
@@ -37,7 +35,6 @@ function lobstahCommands(doc: string): string[] {
   return found;
 }
 
-/** What is wrong with one command line, by the CLI's own table of commands, subverbs and flags; undefined when nothing is. */
 function wrongWith(line: string): string | undefined {
   const words = line
     .replace(/\s+#.*$/, '')
@@ -57,7 +54,6 @@ function wrongWith(line: string): string | undefined {
       if (flag.value && !word.includes('=')) i++;
       continue;
     }
-    // A plain word in first place is a subverb, where the command has any; a path or a <placeholder> is not.
     if (positionals++ === 0 && spec.subverbs && /^[a-z][a-z-]*$/.test(word) && !spec.subverbs.includes(word)) {
       return `"${name}" has no subverb ${word}`;
     }
@@ -108,7 +104,6 @@ describe('what the site gives to agents and to search', () => {
   });
 
   it('leaves what a visitor reads exactly as it was', () => {
-    // The page's words as they stood before the metadata was added. Change this file only when the page's copy is meant to change.
     const before = read('apps', 'site', 'test', 'visible-text.txt').trim();
     expect(visibleText(plain.html)).toBe(before);
     expect(visibleText(placed.html)).toBe(before);
@@ -121,7 +116,6 @@ describe('what the site gives to agents and to search', () => {
     expect(commands.length).toBeGreaterThan(15);
     expect(commands.map((c) => [c, wrongWith(c)]).filter(([, wrong]) => wrong)).toEqual([]);
 
-    // Skills: /lobstah:<skill> is Claude Code's, $lobstah:<skill> is Codex's.
     const skills = [...guides.matchAll(/([/$])lobstah:([a-z]+)/g)];
     expect(skills.length).toBeGreaterThan(3);
     for (const [, sigil, skill] of skills) {
@@ -129,7 +123,6 @@ describe('what the site gives to agents and to search', () => {
       expect(fs.existsSync(path.join(repo, 'plugins', plugin, 'skills', skill, 'SKILL.md')), `${sigil}lobstah:${skill}`).toBe(true);
     }
 
-    // Packages: the CLI's npm name, and the OpenClaw plugin's.
     const cli = read('scripts', 'build-npm.mjs').match(/name: '([^']+)'/)?.[1];
     const claw = json('apps', 'node', 'package.json').name;
     expect([...guides.matchAll(/npm i -g (\S+)/g)].map((m) => m[1].replace(/`$/, ''))).toContain(cli);
@@ -137,7 +130,6 @@ describe('what the site gives to agents and to search', () => {
     for (const [, pkg] of guides.matchAll(/openclaw plugins install ([\w@/-]+)/g)) expect(pkg).toBe(claw);
     for (const [, pkg] of guides.matchAll(/npmjs\.com\/package\/([\w@/-]+)/g)) expect([cli, claw]).toContain(pkg);
 
-    // The marketplace and the plugin in it, for both harnesses.
     const markets = [json('.claude-plugin', 'marketplace.json'), json('.agents', 'plugins', 'marketplace.json')];
     const home = json('plugins', 'claude-code', '.claude-plugin', 'plugin.json').repository as string;
     const added = [...guides.matchAll(/plugin marketplace add ([\w/-]+)/g)];
@@ -152,13 +144,11 @@ describe('what the site gives to agents and to search', () => {
       }
     }
 
-    // OpenClaw: the tools and the plugin id are the manifest's.
     const manifest = json('apps', 'node', 'openclaw.plugin.json');
     const tools = [...new Set([...guides.matchAll(/\blobstah_[a-z]+\b/g)].map((m) => m[0]))].sort();
     expect(tools).toEqual([...manifest.contracts.tools].sort());
     expect(guides).toContain(`openclaw plugins inspect ${manifest.id} `);
 
-    // Docs linked by their raw address are files in this repo.
     const raw = [...guides.matchAll(/raw\.githubusercontent\.com\/aequitas-labs\/lobstah\/main\/([\w./-]+\.md)/g)];
     expect(raw.length).toBeGreaterThan(8);
     for (const [, doc] of raw) expect(fs.existsSync(path.join(repo, ...doc.split('/'))), doc).toBe(true);
@@ -170,7 +160,6 @@ describe('what the site gives to agents and to search', () => {
     expect(lines[0]).toBe('# lobstah');
     expect(lines[2]).toMatch(/^> \S/);
     expect(llms.match(/^## .+$/gm)).toEqual(['## Setup', '## Docs', '## Packages and source', '## Optional']);
-    // under each heading, nothing but links with a line about each
     const sections = llms.split(/^## .+$/m).slice(1);
     for (const section of sections) for (const line of section.trim().split('\n')) expect(line).toMatch(/^- \[[^\]]+\]\([^)]+\): \S/);
     expect(llms).toContain('- [Agent setup guide](setup.md): ');
@@ -183,7 +172,6 @@ describe('what the site gives to agents and to search', () => {
     expect(plain.beside.map((f) => f.name)).toEqual(['llms.txt', 'setup.md', 'robots.txt']);
     expect(file(plain, 'robots.txt')).toBe('User-agent: *\nAllow: /\n');
     expect(file(plain, 'llms.txt')).not.toContain('{{');
-    // the pointers from the page head are relative, so they hold wherever the page is served
     expect(plain.html).toContain('<link rel="alternate" type="text/markdown" href="setup.md"');
     expect(plain.html).toContain('<link rel="alternate" type="text/plain" href="llms.txt"');
   });
@@ -203,7 +191,6 @@ describe('what the site gives to agents and to search', () => {
       'https://lobstah.dev/setup.md',
     ]);
     expect(file(placed, 'llms.txt')).toContain('- [Agent setup guide](https://lobstah.dev/setup.md): ');
-    // a trailing slash or a path is kept tidy; anything that is not a web address is refused
     expect(siteBase('https://lobstah.dev/')).toBe('https://lobstah.dev');
     expect(siteBase('https://example.org/lobstah/')).toBe('https://example.org/lobstah');
     expect(siteBase(undefined)).toBe('');
@@ -221,18 +208,15 @@ describe('what the site gives to agents and to search', () => {
     expect(app['@type']).toEqual(['SoftwareApplication', 'SoftwareSourceCode']);
     expect(app.description).toBe(description);
     expect(app.url).toBeUndefined();
-    // on the page: the platforms and the licence
     const page = visibleText(plain.html);
     expect(page).toContain(`Open source, MIT · ${app.operatingSystem}`);
     expect(app.license).toBe('https://opensource.org/licenses/MIT');
     expect(read('LICENSE')).toMatch(/^MIT License/);
     expect(read('LICENSE')).toContain(app.author.name);
-    // in the repo: the Node it needs, where the code is, where it is installed from
     expect(app.softwareRequirements).toBe(`Node.js ${json('package.json').engines.node.replace('>=', '')} or later`);
     expect(app.codeRepository).toBe(json('plugins', 'claude-code', '.claude-plugin', 'plugin.json').repository);
     expect(app.installUrl).toBe(`https://www.npmjs.com/package/${read('scripts', 'build-npm.mjs').match(/name: '([^']+)'/)?.[1]}`);
     expect(app.offers).toEqual({ '@type': 'Offer', price: '0', priceCurrency: 'USD' });
-    // nothing rated, reviewed or asked-and-answered
     expect(JSON.stringify(data(placed.html))).not.toMatch(/Rating|Review|FAQPage|Question/);
     const [, website] = data(placed.html)['@graph'];
     expect(website).toEqual({ '@type': 'WebSite', name: 'lobstah', url: 'https://lobstah.dev/', description });
@@ -251,13 +235,11 @@ describe('the social card', () => {
     const back = pngDecode(pngEncode(5, 3, rgb));
     expect([back.width, back.height, back.channels]).toEqual([5, 3, 3]);
     expect(back.data.equals(rgb)).toBe(true);
-    // the repo's own files, which use every kind of row filter between them
     expect(png('plugins', 'codex', 'assets', 'logo.png')).toMatchObject({ width: 512, height: 512, channels: 4 });
     expect(png('apps', 'site', 'art', 'card', 'tagline.png').channels).toBe(1);
   });
 
   it('lifts a drawing off its tile: the rim is part tile, the inside is all drawing', () => {
-    // A 9 by 9 cream tile with a dark 3 by 3 square: its left column is half tile, and its middle is as pale as the tile.
     const tile = [254, 250, 238];
     const ink = [132, 74, 55];
     const data = Buffer.alloc(9 * 9 * 4, 255);
@@ -272,7 +254,7 @@ describe('the social card', () => {
     expect(share(0, 0)).toBe(0);
     expect(share(2, 4)).toBeCloseTo(0.5, 1);
     expect(share(5, 4)).toBe(1);
-    expect(share(4, 4)).toBe(1); // the pale middle is drawing: the tile cannot reach it
+    expect(share(4, 4)).toBe(1);
   });
 
   it("is 1200 by 630, light to load, and made of the logo's own lobster and star on the glass's ground", async () => {
@@ -287,11 +269,9 @@ describe('the social card', () => {
     for (const [x, y] of [[0, 0], [1199, 0], [0, 629], [1199, 629], [600, 20]]) expect(at(card, x, y)).toEqual(bg); // prettier-ignore
     const colours = new Set<string>();
     for (let i = 0; i < card.data.length; i += 3) colours.add(card.data.subarray(i, i + 3).join(','));
-    // the tagline in the glass's text colour, the name in its dim one
     expect(colours.has(fg.join(','))).toBe(true);
     expect(colours.has(dim.join(','))).toBe(true);
 
-    // The drawing is the logo at its own size, nothing redrawn: every pixel inside its rim is the logo's pixel.
     const logo = png('plugins', 'codex', 'assets', 'logo.png');
     const { tile, share } = liftFromTile(logo) as { tile: number[]; share: Float32Array };
     const { left, top } = built.card.art as { left: number; top: number };
@@ -306,10 +286,9 @@ describe('the social card', () => {
         if (s === 1) {
           expect([r, g, b]).toEqual(at(logo, x, y));
           inside++;
-          // the star stays with the lobster: its yellow is up and to the right of the red
           if (r > 220 && g > 180 && b < 130 && x > logo.width / 2 && y < logo.height / 2) star++;
         } else if (Math.hypot(r - tile[0], g - tile[1], b - tile[2]) < 110) {
-          fringe++; // a rim pixel still close to the tile's cream would show as a pale edge on the dark ground
+          fringe++;
         }
       }
     }
@@ -333,7 +312,6 @@ describe('the site on Cloudflare', () => {
   });
 
   it('is configured for the same address the build is given, and for the built folder', () => {
-    // wrangler.jsonc is JSON with // comments on lines of their own and a comma after a last item
     const config = JSON.parse(
       read('apps', 'site', 'wrangler.jsonc')
         .replace(/^\s*\/\/.*$/gm, '')

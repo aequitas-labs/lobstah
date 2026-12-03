@@ -13,15 +13,6 @@ import { ownReviewThreads, parseReviewThreadCalls } from './review-threads.js';
 import type { ReviewThreadCall, ReviewThreadResolution } from './review-threads.js';
 export * from './review-threads.js';
 
-/**
- * Review requests: a PR on which someone asked the configured identity
- * (`[pickup.github].identity`) for a review. `lobstah pick` finds them with
- * one search per poll and files a review item per PR here, in
- * `~/.lobstah/reviews/<owner>-<repo>-<n>/review.json`. An item holds
- * rounds: one per distinct PR diff while the review request stands. A
- * automated re-request at an unchanged head keeps the existing round.
- */
-
 export const REVIEW_WORK = ['off', 'trap', 'headless'] as const;
 export type ReviewWork = (typeof REVIEW_WORK)[number];
 export const REVIEW_POST = ['draft', 'auto'] as const;
@@ -31,27 +22,20 @@ export type ReviewAutoPost = (typeof REVIEW_AUTO_POST)[number];
 export const REVIEW_MODES = ['notify', 'on-demand', 'auto-draft', 'auto-review'] as const;
 export type ReviewMode = (typeof REVIEW_MODES)[number];
 
-/** The settings a repo can override under `[repos.<key>.reviews]`. */
 export interface ReviewSettings {
   mode: ReviewMode;
-  /** Old requests stay in the inbox: enabled uses the enable/automatic-mode activation time, or set an ISO timestamp. */
   requestedAfter: string;
   publish: boolean;
-  /** Reuse an existing approval only after a verified base-only update. */
   autoReapproveBaseOnly: boolean;
-  /** Whether completed approve and request-changes drafts post without a glass action. */
   autoPostApprove: ReviewAutoPost;
   autoPostRequestChanges: ReviewAutoPost;
-  /** Who drafts: no one, a free trap of the repo (then headless after trapWaitSecs), or headless. */
   work: ReviewWork;
-  /** `draft`: stage the draft as the identity's pending review, sent from the review tool. `auto`: publish by verdict once drafted; approval always waits for a person. */
   post: ReviewPost;
   harness?: string;
   model?: string;
   effort?: string;
   limits: DispatchLimits;
   trapWaitSecs: number;
-  /** Requests on PRs by these authors, or with these labels, file an item but start no job. */
   skipAuthors: string[];
   skipLabels: string[];
 }
@@ -62,13 +46,9 @@ export interface ReviewsConfig extends ReviewSettings {
   tokenCommand?: string;
   tokenEnv?: string;
   tokenFile?: string;
-  /** Opt-in. Off means no search call at all. */
   enabled: boolean;
-  /** `configured`: only PRs in a `[repos.*]` origin. `any`: every repo the token can see. */
   repos: 'configured' | 'any';
-  /** Review jobs started per day. */
   maxPerDay: number;
-  /** `[repos.<key>.reviews]` overrides, by repo key. */
   perRepo: Record<string, Partial<ReviewSettings>>;
 }
 
@@ -140,7 +120,6 @@ function parseSettings(raw: Record<string, unknown>, where: string): Partial<Rev
   return out;
 }
 
-/** `[reviews]` and every `[repos.<key>.reviews]`. Throws on a malformed value. */
 export function parseReviews(raw: unknown, reposRaw: Record<string, Record<string, unknown>> = {}): ReviewsConfig {
   const r = (raw ?? {}) as Record<string, unknown>;
   if (typeof r !== 'object' || Array.isArray(r)) throw new Error('[reviews] must be a table');
@@ -168,7 +147,6 @@ export function parseReviews(raw: unknown, reposRaw: Record<string, Record<strin
   };
 }
 
-/** The settings for one repo: its overrides over `[reviews]`. */
 export function reviewSettings(cfg: ReviewsConfig, repoKey?: string, onDemand = false): ReviewSettings {
   const o = (repoKey && cfg.perRepo[repoKey]) || {};
   const { enabled: _e, mode: _mode, identity: _i, tokenCommand: _c, tokenEnv: _v, tokenFile: _f, repos: _r, maxPerDay: _m, perRepo: _p, ...base } = cfg;
@@ -179,8 +157,6 @@ export function reviewSettings(cfg: ReviewsConfig, repoKey?: string, onDemand = 
   return { ...base, ...o, autoReapproveBaseOnly: o.autoReapproveBaseOnly ?? (['homebase', 'lobstah'].includes(repoKey ?? '') || base.autoReapproveBaseOnly), mode, publish, work, post: publish ? 'auto' : 'draft', limits: { ...base.limits, ...o.limits } };
 }
 
-// ── The item store ─────────────────────────────────────────────────────────
-
 export const REVIEW_ROUND_STATES = ['requested', 'drafting', 'drafted', 'stale', 'failed', 'posted', 'dismissed', 'withdrawn', 'merged', 'closed'] as const;
 export type ReviewRoundState = (typeof REVIEW_ROUND_STATES)[number];
 
@@ -188,7 +164,6 @@ export const REVIEW_VERDICTS = ['approve', 'comment', 'request_changes'] as cons
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 export interface BlockingFinding { path: string; line: number; body: string; findingId?: string }
 
-/** A completed draft retained when its round is redrafted at another head. */
 export interface ReviewMemory {
   headSha: string;
   verdict?: ReviewVerdict;
@@ -199,7 +174,6 @@ export interface ReviewMemory {
   decisionAnswers?: ReviewDecisionAnswers;
 }
 
-/** An unresolved GitHub inline thread, including every reply and outdated anchors. */
 export interface ReviewThread {
   id: string;
   path: string;
@@ -215,58 +189,35 @@ export interface ReviewPerson {
   avatarUrl?: string;
 }
 
-/** Stable row target shared by notifications, the pet, and the glass. */
 export const reviewHash = (key: string): string => `#review-${encodeURIComponent(key)}`;
 
-/** A GitHub call that never got a response while a round was staged or posted. */
 export interface ReviewCallFailure {
-  /** When the attempt started. */
   at: string;
-  /** The step that failed: `stage` or `post`. */
   step: 'stage' | 'post';
-  /** The request, as `METHOD /path`. */
   call: string;
-  /** The network cause, such as `ECONNRESET: read ECONNRESET`, never just `fetch failed`. */
   cause: string;
 }
 
 export interface ReviewRound {
-  /** Stable round id, taken from the request that opened it. */
   id: string;
-  /** The latest GitHub request event this round answers; repeated automatic requests share a round. */
   requestEventId?: string;
-  /** Chris opened this round locally; a missing GitHub review request does not withdraw it. */
   localRequest?: boolean;
   requestedAt: string;
   requestedBy?: string;
   requestedByName?: string;
   requestedByAvatarUrl?: string;
   requestedAutomatically?: boolean;
-  /** Most recent human who requested this reviewer, before any bot re-request. */
   humanRequester?: ReviewPerson;
-  /** Compatibility receipt: a draft-only job must not be automatically submitted. */
   draftOnly?: boolean;
-  /** Repairs update a pending draft only; submitting still requires the person's click. */
   manualPublishOnly?: boolean;
-  /** Automatic repair backoff, retained across pickup restarts until staging succeeds. */
   refresh?: { attempts: number; retryAt: string; cancelledDispatch?: string };
-  /** Whether this job was explicitly started with publishing enabled. */
   publish?: boolean;
-  /** The per-verdict posting choices captured when this draft job started. */
   autoPostApprove?: ReviewAutoPost;
   autoPostRequestChanges?: ReviewAutoPost;
-  /** An explicit Draft action started this job; automatic work cannot publish in on-demand mode. */
   onDemand?: boolean;
-  /**
-   * A person asked for this round's next draft (a redraft from the CLI or
-   * the glass). The daily cap ([reviews].maxPerDay) bounds only the reviews
-   * lobstah starts on its own, so it never stops this one; the job still
-   * counts toward the day's total.
-   */
   byHand?: boolean;
   verdict?: ReviewVerdict;
   blocking?: BlockingFinding[];
-  /** Product and ownership calls, with Chris's answers kept for this round. */
   decisions?: ReviewDecision[];
   decisionAnswers?: ReviewDecisionAnswers;
   reReview?: { headSha: string; at: string };
@@ -276,54 +227,30 @@ export interface ReviewRound {
   acknowledgedAt?: string;
   notification?: ReviewNotification;
   notificationGeneration?: string;
-  /** The head the round reviews. */
   headSha: string;
-  /** The base and patch fingerprint of the PR changes this round reviews. */
   baseSha?: string;
   diffId?: string;
-  /** Earlier attempts in this round, preserved before their files are overwritten. */
   previousReviews?: ReviewMemory[];
-  /** Fresh GitHub thread snapshot for this draft; absent means the job must fetch it. */
   openThreads?: ReviewThread[];
-  /** The reviewer's own threads this round's draft found fixed, and what resolving each did. */
   threadResolutions?: ReviewThreadResolution[];
-  /** Last observed push time; automatic drafts wait briefly to combine push bursts. */
   changesObservedAt?: string;
   state: ReviewRoundState;
-  /** The review job's dispatch id, and when it started (the daily cap counts these). */
   dispatch?: string;
   dispatchedAt?: string;
-  /** Start receipts survive redrafts so retries still count against the daily cap. */
   draftStarts?: string[];
   draftedAt?: string;
   postedAt?: string;
   postedReviewId?: string;
-  /** The GitHub event submitted for this round. */
   postedEvent?: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT';
-  /** Who posted or dismissed it (`cli`, `auto`, `glass`, `review tool`). */
   by?: string;
-  /**
-   * The draft is staged on the PR as a pending GitHub review, which only
-   * the configured identity sees: the person opens the PR in their review
-   * tool, edits it, and sends it from there.
-   */
   staged?: { reviewId: string; at: string; generatedBody?: string; generatedComments?: string[]; preservedBody?: string };
-  /** The previous pending draft's ownership receipt, retained while its replacement is drafted. */
   pendingReview?: ReviewRound['staged'];
-  /** Why the round is where it is: a skip rule, the daily cap, a failure, a withdrawal. */
   reason?: string;
-  /** The last GitHub call that failed while staging or posting this round. A record for diagnosis; the glass shows `reason`. */
   lastFailure?: ReviewCallFailure;
-  /**
-   * On wharf grounds: the round's review document. `mine` is false when
-   * another boat created it first (that boat drafts and posts the round);
-   * `published` is the fingerprint last published.
-   */
   wharf?: { doc: string; mine: boolean; published?: string };
 }
 
 export interface ReviewPr {
-  /** GitHub branches used by the shared PR stack detector. */
   headRefName?: string;
   baseRefName?: string;
   isCrossRepository?: boolean;
@@ -335,16 +262,12 @@ export interface ReviewPr {
   author: string;
   authorName?: string;
   authorAvatarUrl?: string;
-  /** The PR's head as last observed. */
   headSha: string;
   baseSha?: string;
-  /** Fingerprint of the merge-base...head diff, independent of commit IDs. */
   diffId?: string;
-  /** Last confirmed GitHub lifecycle state; absent in older cached items. */
   state?: 'OPEN' | 'MERGED' | 'CLOSED';
   labels?: string[];
   draft?: boolean;
-  /** The configured repo key, when the PR is in one. */
   repoKey?: string;
 }
 
@@ -352,18 +275,11 @@ export interface ReviewItem {
   key: string;
   pr: ReviewPr;
   rounds: ReviewRound[];
-  /** A mute hides no history and suppresses new rounds and drafts until cleared. */
   mutedAt?: string;
-  /**
-   * When the person stopped being asked to review this open PR: no direct
-   * request, and no requested team they are on. Its rounds stay as history;
-   * nothing drafts or refreshes automatically until a request returns.
-   */
   unseenAt?: string;
   updatedAt: string;
 }
 
-/** Rounds in these states are still open: a vanished request withdraws them. */
 const OPEN_STATES: readonly ReviewRoundState[] = ['requested', 'drafting', 'drafted', 'stale', 'failed'];
 
 export function reviewKey(owner: string, repo: string, number: number): string {
@@ -379,7 +295,6 @@ export function reviewsRoot(): string {
   return path.join(lobstahHome(), 'reviews');
 }
 
-/** The directory a review key names, or undefined for a malformed key. Never a path the key spells. */
 export function reviewDir(key: string): string | undefined {
   const k = parseKey(key);
   return k ? path.join(reviewsRoot(), `${k.owner}-${k.repo}-${k.number}`) : undefined;
@@ -408,7 +323,6 @@ export function writeReview(item: ReviewItem): ReviewItem {
   return item;
 }
 
-/** Notifications belong only to a ready draft on an open PR. Also repairs older cached rounds. */
 function clearFinishedReviewNotifications(item: ReviewItem): boolean {
   let changed = false;
   for (const round of item.rounds) {
@@ -421,7 +335,6 @@ function clearFinishedReviewNotifications(item: ReviewItem): boolean {
   return changed;
 }
 
-/** Every review item, newest change first. */
 export function listReviews(): ReviewItem[] {
   let dirs: string[];
   try {
@@ -435,13 +348,11 @@ export function listReviews(): ReviewItem[] {
       const item = JSON.parse(fs.readFileSync(path.join(reviewsRoot(), d, 'review.json'), 'utf8')) as ReviewItem;
       if (reviewDir(item.key) === path.join(reviewsRoot(), d)) out.push(item);
     } catch {
-      // not a review item
     }
   }
   return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-/** Dispatches that draft PR reviews, including completed rounds still kept in review history. */
 export function reviewDispatchIds(): Set<string> {
   return new Set(listReviews().flatMap(item => item.rounds.flatMap(round => round.dispatch ? [round.dispatch] : [])));
 }
@@ -454,7 +365,6 @@ export function isReviewBot(login: string | undefined, actorType?: string): bool
   return actorType === 'Bot' || /(?:\[bot\]$|^github-actions$)/i.test(login ?? '');
 }
 
-/** Shared attribution for local/hosted views and review jobs, including cached rounds. */
 export function reviewAsker(item: ReviewItem, round: ReviewRound): ReviewPerson {
   const humanRound = [round, ...item.rounds.filter((candidate) => candidate.requestedAt <= round.requestedAt).reverse()]
     .find((candidate) => candidate.humanRequester || (candidate.requestedBy && !candidate.requestedAutomatically && !isReviewBot(candidate.requestedBy)));
@@ -469,19 +379,10 @@ export function reviewAsker(item: ReviewItem, round: ReviewRound): ReviewPerson 
 export interface ReviewRequestSeen {
   pr: ReviewPr;
   round: Pick<ReviewRound, 'id' | 'requestedAt' | 'requestedBy' | 'requestedByName' | 'requestedByAvatarUrl' | 'requestedAutomatically' | 'humanRequester'>;
-  /** A skip rule matched: the round files, and no job starts. */
   skip?: string;
-  /** Backfill the latest round's fingerprint when reading an older cached item. */
   previousDiff?: { headSha: string; diffId: string };
 }
 
-/**
- * Record one search result. Re-requests at the round's head update request
- * attribution without replacing the round or its draft. A new author request
- * after a completed review opens a round even at the same head. A changed PR diff
- * opens a round, superseding earlier work even when the request event is
- * unchanged. A new commit ID with the same diff keeps the round.
- */
 export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()): { item: ReviewItem; opened: boolean } {
   const key = reviewKey(seen.pr.owner, seen.pr.repo, seen.pr.number);
   const at = new Date(now).toISOString();
@@ -500,7 +401,6 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     !seen.round.requestedAutomatically && !isReviewBot(seen.round.requestedBy) &&
     seen.round.requestedBy?.toLowerCase() === seen.pr.author.toLowerCase();
   if (!authorAskedAgain && (latest?.headSha === seen.pr.headSha || (latest && sameChanges))) {
-    // Keep the last human's attribution when a bot repeats the request.
     const human = [seen.round, latest].find((request) => request.humanRequester ||
       (request.requestedBy && !request.requestedAutomatically && !isReviewBot(request.requestedBy)));
     const humanRequester = human?.humanRequester ?? (human?.requestedBy
@@ -511,13 +411,9 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     const changed = JSON.stringify(prior) !== JSON.stringify({ ...item, updatedAt: prior!.updatedAt });
     return { item: changed ? writeReview({ ...item, updatedAt: at }) : prior!, opened: false };
   }
-  // A new SHA alone proves nothing: wait for both diffs before superseding
-  // work. A later successful poll can retry a failed or unavailable comparison.
   if (!authorAskedAgain && latest && (!latest.diffId || !seen.pr.diffId)) {
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
   }
-  // A queued push round has no draft to preserve. Move it to the newest
-  // observed changes instead of opening a round for every push in a burst.
   if (!authorAskedAgain && latest?.state === 'requested' && !latest.dispatch && latest.changesObservedAt) {
     const reviewed = [...item.rounds.slice(0, -1)].reverse().find(candidate => candidate.draftedAt || candidate.postedAt);
     if (reviewed?.state === 'posted' && reviewed.diffId && reviewed.diffId === seen.pr.diffId) {
@@ -528,12 +424,9 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
       headSha: seen.pr.headSha, baseSha: seen.pr.baseSha, diffId: seen.pr.diffId, changesObservedAt: at });
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
   }
-  // A pending draft already has permission to be maintained when its PR changes.
-  // Preserve its ownership receipt, but never carry automatic publishing into repair.
   const refreshPending = !authorAskedAgain && latest && latest.headSha !== seen.pr.headSha &&
     ['drafting', 'drafted', 'stale', 'failed', 'requested'].includes(latest.state) &&
     (latest.staged || latest.draftedAt || latest.refresh || ['drafting', 'drafted', 'stale'].includes(latest.state));
-  // A drafting round is superseded too: pick cancels its job, then removes its checkout.
   for (const r of item.rounds) {
     if (OPEN_STATES.includes(r.state)) {
       r.state = 'withdrawn';
@@ -542,8 +435,6 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
   }
   item.rounds.push({
     ...seen.round,
-    // A standing request can cover several heads. Keep each round's draft
-    // path distinct and valid, including when a force-push revisits a head.
     id: known ? `${seen.round.id}-${seen.pr.headSha}-${item.rounds.length + 1}` : seen.round.id,
     requestEventId: seen.round.id,
     headSha: seen.pr.headSha,
@@ -561,7 +452,6 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
   return { item: writeReview({ ...item, updatedAt: at }), opened: true };
 }
 
-/** Mute a PR's future review requests without hiding its review history. */
 export function muteReview(key: string, now = Date.now()): ReviewItem | string {
   const item = readReview(key);
   if (!item) return `no review item ${key}`;
@@ -569,7 +459,6 @@ export function muteReview(key: string, now = Date.now()): ReviewItem | string {
   return writeReview({ ...item, mutedAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() });
 }
 
-/** Resume review requests for a muted PR. */
 export function unmuteReview(key: string, now = Date.now()): ReviewItem | string {
   const item = readReview(key);
   if (!item) return `no review item ${key}`;
@@ -578,14 +467,6 @@ export function unmuteReview(key: string, now = Date.now()): ReviewItem | string
   return writeReview({ ...unmuted, updatedAt: new Date(now).toISOString() });
 }
 
-/**
- * Settle missing requests only after the caller confirms the PR's state.
- * Merged and closed PRs retain that outcome. An open PR the person is no
- * longer asked to review is marked `unseenAt`, and its open round is
- * withdrawn unless it holds a pending review or a draft the person asked
- * for. `seen` holds every PR still asked of the person, directly or through
- * a team. `inScope` must exclude unconfirmed state checks.
- */
 export function withdrawUnseenReviews(seen: ReadonlySet<string>, inScope: (item: ReviewItem) => boolean, now = Date.now()): string[] {
   const out: string[] = [];
   const at = new Date(now).toISOString();
@@ -593,7 +474,6 @@ export function withdrawUnseenReviews(seen: ReadonlySet<string>, inScope: (item:
     const latest = latestRound(item);
     if (!latest || !inScope(item) || !item.pr.state) continue;
     if (seen.has(item.key)) {
-      // Asked again through a team, which the search does not return.
       if (item.unseenAt && item.pr.state === 'OPEN') {
         delete item.unseenAt;
         writeReview({ ...item, updatedAt: at });
@@ -612,7 +492,6 @@ export function withdrawUnseenReviews(seen: ReadonlySet<string>, inScope: (item:
       out.push(item.key);
       continue;
     }
-    // Submitting a review also ends its request; a re-review still asks for the person.
     const removed = !item.unseenAt;
     if (removed) {
       item.unseenAt = at;
@@ -621,7 +500,6 @@ export function withdrawUnseenReviews(seen: ReadonlySet<string>, inScope: (item:
         delete latest.needsYou;
       }
     }
-    // A pending review or a draft the person asked for stays as history.
     if (latest.staged || latest.localRequest || !OPEN_STATES.includes(latest.state)) {
       if (removed) writeReview({ ...item, updatedAt: at });
       continue;
@@ -634,25 +512,19 @@ export function withdrawUnseenReviews(seen: ReadonlySet<string>, inScope: (item:
   return out;
 }
 
-// ── Drafts ─────────────────────────────────────────────────────────────────
-
-/** One inline comment: a line of the PR head's version of a file. */
 export interface ReviewComment {
   path: string;
   line: number;
   side?: 'LEFT' | 'RIGHT';
   body: string;
-  /** Shared by the inline and blocking versions of the same finding. */
   findingId?: string;
 }
 
-/** Where a round's draft lives: `review.md` (the summary body) and `comments.json` (inline comments). */
 export function reviewRoundDir(key: string, roundId: string): string | undefined {
   const dir = reviewDir(key);
   return dir && /^[A-Za-z0-9_-]+$/.test(roundId) ? path.join(dir, 'rounds', roundId) : undefined;
 }
 
-/** Inline comments from JSON, or why they are malformed. */
 export function parseReviewComments(raw: unknown): ReviewComment[] | string {
   if (!Array.isArray(raw)) return 'comments.json is not a JSON array';
   const out: ReviewComment[] = [];
@@ -668,33 +540,25 @@ export function parseReviewComments(raw: unknown): ReviewComment[] | string {
   return out;
 }
 
-/**
- * Where a round's job makes its throwaway checkout of the PR head: a fixed
- * path in the round's directory, so pick can remove it when the job ends.
- */
 export function reviewCheckoutDir(key: string, roundId: string): string | undefined {
   const dir = reviewRoundDir(key, roundId);
   return dir && path.join(dir, 'checkout');
 }
 
-/** The files a review job writes, with product decisions separate from code findings. */
 export interface ReviewDraft {
   body: string;
   comments: ReviewComment[];
   verdict: ReviewVerdict;
   blocking: BlockingFinding[];
   decisions: ReviewDecision[];
-  /** Calls on the reviewer's own earlier threads: resolve, or keep open with an optional reply. */
   threads: ReviewThreadCall[];
 }
 
-/** Only an approval without inline anchors can follow an equivalent patch to another head. */
 export function reviewDraftCoversHead(item: ReviewItem, round: ReviewRound, draft: ReviewDraft): boolean {
   return round.headSha === item.pr.headSha || (draft.verdict === 'approve' && !draft.comments.length && !draft.blocking.length &&
     round.diffId !== undefined && round.diffId === item.pr.diffId);
 }
 
-/** A round's draft as its job wrote it, or why it cannot be read. Missing comments.json means no inline comments. */
 export function readRoundDraft(key: string, roundId: string): ReviewDraft | { error: string } {
   const dir = reviewRoundDir(key, roundId);
   if (!dir) return { error: 'malformed review key or round id' };
@@ -714,8 +578,6 @@ export function readRoundDraft(key: string, roundId: string): ReviewDraft | { er
     }
   }
   if (typeof comments === 'string') return { error: comments };
-  // Older in-flight jobs wrote only the summary and comments. They remain
-  // comment drafts; no missing metadata can ever imply approval.
   let verdict: ReviewVerdict = 'comment';
   let blocking: BlockingFinding[] = [];
   let decisions: ReviewDecision[] = [];
@@ -749,7 +611,6 @@ export function readRoundDraft(key: string, roundId: string): ReviewDraft | { er
   return { body, comments, verdict, blocking, decisions, threads };
 }
 
-/** Save one call against the exact draft shown, refusing stale pages and in-flight posts. */
 export function answerReviewDecision(key: string, draft: { roundId: string; headSha: string; draftedAt: string }, decisionId: string, answer: ReviewDecisionAnswer | null, now = Date.now()): string | undefined {
   const item = readReview(key);
   const round = item && latestRound(item);
@@ -771,7 +632,6 @@ export function answerReviewDecision(key: string, draft: { roundId: string; head
   return undefined;
 }
 
-/** Read a draft before its files can be overwritten, retaining cached findings if files are gone. */
 function reviewMemory(item: ReviewItem, round: ReviewRound): ReviewMemory | undefined {
   if (!round.draftedAt && !round.postedAt && !round.verdict) return undefined;
   const draft = readRoundDraft(item.key, round.id);
@@ -781,7 +641,6 @@ function reviewMemory(item: ReviewItem, round: ReviewRound): ReviewMemory | unde
       ...(round.decisions?.length ? { decisions: round.decisions, decisionAnswers: round.decisionAnswers } : {}) };
 }
 
-/** The `prReview` brief: draft, never post. */
 export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identity: string; id: string; outDir: string; checkout: string }): string {
   const { owner, repo, number, url, title, author } = item.pr;
   const ref = `${number} --repo ${owner}/${repo}`;
@@ -817,11 +676,6 @@ export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identi
   ].join('\n');
 }
 
-/**
- * Re-draft a drafted, stale or failed round: it becomes requested again at the PR's
- * current head, and the next pick cycle starts a job for it. Returns the
- * item, or why it cannot.
- */
 export function redraftReview(key: string, now = Date.now()): ReviewItem | string {
   const item = readReview(key);
   const r = item && latestRound(item);
@@ -834,7 +688,6 @@ export function redraftReview(key: string, now = Date.now()): ReviewItem | strin
   return writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 }
 
-/** Open a fresh request after Skip/Dismiss, preserving the old round and normal automatic limits. */
 export function newReviewRound(key: string, now = Date.now()): ReviewItem | string {
   const item = readReview(key);
   const previous = item && latestRound(item);
@@ -851,12 +704,10 @@ export function newReviewRound(key: string, now = Date.now()): ReviewItem | stri
   return writeReview({ ...item, updatedAt: at });
 }
 
-/** The hidden marker a posted review ends with: one per round, so a second post of it can be found. */
 export function reviewMarker(roundId: string): string {
   return `<!-- lobstah:review ${roundId} -->`;
 }
 
-/** Dismiss the newest round: nothing is posted, and it leaves attention. A drafting job is cancelled by the next pick cycle; a staged pending review is the caller's to delete first (pick's dismissReviewRound). */
 export function dismissReview(key: string, by: string, now = Date.now()): ReviewItem | string {
   const item = readReview(key);
   const r = item && latestRound(item);
@@ -868,7 +719,6 @@ export function dismissReview(key: string, by: string, now = Date.now()): Review
   return writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 }
 
-/** Record a posted round (`posted.json` is the post's write-once receipt; this is the item's view). */
 export function markReviewPosted(key: string, roundId: string, post: { reviewId: string; by: string; at: string; verdict?: ReviewVerdict; event?: ReviewRound['postedEvent'] }): ReviewItem | undefined {
   const item = readReview(key);
   const r = item?.rounds.find((x) => x.id === roundId);
@@ -886,12 +736,8 @@ export function markReviewPosted(key: string, roundId: string, post: { reviewId:
   return writeReview({ ...item, updatedAt: post.at });
 }
 
-// ── Attention ──────────────────────────────────────────────────────────────
-
-/** Whether a round waits on the person: drafted, stale, failed, or requested with no job to draft it; never a round another boat on the wharf has. */
 export function reviewStands(round: ReviewRound | undefined): boolean {
   if (!round || round.refresh) return false;
-  // Another boat on the wharf has this round: it waits on the person there, not here.
   if (round.wharf && !round.wharf.mine) return false;
   if (round.reReview) return true;
   if (round.state === 'requested') return round.dispatch === undefined;
@@ -906,7 +752,6 @@ export function reviewStateHash(item: ReviewItem): string {
     .slice(0, 16);
 }
 
-/** Opening is seen; only an explicit action clears notification and needs-you. */
 export function markReviewSeen(key: string, now = Date.now()): boolean {
   const item = readReview(key); const r = item && latestRound(item);
   if (!item || !r) return false;
@@ -924,7 +769,6 @@ export function acknowledgeReview(key: string, now = Date.now()): boolean {
   return true;
 }
 
-/** Review notifications for the person's lobsters, the pet's and the glass's. Requests never stand in tend or on deck. */
 export function reviewAttention(now: number, items: ReviewItem[] = listReviews()): TendAttention[] {
   return items.flatMap(item => {
     const r = latestRound(item);
@@ -936,7 +780,6 @@ export function reviewAttention(now: number, items: ReviewItem[] = listReviews()
   });
 }
 
-/** Create one notification per completed draft generation; finished rounds have none. */
 export function refreshReviewNotifications(now = Date.now()): Array<{ key: string; notification: ReviewNotification; hash: string }> {
   const reviews = loadConfig().reviews;
   const events: Array<{ key: string; notification: ReviewNotification; hash: string }> = [];
@@ -964,7 +807,6 @@ export function refreshReviewNotifications(now = Date.now()): Array<{ key: strin
   return events;
 }
 
-/** Current repo policy can lower a round's publishing permission; it cannot upgrade a draft-only receipt. */
 export function reviewCanPublish(config: ReviewsConfig, repoKey: string | undefined, round: ReviewRound, verdict?: ReviewVerdict): boolean {
   if (round.manualPublishOnly || round.refresh || unansweredReviewDecisions(round).length) return false;
   const settings = reviewSettings(config, repoKey);

@@ -7,8 +7,7 @@ import type { CodexHookList } from '../src/codex-hook-list.js';
 import { answerPluginReview, planPluginReview, pluginReviewSkippedText, pluginReviewWaitingText, pluginReviewWatch } from '../src/codex-plugin-review.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// Codex 0.166's startup screen, as a tmux pane shows it.
-const REVIEW = (n: number) => [
+const codex0166HookReviewScreen = (n: number) => [
   '  Hooks need review',
   `  ${n} ${n === 1 ? 'hook is' : 'hooks are'} new or changed.`,
   '  Hooks can run outside the sandbox after you trust them.',
@@ -47,7 +46,6 @@ const umeChanged = (): CodexHookList => new Map([
 const plan = (pluginHooks: 'skip' | 'ask' | 'trust', tmux = true, listed = umeChanged()) =>
   planPluginReview(cwd, { listed, pluginHooks, env: { CODEX_HOME: codexHome }, tmux });
 
-/** A pane that shows `screens` in turn, recording every key sent. */
 function pane(screens: string[]) {
   const keys: string[][] = [];
   const run = async (args: string[]) => {
@@ -65,7 +63,6 @@ describe("another plugin's hooks at Codex's hook review", () => {
     expect(plan('skip')).toMatchObject({ reviews: [{ plugin: 'ume@ume', hooks: 2 }, { plugin: 'notes@acme', hooks: 1 }], hooks: 3, skip: true });
     expect(plan('ask')?.skip).toBe(false);
     expect(plan('skip', false)?.skip).toBe(false);
-    // A user hook in the review too: Esc would skip it as well, so lobstah leaves the review to a person.
     fs.writeFileSync(path.join(codexHome, 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'mine' }] }] } }));
     expect(plan('skip')).toMatchObject({ hooks: 3, skip: false });
   });
@@ -89,12 +86,12 @@ describe("another plugin's hooks at Codex's hook review", () => {
   });
 
   it('presses Esc once the review shows exactly the plugin hooks, and never otherwise', async () => {
-    const shown = pane([REVIEW(3)]);
+    const shown = pane([codex0166HookReviewScreen(3)]);
     expect(await answerPluginReview('%4', 3, shown.run)).toBe('pressed');
     expect(shown.keys).toEqual([['send-keys', '-t', '%4', 'Escape']]);
-    const other = pane([REVIEW(4)]);
+    const other = pane([codex0166HookReviewScreen(4)]);
     expect(await answerPluginReview('%4', 3, other.run)).toBe('other');
-    const one = pane([REVIEW(1)]);
+    const one = pane([codex0166HookReviewScreen(1)]);
     expect(await answerPluginReview('%4', 1, one.run)).toBe('pressed');
     const none = pane([PROMPT]);
     expect(await answerPluginReview('%4', 3, none.run)).toBe('none');
@@ -108,7 +105,7 @@ describe('following a launch through the review', () => {
 
   it('skip: waits for the review, presses Esc, then posts what it skipped, once per hook version', async () => {
     const p = plan('skip')!;
-    const shown = pane(['Loading…', REVIEW(3), PROMPT]);
+    const shown = pane(['Loading…', codex0166HookReviewScreen(3), PROMPT]);
     const watch = pluginReviewWatch(p, { label: 'kind-crab', trapId: 't1', repo: 'r', pane: '%4', run: shown.run, started: 1 });
     await watch.tick();
     expect(shown.keys).toEqual([]);
@@ -116,15 +113,14 @@ describe('following a launch through the review', () => {
     await watch.tick();
     expect(shown.keys).toEqual([['send-keys', '-t', '%4', 'Escape']]);
     expect(kinds()).toMatchObject([{ refId: 't1', repo: 'r', text: expect.stringMatching(/^Trap kind-crab started without ume@ume's and notes@acme's hooks/) }]);
-    // The same plugin versions on the next launch: Esc again, no second notice.
-    const again = pane([REVIEW(3)]);
+    const again = pane([codex0166HookReviewScreen(3)]);
     await pluginReviewWatch(p, { label: 'kind-crab', trapId: 't1', repo: 'r', pane: '%4', run: again.run, started: 2 }).tick();
     expect(again.keys).toHaveLength(1);
     expect(kinds()).toHaveLength(1);
   });
 
   it('ask, or a terminal lobstah cannot read: posts the blocking notice at launch and sends no key', async () => {
-    const shown = pane([REVIEW(3)]);
+    const shown = pane([codex0166HookReviewScreen(3)]);
     const watch = pluginReviewWatch(plan('ask'), { label: 'kind-crab', trapId: 't1', repo: 'r', pane: '%4', run: shown.run, started: 1 });
     await watch.tick();
     pluginReviewWatch(plan('skip', false), { label: 'calm-heron', trapId: 't2', grounds: 'home', started: 1 });
@@ -136,14 +132,14 @@ describe('following a launch through the review', () => {
   });
 
   it('a review that lists more hooks than expected is left to a person, with the blocking notice', async () => {
-    const shown = pane([REVIEW(5)]);
+    const shown = pane([codex0166HookReviewScreen(5)]);
     await pluginReviewWatch(plan('skip'), { label: 'kind-crab', trapId: 't1', pane: '%4', run: shown.run, started: 1 }).tick();
     expect(shown.keys).toEqual([]);
     expect(kinds()).toMatchObject([{ text: expect.stringMatching(/can't start until you do/) }]);
   });
 
   it('no plan: no notice and no key', async () => {
-    const shown = pane([REVIEW(3)]);
+    const shown = pane([codex0166HookReviewScreen(3)]);
     await pluginReviewWatch(undefined, { label: 'kind-crab', trapId: 't1', pane: '%4', run: shown.run, started: 1 }).tick();
     expect(shown.keys).toEqual([]);
     expect(kinds()).toEqual([]);

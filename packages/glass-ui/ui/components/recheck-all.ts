@@ -7,7 +7,6 @@ import { Age } from './common.js';
 import { Button } from './button.js';
 import { ITEM_ICON } from './icons.js';
 
-/** Request a pass on one grounds; its stored request stays visible until the helm delivers it. */
 export function RecheckAll({ pass }: { pass: HelmPassView }): Children {
   if (!can('helm-pass-request')) return null;
   const request = (): Promise<string | undefined> => requestHelmPass(pass.grounds);

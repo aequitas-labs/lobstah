@@ -7,8 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { ensureLayout, listTraps, processStartedAt, type HarnessProcess, type TrapRegistration } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// Stow ends a Codex trap's process: Codex lets one process write a thread,
-// so a process left running blocks the resume of the next throw.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SESSION = '11111111-2222-4333-8444-000000000077';
 
@@ -43,7 +41,6 @@ function lobstah(cwd: string, ...args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', env: { ...base, LOBSTAH_HOME: home }, input: '', timeout: 60_000 });
 }
 
-/** A stand-in for the Codex process: node, optionally ignoring SIGINT. */
 async function codexProcess(ignoreInterrupt = false): Promise<HarnessProcess> {
   const body = `${ignoreInterrupt ? "process.on('SIGINT', () => {});" : ''} setInterval(() => {}, 1000); console.log('up');`;
   const child = spawn(process.execPath, ['-e', body], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -52,7 +49,6 @@ async function codexProcess(ignoreInterrupt = false): Promise<HarnessProcess> {
   return { pid: child.pid!, startedAt: processStartedAt(child.pid!)! };
 }
 
-/** A Codex trap signed on in its own worktree, its registration naming `proc`. */
 function codexTrap(proc: HarnessProcess): TrapRegistration {
   const res = lobstah(primary, 'soak', '--session', SESSION, '--harness', 'codex', '--name', 'grey-tern');
   expect(res.status, res.stderr).toBe(0);
@@ -80,7 +76,6 @@ describe('stow ends a Codex trap’s process', () => {
     codexTrap(proc);
     const res = lobstah(tmp, 'stow', '--wt', 'grey-tern');
     expect(res.status, res.stderr).toBe(0);
-    // Windows has no catchable SIGINT: the interrupt already ends it.
     expect(res.stdout).toContain(`process: ${process.platform === 'win32' ? 'ended' : 'killed'} (codex pid ${proc.pid})`);
     await waitExit(children[0]!);
   }, 60_000);

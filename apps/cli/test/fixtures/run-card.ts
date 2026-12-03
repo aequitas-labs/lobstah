@@ -2,18 +2,15 @@ import type { GlassRunCard, GlassSnapshot } from '@lobstah/core';
 import { scriptWarnings, sha256Hex } from '@lobstah/core';
 import { ago, emptyFleet } from './glass-snapshots.js';
 
-/** The run card fixtures' key, and the dispatch it is about. */
 export const RUN_KEY = 'decision:0e0e0e0e';
 export const RUN_DISPATCH = 'aaaaaaaa-0000-4000-8000-0000000000aa';
 
-/** A script that wipes potluck test mail with a secret read from stdin. */
 export const MAIL_WIPE = `#!/bin/bash
 IFS= read -r CRON_SECRET
 curl -fsS -X POST https://potluck.example/api/cron/mail-wipe \\
   -H @<(printf 'Authorization: Bearer %s\\n' "$CRON_SECRET")
 `;
 
-/** The glass's view of a run card for `script`. */
 export function glassRun(script = MAIL_WIPE, over: Partial<GlassRunCard> = {}): GlassRunCard {
   return {
     scriptSha256: sha256Hex(script),
@@ -29,7 +26,6 @@ export function glassRun(script = MAIL_WIPE, over: Partial<GlassRunCard> = {}): 
   };
 }
 
-/** A fleet whose one standing decision is a run card, on this Mac with a page token. */
 export function runCardFleet(run: GlassRunCard = glassRun()): GlassSnapshot {
   const d = emptyFleet();
   d.focusToken = 'tok';

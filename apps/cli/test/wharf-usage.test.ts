@@ -2,11 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 // @ts-expect-error a plain .mjs script, without types
 import { main, renderTable, usageRows } from '../../../scripts/wharf-usage.mjs';
 
-/**
- * scripts/wharf-usage.mjs: what the wharf costs per UTC day, one row per
- * day of the range, summed over Durable Object namespaces.
- */
-
 const ns = (namespaceId: string, date: string) => ({ date, namespaceId });
 const answer = {
   data: { viewer: { accounts: [{
@@ -33,7 +28,6 @@ it('prints one row per day of the range, a quiet day as zeros, with requests, ac
     { date: '2026-11-11', requests: 32100, activeSeconds: 1836.389222, gbSeconds: 235.0578, rowsWritten: 95705, socketMessagesIn: 12 },
     { date: '2026-11-12', requests: 2259, activeSeconds: 165.504337, gbSeconds: 21.1846, rowsWritten: 7024, socketMessagesIn: 0 },
   ]);
-  // One read-only query, for that account and range, with the token in the header only.
   const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
   expect(url).toBe('https://api.cloudflare.com/client/v4/graphql');
   expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-token');

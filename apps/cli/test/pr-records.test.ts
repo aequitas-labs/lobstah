@@ -41,7 +41,6 @@ const obs = (n: number, over: Partial<PrEvidence> = {}): PrEvidence => ({
   observedAt: new Date().toISOString(),
   ...over,
 });
-/** The real stack's shape: #26 on main, each next PR based on the one below; #36 a draft on top. */
 function realStack(): void {
   upsertPr(obs(26));
   upsertPr(obs(27, { baseRefName: 'branch-26' }));
@@ -63,7 +62,7 @@ describe('PR records (core prs.ts)', () => {
     expect(readPr('pr:acme/lobstah#7')).toMatchObject({ draft: true, headSha: 'newsha', title: 'the title', dispatches: ['dispatch-a'] });
 
     upsertPr(obs(7), 'dispatch-b');
-    upsertPr(obs(7)); // a man-owned observation adds no id
+    upsertPr(obs(7));
     expect(readPr('pr:acme/lobstah#7')!.dispatches).toEqual(['dispatch-a', 'dispatch-b']);
     expect(readPrs()).toHaveLength(1);
   });
@@ -79,8 +78,6 @@ describe('PR records (core prs.ts)', () => {
     expect(attention().map((a) => a.number)).toEqual([1, 2]);
     expect(attention().map((a) => a.standingSince)).toEqual([first, second]);
 
-    // The newest observation belongs to #1, but the older standing item
-    // keeps its place. PR views still sort by their observation time.
     upsertPr(obs(1, { observedAt: '2026-09-24T10:04:00.000Z' }));
     upsertPr(obs(2, { observedAt: '2026-09-24T10:03:00.000Z' }));
     expect(attention().map((a) => a.number)).toEqual([1, 2]);
@@ -94,8 +91,6 @@ describe('PR records (core prs.ts)', () => {
     upsertPr(obs(3, { observedAt: '2026-09-24T10:06:00.000Z', draft: true }));
     expect(readPr('pr:acme/lobstah#3')?.standingSince).toEqual({ 'pr:draft': '2026-09-24T10:06:00.000Z' });
 
-    // Sparse evidence keeps the previous optional review field; its standing
-    // timestamp must follow the merged record, not clear spuriously.
     upsertPr(obs(4, { observedAt: first, review: { unresolvedThreads: 1, changesRequested: false }, checks: { total: 0, passed: 0, failed: 0, pending: 0 } }));
     const sparse = obs(4, { observedAt: second, checks: { total: 0, passed: 0, failed: 0, pending: 0 } });
     delete sparse.review;
@@ -209,7 +204,7 @@ describe('man-owned PR watches are quiet unless something needs a human', () => 
 
   it('a green check, a draft toggle, a merge-state change, and an approval deliver nothing', () => {
     const c = derivePrEvents(ref, view(), '0');
-    expect(manEvents(c.events)).toEqual([]); // green check
+    expect(manEvents(c.events)).toEqual([]);
     const flipped = derivePrEvents(ref, view({ isDraft: true, mergeStateStatus: 'BLOCKED', reviewDecision: 'APPROVED' }), c.cursor);
     expect(flipped.events.map((e) => e.kind).sort()).toEqual(['draft', 'merge-state', 'review-decision']);
     expect(manEvents(flipped.events)).toEqual([]);
@@ -219,7 +214,6 @@ describe('man-owned PR watches are quiet unless something needs a human', () => 
     const baseline = derivePrEvents(ref, view(), '0');
     const failed = derivePrEvents(ref, view({ reviewDecision: 'CHANGES_REQUESTED', statusCheckRollup: [{ __typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'FAILURE' }] }), baseline.cursor);
     expect(manEvents(failed.events).map((e) => e.kind).sort()).toEqual(['check-completed', 'review-decision']);
-    // the dispatch-owned filter beside it is unchanged
     expect(workEvents(ref, failed.events, false).map((e) => e.kind).sort()).toEqual(['check-completed', 'review-decision']);
   });
 
@@ -231,7 +225,7 @@ describe('man-owned PR watches are quiet unless something needs a human', () => 
     expect(merged.events.map((e) => e.kind)).toEqual(['merged']);
     expect(manEvents(merged.events)).toEqual([]);
     observePr(ref, mergedView);
-    observePr(ref, mergedView); // re-observing a merged PR posts nothing more
+    observePr(ref, mergedView);
     const notices = listNotices(50).filter((n) => n.kind === 'pr-merged');
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ refId: 'pr:acme/lobstah#9' });
@@ -263,10 +257,10 @@ describe('man-owned PR watches are quiet unless something needs a human', () => 
 describe('cull', () => {
   it('removes records merged or closed longer than the window; never open ones', () => {
     const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
-    upsertPr(obs(1, { observedAt: old })); // open, old
+    upsertPr(obs(1, { observedAt: old }));
     upsertPr(obs(2, { state: 'MERGED', observedAt: old }));
     upsertPr(obs(3, { state: 'CLOSED', observedAt: old }));
-    upsertPr(obs(4, { state: 'MERGED' })); // merged, recent
+    upsertPr(obs(4, { state: 'MERGED' }));
     const plan = planCull(14).filter((i) => i.kind === 'pr');
     expect(plan.map((i) => i.id).sort()).toEqual(['pr:acme/lobstah#2', 'pr:acme/lobstah#3']);
     applyCull(plan);

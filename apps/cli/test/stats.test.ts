@@ -31,7 +31,6 @@ afterEach(() => {
 });
 
 function fixture(): void {
-  // No active/done directories or registrations: the store alone suffices.
   for (const [id, lane, trap, verb] of [
     ['plan', 'work', 'a', 'done'], ['report', 'chore', 'a', 'done'],
     ['failure', 'work', 'a', 'failed'], ['cancelled', 'work', 'b', 'failed'],
@@ -70,7 +69,6 @@ describe('lobstah stats', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
     fixture();
-    // Records must be older than the default 30-day retention window.
     const old = new Date(Date.now() - 31 * DAY);
     for (const id of ['plan', 'stowed', 'headless', 'failure']) {
       fs.mkdirSync(path.join(home, 'done', id));
@@ -86,13 +84,11 @@ describe('lobstah stats', () => {
       expect(fs.existsSync(path.join(home, 'state', `${id}.status`))).toBe(false);
     }
     expect(readStats()).toEqual(before);
-    // The store keeps de-duplication ids only for state still on disk.
     expect(JSON.parse(fs.readFileSync(path.join(home, 'stats.json'), 'utf8')).counted.sort()).toEqual(['report']);
   });
 
   it('a first run after an earlier cull backfills from the pre-cull backup without double counting', () => {
     fixture();
-    // Simulate a pre-store install: a backup of state, then a cull that predates stats.json.
     fs.cpSync(path.join(home, 'state'), path.join(home, 'state-backup-20261001'), { recursive: true });
     fs.rmSync(path.join(home, 'stats.json'));
     for (const ext of ['status', 'evidence']) fs.rmSync(path.join(home, 'state', `plan.${ext}`));
@@ -147,9 +143,7 @@ describe('lobstah stats', () => {
       expect(weeks).toHaveLength(53);
       expect(weeks.at(-1)!.at(-1)).toEqual({ date: day, count: 4, level: 4 });
       expect((page.months as Array<{ week: number; label: string }>).every((m) => typeof m.week === 'number' && /^[A-Z][a-z]{2}$/.test(m.label))).toBe(true);
-      // The same numbers the header chip and `lobstah stats` read.
       expect({ catchesToday: page.catchesToday, totalCatches: page.totalCatches }).toEqual(buildGlassSnapshot().stats);
-      // Read-only: nothing else is accepted, and reading writes no new catch.
       expect((await fetch(`${base}/data/stats`, { method: 'POST' })).status).toBe(405);
       expect(readStats().totalCatches).toBe(4);
     } finally {

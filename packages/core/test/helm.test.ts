@@ -82,7 +82,7 @@ describe('taking and holding the helm', () => {
     expect('ok' in res && res.ok.tookFrom?.sessionId).toBe('s-one');
     const notice = consumeRelievedNotice('s-one');
     expect(notice).toMatchObject({ grounds: 'fleet', by: 's-two' });
-    expect(consumeRelievedNotice('s-one')).toBeUndefined(); // delivered once
+    expect(consumeRelievedNotice('s-one')).toBeUndefined();
   });
 
   it('a stale holder is claimable without --take — a dead orchestrator holds nothing', () => {
@@ -104,7 +104,7 @@ describe('taking and holding the helm', () => {
     takeHelm({ sessionId: 's-two', grounds: FLEET, ttlMs: TTL_MS, take: true });
     relieveHelm('s-two');
     expect(readHelm('fleet')).toBeUndefined();
-    relieveHelm('s-one'); // held nothing, but the notice from the take clears
+    relieveHelm('s-one');
     expect(consumeRelievedNotice('s-one')).toBeUndefined();
   });
 
@@ -147,7 +147,7 @@ describe('the strict helm rule', () => {
   it('a grounds with no live helm falls back to the general rule', () => {
     takeHelm({ sessionId: 's-a', grounds: { name: 'a', repos: ['web'] }, ttlMs: TTL_MS });
     const live = liveHelms(TTL_MS);
-    expect(helmGate(live, 's-a', 'b')).toBeUndefined(); // s-a is a live helm — allowed
+    expect(helmGate(live, 's-a', 'b')).toBeUndefined();
     expect(helmGate(live, 's-x', 'b')).toMatch(/reserved for the helm session/);
   });
 });

@@ -1,12 +1,10 @@
 import { html } from '../html.js';
 import type { Children } from '../html.js';
 
-/** The accessible product name for a harness, retaining unknown harnesses as text. */
 export function harnessLabel(harness: string | null | undefined): string {
   return harness === 'claude' ? 'Claude' : harness === 'codex' ? 'Codex' : harness || 'Unknown harness';
 }
 
-/** The existing product mark, with the harness name available to screen readers and hover. */
 export function HarnessIcon({ harness }: { harness: string | null | undefined }): Children {
   const name = harnessLabel(harness);
   if (harness !== 'claude' && harness !== 'codex') return name;

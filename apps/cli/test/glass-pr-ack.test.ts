@@ -12,7 +12,6 @@ const A = 'pr:acme/web#41';
 const B = 'pr:acme/web#70';
 const LONE = 'pr:acme/web#80';
 
-/** Stack A (#41-#43), stack B (#70, #71), and a lone PR #80, each with standing attention. */
 function fleet() {
   const d = acceptanceFleet();
   d.focusToken = 'page-token';
@@ -43,11 +42,9 @@ function fleet() {
 }
 type Fleet = ReturnType<typeof fleet>;
 
-/** The keys of one stack group's standing PR and stack attention. */
 const stackKeys = (d: Fleet, stack: string) =>
   d.attention.filter((a) => a.key === 'stack:' + stack || d.prs.some((p) => p.stackId === stack && p.key === a.key)).map((a) => a.key).sort();
 
-/** A server that acks what it is sent, as glass.ts does. */
 const acking = (d: Fleet): GlassDomOptions['post'] => (_url, req) => {
   const { kind, payload } = JSON.parse(req.body);
   expect(kind).toBe('pr-ack');
@@ -70,7 +67,6 @@ const click = async (g: GlassDom, stack: string) => {
 const sent = (g: GlassDom, i = -1) => (JSON.parse(g.posts().at(i)!.body).payload.items as Array<{ key: string; stateHash: string }>).map((a) => a.key).sort();
 
 describe('glass PR Ack stack', () => {
-  // The PRs table keeps its Ack buttons; a card acks by opening (below). The deck shows no PRs.
   it.each([['#prs', 'table']])('on %s (%s) acks one stack, leaving the other stack and the lone PR, and stands again for a new state', async (hash, view) => {
     const d = fleet();
     const g = await page(d, { hash, prefs: { view }, post: acking(d) });
@@ -86,7 +82,6 @@ describe('glass PR Ack stack', () => {
     expect(ackFor(g, LONE)?.textContent).toBe('Ack');
     expect(d.attention.filter((a) => a.acked).map((a) => a.key).sort()).toEqual(stackKeys(d, A));
 
-    // A new state of the stack stands again; the page shows its control again.
     d.attention = d.attention.map((a) => (a.key === 'stack:' + A ? { ...a, acked: undefined, stateHash: 'stack-a-next' } : a));
     g.serve(d);
     await g.poll();

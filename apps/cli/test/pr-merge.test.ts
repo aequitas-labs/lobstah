@@ -59,7 +59,6 @@ describe('prMergeStep', () => {
     expect(prMergeStep(record({ checks: { total: 2, passed: 1, failed: 1, pending: 0 } }), false)).toEqual({ kind: 'repair', why: 'checks' });
     const gaveUp = { kind: 'checks' as const, attempts: 3, status: 'gave-up' as const, reason: 'three rounds', headSha: 'sha1' };
     expect(prMergeStep(record({ mergeStateStatus: 'DIRTY', repair: gaveUp }), false)).toEqual({ kind: 'stuck', why: 'three rounds' });
-    // A new head is a new chance.
     expect(prMergeStep(record({ mergeStateStatus: 'DIRTY', repair: { ...gaveUp, headSha: 'older' } }), false)).toMatchObject({ kind: 'repair' });
   });
 
@@ -112,7 +111,6 @@ describe('requestPrMerge', () => {
     expect(request).toEqual({ at: '2026-11-11T10:00:00.000Z', by: 'wharf', method: 'merge' });
     expect(readPr(key(4))!.mergeRequest).toEqual(request);
     expect(readWatch(key(4))).toBeDefined();
-    // Asking again keeps the first request.
     expect(requestPrMerge(key(4), 'glass', { viewer: me })).toEqual(request);
     expect(cancelPrMerge(key(4))).toBe(true);
     expect(readPr(key(4))!.mergeRequest).toBeUndefined();
@@ -148,7 +146,6 @@ describe('mergeRequestedPrs', () => {
     expect(readPr(key(1))!.mergeRequest).toMatchObject({ status: 'merged', mergeSha: 'merged-sha1' });
     mergeRequestedPrs(log, { merge });
     expect(merges).toHaveLength(1);
-    // A stale poll batch must not submit the merge again or discard its SHA.
     upsertPr(obs(1));
     mergeRequestedPrs(log, { merge });
     expect(merges).toHaveLength(1);
@@ -193,7 +190,6 @@ describe('mergeRequestedPrs', () => {
     expect(readPr(key(1))!.mergeRequest!.repair).toEqual({ dispatchId: queued[0], headSha: 'sha1' });
     expect(merges).toEqual([]);
 
-    // A new head that still conflicts gets its own.
     upsertPr(obs(1, { mergeStateStatus: 'DIRTY', headSha: 'sha1b' }));
     mergeRequestedPrs(log, { merge });
     expect(pendingIds('work')).toHaveLength(2);
@@ -326,13 +322,11 @@ it.each(['pending', 'enqueued', 'merged'])('falls back for stacked PRs and waits
   expect(readPr(key(2))!.baseRefName).toBe('branch-1');
   expect(logs.some((line) => line.startsWith('merged '))).toBe(false);
   expect(listNotices(50).filter((n) => n.kind === 'pr-merged')).toHaveLength(0);
-  // A restart or a new push must not submit a second merge or clear the queued status.
   upsertPr(obs(1, { headSha: 'new-head', mergeStateStatus: 'BLOCKED' }));
   mergeRequestedPrs(() => {}, { api });
   if (requestId) expect(calls.at(-1)).toEqual(['GET', 'repos/acme/web/pulls/1/merge-async/request%2F1', undefined]);
   expect(calls).toHaveLength(requestId ? 3 : 2);
   expect(readPr(key(1))!.mergeRequest!.status).toBe('merging');
-  // Only the existing PR watch's observation completes it.
   upsertPr(obs(1, { state: 'MERGED', mergedAt: '2026-11-30T20:00:00Z' }));
   mergeRequestedPrs(() => {}, { api });
   expect(calls).toHaveLength(requestId ? 3 : 2);

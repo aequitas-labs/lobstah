@@ -7,11 +7,6 @@ import type { PrEvidence } from '@lobstah/core';
 import { buildTendReport, renderTend } from '../src/tend.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * The PR order is the first-seen time, stored once in the PR record. A
- * refresh (a new observation) rewrites observedAt and never the order.
- */
-
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-prorder-'));
@@ -56,7 +51,6 @@ describe('PR records: first-seen time', () => {
 
   it('a record with no first-seen time sorts by number, then gets one that stays fixed', () => {
     upsertPr(obs(30, at(5)));
-    // Two records written before firstSeenAt existed.
     for (const n of [7, 12]) {
       const { after } = upsertPr(obs(n, at(1)));
       const { firstSeenAt: _, ...legacy } = after;
@@ -82,12 +76,10 @@ describe('man tend: a refresh never reorders', () => {
   const ids = ['aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000002', 'aaaaaaaa-0000-4000-8000-000000000003'];
 
   it('prints stack lines and the work table in the same order across two refreshes', () => {
-    // Stack #3 → #4, then #1 alone, then #2 alone, first seen in that order.
     upsertPr(obs(3, at(1)));
     upsertPr(obs(4, at(2), { baseRefName: 'branch-3' }));
     upsertPr(obs(1, at(3)));
     upsertPr(obs(2, at(4)));
-    // Three live dispatches, one per PR stack.
     ids.forEach((id, i) => {
       enqueue({ id, repo: 'web', brief: `b${i}` }, 'work');
       claimNext('work');
@@ -107,7 +99,6 @@ describe('man tend: a refresh never reorders', () => {
     expect(first.stacks.map((l) => l.match(/stack (#[^:]+)/)![1])).toEqual(['#2', '#1', '#3 → #4']);
     expect(first.work).toEqual([url(2), url(1), url(3)]);
 
-    // Refresh: every PR observed again, in another order, at new times.
     for (const [n, m] of [[1, 40], [4, 41], [2, 42], [3, 43]] as const) {
       upsertPr(obs(n, at(m), n === 4 ? { baseRefName: 'branch-3' } : {}));
     }

@@ -35,11 +35,6 @@ import { daemonStatus } from '../src/restart.js';
 import { buildTendReport, renderTend } from '../src/tend.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A dispatch parked on `paused` holds no slot, wakes when its wait ends, and
- * finishes when the PR it waits on merges or closes.
- */
-
 const PR = 'https://github.com/o/r/pull/7';
 let root: string;
 let home: string;
@@ -49,7 +44,6 @@ let now: number;
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
 
-/** A pid that is not running: a child that has already exited. */
 const deadPid = (): number => spawnSync(process.execPath, ['-e', '']).pid!;
 
 function config(extra = ''): void {
@@ -59,7 +53,6 @@ function config(extra = ''): void {
   );
 }
 
-/** An active headless dispatch whose runner exited after its worker's last report. */
 function parked(
   id: string,
   opts: { followUp?: string; waitingOn?: WaitingOn; link?: string; until?: string; worktree?: boolean; lane?: Lane; noPr?: boolean } = {},
@@ -115,7 +108,6 @@ function prRecord(state: 'OPEN' | 'MERGED' | 'CLOSED', dispatches: string[] = []
 
 const verbOf = (id: string, lane: Lane = 'work') => readStatusLog(id, lane).at(-1);
 
-/** One daemon tick with the CLI's hooks; returns the dispatches it spawned and the log. */
 function daemonTick(): { spawned: Array<{ id: string; wake?: string; resume?: string; attempts: number }>; log: string[] } {
   const spawned: Array<{ id: string; wake?: string; resume?: string; attempts: number }> = [];
   const log: string[] = [];
@@ -127,7 +119,6 @@ function daemonTick(): { spawned: Array<{ id: string; wake?: string; resume?: st
     },
     spawnRunner: (st: ActiveState, opts) => {
       spawned.push({ id: st.id, ...opts });
-      // A spawned runner is alive from its spawn on.
       fs.writeFileSync(path.join(st.dir, 'runner.json'), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), attempts: opts.attempts }));
     },
   });
@@ -184,7 +175,6 @@ describe('a merged or closed PR finishes the dispatches parked on it', () => {
     expect(finished).toEqual(['d1', 'd2']);
     expect(verbOf('d1')?.verb).toBe('done');
     expect(verbOf('d2')?.verb).toBe('done');
-    // A wait on something other than a PR is not the PR's to end.
     expect(verbOf('d3')?.verb).toBe('paused');
   });
 
@@ -231,7 +221,6 @@ describe('a merged or closed PR finishes the dispatches parked on it', () => {
 });
 
 describe('a parked dispatch releases on whichever PR lobstah knows for it', () => {
-  /** gh pr view for a PR in `state`; records every PR it was asked about. */
   const asked: string[] = [];
   const ghView = (state: 'OPEN' | 'MERGED' | 'CLOSED') => (ref: PrRef): GhPrView => {
     asked.push(ref.key);
@@ -256,12 +245,10 @@ describe('a parked dispatch releases on whichever PR lobstah knows for it', () =
     expect(registerWaitWatches('d1', 'work', verbOf('d1')!)).toEqual([]);
     expect(observeWaitedPrs({ now, view: ghView('OPEN') })).toEqual(['pr:o/r#8']);
     expect(finishResolvedWaits()).toEqual([]);
-    // Observed less than the poll interval ago: not read again.
     expect(observeWaitedPrs({ now: now + 10_000, view: ghView('MERGED') })).toEqual([]);
     expect(observeWaitedPrs({ now: now + 60_000, view: ghView('MERGED') })).toEqual(['pr:o/r#8']);
     expect(finishResolvedWaits().map((f) => f.id)).toEqual(['d1']);
     expect(verbOf('d1')).toMatchObject({ verb: 'done', note: `the PR merged: ${linked}` });
-    // A linked PR that is not the dispatch's own is not stamped as its PR.
     expect(readPr('pr:o/r#8')?.dispatches).toEqual([]);
   });
 
@@ -278,7 +265,6 @@ describe('a parked dispatch releases on whichever PR lobstah knows for it', () =
   it("the dispatch's pr watch: a PR known only by the watch it owns", () => {
     parked('d1', { waitingOn: 'pr', noPr: true });
     addWatch('pr:o/r#9', 'echo {}', { owner: 'dispatch:d1' });
-    // The daemon's own pass observes a live dispatch-owned watch: this pass leaves it.
     expect(observeWaitedPrs({ now, view: ghView('MERGED') })).toEqual([]);
     prRecord('MERGED', [], 'https://github.com/o/r/pull/9');
     expect(finishResolvedWaits()).toEqual([{ id: 'd1', lane: 'work', pr: 'pr:o/r#9', verb: 'done' }]);
@@ -305,7 +291,6 @@ describe('a parked dispatch releases on whichever PR lobstah knows for it', () =
     const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
     parked('d1', { waitingOn: 'review', noPr: true });
     const run = (...args: string[]) => spawnSync(process.execPath, [cli, 'report', 'd1', 'paused', ...args], { env: { ...process.env, LOBSTAH_HOME: home }, encoding: 'utf8' });
-    // A document under review in its own tool is a quiet wait, with no PR to warn about.
     const document = run('in review', '--waiting-on', 'review', '--link', 'https://example.com/review/1');
     expect(document.status, document.stderr).toBe(0);
     expect(document.stdout).not.toContain('warning');
@@ -329,7 +314,6 @@ describe('an untracked PR record stops standing once nothing reads it', () => {
   const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
   const watchRm = (key: string) =>
     spawnSync(process.execPath, [cli, 'watch', 'rm', key], { env: { ...process.env, LOBSTAH_HOME: home }, encoding: 'utf8' });
-  /** A green, mergeable open PR: it stands as pr:ready once settled. */
   const greenView = (): GhPrView =>
     ({
       state: 'OPEN',
@@ -343,21 +327,16 @@ describe('an untracked PR record stops standing once nothing reads it', () => {
   const readyItems = (at: number) => buildTendReport(at).attention.filter((a) => a.kind === 'pr:ready' && a.key === KEY);
 
   it('homebase #3047: a pause on another PR, then re-reported as external', () => {
-    // 22:33:07: the worker parks on a PR that is not its own. lobstah reads it and registers no watch.
     parked('d1', { waitingOn: 'pr', link: LINKED, noPr: true });
     expect(registerWaitWatches('d1', 'work', verbOf('d1')!)).toEqual([]);
     expect(observeWaitedPrs({ now, view: () => greenView() })).toEqual([KEY]);
     expect(readWatch(KEY)).toBeUndefined();
     expect(readPr(KEY)?.waitedOnBy).toBe('d1');
-    // While the dispatch waits on it, the PR is read and its ready state stands.
     expect(readyItems(now + 20 * MINUTE)).toHaveLength(1);
-    // 22:33:13: it re-reports the wait as external. Nothing waits on the PR or reads it again.
     appendStatus('d1', 'work', 'paused', 'waiting on the merge', undefined, { waitingOn: 'external', link: LINKED });
     expect(observeWaitedPrs({ now: now + 20 * MINUTE, view: () => greenView() })).toEqual([]);
-    // The record still says OPEN (the PR merged unseen), but it no longer stands as attention.
     expect(readPr(KEY)?.state).toBe('OPEN');
     expect(readyItems(now + 4 * 24 * 60 * MINUTE)).toEqual([]);
-    // watch rm on the key clears the record, though there is no watch to remove.
     const rm = watchRm(KEY);
     expect(rm.status, rm.stderr).toBe(0);
     expect(rm.stdout).toContain('removed: false');
@@ -515,7 +494,6 @@ describe('a parked dispatch holds no slot', () => {
     sendMessage('p1', 'work', 'approved, go on');
     const { spawned } = daemonTick();
     expect(spawned).toEqual([{ id: 'p1', attempts: 1, resume: 'session-p1', wake: '1 operator message(s) arrived' }]);
-    // The woken runner holds the slot before it reports: the queued work waits.
     expect(slotUsage('work')).toMatchObject({ headless: 1, parked: 0 });
     expect(daemonTick().spawned).toEqual([]);
   });
@@ -535,7 +513,6 @@ describe('a parked dispatch holds no slot', () => {
     parked('p1', { waitingOn: 'review' });
     sendMessage('p1', 'work', 'go');
     expect(daemonTick().spawned.map((s) => s.id)).toEqual(['p1']);
-    // The woken runner died before its first report.
     fs.writeFileSync(
       path.join(laneDirs('work').active, 'p1', 'runner.json'),
       JSON.stringify({ pid: deadPid(), startedAt: new Date().toISOString(), attempts: 1 }),

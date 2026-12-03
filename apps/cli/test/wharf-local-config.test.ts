@@ -7,14 +7,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs script, without declarations
 import { localProblem, mergeLocal, parseJsonc } from '../../../services/wharf/scripts/wrangler-local.mjs';
 
-/**
- * The wharf's own ids stay out of git: wrangler.jsonc keeps a placeholder
- * database id, and services/wharf/scripts/wrangler-local.mjs merges this
- * machine's git-ignored wrangler.local.jsonc in before wrangler runs. It
- * refuses to run without that file, or with a placeholder in it, and never
- * prints the id.
- */
-
 const wharf = fileURLToPath(new URL('../../../services/wharf/', import.meta.url));
 const config = () => parseJsonc(fs.readFileSync(path.join(wharf, 'wrangler.jsonc'), 'utf8'));
 const REAL = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
@@ -69,7 +61,6 @@ describe('the deploy refuses to run without a usable local file', () => {
     for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
   });
 
-  /** The script and committed config in a scratch copy of services/wharf, so the real local file is never touched. */
   function copy(local?: string) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wharf-local-'));
     dirs.push(dir);

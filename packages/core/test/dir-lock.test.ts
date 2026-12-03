@@ -14,9 +14,7 @@ beforeEach(() => {
 afterEach(() => removeTempDir(dir));
 
 const STALE = 120_000;
-/** Judged from far enough ahead that the lock's age is past the stale rule. */
 const later = () => Date.now() + 10 * 60_000;
-/** A pid that has exited. */
 const deadPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid!;
 const setOwnerPid = (pid: number) => {
   const file = path.join(lock, 'owner');
@@ -42,7 +40,6 @@ describe('directory lock', () => {
   it("a dead holder's stale lock is taken over, and the dead holder's release leaves the new lock alone", () => {
     const first = tryDirLock(lock, { staleMs: STALE })!;
     setOwnerPid(deadPid());
-    // Not yet stale: the owner is dead, but the lock is young.
     expect(tryDirLock(lock, { staleMs: STALE })).toBeUndefined();
     const second = tryDirLock(lock, { staleMs: STALE, now: later() })!;
     expect(second).toBeDefined();

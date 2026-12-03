@@ -27,7 +27,6 @@ function recordDelivery(trap: TrapRegistration, messages: string[]) {
   atomicRenameSync(tmp, file);
 }
 
-/** Recover stopped Codex workers and deliver sends even when no park hook is running. */
 export function createCodexTrapWatch(deps: CodexClaimWatchDeps = {}) {
   let running = false;
   return (now: number, log: (message: string) => void): Promise<void> | undefined => {
@@ -51,7 +50,7 @@ export function createCodexTrapWatch(deps: CodexClaimWatchDeps = {}) {
           : 'lobstah: you have a new session message. Run `lobstah soak --wait --timeout 0` now in the foreground to receive it, then act on it.';
         try {
           const result = await wakeCodexTrap(trap, text, deps);
-          if (result === 'busy') continue; // A live park hook also reads sends itself.
+          if (result === 'busy') continue;
           if (recover) recordCodexIdleWake(trap, now);
           if (result === 'started') {
             if (send) recordDelivery(trap, messages);

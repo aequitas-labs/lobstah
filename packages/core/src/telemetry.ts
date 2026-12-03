@@ -17,52 +17,25 @@ import { anonymousTelemetryPost } from './telemetry-transport.js';
 import { GROUNDS_BUCKETS, HELM_COUNTS, WHARF_KINDS, USAGE_BUCKETS, usageBucket, safeCatchUsage, safeAccess } from './telemetry-usage.js';
 import type { CatchUsage, BoatAccess, GroundsBucket, UsageBucket } from './telemetry-usage.js';
 
-/**
- * Anonymous telemetry: one small daily aggregate of catch counts, sent by the
- * daemon (never by a hook) at most once per UTC day.
- *
- * - The payload is TELEMETRY_FIELDS and nothing else: no repository, path,
- *   brief, custom/unknown trap name, session, PR, host or user. Generated
- *   trap names with recorded provenance may carry UTC-day counts. The install
- *   id is a random UUID, unrelated to the machine, user or any repository.
- * - Any one switch turns it off: `[telemetry] share = false` in config.toml,
- *   LOBSTAH_TELEMETRY=0, DO_NOT_TRACK=1, or CI set.
- * - Nothing is sent until a first-run notice has been shown on an
- *   interactive run, and nothing is sent while TELEMETRY_ENDPOINT is empty.
- * - A send is fire and forget: 2 s timeout, no retry, silent on errors.
- */
-
-/** Receiver origin; daily submissions use /v1/daily. */
 export const TELEMETRY_ENDPOINT = 'https://t.lobstah.dev';
 
 export const TELEMETRY_SCHEMA = 2;
 
-/** The only keys a payload may carry. The Worker rejects any other key. */
 export const TELEMETRY_FIELDS = ['schema', 'version', 'os', 'arch', 'installId', 'date', 'catches', 'helms', 'helm', 'traps', 'byWorker', 'grounds', 'wharf', 'boats', 'boatAccess'] as const;
 export const TELEMETRY_MAX_TRAPS = 100;
 export const TELEMETRY_MAX_WORKERS = 100;
 
 export interface TelemetryPayload {
   schema: typeof TELEMETRY_SCHEMA;
-  /** The lobstah version, e.g. 0.6.9. */
   version: string;
-  /** OS family: macos | linux | windows | other. */
   os: string;
-  /** CPU architecture: x64 | arm64 | other. */
   arch: string;
-  /** A random UUID made on this machine on first run (telemetry.json). */
   installId: string;
-  /** The UTC date of the send, YYYY-MM-DD. */
   date: string;
-  /** UTC-day and all-time catches, including headless and omitted traps. */
   catches: { today: number; total: number } & CatchUsage;
-  /** Live seats visible to this install; null if a wharf's seat cannot be read. */
   helms: 'none' | 'one' | 'several' | null;
-  /** The single live helm's recorded metadata, or null when absent/ambiguous. */
   helm: WorkerProfile | null;
-  /** At most 100 automatically generated names, with positive UTC-day counts. */
   traps: Array<WorkerCatches & { name: string }>;
-  /** Headless UTC-day catches, grouped by safe worker settings (max 100). */
   byWorker: WorkerCatches[];
   grounds: { total: GroundsBucket; local: GroundsBucket; wharf: GroundsBucket };
   wharf: 'none' | 'hosted' | 'self-hosted' | 'both';
@@ -70,19 +43,10 @@ export interface TelemetryPayload {
   boatAccess: BoatAccess;
 }
 
-/** Local telemetry state, `~/.lobstah/telemetry.json`. Never sent, apart from installId. */
 export interface TelemetryState {
   installId: string;
-  /** When the first-run notice was shown on an interactive run. Sending waits for it. */
   noticeShownAt?: string;
-  /** The UTC date of the last send attempt: one attempt per UTC day. */
   lastSentDate?: string;
-  /**
-   * A CLI run saw an environment off switch (LOBSTAH_TELEMETRY=0,
-   * DO_NOT_TRACK=1, CI). The daemon runs as a service without the shell's
-   * environment, so the CLI records the switch here for it. An interactive
-   * run without such a switch clears it.
-   */
   envOff?: { switch: string; at: string };
 }
 
@@ -115,7 +79,6 @@ function writeTelemetryState(state: TelemetryState): void {
   atomicRenameSync(tmp, file);
 }
 
-/** The state, creating the install id (a random v4 UUID) on first use. */
 export function ensureTelemetryState(): TelemetryState {
   const existing = readTelemetryState();
   if (existing) return existing;
@@ -130,7 +93,6 @@ function updateTelemetryState(change: (s: TelemetryState) => TelemetryState): Te
   return next;
 }
 
-/** The environment off switch in effect, if any, by name. */
 export function envOffSwitch(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const lobstah = env.LOBSTAH_TELEMETRY?.trim().toLowerCase();
   if (lobstah !== undefined && ['0', 'false', 'off', 'no'].includes(lobstah)) return 'LOBSTAH_TELEMETRY';
@@ -140,11 +102,6 @@ export function envOffSwitch(env: NodeJS.ProcessEnv = process.env): string | und
   return undefined;
 }
 
-/**
- * `[telemetry] share` from config.toml: true or false when set; undefined
- * when absent. An unreadable config, or a value that is not a boolean,
- * counts as false: when in doubt, nothing is sent.
- */
 export function configShare(): boolean | undefined {
   let raw: Record<string, unknown>;
   try {
@@ -163,11 +120,8 @@ export function configShare(): boolean | undefined {
 }
 
 export interface TelemetryStatus {
-  /** Whether the daemon would send today (endpoint and notice aside). */
   sharing: boolean;
-  /** Each off switch in effect, e.g. `config: [telemetry] share = false`. */
   offBy: string[];
-  /** The endpoint, or empty when this build sends nothing. */
   endpoint: string;
   noticeShown: boolean;
   collects: string;
@@ -208,7 +162,6 @@ export function utcDate(now: number = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10);
 }
 
-/** Exactly what a send would carry, built from stats.json. */
 export function buildTelemetryPayload(installId: string, now: number = Date.now()): TelemetryPayload {
   const store = readStatsStore(now);
   const date = utcDate(now);
@@ -223,12 +176,10 @@ export function buildTelemetryPayload(installId: string, now: number = Date.now(
       const reg = registrations.get(address.slice(3));
       const worker = sanitizeWorker(reg ?? utc?.trapWorkers?.[address]);
       const previous = perName.get(name);
-      // A reused name with conflicting settings must not acquire guessed metadata.
       perName.set(name, { ...(previous && JSON.stringify(sanitizeWorker(previous)) !== JSON.stringify(worker) ? workerProfile() : worker), today: (previous?.today ?? 0) + today });
     }
   }
   const byWorker = (utc?.byWorker ?? []).map((w) => ({ ...sanitizeWorker(w), today: w.today }));
-  // Old/cull-lost evidence stays attributable as unknown, not as a guessed model.
   const headless = Math.max(0, (utc?.catches ?? 0) - Object.values(utc?.perTrap ?? {}).reduce((a, b) => a + b, 0));
   const missing = headless - byWorker.reduce((n, w) => n + w.today, 0);
   if (missing > 0) byWorker.push({ ...workerProfile(), today: missing });
@@ -236,7 +187,6 @@ export function buildTelemetryPayload(installId: string, now: number = Date.now(
   const helms = liveHelms(cfg.helm.ttlSecs * 1000, now);
   const seatCount = helms.length + context.remoteHelms;
   const helmCount = seatCount > 1 ? 'several' : context.remoteHelmsUnknown ? null : seatCount === 1 ? 'one' : 'none';
-  // An install can oversee multiple grounds. Never invent one representative.
   const helm = helmCount === 'one' && helms.length === 1 ? sanitizeWorker(helms[0]) : null;
   const today = utc?.catches ?? 0, u = utc?.usage;
   return {
@@ -258,7 +208,6 @@ export function buildTelemetryPayload(installId: string, now: number = Date.now(
   };
 }
 
-/** The payload as sent: the allowed keys only, in a fixed order. */
 export function serializeTelemetryPayload(p: TelemetryPayload): string {
   const out: Record<string, unknown> = {};
   for (const key of TELEMETRY_FIELDS) out[key] = p[key];
@@ -289,7 +238,6 @@ function boundedWorkers(rows: readonly WorkerCatches[]): WorkerCatches[] {
   const sorted = [...grouped.values()].sort((a, b) => b.today - a.today || JSON.stringify(a).localeCompare(JSON.stringify(b)));
   if (sorted.length <= TELEMETRY_MAX_WORKERS) return sorted;
   const kept = sorted.slice(0, TELEMETRY_MAX_WORKERS - 1);
-  // Fold overflow into unknown, retaining every headless catch.
   const unknown = workerProfile();
   const remainder = sorted.slice(TELEMETRY_MAX_WORKERS - 1).reduce((n, r) => n + r.today, 0);
   const existing = kept.find((r) => JSON.stringify(sanitizeWorker(r)) === JSON.stringify(unknown));
@@ -321,16 +269,8 @@ See it exactly: lobstah telemetry show. Details: PRIVACY.md.
 Turn it off with any one of: lobstah telemetry disable · [telemetry] share = false
 in ~/.lobstah/config.toml · LOBSTAH_TELEMETRY=0 · DO_NOT_TRACK=1 · CI set.`;
 
-/**
- * Called on every CLI run. Records an environment off switch for the daemon
- * (or clears it on an interactive run without one). On an interactive run
- * with sharing on and an endpoint set, prints the first-run notice once and
- * records that it was shown. Returns the notice when it printed it. Never
- * throws.
- */
 export function telemetryCliRun(opts: {
   interactive: boolean;
-  /** False records or clears the environment switch only (the telemetry command). */
   notice?: boolean;
   write: (text: string) => void;
   env?: NodeJS.ProcessEnv;
@@ -358,16 +298,10 @@ export function telemetryCliRun(opts: {
   }
 }
 
-/** Why a daemon pass sent nothing, or `sent`. */
 export type TelemetrySendResult = 'sent' | 'no-endpoint' | 'off' | 'no-notice' | 'already-sent' | 'in-flight' | 'error';
 
 let sending = false;
 
-/**
- * The daemon's daily send. At most one attempt per UTC day: the date is
- * recorded before the request, so a failure waits for tomorrow. Resolves,
- * never rejects; network errors are silent.
- */
 export async function sendTelemetry(opts: {
   env?: NodeJS.ProcessEnv;
   endpoint?: string;
@@ -405,10 +339,6 @@ export async function sendTelemetry(opts: {
   }
 }
 
-/**
- * Set `[telemetry] share` in config.toml, keeping the rest of the file as
- * written. Fails rather than guess when the result does not read back.
- */
 export function setTelemetryShare(share: boolean): void {
   const file = configPath();
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
@@ -440,7 +370,6 @@ export function setTelemetryShare(share: boolean): void {
   atomicRenameSync(tmp, file);
 }
 
-/** `lobstah telemetry enable`: share on, and the notice counts as shown. */
 export function enableTelemetry(now: number = Date.now()): void {
   setTelemetryShare(true);
   updateTelemetryState((s) => ({ ...s, noticeShownAt: s.noticeShownAt ?? new Date(now).toISOString() }));

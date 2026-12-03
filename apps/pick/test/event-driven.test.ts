@@ -84,7 +84,7 @@ describe('handleStreamLine', () => {
       .map((f) => JSON.parse(fs.readFileSync(path.join(laneDirs('work').queue, f), 'utf8')) as Descriptor);
     expect(queued).toHaveLength(1);
     expect(queued[0]!.followUp).toBe(owner);
-    expect(pings).toHaveLength(0); // dispatch-owned never pings the human channel
+    expect(pings).toHaveLength(0);
   });
 
   it('garbage lines are logged and skipped, never fatal', () => {

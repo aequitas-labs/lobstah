@@ -42,13 +42,12 @@ afterEach(() => {
 
 const lobstah = (...args: string[]) =>
   spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env: { ...process.env, LOBSTAH_HOME: home }, timeout: 10_000 });
-const tick = () => new Promise((r) => setTimeout(r, 5)); // sidecar and status timestamps are ms-resolution
+const tick = () => new Promise((r) => setTimeout(r, 5));
 
 const Q = '11111111-1111-1111-1111-111111111111';
 const P = '22222222-2222-2222-2222-222222222222';
 const PR_URL = 'https://github.com/acme/web/pull/9';
 
-/** An active dispatch standing on needs-decision. */
 function question(): void {
   enqueue({ id: Q, repo: 'web', brief: 'b' }, 'work');
   claimNext('work');
@@ -83,7 +82,7 @@ describe('part 1: the answer is the ack for questions', () => {
   it('any sender with provenance answers (tracker, node, terminal); a record without provenance does not', async () => {
     question();
     await tick();
-    sendMessage(Q, 'work', 'legacy text that says [from helm]'); // no sidecar
+    sendMessage(Q, 'work', 'legacy text that says [from helm]');
     expect(questions()).toHaveLength(1);
     sendMessage(Q, 'work', 'from the tracker', 'tracker:github');
     expect(questions()).toHaveLength(0);
@@ -100,19 +99,19 @@ describe('part 1: the answer is the ack for questions', () => {
     const [m] = unhandled(Q, 'work');
     acknowledge(Q, 'work', m!.file);
     expect(fs.existsSync(path.join(laneDirs('work').inbox, Q, 'handled', '001.meta.json'))).toBe(true);
-    expect(answeredAt(Q, 'work', at)).toBeDefined(); // handled records still count
+    expect(answeredAt(Q, 'work', at)).toBeDefined();
   });
 
   it('the reminder loop (man wait, the park) skips an answered question; acks never matter to it', async () => {
     question();
-    expect(attentionNow(true, 1).map((e) => e.id)).toEqual([Q]); // fresh
+    expect(attentionNow(true, 1).map((e) => e.id)).toEqual([Q]);
     const later = Date.now() + 60_000;
-    expect(attentionNow(false, 1, later).map((e) => e.id)).toEqual([Q]); // a reminder would re-fire
+    expect(attentionNow(false, 1, later).map((e) => e.id)).toEqual([Q]);
     lobstah('attention', 'ack', `work:${Q}`, '--by', 'test');
-    expect(attentionNow(false, 1, later).map((e) => e.id)).toEqual([Q]); // acked: still the helm's wake
+    expect(attentionNow(false, 1, later).map((e) => e.id)).toEqual([Q]);
     await tick();
     sendMessage(Q, 'work', 'blue', 'helm');
-    expect(attentionNow(true, 1, later)).toEqual([]); // answered: no reminder
+    expect(attentionNow(true, 1, later)).toEqual([]);
     const baseline = { [`work:${Q}`]: 0 };
     expect(freshWakeEvents(baseline).filter((e) => e.entry.verb === 'needs-decision')).toEqual([]);
   });
@@ -138,7 +137,6 @@ function draftPr(over: Partial<PrEvidence> = {}): void {
   complete(P, 'work');
   mergeEvidence(P, 'work', { prUrl: PR_URL, pr: pr(over) });
 }
-/** What the pet walks: tend's attention minus acked items (readAttention in apps/pet/Sources/LobstahPetCore filters the same way). */
 const petPayload = () => buildTendReport().attention.filter((a) => !a.acked);
 
 describe('part 2: click-to-ack, display-only', () => {
@@ -158,10 +156,10 @@ describe('part 2: click-to-ack, display-only', () => {
     draftPr();
     lobstah('attention', 'ack', 'pr:acme/web#9');
     expect(petPayload()).toEqual([]);
-    mergeEvidence(P, 'work', { pr: pr({ headSha: 'def5678' }) }); // a new head
+    mergeEvidence(P, 'work', { pr: pr({ headSha: 'def5678' }) });
     expect(petPayload().map((a) => a.key)).toEqual(['pr:acme/web#9']);
-    expect(readAck('pr:acme/web#9')).toBeDefined(); // tend's derivation is a pure read …
-    lobstah('man', 'tend'); // … the CLI view prunes the stale record
+    expect(readAck('pr:acme/web#9')).toBeDefined();
+    lobstah('man', 'tend');
     expect(readAck('pr:acme/web#9')).toBeUndefined();
   });
 
@@ -176,7 +174,6 @@ describe('part 2: click-to-ack, display-only', () => {
     const at = (min: number) => new Date(Date.UTC(2026, 9, 1, 15, min)).toISOString();
     const ready = (min: number, over: Partial<PrEvidence> = {}) =>
       upsertPr(pr({ draft: false, mergeStateStatus: 'CLEAN', checks: { total: 2, passed: 2, failed: 0, pending: 0 }, observedAt: at(min), ...over }));
-    /** What `lobstah attention` does on each read: prune stale acks, then report. */
     const read = () => {
       expect(lobstah('attention').status).toBe(0);
       return petPayload().map((a) => a.kind);
@@ -189,8 +186,6 @@ describe('part 2: click-to-ack, display-only', () => {
       expect(read()).toEqual([]);
       ready(1);
       expect(read()).toEqual([]);
-      // Still ready: a thread count the query failed to read, another passing
-      // check, CLEAN to UNSTABLE.
       ready(2, { review: { changesRequested: false } });
       ready(3, { checks: { total: 3, passed: 3, failed: 0, pending: 0 }, mergeStateStatus: 'UNSTABLE' });
       expect(read()).toEqual([]);
@@ -201,7 +196,7 @@ describe('part 2: click-to-ack, display-only', () => {
       ready(0);
       lobstah('attention', 'ack', 'pr:acme/web#9', '--by', 'pet');
       expect(read()).toEqual([]);
-      ready(1, { checks: { total: 2, passed: 1, failed: 0, pending: 1 } }); // a rerun on the same head
+      ready(1, { checks: { total: 2, passed: 1, failed: 0, pending: 1 } });
       expect(read()).toEqual([]);
       ready(2);
       expect(read()).toEqual([]);

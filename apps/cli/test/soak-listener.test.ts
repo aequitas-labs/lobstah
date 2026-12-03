@@ -9,9 +9,6 @@ import { liveWatcher } from '../src/watchers.js';
 import { stopChildren } from '../../../test/child-process.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end: two traps on one machine, each with a `soak --wait` listener.
-// Both run the same command line, so a pattern match cannot tell them apart;
-// `soak stop-listener` ends only the caller's, by the pid it recorded.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const A = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
@@ -36,14 +33,12 @@ function run(cwd: string, ...args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', env: env(), input: '', timeout: 60_000 });
 }
 
-/** Sign a session on as a trap from the primary checkout; returns its worktree. */
 function signOn(session: string): string {
   const res = run(primary, 'soak', '--session', session, '--harness', 'claude');
   expect(res.status, res.stdout + res.stderr).toBe(0);
   return trapBySession(session)!.worktree;
 }
 
-/** Start a session's listener the way a trap should: a tracked child process. */
 async function listen(session: string, cwd: string): Promise<ChildProcess> {
   const child = spawn(process.execPath, [cli, 'soak', '--wait', '--timeout', '60', '--session', session], {
     cwd, env: env(), stdio: 'ignore',
@@ -79,8 +74,6 @@ beforeEach(() => {
   fs.writeFileSync(path.join(home, 'config.toml'), `[repos.r]\npath = '${primary}'\ntrunk = 'main'\n`);
 });
 afterEach(async () => {
-  // A listener stands in its trap's worktree: it must be gone before the
-  // worktree can be removed on Windows.
   await stopChildren(children.splice(0));
   removeTempDir(tmp);
   delete process.env.LOBSTAH_HOME;
@@ -99,7 +92,6 @@ describe('soak stop-listener', () => {
     await exited(a);
     expect(liveWatcher(A, 'trap')).toBeUndefined();
 
-    // The other trap's listener runs the same command line and keeps listening.
     expect(b.exitCode).toBeNull();
     expect(b.signalCode).toBeNull();
     expect(liveWatcher(B, 'trap')?.pid).toBe(b.pid);
@@ -132,9 +124,7 @@ describe('a second soak --wait', () => {
     expect(out).toContain(`watcher already armed for session ${A} (pid ${a.pid})`);
     expect(out).toContain(`lobstah soak stop-listener --session ${A}`);
     expect(out).toContain('never pkill');
-    // Refused before sign-on: no sign-on block printed.
     expect(out).not.toContain('this session now takes assigned work');
-    // The first listener is untouched.
     expect(a.exitCode).toBeNull();
     expect(liveWatcher(A, 'trap')?.pid).toBe(a.pid);
   });
@@ -154,7 +144,6 @@ describe('stow --remove', () => {
     const wtA = signOn(A);
     git(wtA, 'branch', '--set-upstream-to=origin/main');
     const a = await listen(A, wtA);
-    // From the primary checkout: only the listener is inside the worktree.
     const res = run(primary, 'stow', '--session', A, '--remove');
     expect(res.status, res.stdout + res.stderr).toBe(0);
     expect(res.stdout, res.stdout + res.stderr).toMatch(/^worktree: removed$/m);

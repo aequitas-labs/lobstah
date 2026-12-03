@@ -53,14 +53,9 @@ describe('which window a trap joins', () => {
   });
 });
 
-/**
- * What tmux prints for a `-F` format to a client without a UTF-8 locale:
- * every control character, a tab among them, becomes `_`.
- */
 const printed = (format: string, fields: Record<string, string | number>): string =>
   [...format.replace(/#\{(\w+)\}/g, (_, key: string) => String(fields[key] ?? ''))].map((c) => (c.charCodeAt(0) < 32 ? '_' : c)).join('');
 
-/** `list-windows` output for these windows, in the format the caller asked for. */
 const listed = (args: string[], windows: readonly { id: string; name: string; panes: number }[]): string =>
   windows.map((w) => `${printed(args[args.indexOf('-F') + 1]!, { window_id: w.id, window_name: w.name, window_panes: w.panes })}\n`).join('');
 
@@ -116,7 +111,6 @@ describe('opening a trap pane', () => {
   });
 });
 
-/** A tmux server in memory, slow enough per call that unserialised placements would interleave. */
 const fakeServer = () => {
   const windows: { id: string; name: string; panes: string[] }[] = [];
   let next = 0;
@@ -193,9 +187,7 @@ describe.skipIf(!hasTmux)('a real tmux server', () => {
     try {
       execFileSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'ignore' });
     } catch {
-      // already gone
     }
-    // kill-server leaves the socket file behind.
     if (socketPath) fs.rmSync(socketPath, { force: true });
   });
 
@@ -205,7 +197,6 @@ describe.skipIf(!hasTmux)('a real tmux server', () => {
     const launch = { cwd: home, command: 'echo archived trap output; sleep 0.2; exit 1', trap: 'amber-gull', repo: 'web' };
     const first = await openTmuxPane(cfg, launch, run, '/bin/sh');
     socketPath = (await run(['display-message', '-p', '#{socket_path}'])).trim();
-    // Injection confines this integration test to its disposable server.
     const cleanup = (args: string[]): string => execFileSync('tmux', ['-L', socket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     rememberTrapPane('finished-trap', { tmuxPane: first.tmuxPane, tmuxSocket: 'lobstah' }, true);
     for (let i = 0; i < 100; i++) {
@@ -237,13 +228,10 @@ describe.skipIf(!hasTmux)('a real tmux server', () => {
   });
 
   describe('a pane title at sign-on', () => {
-    /** Named `lobstah`, as lobstah's own socket is, in this test's own directory. */
     const titledSocket = (): string => path.join(home, 'lobstah');
-    /** A tmux command's output line, with any spaces it starts or ends with. */
     const tmuxLine = (...args: string[]): string => execFileSync('tmux', ['-u', '-S', titledSocket(), ...args], { encoding: 'utf8', env: { ...process.env, LANG: 'en_US.UTF-8' } }).replace(/\n$/, '');
     const tmux = (...args: string[]): string => tmuxLine(...args).trim();
     const paneTitle = (pane: string): string => tmux('display-message', '-p', '-t', pane, '#{pane_title}');
-    /** The server's config is lobstah's, and its first pane stands where a person is looking. */
     const startServer = (): string => {
       fs.writeFileSync(path.join(home, 'tmux.conf'), TMUX_CONFIG);
       tmux('-f', path.join(home, 'tmux.conf'), 'new-session', '-d', '-s', 'lobstah', '-x', '200', '-y', '50', 'sleep 30');
@@ -253,7 +241,6 @@ describe.skipIf(!hasTmux)('a real tmux server', () => {
       try {
         tmux('kill-server');
       } catch {
-        // already gone
       }
     });
 
@@ -276,7 +263,6 @@ describe.skipIf(!hasTmux)('a real tmux server', () => {
 
     it('keeps the title against every title escape a session can write', async (ctx) => {
       startServer();
-      // tmux 3.5 added allow-set-title. An older tmux has no way to refuse these escapes.
       if (!tmux('show-options', '-gwq', 'allow-set-title')) ctx.skip();
       const go = path.join(home, 'go');
       const escapes = String.raw`printf '\033]0;osc-zero\007\033]2;osc-two\033\\\033]1;osc-one\007\033kesc-k\033\\wrote\n'`;
@@ -311,7 +297,6 @@ describe.skipIf(!hasTmux)('a real tmux server', () => {
     });
   });
 
-  /** The locales a throw meets: a person's shell, `LANG=C`, and a daemon with none set. */
   const LOCALES: [string, NodeJS.ProcessEnv][] = [
     ['UTF-8', { LANG: 'en_US.UTF-8' }],
     ['C', { LANG: 'C', LC_ALL: 'C' }],
@@ -322,7 +307,6 @@ describe.skipIf(!hasTmux)('a real tmux server', () => {
     ...locale,
     LOBSTAH_HOME: home,
   });
-  /** One throw's placement in its own process, through the built openTmuxPane and tmuxRunner. */
   const throwFromProcess = (trap: string, locale: NodeJS.ProcessEnv) => {
     const module = fileURLToPath(new URL('../dist/tmux-terminal.js', import.meta.url));
     const script = [

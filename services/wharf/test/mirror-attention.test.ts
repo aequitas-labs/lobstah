@@ -6,14 +6,6 @@ import { authFixtures } from './auth-fixture.js';
 import { MINIMUM_SOCKET_CLIENT } from '../../../packages/core/src/wharf-socket.js';
 import type { ServerSocketMessage } from '../../../packages/core/src/wharf-socket.js';
 
-/**
- * Attention lists, on the boats' sockets: each mirror boat sends the items
- * its pet walks when they change, and a boat granted `attention` gets every
- * other boat's list pushed, so its pet walks them too. An ack of another
- * boat's item is relayed to that boat as one attention-ack call, pushed to
- * its socket.
- */
-
 const ACCOUNT = 'attention';
 let sequence = 0;
 const stub = () => env.ACCOUNTS.getByName(ACCOUNT);
@@ -32,7 +24,6 @@ const api = (boat: Boat, path: string, init: { method?: string; body?: unknown }
 });
 const item = (key: string, note: string) => ({ key, kind: 'question', stateHash: `${key}-1`, id: key, lane: 'work', verb: 'needs-decision', note });
 
-/** A boat's open socket, and every message it has received. */
 type BoatSocket = { socket: WebSocket; received: ServerSocketMessage[] };
 async function socketOf(boat: Boat): Promise<BoatSocket> {
   const r = await SELF.fetch(`https://state.test/v1/accounts/${ACCOUNT}/wake`, { headers: { Upgrade: 'websocket', Authorization: `Bearer ${boat.token}`, 'Sec-WebSocket-Protocol': 'lobstah.2' } });
@@ -42,7 +33,6 @@ async function socketOf(boat: Boat): Promise<BoatSocket> {
   socket.addEventListener('message', (e) => { if (typeof e.data === 'string' && e.data !== 'pong') received.push(JSON.parse(e.data)); });
   return { socket, received };
 }
-/** Wait until a message matches; `ms` with none is a timeout. */
 async function next(b: BoatSocket, match: (m: ServerSocketMessage) => boolean, ms = 3000): Promise<ServerSocketMessage> {
   for (const deadline = Date.now() + ms; Date.now() < deadline; await new Promise((r) => setTimeout(r, 10))) {
     const found = b.received.find(match);
@@ -51,7 +41,6 @@ async function next(b: BoatSocket, match: (m: ServerSocketMessage) => boolean, m
   throw new Error(`no matching message; got ${JSON.stringify(b.received)}`);
 }
 const lists = (m: ServerSocketMessage) => (m.t === 'attention' ? m.boats : undefined);
-/** Send a boat's list on its socket, and let the wharf take it. */
 async function sendList(b: BoatSocket, attention: unknown) {
   b.socket.send(JSON.stringify({ t: 'attention', attention }));
   await new Promise((r) => setTimeout(r, 100));
@@ -63,7 +52,6 @@ beforeEach(async () => {
     for (const socket of state.getWebSockets()) socket.close();
     for (const table of ['boats', 'boat_permissions', 'idem', ...mirrorTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
 });
@@ -78,7 +66,6 @@ describe('attention lists', () => {
     await sendList(south, []);
     const latest = await next(reader, (m) => (lists(m) ?? []).length === 2);
     expect(new Map(lists(latest)!.map((b) => [b.boat, b.attention]))).toEqual(new Map<string, unknown[]>([[northBoat.id, [item('work:n', 'Which port?')]], [southBoat.id, []]]));
-    // The reader's own list never comes back to it; a boat without the grant gets no lists.
     expect(reader.received.flatMap((m) => lists(m) ?? []).some((b) => b.boat === readerBoat.id)).toBe(false);
     expect(north.received.some((m) => m.t === 'attention')).toBe(false);
     reader.socket.close(); north.socket.close(); south.socket.close();

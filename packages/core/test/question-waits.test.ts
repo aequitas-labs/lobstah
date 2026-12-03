@@ -61,7 +61,7 @@ it('parks only after the question deadline, retaining the question and freeing t
   expect(readStatusLog(id, 'work').at(-1)?.verb).toBe('needs-decision');
   expect(parkedDispatches(now)[0]).toMatchObject({ id, waiting: { on: 'person' }, note: expect.stringContaining('no answer') });
   sendMessage(id, 'work', 'Use A', 'glass');
-  expect(isParked(id, 'work')).toBe(true); // slot stays free until the runner actually starts
+  expect(isParked(id, 'work')).toBe(true);
   fs.writeFileSync(path.join(home, 'active', id, 'runner.json'), JSON.stringify({ pid: 999002, startedAt: new Date(now + 1).toISOString() }));
   expect(isParked(id, 'work')).toBe(false);
 });

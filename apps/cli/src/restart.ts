@@ -4,20 +4,16 @@ import type { ServiceKind } from './service.js';
 import { parkedText } from './parked-view.js';
 import { repairChores } from './pr-repair.js';
 
-/** How long a restart waits for the new process to show itself. */
 export const RESTART_WAIT_MS = 10_000;
 
-/** A heartbeat older than this means the daemon is down (doctor and tend agree). */
 export const HEARTBEAT_STALE_MS = 90_000;
 
-/** The command that installs a service, for the not-installed message. */
 export const INSTALL_COMMAND: Record<ServiceKind, string> = {
   daemon: 'lobstah daemon install',
   pick: 'lobstah pick install',
   glass: 'lobstah glass install',
 };
 
-/** The daemon supervises only headless runners; trap catches survive its restart. */
 export function activeDispatchCounts(): { headless: number; traps: number } {
   const work = slotUsage('work');
   const chore = slotUsage('chore');
@@ -28,12 +24,6 @@ export function activeDispatchCount(): number {
   return activeDispatchCounts().headless;
 }
 
-/**
- * The refusal for a restart that must not run, or undefined when it may.
- * A service that is not installed cannot be restarted by its manager. The
- * daemon supervises headless active dispatches, so restarting it under them
- * needs --force. Trap catches keep running in their own sessions.
- */
 export function restartRefusal(opts: { kind: ServiceKind; installed: boolean; active: number; traps?: number; force: boolean }): string | undefined {
   if (!opts.installed) {
     return `the ${opts.kind} service is not installed — install it with \`${INSTALL_COMMAND[opts.kind]}\``;
@@ -62,10 +52,6 @@ export function readHeartbeat(): Heartbeat | undefined {
   }
 }
 
-/**
- * Wait until a new daemon writes its heartbeat: at or after `sinceMs`, and
- * from a different pid than the old daemon when both are known.
- */
 export async function awaitHeartbeat(sinceMs: number, oldPid?: number, timeoutMs = RESTART_WAIT_MS): Promise<Heartbeat | undefined> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -86,7 +72,6 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** `lobstah daemon status`: installed, running, pid, version, heartbeat age. */
 export function daemonStatus(installed: boolean, now = Date.now()): Record<string, string | number | boolean> {
   const usage = activeDispatchCounts();
   const hb = readHeartbeat();
@@ -103,7 +88,6 @@ export function daemonStatus(installed: boolean, now = Date.now()): Record<strin
     installed,
     headless: usage.headless,
     trapCatches: usage.traps,
-    // Parked dispatches hold no slot: the slots line is real capacity.
     slots: `${work.headless} of ${cfg.limits.maxConcurrent} work in use, ${chore.headless} of ${cfg.limits.choreConcurrent} chore in use`,
     repairChores: repairs.length,
     ...(repairs.length ? { repairs: repairs.map((r) => `${r.pr} ${r.lane} ${r.state} ${r.worker}${r.waitingForTrap ? ` waiting for trap until ${r.until}` : ''}`).join('; ') } : {}),

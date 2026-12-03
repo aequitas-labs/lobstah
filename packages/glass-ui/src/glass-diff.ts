@@ -27,45 +27,25 @@ import type {
   Watch,
 } from '@lobstah/core';
 
-/**
- * The glass page's pure helpers: the per-section selectors (what each
- * section shows, given the snapshot, the viewer's filters, and the clock),
- * the tab route, and the PR modal's data selection. The page's client
- * bundle (apps/cli/glass/src) imports them, and so do the tests — the
- * browser and the tests run the same code. Keep this module free of Node
- * imports: it is bundled into the page. Types come from @lobstah/core
- * (type-only).
- */
-
-// On deck's Landed section: the newest LANDED_MAX catches (done or failed)
-// within the last LANDED_WINDOW_MS, whatever the report cursor says.
 export const LANDED_MAX = 5;
-export const LANDED_WINDOW_MS = 86400000;
-// On deck's in-flight section: at most INFLIGHT_MAX dispatches, then "+N more".
+export const LANDED_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const INFLIGHT_MAX = 8;
-// On deck's traps section: at most DECK_TRAPS_MAX traps, then "+N more".
 export const DECK_TRAPS_MAX = 8;
-// On deck's reviews section: at most REVIEWS_MAX, then "+N more".
 export const REVIEWS_MAX = 5;
-// On deck's reports section: at most REPORTS_MAX, newest first, then "+N more".
 export const REPORTS_MAX = 8;
-export const STALE_DAEMON_MS = 90000;
-export const STALE_SEAT_MS = 1800000;
-/** A trap's catch count as its badge shows it: capped at 999+. */
-export const catchCount = (count: number): string => (count > 999 ? '999+' : String(count));
+export const STALE_DAEMON_MS = 90 * 1000;
+export const STALE_SEAT_MS = 30 * 60 * 1000;
+const CATCH_BADGE_MAX = 999;
+export const catchCount = (count: number): string => (count > CATCH_BADGE_MAX ? '999+' : String(count));
 
-/** Signed-on traps are active, whether working, parked, listening or idle; reservations and history are not. */
 export function isActiveTrap(trap: Pick<GlassTrap, 'live'>): boolean {
   return trap.live;
 }
 
-/** The Traps page's grouping, shared with its stored browser preference. */
 export type TrapGrouping = 'repo' | 'harness' | 'status';
 
-/** Current reasons to put a trap on the deck, independent of a quiet heartbeat alone. */
 export type TrapAttentionReason = 'ghosted' | 'start failed' | 'needs decision' | 'blocked' | 'permission' | 'stalled' | 'not listening';
 
-/** Use recorded lifecycle, permission and dispatch-progress signals, without guessing at terminal contents. */
 export function deckTrapAttention(trap: GlassTrapView, snapshot: Pick<GlassSnapshot, 'decisions' | 'attention'>): TrapAttentionReason | undefined {
   if (trap.starting?.failedAt) return 'start failed';
   const lifecycle = trap.notices.find((notice) => ['trap-signed-on', 'trap-stowed', 'trap-ghosted'].includes(notice.kind));
@@ -82,18 +62,15 @@ export function deckTrapAttention(trap: GlassTrapView, snapshot: Pick<GlassSnaps
   return undefined;
 }
 
-/** A trap's own route, usable from the deck, a copied link, or another device. */
 export function trapPageUrl(trapId: string): string {
   return `#trap/${encodeURIComponent(trapId)}`;
 }
 
-/** Read a trap route without accepting an invalid or unbounded identifier. */
 export function trapFromHash(hash: string): string | undefined {
   const match = /^#trap\/([A-Za-z0-9_-]{1,128})$/.exec(hash);
   return match?.[1];
 }
 
-/** This browser's preferences and filters (localStorage `spyglass`). */
 export interface GlassPrefs {
   view: 'table' | 'cards';
   lane: string;
@@ -104,9 +81,7 @@ export interface GlassPrefs {
   chain: boolean;
   noticeKind: string;
   trapGroup?: TrapGrouping;
-  /** This viewer's remembered Reviews disclosure state. */
   reviewSections?: { waiting?: boolean; done?: boolean };
-  /** This viewer's remembered PRs disclosure state. */
   prSections?: { closed?: boolean };
 }
 
@@ -122,22 +97,18 @@ export interface GlassUi {
   detail?: DispatchDetail | null;
 }
 
-/** An item and whether its heartbeat has gone stale. */
 export interface Seat<T> {
   x: T;
   stale: boolean;
 }
 
-/** The settings modal's "item": the read-only attention config line. */
 export interface SettingsItem {
   attentionKinds: string[];
   attentionError?: string;
   helms: GlassHelm[];
 }
-/** A dispatch modal shows the summary until the detail lands, then both. */
 export type ModalItem = GlassHelm | GlassDispatchSummary | GlassDispatch | GlassPr | GlassReview | GlassTrapView | SettingsItem;
 
-/** A trap as the page renders it: its catch ids resolved against the snapshot's dispatches. */
 export type GlassTrapView = Omit<GlassTrap, 'catches'> & { catches: GlassDispatchSummary[] };
 
 export interface ResumeSession {
@@ -148,7 +119,6 @@ export interface ResumeSession {
   desktopThread?: boolean;
 }
 
-/** The terminal panel inside Claude Desktop is still a CLI session. */
 export function desktopSession(session: ResumeSession): boolean {
   if (session.harness === 'codex')
     return (
@@ -162,7 +132,6 @@ export function desktopSession(session: ResumeSession): boolean {
   return false;
 }
 
-/** Resume only a known terminal harness; app sessions use their open link. */
 export function resumeCommand(session: ResumeSession): string | undefined {
   const { harness, sessionId } = session;
   if (desktopSession(session)) return undefined;
@@ -172,30 +141,19 @@ export function resumeCommand(session: ResumeSession): string | undefined {
   return undefined;
 }
 
-/**
- * A catch id with no dispatch in the snapshot: an old catch /data left out.
- * It renders as its id with an unknown state; its modal fetches the rest.
- */
 export function missingCatch(id: string): GlassDispatchSummary {
   return { id, lane: 'work', bucket: 'done', repo: '', title: '', verb: 'unknown', sort: 0 };
 }
 
 const dispatchIndex = new WeakMap<GlassDispatchSummary[], Map<string, GlassDispatchSummary>>();
 
-/** The trap with its catches resolved, in the order the server sent the ids. */
-export function trapView(d: Pick<GlassSnapshot, 'dispatches'>, t: GlassTrap): GlassTrapView {
-  const list = d.dispatches || [];
-  let byId = dispatchIndex.get(list);
-  if (!byId) dispatchIndex.set(list, (byId = new Map(list.map((x) => [x.id, x]))));
-  return { ...t, catches: (t.catches || []).map((id) => byId!.get(id) ?? missingCatch(id)) };
+export function trapView(snapshot: Pick<GlassSnapshot, 'dispatches'>, trap: GlassTrap): GlassTrapView {
+  const dispatches = snapshot.dispatches || [];
+  let dispatchById = dispatchIndex.get(dispatches);
+  if (!dispatchById) dispatchIndex.set(dispatches, (dispatchById = new Map(dispatches.map((dispatch) => [dispatch.id, dispatch]))));
+  return { ...trap, catches: (trap.catches || []).map((id) => dispatchById!.get(id) ?? missingCatch(id)) };
 }
 
-/**
- * A PR state badge's class: GitHub's state colors (.pr-merged purple,
- * .pr-open green, .pr-draft grey, .pr-closed red). An open PR whose badge
- * carries news (failed checks, changes requested, pending) keeps that tone;
- * a merge-state badge fills: conflicts in GitHub's red, behind grey.
- */
 export function prBadgeClass(b: Partial<PrBadge> | undefined | null): string {
   if (!b) return 'dim';
   const state = b.state || 'open';
@@ -231,12 +189,10 @@ export function tabFromHash(hash: string | undefined | null): GlassTab {
   return (GLASS_TABS as readonly string[]).includes(tab) ? (tab as GlassTab) : 'deck';
 }
 
-/** The conversation a `#thread/<id>` hash names, else null: the glass shows it in a sheet over the Threads tab. */
 export function threadFromHash(hash: string | undefined | null): string | null {
   return /^#thread\/([0-9a-f-]{36})$/.exec(hash ?? '')?.[1] ?? null;
 }
 
-/** A PR view can be opened from a card, pet or copied link. */
 export const prHash = (key: string): string => `#pr/${encodeURIComponent(key)}`;
 export function prFromHash(hash: string | undefined | null): string | null {
   const match = /^#pr\/(.+)$/.exec(hash ?? '');
@@ -244,7 +200,6 @@ export function prFromHash(hash: string | undefined | null): string | null {
   try { return decodeURIComponent(match[1]!); } catch { return null; }
 }
 
-/** A shared detail route, including phone Back navigation between linked cards. */
 export function detailFromHash(hash: string | undefined | null): ModalRef | null {
   const match = /^#(pr|dispatch|trap-view)\/(.+)$/.exec(hash ?? '');
   if (!match) return null;
@@ -252,10 +207,8 @@ export function detailFromHash(hash: string | undefined | null): ModalRef | null
 }
 export const detailHash = (modal: ModalRef): string => `#${modal.type === 'trap' ? 'trap-view' : modal.type}/${encodeURIComponent(modal.key)}`;
 
-/** `#decision/<key>`: the deck, scrolled to that decision's card. */
 export const decisionHash = (key: string): string => `#decision/${encodeURIComponent(key)}`;
 
-/** The decision (or raw question) key a `#decision/<key>` hash names, else null. */
 export function decisionFromHash(hash: string | undefined | null): string | null {
   const m = /^#?decision\/(.+)$/.exec(String(hash || ''));
   if (!m) return null;
@@ -266,23 +219,16 @@ export function decisionFromHash(hash: string | undefined | null): string | null
   }
 }
 
-/** Where a dispatch's and a trap's attachment images are served (glass.ts serveAttachment). */
 export const dispatchFileUrl = (lane: string, id: string, name: string): string =>
   `/attachment/dispatch/${encodeURIComponent(lane)}/${encodeURIComponent(id)}/${encodeURIComponent(name)}`;
 export const trapFileUrl = (trapId: string, name: string): string =>
   `/attachment/trap/${encodeURIComponent(trapId)}/${encodeURIComponent(name)}`;
 
-/** An attachment name the glass shows as an image. */
 export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(name);
 
-/** Where a decision's images are served (glass.ts). */
 export const decisionFileUrl = (key: string, name: string): string =>
   `/decision/${encodeURIComponent(key)}/files/${encodeURIComponent(name)}`;
 
-/**
- * One card in the deck's decisions section: a decision the helm framed, or
- * a worker's raw question the helm has not framed.
- */
 export type DecisionCard =
   | {
       kind: 'decision';
@@ -298,16 +244,13 @@ export type DecisionCard =
       references?: import('@lobstah/core').DecisionReference[];
       permission?: boolean;
       permissionsProposal?: PermissionsProposal;
-      /** A run card: the script the local glass runs once Chris confirms it. */
       run?: GlassRunCard;
       attachments: Attachment[];
       dispatch?: string;
       lane?: string;
       repo?: string;
       at: string;
-      /** When the human first viewed it in the decision modal; absent = unread. */
       viewedAt?: string;
-      /** Answered and handed to the helm: it spins until the helm acks, then shows the ack until it clears. */
       handoff?: GlassHandoff;
     }
   | {
@@ -322,11 +265,6 @@ export type DecisionCard =
       viewedAt?: string;
     };
 
-/**
- * The deck's cards, newest first: each `decision` attention item joined to
- * its record, and each raw `question`. tend already hides a question its
- * decision frames.
- */
 export function decisionCards(
   attention: readonly TendAttention[],
   decisions: readonly GlassDecision[],
@@ -355,10 +293,8 @@ export function decisionCards(
       });
     }
   }
-  // An answered card is no longer attention, but stays on the deck while the helm takes it up.
-  for (const d of decisions) {
-    if (d.handoff && !cards.some((c) => c.key === d.key)) cards.push(decisionCard(d, linkedRepo(d, repos), d.viewedAt));
-  }
+  const answeredButStillWithTheHelm = (d: GlassDecision) => d.handoff && !cards.some((c) => c.key === d.key);
+  for (const d of decisions) if (answeredButStillWithTheHelm(d)) cards.push(decisionCard(d, linkedRepo(d, repos), d.viewedAt));
   return cards.sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
 }
 
@@ -387,10 +323,8 @@ function decisionCard(d: GlassDecision, repo: string | undefined, viewedAt: stri
   };
 }
 
-/** Whether a card waits on the person: answered cards handed to the helm do not. */
 export const isOpenDecision = (c: DecisionCard): boolean => !(c.kind === 'decision' && (c.handoff || c.withdrawal));
 
-/** What an answered card says it sent: the option, the text's first line, the files. */
 export function answerSummary(a: { option?: string; text?: string; files?: number }): string {
   const line =
     (a.text ?? '')
@@ -406,15 +340,10 @@ export function answerSummary(a: { option?: string; text?: string; files?: numbe
     .join(' · ');
 }
 
-/** The report a dispatch filed, if any. */
 export function dispatchReport(d: Pick<GlassSnapshot, 'reports'>, x: Pick<GlassDispatch, 'lane' | 'id'>): GlassReport | undefined {
   return (d.reports || []).find((r) => r.key === `report:${x.lane}:${x.id}`);
 }
 
-/**
- * Who a report is from, as its meta line says it: a trap's name, a headless
- * dispatch's id (first 8), or nothing for the helm's own report.
- */
 export function reportFrom(r: Pick<GlassReport, 'author' | 'trap' | 'dispatch'>): string {
   if (r.author === 'helm') return '';
   if (r.trap) return r.trap;
@@ -422,22 +351,17 @@ export function reportFrom(r: Pick<GlassReport, 'author' | 'trap' | 'dispatch'>)
   return r.author;
 }
 
-/** Only actionable rounds on open PRs contribute to the Reviews badge. */
 export function reviewNeedsAttention(review: GlassReview): boolean {
   return reviewUnreadReason(review) !== undefined;
 }
 
-/** Reviews in list order: badged rows first, then the newest request first. */
 export const reviewOrder = (a: GlassReview, b: GlassReview): number =>
   Number(reviewNeedsAttention(b)) - Number(reviewNeedsAttention(a)) || b.requestedAt.localeCompare(a.requestedAt);
 
-/** Reports in list order: newest first, regardless of acknowledgment. */
 export const reportOrder = (a: GlassReport, b: GlassReport): number => b.filedAt.localeCompare(a.filedAt);
 
-/** A report's own page on the glass, for a new tab or a direct link: it renders once. The glass itself shows a report in its sheet. */
 export const reportPageUrl = (key: string): string => `/report/${encodeURIComponent(key)}`;
 
-/** The report key a `#report/<key>` hash names, else null: the glass shows it in the sheet over the tab. */
 export function reportFromHash(hash: string | undefined | null): string | null {
   const m = /^#?report\/(.+)$/.exec(String(hash || ''));
   if (!m) return null;
@@ -448,13 +372,6 @@ export function reportFromHash(hash: string | undefined | null): string | null {
   }
 }
 
-/**
- * A hash a glass page may be asked to show (glass-presence.ts): a tab
- * (`#prs`), a decision card (`#decision/<key>`), or a report
- * (`#report/<key>`), read by the parsers the page reads `location.hash`
- * with. Empty means "the glass as it is". The server checks it before it
- * queues a show, and the page again before it applies one.
- */
 export function validShowHash(hash: unknown): hash is string {
   if (typeof hash !== 'string') return false;
   if (hash === '') return true;
@@ -469,7 +386,6 @@ export function validShowHash(hash: unknown): hash is string {
   return threadFromHash(hash) !== null || hash === '#decisions' || (GLASS_TABS as readonly string[]).includes(hash.slice(1)) || decisionFromHash(hash) !== null || reportFromHash(hash) !== null;
 }
 
-/** The report key a `/report/<key>` page path names, else null. */
 export function reportFromPath(pathname: string): string | null {
   const m = /^\/report\/([^/?#]+)\/?$/.exec(pathname);
   if (!m) return null;
@@ -480,11 +396,9 @@ export function reportFromPath(pathname: string): string | null {
   }
 }
 
-/** Where a report's markdown and images are served (glass.ts serveReport). */
 export const reportMarkdownUrl = (key: string): string => `/report/${encodeURIComponent(key)}/md`;
 export const reportFileUrl = (key: string, name: string): string => `/report/${encodeURIComponent(key)}/files/${encodeURIComponent(name)}`;
 
-/** History the page paged in from `/data/older`, newest first per kind. */
 export interface GlassOlder {
   dispatches: GlassDispatchSummary[];
   notices: Notice[];
@@ -493,7 +407,6 @@ export interface GlassOlder {
 }
 export const NO_OLDER: GlassOlder = { dispatches: [], notices: [], prs: [], stacks: [] };
 
-/** Add a page of history, skipping what is there already. */
 export function addOlder(o: GlassOlder, page: GlassOlderPage): GlassOlder {
   if (page.kind === 'dispatches') {
     const seen = new Set(o.dispatches.map((x) => x.lane + ':' + x.id));
@@ -512,7 +425,6 @@ export function addOlder(o: GlassOlder, page: GlassOlderPage): GlassOlder {
   };
 }
 
-/** The snapshot with paged-in history after its own records; the poll's copy of a record wins. */
 export function withOlder(d: GlassSnapshot, o: GlassOlder): GlassSnapshot {
   if (o === NO_OLDER || (!o.dispatches.length && !o.notices.length && !o.prs.length)) return d;
   const ids = new Set(d.dispatches.map((x) => x.lane + ':' + x.id));
@@ -528,12 +440,10 @@ export function withOlder(d: GlassSnapshot, o: GlassOlder): GlassSnapshot {
   };
 }
 
-/** How many records of a kind are still left out after what the page paged in. */
 export function olderLeft(d: GlassSnapshot, o: GlassOlder, kind: GlassOlderKind): number {
   return Math.max(0, (d.older?.[kind] ?? 0) - o[kind].length);
 }
 
-/** A 304's beats: the snapshot the page holds, with the server time and heartbeats that ticked. */
 export function applyBeats(d: GlassSnapshot, b: GlassBeats): GlassSnapshot {
   return {
     ...d,
@@ -549,7 +459,6 @@ export function isStale(iso: string | undefined, ms: number, now: number): boole
 }
 
 type Filterable = Pick<GlassDispatchSummary, 'id' | 'lane' | 'repo' | 'verb' | 'note' | 'title' | 'for'>;
-/** Repo-less work belongs to All repos; fleet-wide notices remain visible in every repo. */
 const matchesRepo = (repo: string | undefined, st: Partial<GlassPrefs>, global = false): boolean =>
   !st.repo || repo === st.repo || (global && !repo);
 
@@ -557,7 +466,6 @@ const dispatchRepos = (dispatches: readonly GlassDispatchSummary[]) => new Map(d
 const linkedRepo = (x: { repo?: string; dispatch?: string; lane?: string }, repos: Map<string, string | undefined>): string | undefined =>
   x.repo || (x.dispatch ? repos.get(`${x.lane ?? 'work'}:${x.dispatch}`) : undefined);
 
-/** Shared selection for deck rows, unread badges, alerts and decision navigation. */
 export function filteredDecisionCards(d: GlassSnapshot, st: Partial<GlassPrefs>): DecisionCard[] {
   const query = String(st.q || '').toLowerCase();
   return decisionCards(d.attention || [], d.decisions || [], d.dispatches).filter(
@@ -580,9 +488,7 @@ export function matches(x: Filterable, st: Partial<GlassPrefs>): boolean {
   return true;
 }
 
-/** The open dispatch modal's detail (`/data/dispatch/<id>`): loading, loaded, or failed. */
 export interface DispatchDetail {
-  /** The modal key it is for: `<lane>:<id>`. */
   key: string;
   data?: GlassDispatch;
   error?: string;
@@ -593,9 +499,9 @@ export function modalItem(d: GlassSnapshot, modal: ModalRef | null, detail?: Dis
   if (modal.type === 'helm') return d.helms.find((v) => v.grounds === modal.key) || null;
   if (modal.type === 'dispatch') {
     const summary = d.dispatches.find((v) => v.lane + ':' + v.id === modal.key);
-    const full = detail && detail.key === modal.key ? detail.data : undefined;
-    // The detail has the brief, log, and whole note; the summary keeps its PR badges.
-    return summary && full ? { ...summary, ...full } : (summary ?? full ?? null);
+    const detailWithBriefLogAndWholeNote = detail && detail.key === modal.key ? detail.data : undefined;
+    if (summary && detailWithBriefLogAndWholeNote) return { ...summary, ...detailWithBriefLogAndWholeNote };
+    return summary ?? detailWithBriefLogAndWholeNote ?? null;
   }
   if (modal.type === 'pr') return (d.prs || []).find((v) => v.key === modal.key) || (d.reviews || []).find(v => v.key.replace('review:', 'pr:') === modal.key) || null;
   if (modal.type === 'review') return (d.reviews || []).find((v) => v.key === modal.key) || null;
@@ -604,29 +510,22 @@ export function modalItem(d: GlassSnapshot, modal: ModalRef | null, detail?: Dis
   return t ? trapView(d, t) : null;
 }
 
-/** An attention item as the deck hashes it: without its ticking age. */
 export type DeckAttention = Omit<TendAttention, 'ageSecs'>;
 
 export interface DeckInputs {
   view: GlassPrefs['view'] | undefined;
-  /** Decision and raw question cards, newest first. */
   decisions: DecisionCard[];
-  /** Finished runs whose cards have left the glass, newest first. */
   recentRuns: RecentRun[];
   prAttention: DeckAttention[];
   landed: LandedCatch[];
-  /** Newest first, regardless of acknowledgment; the deck shows REPORTS_MAX. */
   reports: GlassReport[];
-  /** Reviews waiting on the person, newest request first; the deck shows REVIEWS_MAX. */
   reviews: GlassReview[];
   inflight: GlassDispatchSummary[];
   traps: Seat<GlassTrapView>[];
-  /** Every live trap matching the current repo and search, for the buoy overview. */
   activeTraps: GlassTrapView[];
   repoTraps?: GlassSnapshot['repoTraps'];
   stacks: GlassStack[];
   prs: GlassPr[];
-  /** The helms' open to-dos, oldest first within each grounds. */
   todos: TodoView[];
   todoNote: string | undefined;
   error: string | undefined;
@@ -641,7 +540,6 @@ export interface PrsInputs {
   expanded?: GlassPrefs['prSections'];
 }
 
-/** Attention belonging to PRs/stacks actually visible in this section. */
 export function shownPrAttention(
   attention: readonly DeckAttention[],
   prs: readonly GlassPr[],
@@ -683,8 +581,6 @@ export function sectionInputs(d: GlassSnapshot, ui: GlassUi, now: number): Secti
   const seat = <T>(x: T): Seat<T> => ({ x, stale: isStale((x as { heartbeatAt?: string }).heartbeatAt, STALE_SEAT_MS, now) });
   const item = modalItem(d, ui.modal, ui.detail);
   const recent = (iso: string | undefined, ms: number) => !!iso && now - Date.parse(iso) <= ms;
-  // A signed-on trap keeps its seat through heartbeat, claim, and listening
-  // changes. Signed-off traps follow in most-recently-signed-off order.
   const signedOffAt = (t: GlassTrap) =>
     Math.max(
       0,
@@ -774,7 +670,6 @@ export function sectionInputs(d: GlassSnapshot, ui: GlassUi, now: number): Secti
       ),
     },
     foot: { version: d.version, repoUrl: d.repoUrl },
-    // The settings modal re-renders when a preference it shows changes.
     modal: {
       modal: ui.modal,
       item: item && seat(item),
@@ -786,10 +681,8 @@ export function sectionInputs(d: GlassSnapshot, ui: GlassUi, now: number): Secti
 export interface PrModalView {
   pr: GlassPr;
   stack: {
-    /** What the stack is about, when it has more than one PR. */
     title?: string;
     numbers: number[];
-    /** Each number's PR title, index for index; '' when a PR has none. */
     titles: string[];
     position: number;
     size: number;
@@ -802,11 +695,6 @@ export interface PrModalView {
   watch: { key: string; owner: string; lastCheckedAt: string | null; lastError: string | null; cursor: string } | null;
 }
 
-/**
- * The PR modal's data: the PR, where it sits in its stack, the dispatch
- * chain (linked to their modals when still on disk), and the watch, whose
- * cursor is shown only here, never in the PRs table.
- */
 export function prModalView(d: Pick<GlassSnapshot, 'prs' | 'stacks' | 'dispatches'>, key: string): PrModalView | null {
   const p = (d.prs || []).find((x) => x.key === key);
   if (!p) return null;
@@ -839,24 +727,15 @@ export function prModalView(d: Pick<GlassSnapshot, 'prs' | 'stacks' | 'dispatche
   };
 }
 
-/** What the PRs table says about a watch: a short state, never the cursor. A failing watch says so; the modal has the reason. */
 export function watchState(w: { lastCheckedAt?: string; lastError?: string } | undefined | null): { text: string; at: string | null } {
   if (!w) return { text: 'no watch', at: null };
   return { text: w.lastError ? 'failing' : 'watching', at: w.lastCheckedAt || null };
 }
 
-/** The decisions the modal steps through: open ones (not answered from this page), oldest first. */
 export function openDecisionOrder(cards: readonly DecisionCard[], sent: (key: string) => boolean): DecisionCard[] {
   return cards.filter((c) => isOpenDecision(c) && !sent(c.key)).sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
 }
 
-/**
- * Where a decision stands among the open ones, for previous / next. A card
- * in `order` has its index. A card that is not (a run card its run answered,
- * which stays on screen after the snapshot drops it) stands where it would
- * sort, between the decisions asked before and after it, so previous and
- * next still lead somewhere.
- */
 export function decisionNeighbours(
   order: readonly DecisionCard[],
   card: Pick<DecisionCard, 'key' | 'at'>,
@@ -868,7 +747,6 @@ export function decisionNeighbours(
   return { listed: false, index: at, prev: order[at - 1], next: order[at] };
 }
 
-/** The open decisions not yet viewed, oldest first: what the new-decision alert counts. */
 export function unreadDecisions(
   cards: readonly DecisionCard[],
   sent: (key: string) => boolean,

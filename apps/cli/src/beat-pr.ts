@@ -13,7 +13,6 @@ import {
 import type { TrapRegistration } from '@lobstah/core';
 import { dispatchPrDiscovery, recordDispatchPrs } from './pr-stack.js';
 
-/** One subprocess run; tests swap in a fake `gh`. */
 export type ProbeRun = (cmd: string, args: string[], cwd: string) => { status: number | null; stdout: string };
 
 const defaultRun: ProbeRun = (cmd, args, cwd) => {
@@ -27,17 +26,6 @@ export type PrProbeResult =
   | { recorded: false; reason: 'no-catch' | 'throttled' | 'no-branch' | 'trunk' | 'no-upstream' | 'before-claim' | 'known' | 'no-pr' }
   | { recorded: true; dispatch: string; prUrl: string; watch?: string };
 
-/**
- * The beat's PR lookup for a trap's open catch. At most once a minute it
- * reads the worktree's branch. When the branch is not trunk and tracks a
- * remote branch of its own, `gh pr view <branch>` names its PR. The branch
- * is this dispatch's only when its head commit is newer than the claim: a
- * trap that took new work on the branch of its last dispatch does not give
- * that dispatch's PR to the new one. A PR not yet
- * in the dispatch's evidence is recorded there and gets its `pr:` watch,
- * as `report --pr` does. Once the PR is found for a branch, later beats on
- * that branch run no gh. Throws on a broken state; the caller logs it.
- */
 export function probeTrapPr(reg: TrapRegistration, opts: { now?: number; run?: ProbeRun } = {}): PrProbeResult {
   if (!hasOpenCatch(reg)) return { recorded: false, reason: 'no-catch' };
   const id = reg.claimed!;
@@ -58,7 +46,6 @@ export function probeTrapPr(reg: TrapRegistration, opts: { now?: number; run?: P
   const evidence = readEvidence(id, 'work');
   const branches = [...new Set([evidence.branch, ...(evidence.pushes ?? []).map((push) => push.branch), branch])].filter((name): name is string => !!name && name !== 'HEAD' && name !== trunk);
   if (known && branches.length < 2) return { recorded: false, reason: 'known' };
-  // A branch cut from origin/<trunk> tracks trunk until its first push.
   const upstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
   const tracked = upstream.status === 0 ? upstream.stdout.trim() : '';
   if (!tracked || tracked.endsWith(`/${trunk}`)) return { recorded: false, reason: 'no-upstream' };

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 
-/** Fields used from Claude Code's append-only transcript; all other content stays opaque. */
 interface ClaudeTranscriptRecord {
   type?: string;
   sessionId?: string;
@@ -10,7 +9,6 @@ interface ClaudeTranscriptRecord {
   message?: { content?: unknown };
 }
 
-/** A Bash call recorded before its task-notification is queued. */
 interface ClaudeBashCall {
   type?: string;
   id?: string;
@@ -18,18 +16,14 @@ interface ClaudeBashCall {
   input?: { command?: string };
 }
 
-/** The listener itself must never wake a park when it exits. */
+function mayBeTaskRecord(transcriptLine: string): boolean {
+  return transcriptLine.includes('queue-operation') || transcriptLine.includes('tool_use');
+}
+
 function isParkCommand(command: string): boolean {
   return /\blobstah\s+(?:soak\b[^\n]*--wait\b|hook\s+stop\b|man\s+wait\b)/.test(command);
 }
 
-/**
- * Read only this Stop hook's transcript, once at entry and incrementally on
- * the park's normal poll. Claude queues task notifications before delivering
- * them, even while Stop is blocked. Historical completions seed the dedup set
- * but never wake; attachments and queue removals never count as completions.
- * No session files are changed and no descriptor is held between polls.
- */
 export class ClaudeTaskCompletions {
   private offset = 0;
   private pending = '';
@@ -42,14 +36,12 @@ export class ClaudeTaskCompletions {
     this.readNewRecords(true);
   }
 
-  /** Consume new terminal task enqueues, returning true once for each batch. */
   poll(): boolean {
     return this.readNewRecords(false);
   }
 
   private consume(line: string, baseline: boolean): boolean {
-    // Most transcript records are unrelated (and can contain large prompts).
-    if (!line.includes('queue-operation') && !line.includes('tool_use')) return false;
+    if (!mayBeTaskRecord(line)) return false;
     let record: ClaudeTranscriptRecord;
     try { record = JSON.parse(line) as ClaudeTranscriptRecord; } catch { return false; }
     if (!record || record.sessionId !== this.sessionId) return false;
@@ -78,8 +70,8 @@ export class ClaudeTaskCompletions {
       fd = fs.openSync(this.transcriptPath, 'r');
       const stat = fs.fstatSync(fd);
       const identity = `${stat.dev}:${stat.ino}`;
-      if ((this.identity !== undefined && this.identity !== identity) || stat.size < this.offset) {
-        // A replaced/truncated transcript is history again, never a new task.
+      const replacedOrTruncated = (this.identity !== undefined && this.identity !== identity) || stat.size < this.offset;
+      if (replacedOrTruncated) {
         this.offset = 0;
         this.pending = '';
         this.decoder = new StringDecoder('utf8');
@@ -97,7 +89,6 @@ export class ClaudeTaskCompletions {
         for (const line of lines) woke = this.consume(line, baseline) || woke;
       }
     } catch {
-      // Missing/unreadable transcripts leave inbox and turn waits working.
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }

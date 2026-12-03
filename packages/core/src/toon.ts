@@ -1,7 +1,3 @@
-/**
- * Minimal TOON (token-oriented) output: key/value blocks and compact tables
- * of the form `name[N]{a,b,c}:` followed by one comma-joined row per line.
- */
 function cell(v: unknown): string {
   if (v === undefined || v === null) return '';
   const s = String(v);
@@ -21,11 +17,6 @@ export function toonTable(name: string, rows: Array<Record<string, unknown>>, co
   return [header, ...rows.map((r) => `  ${cols.map((c) => cell(r[c])).join(',')}`)].join('\n');
 }
 
-/**
- * Contextual next steps (axi.md P9): concrete command templates appended
- * after a command's output. Fixed flags are carried verbatim; runtime values
- * stay as `<placeholders>` — never guessed.
- */
 export function toonHelp(lines: string[]): string {
   return [`help[${lines.length}]:`, ...lines.map((l) => `  ${l}`)].join('\n');
 }

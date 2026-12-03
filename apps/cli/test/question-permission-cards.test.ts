@@ -13,19 +13,9 @@ import { loadGlass } from './glass-dom.js';
 import { NOW } from './fixtures/glass-snapshots.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A trap's question and its permission request are two cards. A trap that
- * reports needs-decision with a question and, around the same time, a
- * refused command (`report needs-decision --ask`) gets a decision card for
- * the question, with free text, and a permission card with Allow once,
- * Allow always and No. Either can come first, both stand together, and
- * answering one never answers or clears the other.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SESSION = '22222222-3333-4444-8555-666666666666';
 const DISPATCH = 'bbbbbbbb-2222-4bbb-8bbb-222222222222';
-/** The question card's key: a raw question is keyed by its dispatch. */
 const QUESTION = `work:${DISPATCH}`;
 const QUESTION_TEXT = 'Ship the tray as (a) one PR or (b) a stack of two?';
 const COMMAND = 'npm publish --dry-run';
@@ -51,7 +41,6 @@ afterEach(() => {
   for (const key of ['LOBSTAH_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete process.env[key];
 });
 
-/** `lobstah report <dispatch> needs-decision <note> [args]`, run as the trap. */
 function reportNeedsDecision(note: string, ...args: string[]): void {
   const out = spawnSync(process.execPath, [cli, 'report', DISPATCH, 'needs-decision', note, ...args], {
     encoding: 'utf8',
@@ -65,19 +54,16 @@ function reportNeedsDecision(note: string, ...args: string[]): void {
 const askQuestion = (): void => reportNeedsDecision(QUESTION_TEXT);
 const askPermission = (): void => reportNeedsDecision('The release check needs a dry-run publish', '--ask', COMMAND);
 
-/** The dispatch's standing permission card. */
 function permissionCard(): DecisionMeta {
   const card = standingDecisions().find((d) => d.dispatch === DISPATCH && d.permission);
   expect(card, 'a permission card stands').toBeTruthy();
   return card!;
 }
 
-/** The keys of the question cards the glass shows. */
 const questionKeys = (snapshot: GlassFullSnapshot): string[] => snapshot.attention.filter((a) => a.kind === 'question').map((a) => a.key);
 
 const text = (el: Element | null | undefined): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
-/** Both cards on the glass's deck: the question with its own words, the permission request with its buttons. */
 async function expectTwoCards(): Promise<void> {
   const card = permissionCard();
   const snapshot = buildGlassSnapshot();
@@ -116,7 +102,6 @@ describe.each([
     const snapshot = buildGlassSnapshot();
     expect(questionKeys(snapshot)).toEqual([QUESTION]);
     expect(snapshot.attention.find((a) => a.key === QUESTION)?.note).toBe(QUESTION_TEXT);
-    // The question can still be answered in its own words.
     const { answer } = answerKey(QUESTION, { text: '(b), a stack of two', by: 'glass' });
     expect(answer.text).toBe('(b), a stack of two');
   });
@@ -128,7 +113,6 @@ describe.each([
     expect(answer.text).toBe('(a), one PR');
     expect(readDecisionAnswer(card.key)).toBeUndefined();
     expect(buildGlassSnapshot().decisions.map((d) => d.key)).toContain(card.key);
-    // The permission card still takes its own answer.
     answerKey(card.key, { option: 'No', by: 'glass' });
     expect(readDecisionAnswer(card.key)?.option).toBe('No');
   });

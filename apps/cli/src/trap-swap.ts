@@ -21,20 +21,17 @@ import type { Config, Descriptor, Lane } from '@lobstah/core';
 import { stopCodexThread } from './codex-server.js';
 import { throwTrap, type ThrowOptions, type ThrowResult } from './throw.js';
 
-/** Dependencies for one trap-owned handover; no headless runner state is involved. */
 export interface TrapSwapOptions {
   cfg: Config;
   harness: string;
   model?: string;
   effort?: string;
   by?: string;
-  /** Claim-time handovers have not started the task branch yet. */
   newDispatch?: boolean;
   endProcess?: typeof endHarnessProcess;
   launch?: (options: ThrowOptions & { address: string }) => Promise<ThrowResult>;
 }
 
-/** Stop the verified writer, preserve the catch and its inbox, and launch the requested harness in the same checkout. */
 export async function swapTrapCatch(id: string, lane: Lane, options: TrapSwapOptions): Promise<ThrowResult> {
   const queued = queuedDescriptor(id, lane);
   const claimed = readSessionClaim(id, lane);
@@ -50,9 +47,6 @@ export async function swapTrapCatch(id: string, lane: Lane, options: TrapSwapOpt
   const dir = path.join(laneDirs(lane).active, id);
   const earlier = originProgress(id, lane);
   const process = reg?.harnessProcess ?? roster.harnessProcess;
-  // Ending the process signs the trap off (SessionEnd), which requeues its
-  // catch. Pin the catch to this trap first, or an unaddressed catch is open
-  // to any parked trap until the handover below lands.
   if (claimed?.by === address) pinTrapCatch(id, lane, trapId);
   if (reg?.codexServer) {
     if ((await stopCodexThread(reg.sessionId)) === 'unreachable')
@@ -71,7 +65,6 @@ export async function swapTrapCatch(id: string, lane: Lane, options: TrapSwapOpt
       `Close ${claim.harness} session ${claim.sessionId} for ${roster.name}${roster.window?.tmuxPane ? ` in pane ${roster.window.tmuxPane}` : ''}, then retry lobstah swap ${id} --harness ${options.harness}; its process cannot be verified automatically`,
     );
   }
-  /** The handover: the requested harness, sticky to this trap, with the earlier session's progress. */
   const handover = (current: Descriptor): Descriptor => {
     const next: Descriptor = {
       ...current,
@@ -91,10 +84,7 @@ export async function swapTrapCatch(id: string, lane: Lane, options: TrapSwapOpt
     if (options.effort) next.effort = options.effort;
     return next;
   };
-  // SessionEnd may already have signed off and requeued the catch while its process ended.
   if (readTrap(trapId)) stowTrap(trapId, `swapping to ${options.harness}`, options.by);
-  // The handover lands before the catch is claimable again: a catch requeued
-  // under its old (often unaddressed) descriptor could go to another trap.
   const handedOver = fs.existsSync(path.join(dir, 'claim.json'))
     ? releaseCatch({ claimed: id }, handover).requeued === id
     : rewriteQueued(id, lane, handover);

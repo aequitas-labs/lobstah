@@ -108,19 +108,15 @@ describe('the sign-on title is a step the session confirms', () => {
       /step: Apply this title: amber-gull \(skip this if you have no tool that sets the session title\)\. Then run `lobstah soak title-set( --session own-session)?`\. Sign-on is complete after that\./,
     );
     expect(JSON.parse(stop())).toEqual({ decision: 'block', reason: REMINDER });
-    // A turn the Stop hook already continued is not reminded again.
     expect(stop({ stop_hook_active: true })).not.toContain('sign-on is not complete');
     expect(brief()).toContain(REMINDER);
 
-    // The step never asks for a command with the word `trap`, which Claude
-    // Code's worktree isolation refuses as the shell builtin.
     const confirm = 'soak title-set';
     expect(REMINDER).toContain(`lobstah ${confirm}`);
     expect(REMINDER).not.toMatch(/\btrap\b/);
     expect(run(['soak', 'title-set'])).toContain('signOn: complete');
     expect(stop()).not.toContain('sign-on is not complete');
     expect(brief()).not.toContain('sign-on is not complete');
-    // Signing on again in the same session asks nothing new.
     expect(run(['soak', '--session', 'own-session'])).not.toContain('step:');
   });
 
@@ -134,7 +130,6 @@ describe('the sign-on title is a step the session confirms', () => {
     );
     expect(stop()).not.toContain('sign-on is not complete');
     expect(brief()).not.toContain('sign-on is not complete');
-    // It can still be confirmed later.
     expect(run(['soak', 'title-set'])).toContain('signOn: complete');
   });
 

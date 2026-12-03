@@ -12,26 +12,16 @@ import { MIRROR_HELM_RENEW_MS, MIRROR_IDLE_READ_MS, WharfMirror, localHelms, tak
 import type { LocalGlass, MirrorChannel, MirrorWharf } from '../src/wharf-mirror.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A mirrored Mac's helm is the person's one helm. `man helm` takes the
- * wharf's seat for its session; the daemon's mirror keeps it on its socket
- * while that helm is live, and a seat another helm took stands the local
- * helm down. A Mac with no mirror signs on per grounds and never calls the
- * wharf.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const MAC = '3f2a1b9c-7d4e-4f10-9a2b-5c6d7e8f9a01', OTHER = '8b7c6d5e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
 const HELD = 'The helm is held by session 8b7c6d5e on studio-mac. Sign on with --take to take it over, or leave it.';
 let home: string;
 let server: http.Server;
 let wharfUrl: string;
-/** Every request the stub wharf got, and how it answers `helm/take`. */
 let heard: Array<{ method: string; path: string; body: Record<string, unknown> }>;
 let seatAnswer: () => { status: number; value: unknown };
 
 const environment = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CODEX|CLAUDE)/.test(k))), LOBSTAH_HOME: home, LOBSTAH_TEST_WHARF: `b.acct.mac.${'s'.repeat(32)}` });
-/** The CLI, as a session runs it; async, so the stub wharf in this process can answer. */
 function run(args: string[], input?: Record<string, unknown>): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [cli, ...args], { cwd: home, env: environment() });
@@ -53,7 +43,6 @@ function configure(mirror: boolean) {
   ].join('\n\n'));
 }
 
-/** The daemon's socket to the wharf: what the mirror sends on it, and how the wharf answers its seat. */
 class FakeSocket implements MirrorChannel, MirrorWharf {
   commands: Array<Omit<CommandMessage, 't'>> = [];
   answer: (body: Record<string, unknown>) => { status: number; value: unknown } = (body) => ({ status: 200, value: body });
@@ -65,7 +54,6 @@ class FakeSocket implements MirrorChannel, MirrorWharf {
   async answerMirrorCall() {}
   async mirrorFile(): Promise<{ name: string; bytes: Uint8Array }> { throw new Error('no files'); }
 }
-/** A local glass with nothing new to say. */
 const quietGlass: LocalGlass = {
   get: async () => ({ status: 304, contentType: 'application/json', body: Buffer.alloc(0) }),
   request: async () => ({ status: 404, contentType: 'application/json', body: Buffer.alloc(0) }),
@@ -120,7 +108,6 @@ it('hr-mac-seat: on a mirrored Mac, man helm takes the wharf seat for its sessio
   expect(heard).toEqual([{ method: 'POST', path: '/v1/accounts/acct/helm/take', body: { session: MAC, grounds: 'home', mirror: true, take: false } }]);
   expect(signed.stdout).toContain('slack: Slack DMs come to this helm');
   expect(readHelm('home')?.sessionId).toBe(MAC);
-  // Another session here on the same grounds is refused here, before the wharf hears of it.
   const again = await run(['man', 'helm', '--session', OTHER, '--grounds', 'home']);
   expect(again.status).toBe(1);
   expect(again.stdout).toContain('is held by');
@@ -129,7 +116,6 @@ it('hr-mac-seat: on a mirrored Mac, man helm takes the wharf seat for its sessio
 
 it('hr-mac-seat: the daemon’s mirror takes the seat on its socket at its next read, within 30 seconds, and renews it while the helm is live', async () => {
   configure(true);
-  // The wharf was away when the helm signed on: the sign-on stands.
   seatAnswer = () => ({ status: 503, value: { error: 'wharf unavailable' } });
   const signed = await run(['man', 'helm', '--session', MAC, '--grounds', 'home']);
   expect(signed.status, signed.stderr).toBe(0);
@@ -139,12 +125,10 @@ it('hr-mac-seat: the daemon’s mirror takes the seat on its socket at its next 
   expect(await mirror.read()).toBeLessThanOrEqual(MIRROR_IDLE_READ_MS);
   expect(MIRROR_IDLE_READ_MS).toBeLessThanOrEqual(30_000);
   expect(seatTakes(socket)).toEqual([{ session: MAC, grounds: 'home', mirror: true }]);
-  // Each read between renewals sends nothing; the lease is two minutes, renewed each minute.
   now += MIRROR_IDLE_READ_MS; await mirror.read();
   expect(seatTakes(socket)).toHaveLength(1);
   now += MIRROR_HELM_RENEW_MS; await mirror.read();
   expect(seatTakes(socket)).toHaveLength(2);
-  // A helm that stepped down here holds nothing there.
   relieveHelm(MAC);
   now += MIRROR_HELM_RENEW_MS; await mirror.read();
   expect(seatTakes(socket)).toHaveLength(2);
@@ -155,9 +139,7 @@ it('hr-second: on a mirrored Mac, man helm is refused while another helm holds t
   seatAnswer = () => ({ status: 409, value: { error: HELD, holder: { session: OTHER, boat: 'studio-mac' } } });
   const refused = await run(['man', 'helm', '--session', MAC, '--grounds', 'work']);
   expect(refused.status).toBe(1);
-  // Errors go on stdout, for the agent that reads them.
   expect(refused.stdout).toContain(HELD);
-  // Nothing signed on here.
   expect(readHelm('work')).toBeUndefined();
   expect(heard.map((r) => r.body)).toEqual([{ session: MAC, grounds: 'work', mirror: true, take: false }]);
 });
@@ -167,7 +149,6 @@ it('hr-take: man helm --take takes the seat; a seat another helm took stands the
   const taken = await run(['man', 'helm', '--session', MAC, '--grounds', 'home', '--take']);
   expect(taken.status, taken.stderr).toBe(0);
   expect(heard.map((r) => r.body)).toEqual([{ session: MAC, grounds: 'home', mirror: true, take: true }]);
-  // Then a cloud session takes it with --take: the daemon's next renewal hears who holds it.
   const socket = new FakeSocket();
   socket.answer = () => ({ status: 409, value: { error: HELD, holder: { session: OTHER, boat: 'studio-mac' } } });
   await daemonMirror(socket, () => Date.now()).read();
@@ -179,7 +160,6 @@ it('hr-take: man helm --take takes the seat; a seat another helm took stands the
 
 it('keeps home when another boat takes grounds sharing its wharf account and repo', async () => {
   configure(true);
-  // Both grounds oversee the same repo remote; leases use grounds, never repo identity.
   fs.appendFileSync(path.join(home, 'config.toml'), '\n[grounds.helm-test]\nrepos = ["web"]\nwharf = "lobstah"\n');
   const signed = await run(['man', 'helm', '--session', MAC, '--grounds', 'home']);
   expect(signed.status, signed.stderr).toBe(0);

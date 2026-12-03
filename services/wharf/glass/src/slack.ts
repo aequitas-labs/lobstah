@@ -3,14 +3,12 @@ import { json } from './api.js';
 import { html, when } from './common.js';
 import { Button } from '../../../../packages/glass-ui/ui/components/button.js';
 
-/** This person's Slack link as the wharf holds it, and the kind groups it sends. */
 export interface SlackStatus {
   configured: boolean;
   kinds: string[];
   link?: { team: string; slackUser: string; linkedAt: string };
 }
 
-/** The kind groups a person can turn off, as the wharf names them. Replies to their own requests always come. */
 const KINDS: Array<[kind: string, label: string]> = [
   ['decisions', 'Decisions and questions'],
   ['permissions', 'Permissions'],
@@ -19,12 +17,6 @@ const KINDS: Array<[kind: string, label: string]> = [
   ['notices', 'Notices'],
 ];
 
-/**
- * Connect this person's own Slack to their wharf: the app's private chat
- * with them gets the cards of every boat and grounds on it, in the kinds
- * they choose. A workspace install links nobody else. Disconnecting stops
- * what is sent and keeps every card.
- */
 export function SlackLinkSection(): ReturnType<typeof html> {
   const [status, setStatus] = useState<SlackStatus>(),
     [error, setError] = useState(() => new URLSearchParams(location.search).get('slack_error') ?? ''),

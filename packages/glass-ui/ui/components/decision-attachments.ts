@@ -8,30 +8,18 @@ import type { Children } from '../html.js';
 import { ImageThumb } from './common.js';
 import { Markdown } from './report.js';
 
-/**
- * A decision card's attachments, one row each. A row's name is a link. On a
- * text, Markdown or image file, a plain click opens a preview inside the card
- * and a second click closes it; an image's preview starts open. Any other file
- * downloads. The local path stays below the name as secondary text.
- */
 export function DecisionAttachments({ cardKey, files }: { cardKey: string; files: readonly Attachment[] }): Children {
   if (!files.length) return null;
   return html`<div class="dfiles">${files.map((file) => html`<${DecisionAttachmentRow} key=${file.name} cardKey=${cardKey} file=${file} />`)}</div>`;
 }
 
-/**
- * How the card previews `file`, or undefined when it downloads: text and
- * Markdown larger than ATTACHMENT_PREVIEW_MAX_BYTES download too.
- */
 export function decisionAttachmentPreview(file: Attachment): AttachmentPreviewKind | undefined {
   const kind = attachmentPreviewKind(file.name);
   return kind && kind !== 'image' && file.bytes > ATTACHMENT_PREVIEW_MAX_BYTES ? undefined : kind;
 }
 
-/** A click the browser should handle itself: a modifier key or a button other than the main one (a new tab, a save). */
 const browserOwnsClick = (e: MouseEvent): boolean => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 
-/** One attachment: its linked name, type and size, its path, and its preview when open. */
 function DecisionAttachmentRow({ cardKey, file }: { cardKey: string; file: Attachment }): Children {
   const url = fileUrl({ kind: 'decision', key: cardKey }, file.name);
   const preview = url ? decisionAttachmentPreview(file) : undefined;
@@ -54,14 +42,8 @@ function DecisionAttachmentRow({ cardKey, file }: { cardKey: string; file: Attac
   </div>`;
 }
 
-/** The text of a file the card previews, while it loads, once loaded, or when it could not be read. */
 type LoadedText = { state: 'loading' } | { state: 'loaded'; text: string } | { state: 'failed' };
 
-/**
- * An attachment shown inside the card: an image as a thumb that opens larger,
- * Markdown through the glass's safe renderer (raw HTML stays text), and any
- * other text as it is written.
- */
 function AttachmentPreview({
   cardKey,
   url,

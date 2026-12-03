@@ -10,22 +10,14 @@ import type { SlackEnv } from './slack-install.js';
 import { SLACK_KINDS } from './slack-outbox.js';
 import type { SlackKind } from './slack-outbox.js';
 
-/**
- * A report's own page, `/report/<key>`, with the key percent-encoded as the
- * glass links it (`report:work:<id>` arrives as `report%3Awork%3A<id>`): the
- * key characters the mirror relays a report's reads for, and no way out of
- * the one segment.
- */
 function reportPage(pathname: string): boolean {
   return /^\/report\/[A-Za-z0-9%._-]{1,300}$/.test(pathname) && !pathname.includes('..') && !/%2e%2e|%2f|%5c/i.test(pathname);
 }
 
-/** Browser-only routes. No account selector, credential issuance or helm seat. */
 export async function glassBrowser(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const install = request.method === 'GET' ? glassInstall(url.pathname) : undefined;
   if (install) return install;
-  // The glass, boat approval, and a report's own page (the shared glass opens reports there).
   if (request.method === 'GET' && (['/', '/device', '/passkey'].includes(url.pathname) || reportPage(url.pathname))) {
     return glassPage(await sessionHint(env, request));
   }
@@ -37,7 +29,6 @@ export async function glassBrowser(request: Request, env: Env): Promise<Response
   if (slackReturn) return slackConnected(env, url, person);
   const route = url.pathname === '/api/glass' ? 'glass' : url.pathname.slice('/api/glass/'.length);
   if (route === 'slack' || route.startsWith('slack/')) return slackRoute(request, env, route, person);
-  // A relayed call's answer comes on the tab's socket, or with the relay itself: there is no call to poll.
   if (request.method === 'GET' && /^mirror\/calls\/[A-Za-z0-9_-]+$/.test(route)) return Response.json({ error: 'a relayed call answers on the socket or with its relay; it is not polled' }, { status: 410 });
   const read = request.method === 'GET' && (['glass', 'dispatches', 'events', 'wake', 'mirror', 'mirror/read', 'cards', 'threads'].includes(route)
     || /^(threads|documents)\/[A-Za-z0-9_-]+$/.test(route)
@@ -51,7 +42,6 @@ export async function glassBrowser(request: Request, env: Env): Promise<Response
     || /^dispatches\/[A-Za-z0-9_-]+\/cancel$/.test(route)
     || /^boats\/[A-Za-z0-9_-]+\/revoke$/.test(route)
     || route === 'mirror/calls' || route === 'mirror/relay');
-  // A file the person attaches to a relayed answer: raw bytes, stored for the boat to fetch.
   const mirrorFile = request.method === 'POST' && (route === 'mirror/files' || /^threads\/[A-Za-z0-9_-]+\/files$/.test(route));
   const deleting = request.method === 'DELETE' && route === 'account';
   requireThat(read || input || deleting || mirrorFile, 404, 'browser action not available');
@@ -70,7 +60,6 @@ export async function glassBrowser(request: Request, env: Env): Promise<Response
 }
 
 type Person = { id: string; sessionId: string };
-/** The person's Slack link to their wharf: see it, start connecting, or disconnect. Writes are same-origin only. */
 async function slackRoute(request: Request, env: SlackEnv, route: string, person: Person): Promise<Response> {
   const json = (value: unknown) => Response.json(value, { headers: { 'Cache-Control': 'no-store' } });
   const account = env.ACCOUNTS.getByName(person.id);
@@ -87,7 +76,6 @@ async function slackRoute(request: Request, env: SlackEnv, route: string, person
   await account.linkSlack(person.id, null);
   return json({});
 }
-/** The kind groups a Save names, each one known, or a 400 before anything changes. */
 async function slackKinds(request: Request): Promise<SlackKind[]> {
   let body: unknown;
   try { body = JSON.parse(new TextDecoder().decode(await boundedBody(request))); }
@@ -97,7 +85,6 @@ async function slackKinds(request: Request): Promise<SlackKind[]> {
   for (const kind of kinds) requireThat(SLACK_KINDS.includes(kind as SlackKind), 400, `Unknown card kind: ${String(kind).slice(0, 40)}`);
   return [...new Set(kinds as SlackKind[])];
 }
-/** Slack sends the person back here. Linked or not, they land on the boat list, with any reason. */
 async function slackConnected(env: SlackEnv, url: URL, person: Person): Promise<Response> {
   const { glass } = authOrigins(env);
   const back = new URL('/', glass);
@@ -114,7 +101,6 @@ async function slackConnected(env: SlackEnv, url: URL, person: Person): Promise<
   return new Response(null, { status: 302, headers: { Location: back.href, 'Cache-Control': 'no-store' } });
 }
 
-/** The visitor's session from its cookie, before the page renders; undefined when the check fails. */
 async function sessionHint(env: Env, request: Request): Promise<SessionHint | undefined> {
   if (!request.headers.get('Cookie')) return 'out';
   try {

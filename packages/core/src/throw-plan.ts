@@ -13,19 +13,9 @@ import { harnessProcessAlive } from './harness-process.js';
 import { sessionClaimedElsewhere, sessionHolders, sessionHolderText } from './session-holder.js';
 import { modelForHarness } from './models.js';
 
-/**
- * `man throw --plan`: what a throw would do for each selected trap, read
- * from the roster. It launches nothing and writes nothing.
- *
- *   resume      the harness reopens the trap's saved session
- *   cold        a new session in the same trap (same name, id, checkout); `why` says why
- *   skip        nothing to do: the trap is live or starting
- *   unresolved  a throw would refuse until a person resolves `why`
- */
 export type ThrowAction = 'resume' | 'cold' | 'skip' | 'unresolved';
 
 export interface ThrowPlanRow {
-  /** Skipped because something still has its session open, not because the trap is starting. */
   sessionHeld?: boolean;
   trapId: string;
   name: string;
@@ -38,42 +28,31 @@ export interface ThrowPlanRow {
   config?: Record<string, string>;
   terminal?: TerminalApp;
   terminalFrom?: 'profile' | 'config' | 'last sign-on' | 'default';
-  /** kept: adopt the checkout as it is; recreate: add it back at the protected revision. */
   checkout?: 'kept' | 'recreate';
   worktree?: string;
   branch?: string;
   revision?: string;
   sessionId?: string;
-  /** resume: the directory the harness must start in to find the session (Claude keys transcripts by it). */
   resumeFrom?: string;
-  /** Unread messages held for the trap. */
   held?: number;
 }
 
 export interface ThrowSelection {
-  /** Names or addresses; each gets a row, known or not. */
   names?: string[];
-  /** Every eligible trap in scope. */
   all?: boolean;
-  /** Narrow to one repo (alone, it means every eligible trap of that repo). */
   repo?: string;
 }
 
 export interface ThrowPlanOptions {
-  /** A named throw's explicit harness wins over the saved profile. */
   harness?: string;
-  /** The grounds' repos; undefined = every repo. Applies to --all and --repo. */
   repos?: readonly string[];
   now?: number;
-  /** `$CLAUDE_CONFIG_DIR`, else `~/.claude`. */
   claudeHome?: string;
-  /** `$CODEX_HOME`, else `~/.codex`. */
   codexHome?: string;
 }
 
 const short = (s: string): string => s.slice(0, 8);
 
-/** Claude Code keeps a session under its starting directory, munged to '-'. */
 function claudeProjectDir(home: string, cwd: string): string {
   return path.join(home, 'projects', cwd.replace(/[^A-Za-z0-9-]/g, '-'));
 }
@@ -87,12 +66,10 @@ function claudeTranscript(home: string, sessionId: string, cwds: string[]): { fo
       if (fs.existsSync(path.join(home, 'projects', dir, `${sessionId}.jsonl`))) return { found: 'elsewhere' };
     }
   } catch {
-    // no projects directory
   }
   return undefined;
 }
 
-/** The app surface a session ran in, when it was not a terminal CLI. */
 function appSurface(entry: RosterEntry): string | undefined {
   if (entry.link?.startsWith('claude://')) return "the Claude desktop app's Code tab";
   if (entry.link?.startsWith('vscode://') || entry.window?.entrypoint === 'claude-vscode') return 'the VS Code extension';
@@ -110,7 +87,6 @@ function terminalFor(entry: RosterEntry, cfg: Config): Pick<ThrowPlanRow, 'termi
   return { terminal: 'terminal', terminalFrom: 'default' };
 }
 
-/** Whether the start resumes the saved session or starts cold, and why. */
 function startMode(
   entry: RosterEntry,
   harness: string,
@@ -138,18 +114,14 @@ function startMode(
     if (!codexRolloutFile(entry.sessionId, home)) return { action: 'cold', why: `no saved Codex rollout for thread ${sid}` };
     const desktop = codexDesktopThread(entry.sessionId, home);
     if (desktop) return { action: 'cold', why: `thread ${sid} was written by ${desktop}; the CLI does not resume desktop threads` };
-    // Codex lets one process write a thread: a resume beside the live writer
-    // fails its thread-store claim and never submits the soak prompt.
     if (entry.harnessProcess && harnessProcessAlive(entry.harnessProcess)) {
       return { action: 'cold', why: `thread ${sid} is still open in Codex process ${entry.harnessProcess.pid}; a resume cannot write a thread another process holds` };
     }
-    // In full: a Codex id starts with its time, so two threads from one day can share their first characters.
     return { action: 'resume', why: `codex resume ${entry.sessionId}`, from: entry.worktree };
   }
   return { action: 'cold', why: `no resume support for harness ${harness}` };
 }
 
-/** One roster record's plan. */
 function planEntry(entry: RosterEntry, cfg: Config, opts: ThrowPlanOptions): ThrowPlanRow {
   const now = opts.now ?? Date.now();
   const harness = opts.harness ?? entry.profile?.harness ?? entry.harness;
@@ -192,7 +164,6 @@ function planEntry(entry: RosterEntry, cfg: Config, opts: ThrowPlanOptions): Thr
     return done('unresolved', `repo ${entry.repo} now points at another repository (${configured}, recorded ${entry.gitDir})`);
   }
 
-  // The checkout: adopt it as it is, or add it back at the protected revision.
   let checkout: 'kept' | 'recreate';
   if (fs.existsSync(entry.worktree)) {
     const anchored = readTrapAnchor(entry.worktree)?.trapId;
@@ -210,7 +181,6 @@ function planEntry(entry: RosterEntry, cfg: Config, opts: ThrowPlanOptions): Thr
 
   const mode = startMode(entry, harness, [entry.worktree, repo.path], opts);
   if (mode.action === 'resume') {
-    // From any trap, pane or terminal: a resume beside a live process makes two writers on one session.
     const holders = sessionHolders(entry.sessionId, { ...(opts.claudeHome ? { claudeHome: opts.claudeHome } : {}), codexThread: harness === 'codex' });
     if (holders.length) return { ...done('skip', sessionHolderText(entry.sessionId, holders)), sessionHeld: true };
   }
@@ -218,7 +188,6 @@ function planEntry(entry: RosterEntry, cfg: Config, opts: ThrowPlanOptions): Thr
   return { ...done(mode.action, `${mode.why}; ${where}`), checkout, ...(mode.from ? { resumeFrom: mode.from } : {}) };
 }
 
-/** A registration with no roster record yet (signed on before the roster existed). */
 function liveRow(reg: TrapRegistration, cfg: Config, now: number): ThrowPlanRow {
   const fresh = now - trapLastSeen(reg) <= cfg.soak.ttlSecs * 1000;
   return {
@@ -234,7 +203,6 @@ function liveRow(reg: TrapRegistration, cfg: Config, now: number): ThrowPlanRow 
   };
 }
 
-/** Worktrees under lobstah's root that anchor a trap the roster does not know (stowed before it existed). */
 function unrecordedAnchors(known: Set<string>): ThrowPlanRow[] {
   const root = path.join(lobstahHome(), 'worktrees');
   let names: string[];
@@ -260,12 +228,6 @@ function unrecordedAnchors(known: Set<string>): ThrowPlanRow[] {
   });
 }
 
-/**
- * The config a throw starts the trap with: what it last signed on with, the
- * configured permission mode for its launch harness (repo before global), then
- * its saved profile. The permission mode it was last seen in is left out: a
- * throw starts in auto unless the profile or the config names a mode.
- */
 function startConfig(entry: RosterEntry, cfg: Config, harness = entry.profile?.harness ?? entry.harness): { config?: Record<string, string> } {
   const { permissionMode: _seen, ...last } = entry.config ?? {};
   const configured = configPermissionMode(cfg, entry.repo, harness);
@@ -273,7 +235,6 @@ function startConfig(entry: RosterEntry, cfg: Config, harness = entry.profile?.h
   return Object.keys(config).length ? { config } : {};
 }
 
-/** The plan for a selection. Read-only. */
 export function planThrow(cfg: Config, selection: ThrowSelection, opts: ThrowPlanOptions = {}): ThrowPlanRow[] {
   const now = opts.now ?? Date.now();
   if (selection.names?.length) {
@@ -300,7 +261,6 @@ export function planThrow(cfg: Config, selection: ThrowSelection, opts: ThrowPla
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The terminal column: app and where the choice came from. */
 export function throwTerminalText(row: Pick<ThrowPlanRow, 'terminal' | 'terminalFrom'>): string | undefined {
   return row.terminal ? `${terminalAppName(row.terminal)} (${row.terminalFrom})` : undefined;
 }

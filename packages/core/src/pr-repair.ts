@@ -13,7 +13,6 @@ export type PrCommit = {
   commit?: { author?: { email?: string }; committer?: { email?: string } };
 };
 
-/** A known dispatch commit anchors identity; later commits must have the same author and committer. */
 export function branchOwnership(commits: PrCommit[], knownShas: ReadonlySet<string>): { safe: boolean; reason?: string } {
   let lastKnown = -1;
   commits.forEach((c, i) => {
@@ -34,18 +33,12 @@ export function branchOwnership(commits: PrCommit[], knownShas: ReadonlySet<stri
   return { safe: true };
 }
 
-/** Whether a check name matches a human-gate pattern. `*` matches any run of characters. */
 export function matchesGate(name: string, patterns: readonly string[]): boolean {
   return patterns.some((p) =>
     p.includes('*') ? new RegExp(`^${p.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(name) : p === name,
   );
 }
 
-/**
- * The human gates of one PR: `[repos.<key>].humanGateChecks` of the repo
- * the owning dispatch ran in, the gates recorded on the PR record, and the
- * gates named in the evidence of the given dispatches.
- */
 export function humanGatesFor(pr: Pick<PrRecord, 'humanGates'> | undefined, repoKey: string | undefined, ids: Iterable<string> = []): string[] {
   const out = new Set<string>();
   const configured = repoKey ? loadConfig().repos[repoKey]?.humanGateChecks : undefined;
@@ -55,7 +48,6 @@ export function humanGatesFor(pr: Pick<PrRecord, 'humanGates'> | undefined, repo
   return [...out];
 }
 
-/** Record checks a worker named as human gates on the PR record. Returns the record's gates, or undefined without a record. */
 export function recordHumanGates(key: string, names: readonly string[]): string[] | undefined {
   if (names.length === 0) return readPr(key)?.humanGates;
   return withPrLock(key, () => {
@@ -67,27 +59,20 @@ export function recordHumanGates(key: string, names: readonly string[]): string[
   });
 }
 
-/** Names of the failing checks on the PR's current head. */
 export function failingCheckNames(pr: Pick<PrRecord, 'failingChecks' | 'checks'>): string[] {
   return [...new Set((pr.failingChecks ?? []).map((c) => c.name))];
 }
 
-/** Failing checks a repair may work on: every failing check that is not a human gate. */
 export function repairableChecks(pr: Pick<PrRecord, 'failingChecks' | 'checks'>, gates: readonly string[] = []): string[] {
   return failingCheckNames(pr).filter((name) => !matchesGate(name, gates));
 }
 
-/**
- * The floor: one repair round per PR, check name, and commit. The checks
- * of `candidates` that have not had their round at this head.
- */
 export function unrepairedChecks(candidates: readonly string[], repairedAtHead: readonly string[] | undefined): string[] {
   return candidates.filter((name) => !(repairedAtHead ?? []).includes(name));
 }
 
 export function repairKind(pr: PrRecord, gates: readonly string[] = []): RepairKind | undefined {
   if (pr.mergeStateStatus === 'DIRTY') return 'conflict';
-  // Counts without names (an older record) are still a failure to repair.
   if (pr.checks.failed > 0 && (!pr.failingChecks?.length || repairableChecks(pr, gates).length > 0)) return 'checks';
   if (pr.review?.changesRequested) return 'review';
   return undefined;
@@ -97,19 +82,10 @@ export function repairLimit(n: number): number {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2;
 }
 
-/** How many times a worker retries a push rejected because the PR branch moved. */
 export const PUSH_RETRIES = 3;
 
-/** The start of the failed note a worker writes when it cannot push to its PR's branch. */
 export const PUSH_REJECTED = 'push rejected:';
 
-/**
- * The push rule for a worker on an existing PR: push to the PR's head
- * branch only; never a new branch or PR. On a non-fast-forward rejection,
- * up to three times: `rebase` mode fetches, rebases onto the moved head,
- * and pushes with a lease; `merge` mode (a standalone PR brought up to date
- * by a merge commit) fetches, merges the moved head, and pushes normally.
- */
 export function pushRule(branch: string | undefined, id = '<dispatch id>', mode: 'rebase' | 'merge' = 'rebase', also: readonly string[] = []): string {
   const b = branch ?? "the PR's head branch";
   return [
@@ -123,21 +99,10 @@ export function pushRule(branch: string | undefined, id = '<dispatch id>', mode:
   ].join(' ');
 }
 
-/**
- * A PR is standalone when its base is the repo's trunk; a PR whose base is
- * another PR's branch is stacked.
- */
 export function standalonePr(baseRefName: string | undefined, trunk: string | undefined): boolean {
   return baseRefName !== undefined && trunk !== undefined && baseRefName === trunk;
 }
 
-/**
- * How a conflict repair brings a PR up to date with its base. A standalone
- * PR merges the base in (a merge commit and a normal push): the repos
- * squash-merge, so a rebase's history is lost at merge and its force-push
- * costs the reviewer's incremental diff. A stacked PR rebases onto its base
- * branch and pushes with a lease.
- */
 export function conflictUpdate(base: string | undefined, branch: string | undefined, standalone: boolean): string {
   const b = base ?? "the PR's base branch";
   const head = branch ?? "the PR's head branch";
@@ -146,7 +111,6 @@ export function conflictUpdate(base: string | undefined, branch: string | undefi
     : `This PR is stacked on its base branch ${b}. Fetch origin/${b} and rebase ${head} onto it, resolving the conflicts. Push with \`--force-with-lease=${head}:<the head you started from>\`.`;
 }
 
-/** A PR stacked above the one being repaired: the repair brings it up to date after it. */
 export interface StackedPr {
   url: string;
   number: number;
@@ -154,13 +118,6 @@ export interface StackedPr {
   baseRefName: string;
 }
 
-/**
- * After a repair pushes the PR, each PR stacked on it is behind its base.
- * The brief names each one, in order, and how to update it: a merge-based
- * stack merges each base in and pushes normally; a rebase-based stack
- * rebases each one and pushes with a lease. An update that conflicts is
- * aborted and left for that PR's own repair.
- */
 export function stackUpdate(above: readonly StackedPr[], mode: 'rebase' | 'merge'): string {
   if (above.length === 0) return '';
   const list = above.map((p) => `#${p.number} (${p.url}, branch ${p.headRefName} on ${p.baseRefName})`).join(', ');
@@ -174,16 +131,10 @@ export function stackUpdate(above: readonly StackedPr[], mode: 'rebase' | 'merge
   );
 }
 
-/** A PR that had a review or an approval: a head change invalidates it. */
 export function prReviewed(pr: Pick<PrRecord, 'reviewDecision' | 'review'>): boolean {
   return pr.reviewDecision === 'APPROVED' || pr.reviewDecision === 'CHANGES_REQUESTED' || pr.review?.lastReviewAt !== undefined || pr.review?.changesRequested === true;
 }
 
-/**
- * How a worker finishes after it changed the head of a reviewed PR: it
- * re-requests review from the PR's current reviewers (named, or listed with
- * gh), then reports done with the PR; its watch starts the next round on the review.
- */
 export function rerequestReview(pr: { url: string; number?: number; repo?: string }, id = '<dispatch id>', reviewers: readonly string[] = []): string {
   const n = pr.number !== undefined ? String(pr.number) : pr.url;
   const repo = pr.repo ? ` --repo ${pr.repo}` : '';
@@ -196,7 +147,6 @@ export function rerequestReview(pr: { url: string; number?: number; repo?: strin
   );
 }
 
-/** The repair prompt uses the PR's actual base branch, including stacked PRs. `trunk` tells a standalone PR from a stacked one. */
 export function repairBrief(
   pr: PrRecord,
   kind: RepairKind,
@@ -206,10 +156,8 @@ export function repairBrief(
   const intro = `Repair ${pr.url} on its existing branch ${pr.headRefName ?? '(see PR)'} at ${pr.headSha}. Do not open a new PR.`;
   const resolution = "For code already on main, take main's version. Keep only this PR's own changes. Never change behavior. If resolving a conflict would change code behavior, stop and report needs-decision.";
   const standalone = standalonePr(pr.baseRefName, opts.trunk);
-  // A reviewed PR's review goes stale at the new head: the worker asks again and parks.
   const report = prReviewed(pr) ? rerequestReview(pr, opts.id) : 'Report done with the same PR URL.';
   const above = opts.above ?? [];
-  // A conflict repair of a stacked PR rewrites its head: the PRs above rebase. Any other repair adds commits: they merge.
   const finish = (mode: 'rebase' | 'merge' = 'rebase', stackMode: 'rebase' | 'merge' = mode) =>
     `Run the relevant tests. ${pushRule(pr.headRefName, opts.id, mode, above.map((p) => p.headRefName))}${above.length ? ` ${stackUpdate(above, stackMode)}` : ''} ${report}`;
   if (kind === 'conflict')

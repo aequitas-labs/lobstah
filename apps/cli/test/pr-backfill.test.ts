@@ -121,7 +121,7 @@ describe('watch backfill (explicit migration)', () => {
     dispatch('dispatch-b');
     mergeEvidence('dispatch-b', 'work', { prUrl: url(2), pr: pr(2, { state: 'MERGED' }) });
     expect(backfillPrWatches()).toEqual([{ key: key(1), action: 'register', owner: 'dispatch:dispatch-a' }]);
-    expect(readWatch(key(1))).toBeUndefined(); // dry run
+    expect(readWatch(key(1))).toBeUndefined();
     expect(backfillPrWatches({ apply: true })).toHaveLength(1);
     expect(readWatch(key(1))?.owner).toBe('dispatch:dispatch-a');
     expect(readWatch(key(2))).toBeUndefined();
@@ -234,8 +234,6 @@ describe('prs', () => {
   processTest('rejects the removed prs sync subcommand', () => {
     upsertPr(pr(7));
     upsertPr(pr(8));
-    // A portable check fixture: the shipped check is exercised against real
-    // GitHub PRs in the manual run, while this tests sync on Windows too.
     const script = path.join(home, 'check.cjs');
     const record = path.join(home, 'prs', 'acme__web__7.json');
     fs.writeFileSync(script, `

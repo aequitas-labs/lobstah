@@ -5,37 +5,19 @@ import { AttachmentError, copyAttachments } from './attachments.js';
 import { uniqueTempPath, atomicRenameSync, laneDirs, lobstahHome } from './paths.js';
 import type { Attachment, Lane } from './types.js';
 
-/**
- * Reports: a page of markdown that ends a dispatch (`report done|failed
- * --report <file.md>`) or that a helm files (`man file <file.md>`).
- *
- * A dispatch's report lives in its state directory, `state/<id>/report.md`
- * beside `attachments/`. A helm's report lives under its grounds,
- * `reports/<grounds>/<rid>/`, with the same layout. `report.json` beside
- * each holds the metadata. An image the markdown names by bare filename
- * resolves to that report's own attachments directory, never elsewhere.
- * An image it links by a path under its own directory (`shots/01.png`) is
- * attached like any other; the filed copy links it by its stored name.
- */
-
 export interface ReportMeta {
-  /** `report:<lane>:<id>` for a dispatch, `report:helm:<grounds>:<rid>` for a helm. */
   key: string;
   title: string;
-  /** The trap name, `headless`, or `helm`. */
   author: string;
   filedAt: string;
-  /** Changes with every filing; an ack holds only while it matches. */
   stateHash: string;
   bytes: number;
   dispatch?: string;
   lane?: Lane;
-  /** The trap name, when a trap filed it. */
   trap?: string;
   grounds?: string;
   repo?: string;
   attachments: Attachment[];
-  /** Attached basename → stored name, where a name was already taken. */
   renamed?: Record<string, string>;
 }
 
@@ -55,7 +37,6 @@ export function dispatchReportKey(id: string, lane: Lane): string {
 const GROUNDS_RE = /^[A-Za-z0-9._-]+$/;
 const RID_RE = /^[a-f0-9]{8}$/;
 
-/** The directory a report key names, or undefined for a malformed key. Never a path the key spells. */
 export function reportDir(key: string): string | undefined {
   const d = /^report:(work|chore):([A-Za-z0-9-]+)$/.exec(key);
   if (d) return path.join(laneDirs(d[1] as Lane).state, d[2]!);
@@ -64,7 +45,6 @@ export function reportDir(key: string): string | undefined {
   return undefined;
 }
 
-/** The first level-one `#` heading of a markdown page. */
 export function markdownTitle(markdown: string): string | undefined {
   let fenced = false;
   for (const line of markdown.split(/\r?\n/)) {
@@ -76,7 +56,6 @@ export function markdownTitle(markdown: string): string | undefined {
   return undefined;
 }
 
-/** A brief's title: its first `#` heading, else its first non-empty line. */
 export function briefTitle(brief: string): string {
   const title = markdownTitle(brief) ?? brief.split(/\r?\n/).find((l) => l.trim())?.trim() ?? '';
   return title.length > 100 ? `${title.slice(0, 99)}…` : title;
@@ -84,17 +63,9 @@ export function briefTitle(brief: string): string {
 
 export interface FileReportOptions {
   key: string;
-  /** The markdown file to copy. */
   file: string;
-  /**
-   * Files to attach: a path from the working directory, else from the
-   * markdown file's directory. Images the markdown names by bare filename,
-   * or by a path under its directory, resolve to these.
-   */
   attach?: string[];
-  /** Directories under the markdown file's directory: every image directly in each is attached. */
   attachDirs?: string[];
-  /** An explicit title; else the markdown's first `#` heading; else `fallbackTitle`. */
   title?: string;
   fallbackTitle: string;
   author: string;
@@ -107,12 +78,6 @@ export interface FileReportOptions {
   now?: Date;
 }
 
-/**
- * Copy a markdown file and its attachments into the key's directory and
- * record the metadata. Every source is checked before anything is copied:
- * a refused file leaves nothing behind. Filing again for the same key
- * replaces the page; earlier attachments stay.
- */
 export function fileReport(opts: FileReportOptions): ReportMeta {
   const dir = reportDir(opts.key);
   if (!dir) throw new ReportError(`not a report key: ${opts.key}`);
@@ -141,7 +106,6 @@ export function fileReport(opts: FileReportOptions): ReportMeta {
     const base = path.basename(file);
     if (attached[i] && attached[i]!.name !== base) renamed[base] = attached[i]!.name;
   });
-  // A link rewritten to a stored name must reach that file, not a rename of it.
   for (const name of linked) delete renamed[name];
   const filedAt = (opts.now ?? new Date()).toISOString();
   const meta: ReportMeta = {
@@ -172,7 +136,6 @@ export function fileReport(opts: FileReportOptions): ReportMeta {
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
-/** Whether `p`, resolved from `dir`, stays inside `dir`'s tree. */
 function underDir(dir: string, p: string): boolean {
   const rel = path.relative(dir, path.resolve(dir, p));
   return rel === '' || (rel.split(/[\\/]/)[0] !== '..' && !path.isAbsolute(rel));
@@ -195,13 +158,6 @@ function existsAs(p: string, kind: 'file' | 'dir'): boolean {
   }
 }
 
-/**
- * The files `--attach` and `--attach-dir` name. A path is read from the
- * working directory when something is there, else from the page's
- * directory, and then it must stay inside that directory's tree: no `..`
- * out of it, no absolute path elsewhere. A directory must be inside the
- * page's tree either way, so its images keep paths the page can link.
- */
 export function attachSources(pageDir: string, attach: string[], dirs: string[]): string[] {
   const realPage = realOrResolved(pageDir);
   const fromPage = (flag: string, p: string): string => {
@@ -224,17 +180,11 @@ export function attachSources(pageDir: string, attach: string[], dirs: string[])
   return files;
 }
 
-/** A page's markdown with its attached images linked by stored name, and the names it now links. */
 export interface LinkedImages {
   markdown: string;
   linked: Set<string>;
 }
 
-/**
- * Point each image link under `pageDir` that names an attached source at the
- * stored name it was copied to (`sources[i]` became `attached[i]`). A link out
- * of the page's directory, or to a file not attached, stays as written.
- */
 export function linkAttachedImages(markdown: string, pageDir: string, sources: readonly string[], attached: readonly Attachment[]): LinkedImages {
   const stored = new Map<string, string>();
   sources.forEach((file, i) => attached[i] && stored.set(realOrResolved(file), attached[i]!.name));
@@ -247,14 +197,8 @@ export function linkAttachedImages(markdown: string, pageDir: string, sources: r
   return { markdown: rewritten, linked };
 }
 
-/** A link target that is a URL or a data URI: never a file of the report. */
 const URL_RE = /^[a-z][a-z0-9+.-]+:/i;
 
-/**
- * Each image link `![alt](target)` outside code, with `map` choosing its new
- * target (undefined keeps it). A target may be written `<...>` or
- * percent-encoded; a new one with spaces or parentheses is written `<...>`.
- */
 export function rewriteImageLinks(markdown: string, map: (target: string) => string | undefined): string {
   let fenced = false;
   return markdown
@@ -276,7 +220,6 @@ export function rewriteImageLinks(markdown: string, map: (target: string) => str
                 try {
                   decoded = decodeURI(target);
                 } catch {
-                  // keep it as written
                 }
                 const next = map(decoded);
                 if (next === undefined) return all;
@@ -288,11 +231,6 @@ export function rewriteImageLinks(markdown: string, map: (target: string) => str
     .join('');
 }
 
-/**
- * Images the filed page links that the glass cannot show: a path, or a
- * bare name that is not one of the report's attachments. URLs and data
- * URIs are left out.
- */
 export function unattachedImages(markdown: string, meta: Pick<ReportMeta, 'attachments' | 'renamed'>): string[] {
   const missing = new Set<string>();
   rewriteImageLinks(markdown, (target) => {
@@ -305,7 +243,6 @@ export function unattachedImages(markdown: string, meta: Pick<ReportMeta, 'attac
   return [...missing];
 }
 
-/** A new helm report key under a grounds. */
 export function newHelmReportKey(grounds: string): string {
   if (!GROUNDS_RE.test(grounds) || grounds.startsWith('.')) throw new ReportError(`not a grounds name: ${grounds}`);
   return `report:helm:${grounds}:${randomBytes(4).toString('hex')}`;
@@ -326,7 +263,6 @@ export function readReport(key: string): ReportMeta | undefined {
   return meta?.key === key ? meta : undefined;
 }
 
-/** The report's markdown path, when the report exists. */
 export function reportMarkdownPath(key: string): string | undefined {
   const dir = reportDir(key);
   const file = dir && path.join(dir, REPORT_MD);
@@ -342,11 +278,6 @@ export function readReportMarkdown(key: string): string | undefined {
   }
 }
 
-/**
- * An attachment of the report by basename: the attached name (resolved
- * through a rename) or the stored name. Only a file in the report's own
- * attachments directory resolves; any path, `..`, or unknown name does not.
- */
 export function resolveReportFile(key: string, name: string): string | undefined {
   if (!name || name !== path.basename(name) || name !== path.win32.basename(name) || name === '.' || name === '..') return undefined;
   const meta = readReport(key);
@@ -359,7 +290,6 @@ export function resolveReportFile(key: string, name: string): string | undefined
   return fs.existsSync(file) ? file : undefined;
 }
 
-/** Every report on disk, newest first. */
 export function listReports(): ReportMeta[] {
   const found: ReportMeta[] = [];
   for (const lane of ['work', 'chore'] as Lane[]) {
@@ -367,7 +297,6 @@ export function listReports(): ReportMeta[] {
     try {
       names = fs.readdirSync(laneDirs(lane).state);
     } catch {
-      // no state yet
     }
     for (const id of names) {
       const meta = readReportAt(path.join(laneDirs(lane).state, id));
@@ -378,7 +307,6 @@ export function listReports(): ReportMeta[] {
   try {
     grounds = fs.readdirSync(helmReportsRoot());
   } catch {
-    // no helm reports yet
   }
   for (const g of grounds) {
     let rids: string[] = [];
@@ -395,7 +323,6 @@ export function listReports(): ReportMeta[] {
   return found.sort((a, b) => b.filedAt.localeCompare(a.filedAt) || a.key.localeCompare(b.key));
 }
 
-/** Remove a helm report's directory. A dispatch's report goes with its state (cull). */
 export function removeHelmReport(key: string): void {
   if (!key.startsWith('report:helm:')) return;
   const dir = reportDir(key);

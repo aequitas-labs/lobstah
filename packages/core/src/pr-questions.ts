@@ -10,7 +10,6 @@ import { answeredAt, commitQuestionAnswer } from './inbox.js';
 import { tryDirLock, withDirLock } from './dir-lock.js';
 import type { Lane } from './types.js';
 
-/** One durable PR conversation question, independent of status/live tracker comments. */
 export interface PrQuestion {
   dispatch: string;
   lane: Lane;
@@ -18,18 +17,14 @@ export interface PrQuestion {
   askedAt: string;
   text: string;
   pr: PrRef;
-  /** Inline discussion anchors carried by the dispatch's originating feedback brief. */
   reviewThreadIds: number[];
   commentId?: number;
   commentUrl?: string;
   answeredAt?: string;
-  /** The answer acknowledgement was successfully written back to GitHub. */
   answerMarkedAt?: string;
-  /** Events consumed as answers are permanently excluded from feedback rounds. */
   replies: string[];
 }
 
-/** Common fields from GitHub conversation comments and inline review replies. */
 export interface PrQuestionReply {
   id: number;
   body: string;
@@ -39,7 +34,6 @@ export interface PrQuestionReply {
   in_reply_to_id?: number;
 }
 
-/** GitHub effects are injected; fixtures never read tokens or contact GitHub. */
 export interface PrQuestionTransport {
   identity: string;
   comments(pr: PrRef): Promise<PrQuestionReply[]>;
@@ -50,7 +44,6 @@ export interface PrQuestionTransport {
 
 const questionFile = (id: string, lane: Lane): string => path.join(laneDirs(lane).state, `${id}.pr-questions.json`);
 
-/** Stable marker survives retries and recovery after an ambiguous GitHub write. */
 export function prQuestionMarker(question: Pick<PrQuestion, 'dispatch' | 'number'>): string {
   return `<!-- lobstah:question ${question.dispatch} ${question.number} -->`;
 }
@@ -60,7 +53,6 @@ function readQuestions(id: string, lane: Lane): PrQuestion[] {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
 }
 
-/** Merge one record under a short local lock, preserving concurrent answer receipts. */
 function saveQuestion(question: PrQuestion): void {
   const file = questionFile(question.dispatch, question.lane);
   withDirLock(`${file}.write-lock`, () => {
@@ -74,7 +66,6 @@ function saveQuestion(question: PrQuestion): void {
   }, { staleMs: 30_000, waitMs: 1000, busy: () => new Error('Question records are busy; retry.') });
 }
 
-/** Discover PR ownership from an explicit target, recorded evidence, or a feedback origin chain. */
 export function dispatchQuestionPr(id: string, lane: Lane): PrRef | undefined {
   const descriptor = storedDescriptor(id, lane);
   const evidence = readEvidence(id, lane);
@@ -82,7 +73,6 @@ export function dispatchQuestionPr(id: string, lane: Lane): PrRef | undefined {
   return url ? parsePrRef(url) : undefined;
 }
 
-/** Snapshot new question entries once their dispatch is tied to a PR. Permission cards remain private. */
 export function capturePrQuestions(id: string, lane: Lane, target?: PrRef): PrQuestion[] {
   const records = readQuestions(id, lane);
   const log = readStatusLog(id, lane);
@@ -104,7 +94,6 @@ export function capturePrQuestions(id: string, lane: Lane, target?: PrRef): PrQu
   return records;
 }
 
-/** Every recorded question, including answered questions whose old replies must never wake a round. */
 export function listPrQuestions(pr?: PrRef): PrQuestion[] {
   const questions: PrQuestion[] = [];
   for (const lane of ['work', 'chore'] as Lane[]) for (const name of readDirIfPresent(laneDirs(lane).state)) {
@@ -115,7 +104,6 @@ export function listPrQuestions(pr?: PrRef): PrQuestion[] {
   return questions;
 }
 
-/** Visible copy stays separate from the hidden dispatch/question identity. */
 export function prQuestionBody(question: PrQuestion, answerAt?: string): string {
   return `${prQuestionMarker(question)}\nQuestion from lobstah (${question.dispatch}, question ${question.number}):\n\n${question.text}\n\n` +
     (answerAt ? `Answered in lobstah at ${answerAt}.` : 'Reply by quoting this question or linking to this comment. You can also answer in glass.') + '\n\n<!-- lobstah -->';
@@ -134,7 +122,6 @@ function questionReference(question: PrQuestion, reply: PrQuestionReply, kind: '
   return quoted ? 1 : 0;
 }
 
-/** Route before feedback selection. Bots, own-identity replies and losing answers create no round. */
 export function routePrQuestionReply(pr: PrRef, reply: PrQuestionReply, identity: string, kind: 'conversation' | 'review' = 'conversation'): boolean {
   const tag = `${kind === 'review' ? 'rc' : 'ic'}${reply.id}`;
   const questions = listPrQuestions(pr);
@@ -153,7 +140,6 @@ export function routePrQuestionReply(pr: PrRef, reply: PrQuestionReply, identity
   return true;
 }
 
-/** Post each question once, route human replies, and mark the PR side answered after any surface wins. */
 export async function syncDispatchPrQuestions(id: string, lane: Lane, transport: PrQuestionTransport, target?: PrRef): Promise<void> {
   const questions = capturePrQuestions(id, lane, target);
   if (!questions.length) return;

@@ -1,7 +1,3 @@
-/** PID/parent snapshot without WMI/CIM: that provider has stalled past 30s
- * on Windows CI. PowerShell is only the existing host for these native APIs.
- * https://learn.microsoft.com/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32w
- */
 export const WINDOWS_PROCESS_SNAPSHOT = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'

@@ -10,12 +10,6 @@ import { knownHookCommand, readHookFailures, recordHookFailure } from '../src/ho
 import { recordHookRun } from '../src/hook-runs.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A lobstah hook fails open: `lobstah hook …` never exits 2 (a harness reads
- * that as "block"), records what went wrong, and `lobstah doctor` names a
- * hook command the CLI doesn't know or a hook that failed since its last run.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const NOW = Date.parse('2026-11-12T12:00:00Z');
 let dir: string;

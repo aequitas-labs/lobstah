@@ -57,7 +57,7 @@ describe('background culling', () => {
     expect(retentionPass(cfg, { culler }, () => {})).toBe(true);
     expect(spaceGuard(cfg, { culler, freeBytes: () => 3 * GB }, () => {})).toBe(false);
     expect(scheduled).toBe(2);
-    expect(lastCullPassAt()).toBeUndefined(); // only the worker stamps an actual pass
+    expect(lastCullPassAt()).toBeUndefined();
   });
 
   it('schedules cache-pressure work even when the dispatch free-space floor is off', () => {

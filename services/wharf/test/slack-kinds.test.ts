@@ -16,7 +16,6 @@ const deliver = () => env.ACCOUNTS.getByName('a').deliverSlack();
 const setKinds = (kinds: SlackKind[]) => env.ACCOUNTS.getByName('a').slackKinds('a', kinds);
 const encode = (s: string) => new TextEncoder().encode(s);
 const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, '0')).join('');
-/** A DM event as Slack signs it. */
 async function dm(event: Record<string, unknown> = {}) {
   const body = JSON.stringify({ type: 'event_callback', team_id: 'T1', event_id: `Ev${++sequence}`, event: { type: 'message', channel_type: 'im', channel: 'D1', user: 'U1', ts: '1700000000.000100', text: 'Investigate the flaky checkout', ...event } });
   const ts = String(Math.floor(Date.now() / 1000));
@@ -26,16 +25,13 @@ async function dm(event: Record<string, unknown> = {}) {
 }
 type Posted = { method: string; body: { channel: string; ts?: string; thread_ts?: string; text?: string } };
 let posted: Posted[] = [];
-/** What Slack answers a post or edit with. */
 let answer: () => Response;
-/** The messages of one card family, by the fallback text Slack shows: `Decision: …`, `Job: …`, `Request: …`. */
 const of = (label: string) => posted.filter((p) => p.body.text?.startsWith(`${label}:`));
 beforeEach(async () => {
   await authFixtures();
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   posted = [];
@@ -71,7 +67,6 @@ it('sk-off: with decisions and notices off, the outbox posts none of their cards
   await decision(b, 'posted', 'Keep the build cache?');
   await deliver();
   expect(of('Decision')).toHaveLength(1);
-  // Slack holds the next post back, so it still waits to go out when the group goes off.
   const ok = answer;
   answer = () => new Response('', { status: 429, headers: { 'Retry-After': '30' } });
   await decision(b, 'waiting', 'Pin Node 22 in CI?');
@@ -85,7 +80,6 @@ it('sk-off: with decisions and notices off, the outbox posts none of their cards
   expect((await call('documents/posted/ack', {})).status).toBe(200);
   expect((await job(b, 'job', 'Fix the flaky checkout test')).status).toBe(200);
   await deliver();
-  // Only the job is sent. The decision already in Slack stays as it was, not edited.
   expect(posted.slice(from).map((p) => `${p.method} ${p.body.text?.split(' · ')[0]}`)).toEqual(['chat.postMessage Job: Fix the flaky checkout test']);
   expect(await sql('SELECT count(*) AS n FROM slack_deliveries WHERE want>sent')).toEqual([{ n: 0 }]);
   await deliver();
@@ -135,7 +129,6 @@ it('sk-requests: with every group off, a DM still gets its receipt, and its thre
   expect((await call('dispatches', { id: 'job', grounds: 'away', repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'Fix the flaky checkout on Safari', request: request!.id }, b.token, 'seat')).status).toBe(200);
   await deliver();
   expect(reposts()).toEqual(['Updated', 'Dispatch started']);
-  // The receipt is still edited as the request moves on; no card of any group is sent.
   expect(of('Request').filter((p) => p.method === 'chat.update').length).toBeGreaterThan(0);
   expect(posted.filter((p) => p.method !== 'reactions.add' && p.body.thread_ts !== '1700000000.000100' && !p.body.text?.startsWith('Request:'))).toEqual([]);
 });

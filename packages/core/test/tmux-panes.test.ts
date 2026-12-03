@@ -29,14 +29,12 @@ beforeEach(() => {
   dead = true;
   calls = [];
   terminal.run.mockReset().mockImplementation((args) => {
-    // Every production call is confined to the dedicated server.
     expect(args.slice(0, 2)).toEqual(['-L', 'lobstah']);
     const command = args.slice(2);
     calls.push(command);
     if (command[0] === 'list-panes') return `%7|${dead ? 1 : 0}\n`;
     if (command[0] === 'capture-pane') return screen;
     if (command[0] === 'if-shell') {
-      // The archive must exist before any close can execute.
       expect(fs.readdirSync(path.join(home, 'logs', 'traps'))).not.toHaveLength(0);
     }
     return '';

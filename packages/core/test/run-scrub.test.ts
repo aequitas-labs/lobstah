@@ -3,7 +3,6 @@ import { OutputScrubber, scrubForms } from '../src/index.js';
 
 const SECRET = 'p@ss/word+=?&"x';
 
-/** Feed `text` to a scrubber in chunks cut at `cuts`, and return everything it emitted. */
 function scrubIn(text: string, cuts: number[], values = [{ name: 'S', value: SECRET }]): { out: string; replaced: number } {
   const s = new OutputScrubber(values);
   let out = '';
@@ -45,6 +44,18 @@ describe('the run output scrubber', () => {
     expect(scrubIn('plain output\n', [3, 7]).out).toBe('plain output\n');
     const none = new OutputScrubber([]);
     expect(none.push('right away')).toBe('right away');
+  });
+
+  it('marks a form two values share with the longer mark, in either order', () => {
+    const shared = 'same-secret';
+    for (const values of [[{ name: 'A', value: shared }, { name: 'LONGER', value: shared }], [{ name: 'LONGER', value: shared }, { name: 'A', value: shared }]]) {
+      expect(scrubForms(values).find((f) => f.form === shared)?.mark).toBe('‹LONGER›');
+    }
+  });
+
+  it('lists forms longest first, so a form that contains another is replaced whole', () => {
+    const lengths = scrubForms([{ name: 'S', value: SECRET }]).map((f) => f.form.length);
+    expect(lengths).toEqual([...lengths].sort((a, b) => b - a));
   });
 
   it('replaces the longer of two values that overlap', () => {

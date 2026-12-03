@@ -12,24 +12,13 @@ import { atomicRenameSync, lobstahHome, uniqueTempPath } from './paths.js';
 import type { Lane } from './types.js';
 import { wakeHeavyWait, wakeHeavyWaits } from './heavy-waits.js';
 
-/**
- * One line per machine for commands heavy enough to overload it, kept as
- * ticket files. Each process manages its own place; a process checking the
- * line clears what the dead left behind, so nothing depends on the daemon.
- *
- * The line never kills or fails work. A holder past its limit loses its slot
- * and keeps running; a caller that hits a queue error runs without a slot.
- */
 export type HeavyState = 'waiting' | 'running' | 'over' | 'cancelled';
 
 export interface HeavyTicket {
   seq: number;
   state: HeavyState;
-  /** The process that owns the ticket. */
   pid: number;
-  /** Its OS start time, which tells it from a later process given the same pid. */
   startedAt?: string;
-  /** The running command's own process group, which can outlive `pid`. */
   group?: number;
   session?: string;
   dispatch?: string;
@@ -38,23 +27,17 @@ export interface HeavyTicket {
   label?: string;
   repo?: string;
   command: string;
-  /** Output retained for a paused owner's completion wake. */
   log?: string;
   joinedAt: string;
   runningAt?: string;
-  /** Running time that counts against the limit: sleep does not. */
   activeMs: number;
-  /** When `activeMs` was last advanced, or when a waiter was last checked. */
   seenAt: number;
-  /** When a waiter's process was first found dead. */
   deadAt?: number;
-  /** Why a waiter was removed from the line, or a holder lost its slot early. */
   reason?: string;
 }
 
 export type HeavyJoin = Pick<HeavyTicket, 'pid' | 'session' | 'dispatch' | 'lane' | 'trap' | 'label' | 'repo' | 'command' | 'log'>;
 
-/** A finished command, including records written before ticket ids and logs were retained. */
 export interface HeavyRun {
   seq?: number;
   repo?: string;
@@ -73,7 +56,6 @@ export type HeavyStep =
   | { kind: 'run'; slot: number; slots: number }
   | { kind: 'wait'; position: number; running: HeavyTicket[] }
   | { kind: 'cancelled'; reason: string }
-  /** The ticket is gone though nobody cancelled it: the queue itself broke. */
   | { kind: 'lost' };
 
 export interface HeavyView {
@@ -84,11 +66,8 @@ export interface HeavyView {
   waiting: HeavyTicket[];
 }
 
-/** How long a killed waiter keeps its place for a retry from the same session. */
 export const HEAVY_WAITER_GRACE_MS = 5 * 60_000;
-/** The most one tick adds to a holder's active time, so sleep isn't counted. */
 const ACTIVE_TICK_CAP_MS = 30_000;
-/** A ticket with no start time, unseen this long, is treated as a reused pid. */
 const UNVERIFIED_SEEN_MS = 30 * 60_000;
 const START_CACHE_MS = 20_000;
 const HISTORY_MAX_BYTES = 1024 * 1024;
@@ -111,7 +90,6 @@ export function heavyWorkers(cfg: HeavyConfig, cores = heavyCores()): number {
   return Math.max(2, Math.floor(cores / 3));
 }
 
-/** Vitest 3 reads the FORKS and THREADS names, vitest 4 the WORKERS one. A limit already set stays. */
 export function heavyWorkerEnv(workers: number, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const out: Record<string, string> = {};
   for (const key of ['VITEST_MAX_WORKERS', 'VITEST_MAX_FORKS', 'VITEST_MAX_THREADS']) out[key] = env[key] ?? String(workers);
@@ -147,7 +125,6 @@ function readTicket(seq: number): HeavyTicket | undefined {
   }
 }
 
-/** The line in order. A corrupt ticket is dropped: it must not block anyone. */
 function readLine(): HeavyTicket[] {
   let names: string[];
   try {
@@ -178,11 +155,6 @@ function signalable(target: number): boolean {
   }
 }
 
-/**
- * The process's OS start time, 'gone' when it isn't running (an unreaped
- * zombie included), or 'unknown' when it can't be read: Codex's sandbox blocks
- * `ps`, and a sandboxed process then has only the pid to go on.
- */
 function osStartTime(pid: number): string {
   if (process.platform === 'win32') return processStartedAt(pid) ?? 'unknown';
   try {
@@ -206,7 +178,6 @@ function cachedStart(pid: number, now: number): string {
   return start;
 }
 
-/** This process's start time, when it can be read. */
 export function heavyProcessStart(pid: number): string | undefined {
   const start = osStartTime(pid);
   return start === 'gone' || start === 'unknown' ? undefined : start;
@@ -239,11 +210,9 @@ function recordRun(t: HeavyTicket, exit: number | undefined, now: number): void 
       atomicRenameSync(tmp, file);
     }
   } catch {
-    /* run times inform a default; losing one must not touch the command */
   }
 }
 
-/** Clear the dead, count time for an orphaned command, and apply the limit. Holds the lock. */
 function settle(limitMs: number, now: number): HeavyTicket[] {
   const kept: HeavyTicket[] = [];
   for (const t of readLine()) {
@@ -256,7 +225,6 @@ function settle(limitMs: number, now: number): HeavyTicket[] {
           writeTicket(t);
         }
       } else {
-        // A cancelled waiter that died has nobody left to read the reason.
         if (t.state === 'cancelled' || (t.deadAt !== undefined && now - t.deadAt >= HEAVY_WAITER_GRACE_MS)) {
           removeTicket(t.seq);
           continue;
@@ -291,17 +259,14 @@ function advance(t: HeavyTicket, limitMs: number, now: number): boolean {
 
 let lastGood: HeavyConfig | undefined;
 
-/** Read on every check, so a change applies with no restart. A config mid-edit keeps the last good one. */
 function settings(cfg?: Config): HeavyConfig {
   try {
     lastGood = (cfg ?? loadConfig()).heavy ?? DEFAULT_HEAVY;
   } catch {
-    /* lastGood stands */
   }
   return lastGood ?? DEFAULT_HEAVY;
 }
 
-/** Join the back of the line. A retry from a session or trap whose waiter was killed takes that place back. */
 export function joinHeavyLine(input: HeavyJoin, now = Date.now()): HeavyTicket {
   const startedAt = heavyProcessStart(input.pid);
   return withLine(() => {
@@ -315,7 +280,6 @@ export function joinHeavyLine(input: HeavyJoin, now = Date.now()): HeavyTicket {
       try {
         stored = Number(fs.readFileSync(seqFile, 'utf8')) || 0;
       } catch {
-        /* first ticket, or a lost counter: the line itself still orders */
       }
       seq = Math.max(stored, ...line.map((t) => t.seq)) + 1;
       fs.writeFileSync(seqFile, String(seq));
@@ -330,7 +294,6 @@ export function joinHeavyLine(input: HeavyJoin, now = Date.now()): HeavyTicket {
   });
 }
 
-/** One check of the line: start now if this ticket is next and a slot is free. */
 export function checkHeavyLine(seq: number, now = Date.now()): HeavyStep {
   const cfg = settings();
   return withLine(() => {
@@ -356,7 +319,6 @@ export function checkHeavyLine(seq: number, now = Date.now()): HeavyStep {
   });
 }
 
-/** Record the running command's own process group. */
 export function setHeavyGroup(seq: number, group: number): void {
   withLine(() => {
     const t = readTicket(seq);
@@ -364,7 +326,6 @@ export function setHeavyGroup(seq: number, group: number): void {
   });
 }
 
-/** A holder's heartbeat. True on the tick that takes it past its limit. */
 export function tickHeavyTicket(seq: number, now = Date.now()): boolean {
   const limitMs = settings().holdLimitMins * 60_000;
   return withLine(() => {
@@ -373,7 +334,6 @@ export function tickHeavyTicket(seq: number, now = Date.now()): boolean {
   });
 }
 
-/** The command ended: free its slot and keep its run time. */
 export function releaseHeavyTicket(seq: number, exit?: number, now = Date.now()): void {
   const ticket = withLine(() => {
     const t = readTicket(seq);
@@ -385,11 +345,6 @@ export function releaseHeavyTicket(seq: number, exit?: number, now = Date.now())
   if (ticket?.dispatch && ticket.lane) wakeHeavyWait(ticket.dispatch, ticket.lane, now);
 }
 
-/**
- * The owner of these tickets stopped answering for them: a stowed or swept
- * trap, or a cancelled dispatch. Waiting commands exit having run nothing;
- * running ones keep going without a slot.
- */
 export function dropHeavyTickets(match: { dispatch?: string; trap?: string }, reason: string): number {
   return withLine(() => {
     let dropped = 0;
@@ -405,21 +360,14 @@ export function dropHeavyTickets(match: { dispatch?: string; trap?: string }, re
   });
 }
 
-/**
- * A dispatch's or trap's tickets with a live owner. Waiting for a slot or
- * running in one, the command is already on its way, so its silence isn't a
- * sign of trouble.
- */
 export function liveHeavyTickets(match: { dispatch?: string; trap?: string }, now = Date.now()): HeavyTicket[] {
   return readLine().filter((t) =>
     ((match.dispatch !== undefined && t.dispatch === match.dispatch) || (match.trap !== undefined && t.trap === match.trap)) &&
     (t.state === 'waiting' ? t.deadAt === undefined && ownerAlive(t, now) : t.state !== 'cancelled' && (ownerAlive(t, now) || groupAlive(t))));
 }
 
-/** How much of the run history's end `lastHeavyRunEnd` reads: recent runs are at the end. */
 const HISTORY_TAIL_BYTES = 64 * 1024;
 
-/** Read the bounded end of run history, accepting records from older versions. */
 export function recentHeavyRuns(): HeavyRun[] {
   let text: string;
   try {
@@ -443,7 +391,7 @@ export function recentHeavyRuns(): HeavyRun[] {
     try {
       run = JSON.parse(line) as typeof run;
     } catch {
-      continue; // The tail's cut first line, or a torn write.
+      continue;
     }
     if (run && typeof run.endedAt === 'string' && Number.isFinite(Date.parse(run.endedAt))) {
       runs.push({ ...run, endedAt: run.endedAt, joinedAt: run.joinedAt ?? run.endedAt, command: run.command ?? 'heavy command' });
@@ -452,7 +400,6 @@ export function recentHeavyRuns(): HeavyRun[] {
   return runs;
 }
 
-/** The latest recorded finish for this dispatch or trap, including legacy history. */
 export function lastHeavyRunEnd(match: { dispatch?: string; trap?: string }): number | undefined {
   const ends = recentHeavyRuns()
     .filter(run => (match.dispatch !== undefined && run.dispatch === match.dispatch) || (match.trap !== undefined && run.trap === match.trap))
@@ -460,12 +407,6 @@ export function lastHeavyRunEnd(match: { dispatch?: string; trap?: string }): nu
   return ends.length ? Math.max(...ends) : undefined;
 }
 
-/**
- * The daemon's pass: clear what the dead left when nobody is waiting to notice,
- * and say what's worth saying. A long line is one quiet notice, once until the
- * line empties. A command over its limit is one notice per ticket, which wakes
- * the helm because something may be stuck. Nothing else is news.
- */
 export function heavyDaemonPass(now = Date.now()): void {
   const cfg = settings();
   const line = withLine(() => settle(cfg.holdLimitMins * 60_000, now));
@@ -496,7 +437,6 @@ export function heavyDaemonPass(now = Date.now()): void {
   });
 }
 
-/** What the glass shows: the counts, and each ticket's place for its trap or worker row. */
 export function heavyGlassView(now = Date.now(), cfg?: Config): GlassHeavy {
   const view = heavyView(now, cfg);
   const row = (t: HeavyTicket, state: GlassHeavyTicket['state'], since: string | undefined, position?: number): GlassHeavyTicket => ({
@@ -518,7 +458,6 @@ export function heavyGlassView(now = Date.now(), cfg?: Config): GlassHeavy {
   };
 }
 
-/** The line as it stands. Read-only: clearing the dead is left to whoever next joins or checks. */
 export function heavyView(now = Date.now(), cfg?: Config): HeavyView {
   const line = readLine();
   const live = line.filter((t) => t.state === 'waiting' ? t.deadAt === undefined && ownerAlive(t, now) : t.state === 'cancelled' ? false : ownerAlive(t, now) || groupAlive(t));
@@ -542,13 +481,11 @@ function minutes(fromIso: string | undefined, now: number): string {
   return `${Number.isFinite(from) ? Math.max(0, Math.floor((now - from) / 60_000)) : 0}m`;
 }
 
-/** Who a ticket is for, as a person reads it: `homebase · fresh-cove`. */
 export function heavyWho(t: HeavyTicket): string {
   const who = t.label ?? (t.dispatch ? `worker ${t.dispatch.slice(0, 8)}` : undefined);
   return [t.repo, who].filter(Boolean).join(' · ') || `pid ${t.pid}`;
 }
 
-/** `Running: homebase · fresh-cove (6m), lobstah · amber-gull (1m)`, for a waiter's first line. */
 export function heavyRunningText(running: HeavyTicket[], now = Date.now()): string {
   return running.map((t) => `${heavyWho(t)} (${minutes(t.runningAt, now)})`).join(', ');
 }

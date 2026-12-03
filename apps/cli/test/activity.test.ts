@@ -112,7 +112,6 @@ describe('activity in status, ls, tend, and the glass', () => {
     expect(lobstah(['status', id]).stdout).toContain('activity: stale: Edit src/a.ts (15m ago)');
     expect(buildGlassSnapshot().dispatches.find((x) => x.id === id)!.activity?.stale).toBe(true);
     expect(renderTend(buildTendReport())).toContain('stale: Edit src/a.ts (15m ago)');
-    // No new attention kind: a long silence is displayed, not escalated.
     expect(buildTendReport().attention).toEqual([]);
   });
 });

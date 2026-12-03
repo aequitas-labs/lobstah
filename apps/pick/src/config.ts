@@ -11,25 +11,16 @@ import type { LinearConfig } from './sources/linear.js';
 export interface PickupConfig {
   pollSecs: number;
   liveComment: boolean;
-  /** Reviews-only setups do not run unrelated registered watch jobs. */
   watches: boolean;
-  /** `[hooks.pickupNotify].command`: exec'd on every verb transition with LOBSTAH_* env vars; never blocks the loop. */
   notifyCommand?: string;
   github: Array<GithubConfig & { merge: MergePolicy }>;
-  /** Review search credentials, independent of any opted-in pickup repo. */
   githubIdentity?: { identity: string; token: () => string };
   reviews?: { identity: string; token: () => string };
   legacyGithubDefaults?: boolean;
   linear?: LinearConfig;
-  /**
-   * Worktree pools issue dispatches run in (`[pickup].pools`): an issue for
-   * repo R goes to the first listed pool whose repo is R. Review rounds are
-   * follow-ups and keep their chain's worktree rule.
-   */
   pools: string[];
 }
 
-/** "owner/name" from a GitHub origin URL in any of its usual shapes, else undefined. */
 export function githubRepoFromOrigin(origin: string): string | undefined {
   const m =
     /^git@github\.com:(.+?)(?:\.git)?$/.exec(origin) ??
@@ -39,12 +30,6 @@ export function githubRepoFromOrigin(origin: string): string | undefined {
   return repo && repo.split('/').length === 2 ? repo : undefined;
 }
 
-/**
- * Token sources, in precedence order: tokenCommand (exec'd, cached briefly —
- * the fit for hourly-expiring GitHub App installation tokens), tokenFile
- * (read per call, supports rotation), tokenEnv (read per call, so a wrapper
- * can refresh it). Secrets never live in the config file itself.
- */
 export function resolveTokenSource(section: Record<string, unknown>, label: string): () => string {
   const command = section.tokenCommand ? String(section.tokenCommand) : undefined;
   const file = section.tokenFile ? String(section.tokenFile) : undefined;
@@ -87,13 +72,11 @@ function parsePickupPools(raw: unknown): string[] {
   return raw.map(String);
 }
 
-/** The pool an issue dispatch for `repoKey` runs in: the first of `pools` that serves it. */
 export function pickupPool(pools: string[], repoKey: string): string | undefined {
   const cfg = loadConfig().pools;
   return pools.find((name) => cfg[name]?.repo === repoKey);
 }
 
-/** The exact loops an installed pick process will run, before it is started. */
 export function pickupPlan(cfg: PickupConfig = loadPickupConfig()): string[] {
   const config = loadConfig();
   const lines = Object.keys(config.repos).map((key) => {
@@ -110,8 +93,10 @@ export function pickupPlan(cfg: PickupConfig = loadPickupConfig()): string[] {
   return lines;
 }
 
-/** Pickup reads its own [pickup.*] sections from the shared config file. */
-/** An injected GitHub token source lets doctor reuse its private, already-checked command output. */
+function failAtStartupNotMidLoop(tokenSource: () => string): void {
+  tokenSource();
+}
+
 export function loadPickupConfig(githubToken?: () => string): PickupConfig {
   const file = configPath();
   const raw = fs.existsSync(file) ? (parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>) : {};
@@ -128,7 +113,7 @@ export function loadPickupConfig(githubToken?: () => string): PickupConfig {
   const gh = p.github as Record<string, unknown> | undefined;
   if (gh) {
     const token = githubToken ?? resolveTokenSource({ tokenEnv: 'GITHUB_TOKEN', ...gh }, 'pickup.github');
-    token(); // fail at startup, not mid-loop
+    failAtStartupNotMidLoop(token);
     const identity = String(gh.identity ?? '');
     if (!identity) throw new Error('pickup.github requires identity');
     out.githubIdentity = { identity, token };
@@ -150,15 +135,12 @@ export function loadPickupConfig(githubToken?: () => string): PickupConfig {
     const mergeBase = { ...DEFAULT_MERGE_POLICY, ...((gh.merge as Partial<MergePolicy>) ?? {}) };
     const overrides = (gh.overrides ?? {}) as Record<string, Record<string, unknown>>;
 
-    if (gh.repo || gh.key) {
-      // Single-repo mode: forge repo named explicitly.
+    const singleForgeRepoNamed = Boolean(gh.repo || gh.key);
+    if (singleForgeRepoNamed) {
       const single = { ...shared, repo: String(gh.repo ?? ''), key: String(gh.key ?? ''), merge: mergeBase };
       if (!single.repo || !single.key) throw new Error('pickup.github requires repo, key, and identity');
       out.github.push(single);
     } else {
-      // Multi-repo mode: the [repos.*] table is the source of truth — every
-      // repo that opted in with `pickup = true` and has a GitHub origin
-      // becomes pickable, no forge vocabulary duplicated into [pickup].
       for (const [key, repo] of Object.entries(loadConfig().repos)) {
         if (!repo.pickup) continue;
         if (!repo.origin) throw new Error(`repos.${key} has pickup = true but no origin to derive the GitHub repo from`);

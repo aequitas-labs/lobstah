@@ -9,7 +9,6 @@ afterEach(async () => {
   await Promise.all(pages.splice(0).map((page) => page.close()));
 });
 
-/** Mixed current and departed traps exercise the page's real grouping controls. */
 function fleet(): GlassFullSnapshot {
   const trap = (trapId: string, repo: string, harness: string, extra: Partial<GlassTrap> = {}): GlassTrap => ({
     trapId,

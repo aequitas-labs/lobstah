@@ -30,13 +30,6 @@ import { claimPoolSlot, poolKeep, warmPool } from '@lobstah/worktree';
 import { main } from '../src/run.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Worktree pools: real git throughout (a local bare repo is the origin, the
- * configured repo a clone of it, the pool slots real linked worktrees). Only
- * the harness is a mock.
- */
-
-/** Each test runs real git and several dispatches: give a loaded machine room. */
 const it = (name: string, run: () => void | Promise<void>) => vitestIt(name, run, 30_000);
 
 let root: string;
@@ -52,14 +45,12 @@ function writeConfig(pool: { size?: number; overflow?: string; limits?: string[]
     path.join(home, 'config.toml'),
     [
       '[limits]',
-      // No gh calls: a local bare origin has no PRs.
       'draftPr = false',
       ...(pool.limits ?? []),
       '[repos.r]',
       `path = ${JSON.stringify(repo)}`,
       `origin = ${JSON.stringify(path.join(root, 'origin.git'))}`,
       'trunk = "main"',
-      // Counts setup runs outside the worktree, so the count never dirties it.
       `setup = [${JSON.stringify(`node -e "require('fs').appendFileSync(process.env.SETUP_LOG,'x')"`)}]`,
       ...(pool.extraRepo ?? []),
       '[repos.r.env]',
@@ -108,7 +99,6 @@ interface Seen {
   branch: string;
 }
 
-/** A harness that records where it started, runs `work` there, and reports done. */
 function harness(work: (cwd: string, id: string) => void = () => {}, gate?: Promise<void>) {
   const seen: Seen[] = [];
   const adapter = (name: string): Adapter => ({
@@ -193,7 +183,6 @@ describe('warm-up', () => {
 
   it('never disturbs a claimed slot, and takes a dirty released one out of rotation', async () => {
     await warmPool('p');
-    // A live dispatch holds slot 1 and has uncommitted work there.
     enqueue({ id: 'busy', repo: 'r', brief: 'x' });
     expect(claimNext('work')).toBe('busy');
     expect(acquireWorktreeLock(slot1(), 'busy', 'work')).toBeUndefined();
@@ -203,14 +192,12 @@ describe('warm-up', () => {
     expect(readSlotOut('p', 1)).toBeUndefined();
     expect(readWorktreeLock(slot1())?.id).toBe('busy');
     expect(fs.existsSync(path.join(slot1(), 'half.txt'))).toBe(true);
-    // The dispatch finishes and leaves the change behind: out, with a notice naming it.
     fs.renameSync(path.join(laneDirs('work').active, 'busy'), path.join(laneDirs('work').done, 'busy'));
     await warmPool('p');
     expect(readSlotOut('p', 1)?.reason).toMatch(/uncommitted changes in 1 file\(s\): half\.txt/);
     const notice = listNotices().find((n) => n.kind === 'pool-out');
     expect(notice?.text).toContain('p/1');
     expect(notice?.text).toContain(slot1());
-    // Cleaned up by hand: the next pass returns it.
     fs.rmSync(path.join(slot1(), 'half.txt'));
     await warmPool('p');
     expect(readSlotOut('p', 1)).toBeUndefined();
@@ -229,15 +216,12 @@ describe('claim and release', () => {
     expect(readEvidence('one', 'work')).toMatchObject({ pool: 'p/1', branch: 'lobstah/one' });
     expect(fs.existsSync(worktreePath('one'))).toBe(false);
     expect(readSlotClaim('p', 1)?.id).toBe('one');
-    // Released: the lock is gone and the slot is free; the work is on the remote.
     expect(readWorktreeLock(slot1())).toBeUndefined();
     expect(poolView('p', loadConfig().pools.p!).free).toBe(1);
     expect(git(slot1(), 'rev-list', '--count', 'HEAD', '--not', '--remotes')).toBe('0');
-    // Warm-up verifies the release and keeps it in rotation.
     await warmPool('p');
     expect(readSlotOut('p', 1)).toBeUndefined();
 
-    // The next dispatch gets the same worktree, reset to its own branch from trunk.
     const h2 = harness();
     await run('two', { pool: 'p' }, h2);
     expect(real(h2.seen[0]!.cwd)).toBe(real(slot1()));
@@ -272,7 +256,6 @@ describe('claim and release', () => {
     for (const gone of ['.env.production', '.env.production.local', 'build/out.js', 'work.txt']) {
       expect(fs.existsSync(path.join(wt, gone)), gone).toBe(false);
     }
-    // Setup runs on every reset: once per dispatch.
     expect(setupRuns() - before).toBe(2);
     expect(poolKeep({ poolKeep: ['x/'] })).toContain('node_modules/');
   });
@@ -281,7 +264,6 @@ describe('claim and release', () => {
 describe('safety: a reset never discards work', () => {
   for (const kind of ['uncommitted changes', 'unpushed commits'] as const) {
     it(`refuses a worktree with ${kind}: out of rotation, a helm notice, and the dispatch runs cold (headless overflow)`, async () => {
-      // No pushes at all, so a commit stays local.
       writeConfig({ limits: ['pushEarly = false', 'checkpointOnStop = false'] });
       await warmPool('p');
       await run('one', { pool: 'p' }, harness(kind === 'unpushed commits' ? commit('local only') : (cwd) => fs.writeFileSync(path.join(cwd, 'seed.txt'), 'edit')));
@@ -294,7 +276,6 @@ describe('safety: a reset never discards work', () => {
       expect(out?.reason).toMatch(kind === 'unpushed commits' ? /1 commit\(s\) on no remote branch/ : /uncommitted changes/);
       expect(out?.dispatch).toBe('one');
       expect(listNotices().find((n) => n.kind === 'pool-out')?.text).toContain('p/1');
-      // Nothing in the worktree changed.
       expect(git(slot1(), 'rev-parse', 'HEAD')).toBe(head);
       expect(git(slot1(), 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lobstah/one');
       expect(poolView('p', loadConfig().pools.p!).slots[0]!.state).toBe('out');
@@ -303,7 +284,6 @@ describe('safety: a reset never discards work', () => {
 });
 
 describe('overflow', () => {
-  /** Hold slot 1 with a live dispatch. */
   function occupy(): void {
     enqueue({ id: 'holder', repo: 'r', brief: 'x' });
     expect(claimNext('work')).toBe('holder');
@@ -326,7 +306,6 @@ describe('overflow', () => {
     occupy();
     enqueue({ id: 'waits', repo: 'r', brief: 'do it', pool: 'p' });
     expect(poolWaits(queuedDescriptor('waits', 'work')!, loadConfig())).toBe(true);
-    // A runner that got it anyway (a race) hands it back to the queue.
     expect(claimNext('work')).toBe('waits');
     const h = harness();
     await main(path.join(laneDirs('work').active, 'waits'), 'work', h.deps);
@@ -334,7 +313,6 @@ describe('overflow', () => {
     expect(queuedDescriptor('waits', 'work')?.pool).toBe('p');
     expect(fs.existsSync(path.join(laneDirs('work').active, 'waits'))).toBe(false);
     expect(readStatusLog('waits', 'work')).toEqual([]);
-    // The holder finishes: the slot is free and the dispatch may go.
     fs.renameSync(path.join(laneDirs('work').active, 'holder'), path.join(laneDirs('work').done, 'holder'));
     expect(poolWaits(queuedDescriptor('waits', 'work')!, loadConfig())).toBe(false);
     expect(claimNext('work')).toBe('waits');
@@ -404,7 +382,6 @@ describe('follow-ups', () => {
     expect(git(slot1(), 'rev-parse', 'HEAD')).toBe(head);
     expect(firstNote('follow')).toContain('reusing worktree of origin');
     expect(readSlotClaim('p', 1)?.id).toBe('follow');
-    // A second follow-up continues from the first.
     const h2 = harness();
     await run('follow2', { followUp: 'follow' }, h2);
     expect(real(h2.seen[0]!.cwd)).toBe(real(slot1()));
@@ -418,7 +395,6 @@ describe('follow-ups', () => {
     await run('follow', { followUp: 'origin' }, h);
     expect(real(h.seen[0]!.cwd)).toBe(real(worktreePath('follow')));
     expect(firstNote('follow')).toContain('fresh worktree (origin pool worktree p/1 was reused by other)');
-    // The pool worktree was left alone.
     expect(git(slot1(), 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lobstah/other');
   });
 

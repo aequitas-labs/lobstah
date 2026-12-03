@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Run after the 0.8.11 release preview is approved. This script cuts the
-# release; it does not run as part of building or testing the repository.
 set -euo pipefail
 
 R=aequitas-labs/lobstah

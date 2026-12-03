@@ -9,10 +9,9 @@ import { slackSchema, slackTables } from './slack-outbox.js';
 import type { Actor, Command } from './account.js';
 import type { SlackMessageIn } from './slack-ingress.js';
 
-/** A person's request for work waits this long for the helm: a sleeping boat can still take it. */
 export const WORK_REQUEST_MS = 7 * 86400_000;
-/** A mirror request its boat did not take stays open this long, so its receipt still reaches Slack, then ends. */
-const MIRROR_ENDED_MS = 10 * 60_000;
+const REFUSED_MIRROR_REQUEST_RECEIPT_MS = 10 * 60_000;
+const HUMAN_REQUEST_OPEN_MS = 10 * 60_000;
 
 export const glassSchema = `
   ${threadSchema}
@@ -27,12 +26,9 @@ export const glassSchema = `
 export const glassTables = ['helm_threads', 'documents', 'human_requests', 'worker_details', 'dispatch_acks', ...cardTables, ...slackTables];
 type Result = { status: number; value: unknown };
 type Hooks = { threadGrounds: () => string[]; messageLimits: () => unknown; threads: (now: number) => ThreadSummary[]; threadCheck: (id: unknown, grounds?: string) => import('../../../packages/core/src/thread-model.js').HelmThread; threadLink: (id: string, key: string, now: number) => void; helm: (c: Command, actor: Actor, now: number) => void; read: (actor: Actor) => void; work: (actor: Actor) => void; helmLive: (now: number) => boolean; event: (kind: string, dispatch?: string, note?: string) => void;
-  /** A Slack request's glass thread changed, or a dispatch started for it: its Slack thread gets a new message. */
   slackUpdate: (request: string, update: { seq?: number; dispatches?: string[] }, now: number) => void };
-/** At most this many dispatch ids in one boat update about a Slack request. */
 const UPDATE_DISPATCHES_MAX = 20;
 const DISPATCH_ID = /^[A-Za-z0-9_-]{1,128}$/;
-/** Pure synchronous SQL operations inside the account's auth/idempotency transaction. */
 export class GlassState {
   constructor(private sql: SqlStorage, private hooks: Hooks) {}
   private get<T>(table: string, id: string): T | undefined {
@@ -40,16 +36,15 @@ export class GlassState {
     return row ? JSON.parse(row.data) : undefined;
   }
   private put(table: string, id: string, value: unknown) { this.sql.exec(`INSERT OR REPLACE INTO ${table} VALUES (?,?)`, id, JSON.stringify(value)); }
+  private storeWithoutWakingAHelm(id: string, request: WharfHumanRequest): Result {
+    this.put('human_requests', id, request);
+    return { status: 200, value: request };
+  }
   private list<T>(table: string): T[] { return this.sql.exec<{ data: string }>(`SELECT data FROM ${table} ORDER BY rowid DESC LIMIT 100`).toArray().map((r) => JSON.parse(r.data)); }
   private document(id: string): WharfDocument {
     const d = this.get<WharfDocument>('documents', identifier(id)); requireThat(d, 404, 'document not found'); return d;
   }
   private person(actor: Actor) { requireThat(actor.kind === 'person', 403, 'signed-in person required'); }
-  /**
-   * Who may author a document. A decision or report is the helm's: it needs
-   * the leased seat. A review is the boat's that found the request: a boat
-   * with work writes its own reviews with no helm, and no one else's.
-   */
   private author(c: Command, actor: Actor, now: number, kind: unknown, d?: WharfDocument) {
     if (kind !== 'review') return this.hooks.helm(c, actor, now);
     this.hooks.work(actor);
@@ -68,7 +63,6 @@ export class GlassState {
       ...(m.reason !== undefined ? { reason: text(m.reason, 500) } : {}),
       ...(m.open !== undefined ? { open: this.reviewLink(m.open) } : {}) };
   }
-  /** Where a review opens: an HTTPS link the boat built from the repo's review tool. */
   private reviewLink(value: unknown): string {
     const link = text(value, 500);
     let url: URL | undefined;
@@ -76,18 +70,15 @@ export class GlassState {
     requireThat(url?.protocol === 'https:' && !url.username && !url.password, 400, 'review link must be an https URL');
     return link;
   }
-  /** Who an ack is by: the boat under its current name, or the signed-in person. Never a dispatch token. */
   private acker(actor: Actor): string {
     this.hooks.read(actor);
     if (actor.kind === 'person') return 'person';
     return `boat:${this.sql.exec<{ name: string }>('SELECT name FROM boats WHERE id=?', actor.id).toArray()[0]?.name ?? actor.id}`;
   }
-  /** The ack of the status a job stands on now. An ack of an earlier status is not one of this. */
   dispatchAck(id: string, statusAt: string | undefined): (WharfAck & { status: string }) | undefined {
     const ack = this.get<WharfAck & { status: string }>('dispatch_acks', id);
     return ack && ack.status === statusAt ? ack : undefined;
   }
-  /** When the next open human request reaches its expiry; none when no request is open. */
   nextExpiry(now: number): number | undefined {
     const row = this.sql.exec<{ at: string | null }>("SELECT min(json_extract(data,'$.expiresAt')) AS at FROM human_requests WHERE json_extract(data,'$.state') IN ('queued','received','authorized') AND json_extract(data,'$.expiresAt')>?", new Date(now).toISOString()).toArray()[0];
     return row?.at ? Date.parse(row.at) : undefined;
@@ -98,16 +89,6 @@ export class GlassState {
       if (!r.kind.startsWith('review-') && !r.mirror) this.hooks.event('human-request-expired', r.dispatch, r.id);
     }
   }
-  /**
-   * A linked person's message in their DM with the app. A top-level message
-   * asks for new work: one request per Slack message, so a retried delivery
-   * finds the same request. A reply in that request's thread adds to it, and
-   * is an update to its glass thread; a reply under anything else (a card's
-   * message) is not a request and does nothing. It goes to the helm holding
-   * the seat: `mac` when that is a Mac's own helm, on its `grounds`, or else
-   * the wharf's helm is woken. With no helm it waits, with no grounds, for
-   * the next one. Nothing runs until a helm acts.
-   */
   slackMessage(m: SlackMessageIn, person: string, now: number, grounds: string | undefined, mac?: { boat: string; name: string }): { request?: string; ignored?: string; relay?: { boat: string; payload: MirrorHelmRequestPayload } } {
     const top = m.threadTs ?? m.ts;
     const id = `slack-${m.channel}-${top.replace('.', '-')}`;
@@ -118,7 +99,6 @@ export class GlassState {
       const request: WharfHumanRequest = { id, kind: 'work', ...(grounds ? { grounds } : {}), by: person, at, expiresAt: new Date(now + WORK_REQUEST_MS).toISOString(), state: 'queued',
         text: m.text, origin: { team: m.team, user: m.user, channel: m.channel, ts: m.ts } };
       if (mac && grounds) {
-        // The Mac's own helm has it: the request goes to its boat's socket, and the wharf's helm is not woken.
         request.mirror = { boat: mac.boat, name: mac.name, state: 'sent' };
         this.put('human_requests', id, request);
         return { request: id, relay: { boat: mac.boat, payload: { request: id, grounds, text: m.text, by: person, at } } };
@@ -137,11 +117,6 @@ export class GlassState {
     this.hooks.event('human-request-update', undefined, id);
     return { request: id };
   }
-  /**
-   * The Slack requests no helm has had yet, still open: they go to the Mac
-   * whose helm now holds the seat, on its grounds, with what the person
-   * added in the thread meanwhile.
-   */
   relayWaiting(mac: { boat: string; name: string; grounds: string }, now: number): Array<{ boat: string; payload: MirrorHelmRequestPayload }> {
     const waiting = this.sql.exec<{ data: string }>(`SELECT data FROM human_requests WHERE json_extract(data,'$.kind')='work' AND json_extract(data,'$.state')='queued'
       AND json_extract(data,'$.mirror') IS NULL AND json_extract(data,'$.origin') IS NOT NULL AND json_extract(data,'$.expiresAt')>? ORDER BY json_extract(data,'$.at')`, new Date(now).toISOString()).toArray();
@@ -153,13 +128,6 @@ export class GlassState {
       return { boat: mac.boat, payload: { request: r.id, grounds: mac.grounds, text, by: r.by, at: r.at } };
     });
   }
-  /**
-   * A mirror boat says where its request stands: its local helm has it
-   * queued or delivered, it could not take it, or its glass thread changed
-   * (`updated`, the thread's update sequence, with the dispatches linked to
-   * it). Only the boat the request went to may say so, and only while it is
-   * open. The wharf keeps no word of the thread: the update reposts a link.
-   */
   mirrorRequest(id: string, boat: string, body: unknown, now: number): WharfHumanRequest {
     const b = object(body);
     requireThat(Object.keys(b).every((k) => ['state', 'reason', 'thread', 'updated', 'dispatches', 'reply'].includes(k)), 400, 'unexpected field');
@@ -169,9 +137,8 @@ export class GlassState {
     requireThat(['queued', 'received'].includes(r.state) && Date.parse(r.expiresAt) > now, 409, 'request is no longer open');
     if (b.state !== undefined) {
       requireThat(['queued', 'delivered', 'refused'].includes(String(b.state)), 400, 'invalid request state');
-      // A request the helm already has never goes back to waiting.
       if (!(b.state === 'queued' && r.mirror.state === 'delivered')) r.mirror.state = b.state as WharfMirrorRequest['state'];
-      if (b.state === 'refused') { r.expiresAt = new Date(now + MIRROR_ENDED_MS).toISOString(); r.outcome = b.reason === undefined ? 'refused by the boat' : text(b.reason, 500); }
+      if (b.state === 'refused') { r.expiresAt = new Date(now + REFUSED_MIRROR_REQUEST_RECEIPT_MS).toISOString(); r.outcome = b.reason === undefined ? 'refused by the boat' : text(b.reason, 500); }
       else if (b.state === 'delivered') r.state = 'received';
     }
     if (b.thread !== undefined) {
@@ -182,7 +149,6 @@ export class GlassState {
       requireThat(b.updated === undefined || (Number.isSafeInteger(b.updated) && (b.updated as number) >= 0), 400, 'invalid update');
       const dispatches = b.dispatches ?? [];
       requireThat(Array.isArray(dispatches) && dispatches.length <= UPDATE_DISPATCHES_MAX && dispatches.every((d) => typeof d === 'string' && DISPATCH_ID.test(d)), 400, 'invalid dispatches');
-      // A boat from before updates sends its helm's words: they count as an update, and are not kept.
       if (b.reply !== undefined) requireThat(typeof b.reply === 'string', 400, 'invalid reply');
       r.state = 'received'; r.mirror.state = 'delivered';
       this.hooks.slackUpdate(r.id, { ...(b.updated !== undefined ? { seq: b.updated as number } : {}), dispatches: dispatches as string[] }, now);
@@ -190,31 +156,22 @@ export class GlassState {
     this.put('human_requests', r.id, r);
     return r;
   }
-  /** A work request as stored, for its Slack reposts. */
   workRequest(id: string): WharfHumanRequest | undefined {
     const r = this.get<WharfHumanRequest>('human_requests', id);
     return r?.kind === 'work' ? r : undefined;
   }
-  /** The Slack message a work request came from, for its receipt to reply in that thread. */
   requestOrigin(id: string): WharfHumanRequest['origin'] {
     return this.get<WharfHumanRequest>('human_requests', id)?.origin;
   }
-  /** The helm dispatched a work request: it is fulfilled by that dispatch, once. */
   fulfillWork(id: string, dispatch: string, now: number, grounds: string | undefined) {
     const r = this.get<WharfHumanRequest>('human_requests', identifier(id));
     requireThat(r && r.kind === 'work' && ['queued', 'received'].includes(r.state) && Date.parse(r.expiresAt) > now, 409, 'no open work request to dispatch');
     requireThat(!r.mirror, 409, 'this request went to its boat’s own helm');
-    // A request that waited for no helm in particular may run on any grounds the helm picks.
     requireThat(!r.grounds || r.grounds === grounds, 400, 'Dispatch the request on its selected grounds');
     r.state = 'fulfilled'; r.dispatch = dispatch; r.outcome = `dispatched as ${dispatch}`;
     this.put('human_requests', r.id, r);
     if (r.origin) this.hooks.slackUpdate(r.id, { dispatches: [dispatch] }, now);
   }
-  /**
-   * A person's answer to a standing decision, from the glass or their Slack:
-   * human input that never takes, renews or steals a helm seat. The first
-   * answer stands; a later one is refused.
-   */
   answerDecision(id: string, optionValue: unknown, textValue: unknown, person: string, now: number): WharfDocument {
     const d = this.document(id);
     requireThat(d.kind === 'decision' && d.published && !d.withdrawn && !d.answer, 409, "This decision is already closed. Reload to see what's open.");
@@ -223,18 +180,12 @@ export class GlassState {
     d.answer = { ...(option ? { option } : {}), ...(answer ? { text: answer } : {}), at: new Date(now).toISOString(), by: person };
     this.put('documents', d.id, d); this.hooks.event('decision-answer', d.dispatch, d.id); return d;
   }
-  /** Seen, by a boat with read or the person. The first ack stands. No event and no helm seat. */
   ackDocument(id: string, by: string, now: number): WharfDocument {
     const d = this.document(id);
     requireThat(d.published && !d.withdrawn, 409, 'document is not published or was withdrawn');
     if (!d.ack) { d.ack = { at: new Date(now).toISOString(), by }; this.put('documents', d.id, d); }
     return d;
   }
-  /**
-   * A person has seen a job's question or landing, at the status it stands
-   * on: an ack of what the job said before must not hide what it says now.
-   * No event, no helm seat, no change to the job.
-   */
   ackDispatch(id: string, statusAt: unknown, by: string, now: number): WharfAck & { status: string } {
     requireThat(this.sql.exec('SELECT id FROM dispatches WHERE id=?', id).toArray().length, 404, 'dispatch not found');
     const last = this.sql.exec<{ data: string }>('SELECT data FROM reports WHERE dispatch=? ORDER BY seq DESC LIMIT 1', id).toArray()[0];
@@ -245,17 +196,14 @@ export class GlassState {
     const ack = { status, at: new Date(now).toISOString(), by };
     this.put('dispatch_acks', id, ack); return ack;
   }
-  /** A person's message to a job, queued for the helm to deliver, as the glass sends it. */
   messageJob(dispatch: string, message: unknown, person: string, now: number): WharfHumanRequest {
     requireThat(this.sql.exec('SELECT id FROM dispatches WHERE id=?', dispatch).toArray().length, 404, 'dispatch not found');
     const r: WharfHumanRequest = { id: crypto.randomUUID(), kind: 'message', dispatch, text: text(message, 16000), by: person, at: new Date(now).toISOString(),
-      expiresAt: new Date(now + 600_000).toISOString(), state: 'queued' };
+      expiresAt: new Date(now + HUMAN_REQUEST_OPEN_MS).toISOString(), state: 'queued' };
     this.put('human_requests', r.id, r); this.hooks.event('human-request', r.dispatch, r.id);
     return { ...r, waitingForHelm: !this.hooks.helmLive(now) };
   }
-  /** Every published document, withdrawn ones too: a withdrawal ends its card. */
   publishedDocuments(): WharfDocument[] { return this.list<WharfDocument>('documents').filter((d) => d.published); }
-  /** Human requests as the glass shows them, with whether one waits for a helm. */
   requestViews(now: number): WharfHumanRequest[] {
     return this.list<WharfHumanRequest>('human_requests').map((r) => ({ ...r, waitingForHelm: r.state === 'queued' && !r.mirror && !this.hooks.helmLive(now) }));
   }
@@ -286,15 +234,12 @@ export class GlassState {
       requireThat(file, 400, 'file does not belong to this document'); return file;
     });
   }
-  /** A review document's file scope: its uploads raise no event, since every event wakes a helm. */
   isReviewScope(scope: string): boolean {
     return scope.startsWith('document:') && this.get<WharfDocument>('documents', scope.slice('document:'.length))?.kind === 'review';
   }
-  /** File uploads are authoring, never a new direct person operational action. */
   uploadScope(c: Command, actor: Actor, now: number): string {
     const d = this.document(c.path.split('/')[1]!);
     this.author(c, actor, now, d.kind, d);
-    // A review is republished as its draft and state change; other documents publish once.
     requireThat((d.kind === 'review' || !d.published) && !d.withdrawn, 409, 'document is already published or withdrawn');
     return `document:${d.id}`;
   }
@@ -308,7 +253,6 @@ export class GlassState {
       return ok(this.ackDispatch(identifier(parts[1]), b.at, this.acker(actor), now));
     }
     if (parts[0] === 'documents') {
-      // Boats list decisions and reports; reviews are the hosted glass's (an older boat would refuse the kind).
       if (parts.length === 1 && c.method === 'GET') return ok(this.list<WharfDocument>('documents').filter((d) => d.published && !d.withdrawn && d.kind !== 'review'));
       if (parts.length === 1 && c.method === 'POST') {
         this.author(c, actor, now, b.kind);
@@ -356,7 +300,6 @@ export class GlassState {
           const previous = this.document(identifier(b.replace)); requireThat(previous.kind === 'decision' && !previous.withdrawn && !previous.answer, 409, 'no standing decision to replace');
           previous.withdrawn = true; previous.withdrawal = { at: new Date(now).toISOString(), reason: `replaced by ${d.id}` }; this.put('documents', previous.id, previous);
         }
-        // A review raises no event: every event wakes a helm's wait, and a review is the person's queue, not the fleet's.
         d.published = true; this.put('documents', d.id, d); if (d.thread) this.hooks.threadLink(d.thread, d.id, now); if (d.kind !== 'review') this.hooks.event(d.kind, d.dispatch, d.id); return ok(d);
       }
       if (parts.length === 3 && parts[2] === 'withdraw' && c.method === 'POST') {
@@ -381,22 +324,19 @@ export class GlassState {
         return ok(this.list<WharfHumanRequest>('human_requests').filter((r) => r.kind === 'trap-request' && r.state === 'authorized' && r.boat === actor.id));
       }
       if (parts[1] === 'reviews' && parts.length === 2 && c.method === 'GET') {
-        // What people asked of this boat's reviews: Post, Edit, Dismiss. The boat carries them out.
         requireThat(actor.kind === 'boat', 403, 'boat scope required');
         return ok(this.list<WharfHumanRequest>('human_requests').filter((r) => r.kind.startsWith('review-') && r.state === 'authorized' && r.boat === actor.id && Date.parse(r.expiresAt) > now));
       }
-      // A mirror grounds' requests are its boat's helm's, never the wharf helm's.
       if (parts.length === 1 && c.method === 'GET') return ok(this.list<WharfHumanRequest>('human_requests').filter((r) => !r.mirror).map((r) => ({ ...r, waitingForHelm: r.state === 'queued' && !this.hooks.helmLive(now) })));
       if (parts.length === 1 && c.method === 'POST') {
         this.person(actor); const id = identifier(b.id); requireThat(!this.get('human_requests', id), 409, 'request already exists');
         requireThat(['message', 'trap-request', ...WHARF_REVIEW_REQUEST_KINDS].includes(String(b.kind)), 400, 'invalid human request kind');
-        const r: WharfHumanRequest = { id, kind: b.kind as WharfHumanRequest['kind'], by: actor.id, at: new Date(now).toISOString(), expiresAt: new Date(now + 600_000).toISOString(), state: 'queued' };
+        const r: WharfHumanRequest = { id, kind: b.kind as WharfHumanRequest['kind'], by: actor.id, at: new Date(now).toISOString(), expiresAt: new Date(now + HUMAN_REQUEST_OPEN_MS).toISOString(), state: 'queued' };
         if (r.kind.startsWith('review-')) {
-          // Dismiss, addressed to the boat that published the review and authorized at once: a person's click on their own review needs no helm.
           const doc = this.document(identifier(b.document));
           requireThat(doc.kind === 'review' && doc.published && !doc.withdrawn && doc.author.startsWith('boat:'), 409, 'no published review to act on');
           r.document = doc.id; r.boat = doc.author.slice('boat:'.length); r.state = 'authorized';
-          this.put('human_requests', id, r); return ok(r); // no event: the boat polls requests/reviews, and no helm should wake
+          return this.storeWithoutWakingAHelm(id, r);
         }
         if (r.kind === 'message') { r.dispatch = identifier(b.dispatch); r.text = text(b.text, 16000); requireThat(this.sql.exec('SELECT id FROM dispatches WHERE id=?', r.dispatch).toArray().length, 404, 'dispatch not found'); }
         else { r.boat = identifier(b.boat); r.repo = repoIdentity(b.repo); requireThat(this.sql.exec('SELECT id FROM boats WHERE id=? AND revoked=0', r.boat).toArray().length, 404, 'boat not found'); }
@@ -417,8 +357,6 @@ export class GlassState {
         r.state = 'received'; this.put('human_requests', r.id, r); this.hooks.event('human-request-received', r.dispatch, r.id); return ok(r);
       }
       if (parts.length === 3 && parts[2] === 'respond' && c.method === 'POST') {
-        // The helm answers a work request without dispatching it: a question back, or why not. It stays open.
-        // The glass shows the words; a Slack request's thread only hears that there is something new.
         this.hooks.helm(c, actor, now);
         requireThat(r.kind === 'work' && ['queued', 'received'].includes(r.state) && Date.parse(r.expiresAt) > now, 409, 'no open work request to respond to');
         r.response = text(b.text, 2000).trim(); requireThat(r.response, 400, 'response needs text');
