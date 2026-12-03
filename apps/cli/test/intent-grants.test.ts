@@ -39,7 +39,6 @@ const signOn = (name = 'pearl-gull', harness: 'claude' | 'codex' = 'claude', ses
   if (!('ok' in signed)) throw new Error('held');
   return signed.ok;
 };
-/** A Codex trap and a Claude Code trap read the same grant the same way. */
 const intentGrant = (extra: Partial<Parameters<typeof addGrant>[0]> = {}): Grant =>
   addGrant({ mode: 'intent', by: 'glass', harness: 'claude', trap: 'pearl-gull', intent: { text: 'read-only diagnosis: logs and SELECT queries, no writes', patterns: [parseIntentPattern('npx wrangler tail')] }, ...extra });
 const bash = (command: string, extra = {}) => ({ harness: 'claude' as const, tool: 'Bash', input: { command }, session: SESSION, ...extra });
@@ -145,7 +144,6 @@ describe('no harness configuration is touched', () => {
 });
 
 describe('lobstah grant ls and grant revoke', () => {
-  /** The CLI as an agent session runs it: no terminal, and an agent's environment. */
   const lobstah = (...args: string[]) =>
     spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, ...env, LOBSTAH_HOME: home, CLAUDE_CODE_SESSION_ID: 'helm-session' } });
 

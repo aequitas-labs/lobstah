@@ -1,29 +1,4 @@
 #!/bin/bash
-# Deploy the wharf (glass.lobstah.dev, api.lobstah.dev) from origin/main.
-#
-#   services/wharf/scripts/deploy-from-main.sh                        code, and any pending migrations
-#   services/wharf/scripts/deploy-from-main.sh --set-var SLACK_CLIENT_ID   also set a Worker var, read from stdin
-#   services/wharf/scripts/deploy-from-main.sh --dry-run                  find the checkout and stop
-#
-# As a glass run card: lobstah man ask --run services/wharf/scripts/deploy-from-main.sh
-#   --interactive --cwd <the lobstah checkout> --timeout 20m (add --input SLACK_CLIENT_ID:secret with --set-var).
-#
-# - The glass runs a copy of the script from its own run directory, so it finds
-#   the checkout from LOBSTAH_REPO, then the working directory, then its own
-#   location.
-# - It deploys origin/main from its own detached checkout under /tmp, and
-#   leaves it there so the rollback command it prints runs from it.
-# - Wrangler uses its own stored login (`npx wrangler login`). No token here.
-# - Order: read the live version and the pending D1 migrations (read-only; a
-#   failed check stops the run), apply pending migrations, deploy, then check
-#   health. It ends with the rollback command and exits non-zero when a health
-#   check fails.
-# - Running the script is the go: it applies the migrations it listed without
-#   a second confirm. Wrangler 4's confirm answers its fallback (yes) itself
-#   when ci-info sees CI or stdin is not a terminal, and `d1 migrations apply`
-#   has no --yes flag; this keeps CI=1 and gives it no terminal for stdin.
-# - A var named by --set-var is read from stdin, never echoed or written to a
-#   file, and set with wrangler's --var on this deploy; keep_vars keeps it.
 set -euo pipefail
 export FORCE_COLOR=0 NO_COLOR=1 CI=1
 
@@ -88,7 +63,6 @@ if [ ! -d "$DIR" ]; then git -C "$REPO" worktree add -q --detach "$DIR" "$SHA"; 
 cd "$DIR"
 echo "== Deploying main at ${SHA:0:12} from $DIR"
 
-# A var listed in the config, even empty, overrides the Worker's own on every deploy.
 if ! node -e '
   const text = require("fs").readFileSync("services/wharf/wrangler.jsonc", "utf8");
   process.exit(/"SLACK_CLIENT_ID"\s*:/.test(text.split(/"env"\s*:/)[0]) ? 1 : 0);
@@ -102,7 +76,6 @@ pnpm install --frozen-lockfile >/dev/null
 pnpm --filter "@lobstah/wharf^..." run build >/dev/null
 cd services/wharf
 
-# Every wrangler call names the account the config pins, so none has to choose one non-interactively.
 CLOUDFLARE_ACCOUNT_ID=$(node -e '
   const text = require("fs").readFileSync("wrangler.jsonc", "utf8");
   const m = /"account_id"\s*:\s*"([0-9a-f]{32})"/.exec(text);
@@ -120,7 +93,6 @@ if npx --no-install wrangler whoami 2>&1 | grep -qi "not authenticated"; then
   exit 1
 fi
 
-# The D1 id goes only into the git-ignored local file, never on screen.
 if [ ! -f wrangler.local.jsonc ]; then
   if [ -f "$HERE/wrangler.local.jsonc" ]; then
     cp "$HERE/wrangler.local.jsonc" wrangler.local.jsonc

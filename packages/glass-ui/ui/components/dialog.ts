@@ -4,13 +4,6 @@ import { html } from '../html.js';
 import { usePhoneBack } from '../overlay-history.js';
 import { Button } from './button.js';
 
-/**
- * A dialog, the molecule New trap and Settings open in: a centered modal on
- * a desktop, a sheet rising from the bottom on a phone. Which one is
- * glass.css's: the phone breakpoint every phone layout uses (under 700px).
- * Its title heads it beside a close button; Escape, the close button or a tap
- * on the scrim around it closes it. It takes focus when it opens.
- */
 export function Dialog({
   title,
   icon,

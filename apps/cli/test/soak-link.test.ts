@@ -9,14 +9,10 @@ import { buildGlassSnapshot } from '../src/glass.js';
 import { focusRegistration } from '../src/focus.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// End to end: soak --link through the built CLI, in each session's own
-// environment. The CLI decides whether a session link fits the surface the
-// session runs in; the glass and focus ignore a stored link that does not.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SESSION = '11111111-2222-4333-8444-555555555555';
 const VSCODE_LINK = `vscode://anthropic.claude-code/open?session=${SESSION}`;
 
-/** Each test spawns git and the CLI several times. */
 const processTest = (name: string, run: () => void) => it(name, run, 90_000);
 
 let tmp: string;
@@ -47,7 +43,6 @@ afterEach(() => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** soak in an environment like a real session's: its own entrypoint, app, and terminal. */
 function soak(surface: Record<string, string>, ...args: string[]) {
   const base = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && !k.startsWith('CODEX') && k !== 'TERM_PROGRAM' && k !== '__CFBundleIdentifier'),
@@ -79,15 +74,12 @@ describe('soak --link fits the session surface', () => {
     expect(res.status, res.stderr).toBe(0);
     expect(res.stdout).not.toContain('link: ignored');
     expect(listTraps()[0]?.link).toBe(VSCODE_LINK);
-    // The same session re-soaks from a terminal: the kept link no longer fits.
     expect(soak(DESKTOP_TERMINAL).status).toBe(0);
     expect(listTraps()[0]?.link).toBeUndefined();
   });
 });
 
 describe('a stored link that contradicts its window', () => {
-  // A registration from before this check, written directly: a CLI in the
-  // Claude desktop app's terminal panel with a vscode:// link.
   const badRegistration = () => {
     const worktree = path.join(tmp, 'wt');
     fs.mkdirSync(worktree, { recursive: true });
@@ -123,7 +115,6 @@ describe('soak --remote-link', () => {
   const run = (cwd: string, session: string, harness: string, ...args: string[]) =>
     spawnSync(process.execPath, [cli, 'soak', '--session', session, '--harness', harness, ...args], { cwd, encoding: 'utf8', env: { ...process.env, LOBSTAH_HOME: home } });
 
-  /** By folder name: Windows can report a temp path in another form (RUNNER~1). */
   const trapIn = (folder: string) => buildGlassSnapshot().traps.find((t) => t.worktree !== undefined && path.basename(t.worktree) === folder)!;
 
   processTest('records the URL Claude printed, keeps it for the session, and refuses anything else', () => {

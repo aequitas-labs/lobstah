@@ -86,7 +86,6 @@ it('refuses a permission answer without a button option, including typed allowan
   }
 });
 
-/** A raw request with a chosen Host header: what a rebound DNS name would send. */
 const withHost = (url: string, host: string, method = 'GET', body?: string, headers: Record<string, string> = {}): Promise<{ status?: number; text: string }> =>
   new Promise((resolve, reject) => {
     const req = httpRequest(`${base}${url}`, { method, headers: { Host: host, ...headers } }, (res) => {
@@ -155,7 +154,6 @@ describe('glass /requests', () => {
       expect(marker).toMatchObject({ key: meta.key, by: 'glass', ...want });
       const files = payload.files?.length ?? 0;
       expect(marker.attachments).toHaveLength(files);
-      // The answer stands on answer.json alone, without the request that carried it.
       fs.rmSync(path.join(home, 'requests', `${marker.request}.json`));
       const read = readDecisionAnswer(meta.key)!;
       expect(read).toMatchObject(want);
@@ -225,7 +223,6 @@ describe('glass /requests', () => {
   });
 
   it('the shared cap admits an answer with files; a trap-request over 4 KB is refused after parsing', async () => {
-    // The shared cap: base64 of eight files at limits.attachmentMaxBytes, the answer text, and 64 KB.
     const expected = (attachment: number) => Math.ceil((attachment * 4) / 3) * 8 + 20_000 * 4 + 64 * 1024;
     expect(requestBodyCap()).toBe(expected(25 * 1024 * 1024));
     fs.writeFileSync(
@@ -236,19 +233,17 @@ describe('glass /requests', () => {
     expect(cap).toBe(expected(1024));
     expect(REQUEST_KIND_MAX_BYTES.get('trap-request')).toBe(4096);
 
-    // 64 KB of trap-request: under the shared cap, over its kind's limit.
-    const large = await post(trapRequest({ repo: 'web', harness: 'claude', pad: 'x'.repeat(64 * 1024) }));
+    const underSharedCapOverTrapRequestLimit = 64 * 1024;
+    const large = await post(trapRequest({ repo: 'web', harness: 'claude', pad: 'x'.repeat(underSharedCapOverTrapRequestLimit) }));
     expect(large.status).toBe(413);
     expect(((await large.json()) as { reason: string }).reason).toBe('The request is too large.');
-    // 100 KB of another kind passes the cap and reaches the kind switch (a 4 KB cap would have refused it).
-    expect(100 * 1024).toBeLessThan(cap);
-    const other = await post({ kind: 'launch', payload: { pad: 'x'.repeat(100 * 1024) } });
+    const reachesKindSwitch = 100 * 1024;
+    expect(reachesKindSwitch).toBeLessThan(cap);
+    const other = await post({ kind: 'launch', payload: { pad: 'x'.repeat(reachesKindSwitch) } });
     expect(other.status).toBe(400);
     expect(((await other.json()) as { reason: string }).reason).toBe('Unknown request kind.');
-    // Past the shared cap, any kind is refused before parsing.
     const over = await post({ kind: 'launch', payload: { pad: 'x'.repeat(cap + 1024) } });
     expect(over.status).toBe(413);
-    // A trap-request at its limit or under is still taken.
     expect((await post(trapRequest({ repo: 'web', harness: 'claude' }))).status).toBe(201);
     expect(listRequests({ kind: 'trap-request' })).toHaveLength(1);
   });
@@ -275,7 +270,6 @@ describe('glass /requests', () => {
     expect(requested[0]).toMatchObject({ trapId: id, repo: 'web', harness: 'claude', live: false });
     expect(buildGlassSnapshot().helmOn).toBe(false);
 
-    // The helm reserves it: the request closes, the reservation shows as starting.
     const { reservation } = reserveTrap({ repo: 'web', harness: 'claude', request: id });
     closeRequest(id, 'reserved');
     let snap = buildGlassSnapshot();
@@ -283,7 +277,6 @@ describe('glass /requests', () => {
     const starting = snap.traps.find((t) => t.trapId === reservation.trapId);
     expect(starting?.starting).toBeDefined();
 
-    // The session signs on: the live trap replaces the starting one.
     const wt = path.join(home, 'wt');
     fs.mkdirSync(wt);
     signOnTrap({ worktree: wt, cwd: wt, repo: 'web', harness: 'claude', sessionId: 's1', trapId: reservation.trapId, ttlMs: 60_000 });
@@ -309,12 +302,10 @@ describe('glass /requests', () => {
     const rebound = await withHost('/data', 'evil.example');
     expect(rebound.status).toBe(200);
     expect(rebound.text).not.toContain(ticket);
-    // Never logged: no notice carries it.
     expect(listNotices(50).some((n) => n.text.includes(ticket))).toBe(false);
   });
 });
 
-/** A failing standalone PR alongside a two-member ready stack. */
 function prAttentionFixture() {
   const pr = (n: number, headSha = `sha-${n}`) => ({
     url: `https://github.com/acme/web/pull/${n}`, number: n, state: 'OPEN', draft: false,
@@ -328,7 +319,6 @@ function prAttentionFixture() {
   return pr;
 }
 
-/** Standing PR and stack attention: the lone failing #101, and the ready stack #102-#103. */
 const prStates = () => buildTendReport().attention.filter((a) => a.key.startsWith('pr:') || a.key.startsWith('stack:'));
 const lone = () => prStates().filter((a) => a.key.endsWith('#101'));
 const stack = () => prStates().filter((a) => !a.key.endsWith('#101'));
@@ -351,7 +341,6 @@ it("Ack stack acknowledges that stack's states only: the lone PR and other atten
   expect((await post({ kind: 'pr-ack', payload: { items: [{ key: meta.key, stateHash: 'anything' }] } })).status).toBe(400);
   expect((await post({ kind: 'pr-ack', payload: { items: [null] } })).status).toBe(400);
   expect((await post({ kind: 'pr-ack', payload: {} })).status).toBe(400);
-  // A new head re-stands the stack; a stale page cannot ack the new state.
   upsertPr(pr(103, 'next-103'));
   syncStackReadiness();
   expect(stack().some((a) => !a.acked)).toBe(true);
@@ -465,7 +454,6 @@ describe('pr-merge: Merge when green from the glass', () => {
     checks: { total: 1, failed: 0, passed: 1, pending: 0 }, review: { unresolvedThreads: 0, changesRequested: false }, observedAt: new Date().toISOString(),
   });
   beforeEach(() => {
-    // The login gh signs in as, so no test runs gh.
     fs.writeFileSync(path.join(home, 'github-viewer.json'), JSON.stringify({ login: 'chris', at: Date.now() }));
     upsertPr(pr(201, 'chris'));
     upsertPr(pr(202, 'someone-else'));

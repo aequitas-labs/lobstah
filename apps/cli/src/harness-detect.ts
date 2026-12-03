@@ -1,30 +1,3 @@
-/**
- * Which harness is this session? One resolver for `soak` and `man helm`.
- *
- * Precedence:
- *   1. an explicit `--harness`;
- *   2. the prior registration, when the same session re-soaks (an existing
- *      trap keeps what it was signed on with);
- *   3. the environment: only `CLAUDE*` keys → claude, only `CODEX*` keys →
- *      codex. Both are present when one harness runs inside a terminal the
- *      other launched, so key order decides nothing — the session id's
- *      format breaks the tie;
- *   4. the session id alone, when the environment names neither.
- *
- * The tie-break: Codex thread ids are UUIDv7 (time-ordered; the version
- * nibble — the first hex digit of the third group — is 7) and Claude Code
- * session ids are UUIDv4 (random; nibble 4). Verified on this machine on
- * 2026-09-23: the Codex trap's `01a0ceb8-b9bd-7d42-…` and every
- * ~/.codex/sessions rollout id are v7; this worker's `19a4f6e4-1341-4…`,
- * the helm's `7e740e13-30ec-454f-…`, and every ~/.claude/projects
- * transcript id are v4.
- *
- * Anything else is undecidable: `harness` comes back undefined with the
- * reason, and the caller decides — `soak` refuses and asks for --harness
- * rather than defaulting (a wrong label makes `attach` resume the wrong
- * CLI); `man helm` records no harness, as it always could.
- */
-
 import { harnessFromSessionId } from '@lobstah/core';
 
 export type Harness = 'claude' | 'codex';
@@ -33,11 +6,9 @@ export type HarnessSource = 'flag' | 'prior' | 'env' | 'session-id';
 export interface HarnessResolution {
   harness?: Harness;
   source?: HarnessSource;
-  /** Why it is undecidable, when harness is undefined. */
   reason?: string;
 }
 
-/** v7 → codex, v4 → claude (shared with the runner's session-harness resolver). */
 export { harnessFromSessionId };
 
 export function detectHarness(opts: {

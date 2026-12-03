@@ -20,7 +20,7 @@ describe('the wall clock does not run while paused on something external', () =>
     expect(clock.elapsed()).toBe(5000);
     last = { at: '2026-09-28T00:00:05Z', verb: 'paused', waitingOn: 'review' };
     expect(pausedWaiting(last)).toBe(true);
-    advance(3600); // longer than both limits in real elapsed time
+    advance(3600);
     expect(clock.elapsed()).toBe(5000);
     expect(clock.window()).toBe(10_000);
     expect(expired).toBe(0);
@@ -39,7 +39,6 @@ describe('the wall clock does not run while paused on something external', () =>
     t += 9000; vi.advanceTimersByTime(9000);
     const spent = first.elapsed();
     first.stop();
-    // A second runner attempt resumes the same budget, not another 20 seconds.
     const resumed = startWallClock({ limitMs: 10_000, maxMs: 20_000,
       initialElapsedMs: spent, initialWindowMs: 10_000, tickMs: 1000,
       now: () => t, paused: () => false, onExpire: () => expired++ });
@@ -62,7 +61,7 @@ describe('the wall clock does not run while paused on something external', () =>
     };
     advance(6000);
     paused = true;
-    advance(60_000); // a long review: the clock stands still
+    advance(60_000);
     expect(expired).toBe(0);
     expect(clock.elapsed()).toBe(6000);
     paused = false;
@@ -88,7 +87,7 @@ describe('the wall clock does not run while paused on something external', () =>
     expect(clock.window()).toBe(20_000);
     expect(expired).toBe(0);
     for (let i = 0; i < 10; i++) { t += 1000; vi.advanceTimersByTime(1000); }
-    expect(expired).toBe(1); // old progress cannot extend a second time
+    expect(expired).toBe(1);
   });
 
   it('resumes the prior active budget instead of resetting on restart', () => {
@@ -116,7 +115,6 @@ describe('the wall clock counts awake time only', () => {
     };
     awake(600);
     expect(clock.elapsed()).toBe(600_000);
-    // The laptop sleeps for eight hours: the clock jumps, the timer fires once on wake.
     t += 8 * 3_600_000;
     vi.advanceTimersByTime(5000);
     expect(clock.elapsed()).toBe(605_000);

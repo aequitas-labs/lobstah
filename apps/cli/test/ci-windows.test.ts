@@ -7,12 +7,6 @@ import { fileURLToPath } from 'node:url';
 // @ts-expect-error A plain .mjs script with no types.
 import { pageOnlyTest, windowsDecision } from '../../../scripts/ci-windows.mjs';
 
-/**
- * CI runs Windows on a pull request only when a change can affect lobstah on
- * a person's Windows machine (scripts/ci-windows.mjs). Glass page, wharf and
- * docs changes skip it; anything unrecognised runs it.
- */
-
 const script = fileURLToPath(new URL('../../../scripts/ci-windows.mjs', import.meta.url));
 const decide = (paths: string[], files: Record<string, string> = {}) =>
   windowsDecision(paths, (f: string) => {
@@ -74,7 +68,6 @@ describe('which changes run Windows', () => {
     for (const file of ['apps/cli/test/glass-server.test.ts', 'apps/cli/test/glass-temp.test.ts', 'apps/cli/test/glass-spawn.test.ts', 'apps/cli/test/no-page.test.ts']) {
       expect(decide([file], files), file).toEqual({ windows: true, because: file });
     }
-    // A deleted test, or a fixture or helper the page tests share, runs Windows.
     expect(decide(['apps/cli/test/gone.test.ts'], files).windows).toBe(true);
     expect(decide(['apps/cli/test/glass-dom.ts']).windows).toBe(true);
     expect(decide(['apps/cli/test/fixtures/glass-snapshots.ts']).windows).toBe(true);

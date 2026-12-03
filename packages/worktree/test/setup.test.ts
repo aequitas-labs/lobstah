@@ -12,7 +12,6 @@ beforeEach(() => {
 });
 afterEach(() => removeTempDir(dir));
 
-/** A repo whose one setup command runs `script` with node in the checkout. */
 function repoRunning(script: string, env?: Record<string, string>): RepoConfig {
   fs.writeFileSync(path.join(dir, 'setup.cjs'), script);
   return { path: dir, trunk: 'main', setup: ['node setup.cjs'], ...(env ? { env } : {}) } as RepoConfig;
@@ -20,7 +19,6 @@ function repoRunning(script: string, env?: Record<string, string>): RepoConfig {
 
 describe('repo setup runs unattended', () => {
   it('turns off pnpm’s modules-purge prompt and gives the command a closed stdin', async () => {
-    // Reading stdin ends at once: a prompt sees end of input, not a wait for a person.
     const repo = repoRunning(`
       process.stdin.resume();
       process.stdin.on('end', () => require('fs').writeFileSync('seen.json', JSON.stringify({ purge: process.env.npm_config_confirm_modules_purge })));
@@ -44,7 +42,6 @@ describe('repo setup runs unattended', () => {
   });
 
   it('a failed command reports its exit code and the end of what it printed', async () => {
-    // pnpm prints its errors on stdout; a warning on stderr must not hide them.
     const repo = repoRunning(`
       console.log('Lockfile is up to date');
       console.log('ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY  Aborted removal of modules directory due to no TTY');

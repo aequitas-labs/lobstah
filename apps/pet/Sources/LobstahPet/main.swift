@@ -1,40 +1,14 @@
-// The lobstah pet: attention questions crawl across the desktop.
-//
-// One small transparent always-on-top window per attention item (capped),
-// each walking the pixel lobster with a star speech bubble. Clicking a
-// question pet runs the focus ladder against the helm registration lobstah
-// already keeps: exact iTerm pane -> Terminal tab by tty -> VS Code window
-// by cwd -> app by bundle id -> resume-if-stale -> the spyglass. Clicking a
-// report or decision pet first shows it in a glass page that is already open
-// (the Claude desktop Browser pane or a browser tab) and brings that app
-// forward. With no open page, a decision brings up a live helm the same way
-// (the Claude desktop app for a desktop helm), else the decision's glass
-// card, and a report opens its page in a new tab. Clicking a
-// draft-PR pet opens the PR. The pet only ever reads lobstah state
-// (`attention --json`, or `man tend --json` from an older lobstah, plus the
-// helm files); it steers nothing. Its one write is ~/.lobstah/pet/state.json,
-// the last read's result, for `lobstah doctor`.
-
 import AppKit
 import LobstahPetCore
 
-// MARK: - lobstah state
-
-// HelmRegistration and HelmWindow live in LobstahPetCore (Helm.swift).
-
-/** The spyglass's port: $LOBSTAH_GLASS_PORT (shared with `lobstah glass`), else 4949. */
 let glassPort: Int = ProcessInfo.processInfo.environment["LOBSTAH_GLASS_PORT"].flatMap { Int($0) } ?? 4949
 let glassURL = URL(string: "http://127.0.0.1:\(glassPort)")!
 
-// MARK: - showing an item in an open glass
-
-/** The bundle id of the app that opens http URLs: the default browser. */
 func defaultBrowserBundle() -> String? {
   guard let app = NSWorkspace.shared.urlForApplication(toOpen: glassURL) else { return nil }
   return Bundle(url: app)?.bundleIdentifier
 }
 
-/** Bring the first running app of `bundles` forward; its bundle id, or nil when none runs. */
 func activateFirstRunning(_ bundles: [String]) -> String? {
   for bundle in bundles {
     if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first, app.activate() {
@@ -44,12 +18,6 @@ func activateFirstRunning(_ bundles: [String]) -> String? {
   return nil
 }
 
-/**
- * Show `target` in a glass page that is already open (the Claude desktop
- * app's Browser pane, or a browser tab) and bring that app forward; run
- * `otherwise` (a new tab, as before) when no page was seen recently. The
- * show runs `lobstah glass show` off the main thread; the rest runs on it.
- */
 func showGlass(_ target: GlassTarget, otherwise: @escaping () -> Void) {
   DispatchQueue.global().async {
     let result = decodeGlassShow(execute("/usr/bin/env", ["lobstah"] + glassShowArguments(target.hash, port: glassPort), timeout: 4).outcome)
@@ -63,7 +31,6 @@ func showGlass(_ target: GlassTarget, otherwise: @escaping () -> Void) {
   }
 }
 
-/** Raise an installed Chrome glass, then hand it the item. Never select tabs. */
 func showInstalledGlass(_ target: GlassTarget, otherwise: @escaping () -> Void) {
   let roots = [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Chrome Apps.localized"),
                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
@@ -82,13 +49,11 @@ func showInstalledGlass(_ target: GlassTarget, otherwise: @escaping () -> Void) 
         finished = true
         if !delivered { otherwise() }
       }
-      // Also bound a launch callback that never arrives. Main-thread owned.
-      DispatchQueue.main.asyncAfter(deadline: .now() + 8) { finish(false) }
+      let launchCallbackGiveUpSeconds: TimeInterval = 8
+      DispatchQueue.main.asyncAfter(deadline: .now() + launchCallbackGiveUpSeconds) { finish(false) }
       let config = NSWorkspace.OpenConfiguration()
       config.activates = true
       if !usesLocalGlassShow(target, local: glassURL) {
-        // The hosted glass has no local presence endpoint. Deliver the URL to
-        // its installed app directly; never move an unrelated local glass.
         NSWorkspace.shared.open([target.url], withApplicationAt: candidate, configuration: config) { app, error in
           DispatchQueue.main.async {
             guard !finished else { return }
@@ -118,16 +83,10 @@ func showInstalledGlass(_ target: GlassTarget, otherwise: @escaping () -> Void) 
   }
 }
 
-/** The spyglass, from a menu: an open glass page comes forward as it is, else a new tab. */
 func openSpyglass() {
   showGlass(GlassTarget(hash: "", url: glassURL)) { NSWorkspace.shared.open(glassURL) }
 }
 
-/**
- * Acknowledge through lobstah's own write path — the pet never writes
- * ~/.lobstah itself. Off the main thread; a failure is logged, never shown
- * as a blocker (the click still opened its target).
- */
 func ackItem(_ item: AttentionItem) {
   guard let args = item.ackArguments else { return }
   ackAttention(args)
@@ -153,8 +112,6 @@ func readHelm() -> HelmRegistration? {
   return nil
 }
 
-// MARK: - focus ladder
-
 func osascript(_ source: String) -> Bool {
   var error: NSDictionary?
   let script = NSAppleScript(source: source)
@@ -162,17 +119,12 @@ func osascript(_ source: String) -> Bool {
   return error == nil
 }
 
-/**
- * Bring up the helm's session: run the ladder from helmFocusSteps (Helm.swift)
- * until a step works. `fallback` is the spyglass URL to open when none does.
- */
 func focusHelm(fallback: URL = glassURL) {
   for step in helmFocusSteps(readHelm(), glass: fallback) {
     if runFocusStep(step) { return }
   }
 }
 
-/// One ladder step; true when it brought something up.
 func runFocusStep(_ step: HelmFocusStep) -> Bool {
   switch step {
   case .itermSession(let uuid):
@@ -208,19 +160,16 @@ func runFocusStep(_ step: HelmFocusStep) -> Bool {
       end tell
       """)
   case .editor(let bundle, let cwd):
-    // VS Code family: one window per folder, cwd is the window
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     p.arguments = ["-b", bundle, cwd]
     try? p.run()
     return true
   case .activateApp(let bundle):
-    // The Claude desktop app for a desktop helm, or any recorded app.
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { return false }
     app.activate()
     return true
   case .revive(let cwd, let command):
-    // stale helm: revive it in a fresh Terminal window
     _ = osascript("""
       tell application "Terminal"
         do script "cd \(cwd) && \(command)"
@@ -233,8 +182,6 @@ func runFocusStep(_ step: HelmFocusStep) -> Bool {
     return true
   }
 }
-
-// MARK: - pet window
 
 final class PetView: NSView {
   weak var pet: Pet?
@@ -255,7 +202,6 @@ final class PetView: NSView {
     super.updateTrackingAreas()
   }
   override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
-  /** Ack without opening anything. */
   @objc func acknowledge() {
     guard let item = pet?.item else { return }
     delegate.hideClicked(item)
@@ -304,34 +250,28 @@ final class Pet {
   let spriteLayer = CALayer()
   var x: CGFloat
   let speed: CGFloat
-  /** Delay only a new entrance; an existing pet never returns to this state. */
   var entryAfter: Date?
   var frame = 0
-  /** All displays, left to right; the pet crosses each in turn. */
   let screens: [NSScreen]
   var screenIndex = 0
-  /** Between displays the pet is simply gone for a beat, then re-enters. */
   var hiddenUntil: Date?
-  /** Where the current entrance began — drives the fade-in. */
   var entryX: CGFloat = -10_000
-  /** Hovered: the walk pauses, the bubble reveals; the arms keep waving. */
   var hovered = false { didSet { bubble?.isHidden = !hovered } }
   weak var bubble: NSView?
   weak var label: NSTextField?
 
-  /** FNV-1a over UTF-8: unlike Swift's Hasher, stable across processes. */
   static func walkingSpeed(for key: String) -> CGFloat {
-    var hash: UInt32 = 2_166_136_261
-    for byte in key.utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
-    return CGFloat(90 + hash % 71)
+    let fnv1aOffsetBasis: UInt32 = 2_166_136_261
+    let fnv1aPrime: UInt32 = 16_777_619
+    var stableAcrossProcessesHash = fnv1aOffsetBasis
+    for byte in key.utf8 { stableAcrossProcessesHash = (stableAcrossProcessesHash ^ UInt32(byte)) &* fnv1aPrime }
+    return CGFloat(90 + stableAcrossProcessesHash % 71)
   }
 
   init(item: AttentionItem, entryIndex: Int) {
     self.item = item
     self.screens = NSScreen.screens.sorted { $0.frame.minX < $1.frame.minX }
     self.speed = Pet.walkingSpeed(for: item.identity)
-    // Keep a little spatial separation as well as a 0...2s stagger, so
-    // simultaneous arrivals do not start with their sprites on top of one another.
     let delay = Double.random(in: 0...2)
     self.entryAfter = Date().addingTimeInterval(delay)
     let first = screens.first?.frame ?? .zero
@@ -357,18 +297,17 @@ final class Pet {
     root.wantsLayer = true
     panel.contentView = root
 
-    // sprite: one frame of the 4-frame sheet, pixel-crisp at 1.5x
     let spriteW: CGFloat = 108, spriteH: CGFloat = 84
     spriteLayer.frame = CGRect(x: 168, y: 0, width: spriteW, height: spriteH)
     if let sheet = Pet.spriteSheet {
       var rect = CGRect(origin: .zero, size: sheet.size)
       spriteLayer.contents = sheet.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
-    spriteLayer.contentsRect = CGRect(x: 0, y: 0, width: 0.25, height: 1)
+    let framesInSpriteSheet: CGFloat = 4
+    spriteLayer.contentsRect = CGRect(x: 0, y: 0, width: 1 / framesInSpriteSheet, height: 1)
     spriteLayer.magnificationFilter = .nearest
     root.layer?.addSublayer(spriteLayer)
 
-    // the question is a hover reveal, fully above the lobster, sized to fit
     let bubble = NSView(frame: NSRect(x: 40, y: 88, width: 236, height: 58))
     bubble.isHidden = true
     bubble.wantsLayer = true
@@ -377,7 +316,6 @@ final class Pet {
     bubble.layer?.borderWidth = 1
     bubble.layer?.cornerRadius = 10
 
-    // the star rides above the claw — the glass's geometry scaled 1.5x
     let star = NSImageView(frame: NSRect(x: 168 + 82, y: spriteH - 9, width: 22, height: 22))
     star.image = Pet.starImage
     star.imageScaling = .scaleProportionallyUpOrDown
@@ -420,8 +358,6 @@ final class Pet {
       entryAfter = nil
       panel.orderFrontRegardless()
     }
-    // Tracking areas miss a window that walks under a stationary cursor, in
-    // both directions — poll instead.
     let inside = panel.frame.contains(NSEvent.mouseLocation) && panel.isVisible
     if inside != hovered {
       hovered = inside
@@ -435,9 +371,6 @@ final class Pet {
     }
     if !hovered { x += speed * dt }
     let current = screens[screenIndex]
-    // Leaving a display: fade over the last stretch, vanish before leaking
-    // onto the neighbor, pause a beat offstage, then fade in at the next
-    // display's edge.
     let cutoff = current.frame.maxX - panel.frame.width
     if x > cutoff {
       panel.orderOut(nil)
@@ -450,7 +383,6 @@ final class Pet {
     let fadeOut = max(0, min(1, (cutoff - x) / 110))
     let fadeIn = max(0, min(1, (x - entryX) / 40))
     panel.alphaValue = min(fadeOut, fadeIn)
-    // visibleFrame keeps the walk above the Dock
     panel.setFrameOrigin(NSPoint(x: x, y: screens[screenIndex].visibleFrame.minY + 2))
   }
 
@@ -465,29 +397,21 @@ final class Pet {
   func close() { panel.orderOut(nil) }
 }
 
-// MARK: - app
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
   var petsByKey: [String: Pet] = [:]
-  /** Clicked items stay hidden while their state is unchanged, even if the ack fails. */
   var clicked = ClickedItems()
   var statusItem: NSStatusItem?
   var preview = ProcessInfo.processInfo.environment["LOBSTAH_PET_PREVIEW"] != nil
   let diagnostics = ProcessInfo.processInfo.environment["LOBSTAH_PET_DIAGNOSTICS"] != nil
   var polling = false
-  /** Logs repeated read failures and writes the state file `lobstah doctor` reads. */
   let monitor = ReadMonitor()
 
   var activity: NSObjectProtocol?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
-    // Accessory apps get App-Napped and their timers throttled — which
-    // reads as the pet walking in slow motion. Hold an activity assertion.
     activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "pet animation")
 
-    // No menu-bar presence by default: the pet IS the UI (right-click it
-    // for spyglass/quit). LOBSTAH_PET_MENUBAR=1 restores the status item.
     if ProcessInfo.processInfo.environment["LOBSTAH_PET_MENUBAR"] != nil {
       statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
       statusItem?.button?.title = "🦞"
@@ -500,9 +424,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       statusItem?.menu = menu
     }
 
-    // walk + frame-step + poll timers. The walk uses measured elapsed
-    // time: runloop timers drift, and a fixed nominal dt turns every
-    // dropped tick into lost distance.
     var lastTick = CACurrentMediaTime()
     let walker = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { _ in
       let now = CACurrentMediaTime()
@@ -514,15 +435,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Timer.scheduledTimer(withTimeInterval: 0.14, repeats: true) { _ in
       for pet in self.petsByKey.values { pet.step() }
     }
-    Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { _ in self.poll() }
+    let attentionPollSeconds: TimeInterval = 6
+    Timer.scheduledTimer(withTimeInterval: attentionPollSeconds, repeats: true) { _ in self.poll() }
     poll()
   }
 
-  /** Stop walking a clicked item now; the next read keeps it hidden. */
   func hideClicked(_ item: AttentionItem) {
     clicked.hide(item)
     guard item.stateHash != nil else { return }
-    // After the click handler returns: the window being clicked closes.
     DispatchQueue.main.async { self.petsByKey.removeValue(forKey: item.identity)?.close() }
   }
 
@@ -539,21 +459,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard !polling else { return }
     polling = true
     DispatchQueue.global().async {
-      // One read at a time (the polling flag), so the monitor needs no lock.
       let read = readAttention()
       self.monitor.record(read)
       let snapshot = read.items
       DispatchQueue.main.async {
         self.polling = false
-        // A failed read is not an empty attention queue. Keep every current
-        // window in place and try again on the next six-second poll.
         guard let fresh = snapshot else { return }
         var items = self.clicked.walking(fresh)
         if items.isEmpty && self.preview {
           items = [AttentionItem(id: "preview", verb: "needs-decision", note: "the lobster preview — questions crawl in here")]
         }
-        let extra = items.count > 4 ? items.count - 4 : 0
-        var shown = Array(items.prefix(4))
+        let maxWalkingPets = 4
+        let extra = items.count > maxWalkingPets ? items.count - maxWalkingPets : 0
+        var shown = Array(items.prefix(maxWalkingPets))
         if extra > 0 {
           let last = shown.removeLast()
           shown.append(last.standingFor(extra: extra))

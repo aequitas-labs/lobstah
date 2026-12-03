@@ -33,7 +33,7 @@ import { pickRunning } from './reviews-setup.js';
 import { keptWorktreeSummary, planPressureCull } from './cull.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
-import { installedClaudePlugin, installedCodexPlugin, pluginDrift, UPDATE_COMMAND, versionGap } from './plugin-version.js';
+import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, UPDATE_COMMAND, versionGap } from './plugin-version.js';
 import { glassPort, glassUrl, probeGlass } from './glass-lifecycle.js';
 import { serviceFile } from './service.js';
 import { liveRepairer, repairChores, waitingRepairs } from './pr-repair.js';
@@ -46,7 +46,6 @@ import { codexPermissionsRow } from './codex-permissions.js';
 
 export interface DoctorRow {
   check: string;
-  /** skip: the check does not apply here (e.g. no plugin installed); never fails the run. */
   status: 'ok' | 'warn' | 'fail' | 'skip';
   detail: string;
 }
@@ -58,22 +57,9 @@ function git(repoPath: string, ...args: string[]): { ok: boolean; out: string } 
   return { ok: res.status === 0, out: (res.stdout ?? '').trim() || (res.stderr ?? '').trim() };
 }
 
-/**
- * Everything a fresh install trips over, checked in one pass: binaries,
- * config, repos, harnesses, and whether the daemon is actually alive.
- * Read-only except tokenCommand execution (verifying a token source mints
- * is the point of checking it).
- */
-/**
- * One row per harness plugin: the version the harness actually loads versus
- * the CLI's, compared on the full version (plugin versions track the CLI).
- * Any gap is a warning: a patch gap never fails the run, and neither does a
- * minor or major gap.
- */
 export function pluginRows(cliVersion: string, opts: { env?: NodeJS.ProcessEnv; home?: string } = {}): DoctorRow[] {
   const rows: DoctorRow[] = [];
-  // A workspace/dev build reports 0.0.0-dev by design: nothing to compare against.
-  const devCli = cliVersion.startsWith('0.0.0');
+  const devCli = isDevBuild(cliVersion);
   for (const [harness, find] of [
     ['claude', installedClaudePlugin],
     ['codex', installedCodexPlugin],
@@ -107,7 +93,6 @@ export function pluginRows(cliVersion: string, opts: { env?: NodeJS.ProcessEnv; 
   return rows;
 }
 
-/** Runs `gh api <path>` (a GET) and returns the parsed body or gh's first error line. */
 export type GhApi = (apiPath: string, token?: string) => { ok: true; out: string } | { ok: false; err: string };
 
 export const ghApi: GhApi = (apiPath, token) => {
@@ -120,18 +105,12 @@ export const ghApi: GhApi = (apiPath, token) => {
   return { ok: true, out: res.stdout };
 };
 
-/**
- * The `github` rows: which identity gh runs as, then one read-only probe per
- * configured GitHub origin — can it read pull requests, contents, and check
- * results? Every call is a GET. See docs/github.md for the permissions.
- */
 export function githubRows(
   repos: Array<{ key: string; forgeRepo: string; trunk: string }>,
   api: GhApi = ghApi,
   hasGh = onPath('gh'),
   authRemedy?: string,
 ): DoctorRow[] {
-  // No GitHub repo configured: nothing to probe, and no network call to make.
   if (repos.length === 0) return [{ check: 'github', status: 'skip', detail: 'no configured repo has a GitHub origin' }];
   if (!hasGh) return [{ check: 'github', status: 'warn', detail: 'gh not on PATH — PR watches and pickup cannot reach GitHub' }];
   const rows: DoctorRow[] = [];
@@ -141,18 +120,15 @@ export function githubRows(
     try {
       login = (JSON.parse(user.out) as { login?: string }).login ?? '?';
     } catch {
-      /* keep ? */
     }
     rows.push({ check: 'github', status: 'ok', detail: `gh runs as user ${login}` });
   } else {
-    // An App installation token cannot read /user, but can list its repositories.
-    const inst = api('installation/repositories?per_page=1');
-    if (inst.ok) {
+    const appInstallationRepos = api('installation/repositories?per_page=1');
+    if (appInstallationRepos.ok) {
       let n = '?';
       try {
-        n = String((JSON.parse(inst.out) as { total_count?: number }).total_count ?? '?');
+        n = String((JSON.parse(appInstallationRepos.out) as { total_count?: number }).total_count ?? '?');
       } catch {
-        /* keep ? */
       }
       rows.push({ check: 'github', status: 'ok', detail: `gh runs as a GitHub App installation (${n} repos)` });
     } else {
@@ -178,7 +154,6 @@ export function githubRows(
     const first = denied[0]!;
     const err = first.res.ok ? '' : first.res.err;
     const cls = classifyGhError(err);
-    // A forbidden read names the permission for that probe, not the generic Checks one.
     const forbidden = cls.kind === 'checks-permission' || cls.kind === 'permission' || /HTTP 403/.test(err);
     const remedy = forbidden ? `grant the GitHub App \`${PROBE_PERMISSION[first.what]}: read\`; see docs/github.md` : cls.kind === 'auth' ? authRemedy ?? cls.remedy : cls.remedy;
     rows.push({
@@ -190,7 +165,6 @@ export function githubRows(
   return rows;
 }
 
-/** A token command keeps both output streams private, including when it fails. */
 export function doctorGithubToken(command: string): string {
   const result = spawnSync(command, { shell: true, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] });
   if (result.error || result.status !== 0) throw new Error('GitHub token command failed. Check pickup.github.tokenCommand.');
@@ -199,7 +173,6 @@ export function doctorGithubToken(command: string): string {
   return token;
 }
 
-/** Probe pickup's identity and permissions; a separate local gh login is informational. */
 export function configuredGithubRows(
   repos: Array<{ key: string; forgeRepo: string; trunk: string }>,
   tokenCommand?: string,
@@ -229,7 +202,6 @@ export function configuredGithubRows(
 
 const PROBE_PERMISSION = { 'pull requests': 'Pull requests', contents: 'Contents', checks: 'Checks' } as const;
 
-/** Configured repos with a GitHub origin (config's origin, else the checkout's `origin` remote). */
 export function githubRepos(repos: Record<string, RepoConfig>): Array<{ key: string; forgeRepo: string; trunk: string }> {
   const out: Array<{ key: string; forgeRepo: string; trunk: string }> = [];
   for (const [key, r] of Object.entries(repos)) {
@@ -240,11 +212,6 @@ export function githubRepos(repos: Record<string, RepoConfig>): Array<{ key: str
   return out;
 }
 
-/**
- * The `disk` row: free space on the worktrees volume, the limits in force,
- * and how many finished worktrees a cull could remove (and the oldest one's
- * age). Warns while free space is below `[limits].minFreeGB`.
- */
 export function diskRow(cfg: Config, freeBytes: FreeBytesReader = statfsFreeBytes, now = Date.now()): DoctorRow {
   const dir = worktreesDir();
   let free: number | undefined;
@@ -276,10 +243,6 @@ export function diskRow(cfg: Config, freeBytes: FreeBytesReader = statfsFreeByte
   return { check: 'disk', status: free === undefined || short || hold || kept.length > 0 ? 'warn' : 'ok', detail: parts.join('; ') };
 }
 
-/**
- * The wharf mirror, when `[glass] mirror` names a wharf: whether this boat
- * has its credential, and how recently the daemon put its snapshot.
- */
 export function mirrorRow(cfg: Config, now = Date.now()): DoctorRow | undefined {
   const wharf = cfg.glass.mirror;
   if (!wharf) return undefined;
@@ -311,9 +274,6 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
   const claude = onPath('claude');
   push('harness claude', claude ? 'ok' : 'warn', claude ? 'on PATH' : 'claude not on PATH — claude dispatches will fail');
   const codexPath = onPath('codex');
-  // The SDK is ESM-only with an import-condition-only exports map, so this
-  // must go through packagePresent — a bare require.resolve throws even when
-  // the package is installed and importable.
   const codexSdk = packagePresent('@openai/codex-sdk');
   push(
     'harness codex',
@@ -428,7 +388,6 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
       : 'auto-repair is off',
   );
 
-  // A waiting repair is information, not a failure: nothing here needs a person.
   const waiting = cfg.watch.autoRepair ? waitingRepairs() : [];
   if (waiting.length > 0) {
     push(
@@ -446,8 +405,6 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
   const disk = diskRow(cfg);
   push(disk.check, disk.status, disk.detail);
 
-  // Registrations from before worktree-anchored traps have no trapId and
-  // can never claim work again — surface them instead of ignoring quietly.
   try {
     const soaking = path.join(lobstahHome(), 'soaking');
     const stale = fs
@@ -468,7 +425,6 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
       );
     }
   } catch {
-    // no soaking dir — nothing to check
   }
 
   push('lobstah', 'ok', `v${lobstahVersion()} at ${process.argv[1] ?? '?'}`);
@@ -483,7 +439,6 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     const trapHooks = codexTrapHooksRow(cfg.repos, { listed, pluginHooks: cfg.soak.codexPluginHooks });
     push(trapHooks.check, trapHooks.status, trapHooks.detail);
   } catch {
-    // an unloadable config is already its own row
   }
   const listeners = listenerRow(now);
   push(listeners.check, listeners.status, listeners.detail);
@@ -493,7 +448,6 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     const ext = loadConfig().permissions;
     for (const row of [permissionsRow(ext), codexPermissionsRow(ext)]) push(row.check, row.status, row.detail);
   } catch {
-    // an unloadable config is already its own row
   }
   return rows;
 }

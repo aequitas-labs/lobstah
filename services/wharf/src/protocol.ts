@@ -19,9 +19,7 @@ export function text(value: unknown, max = 1024): string {
 export function identifier(value: unknown): string {
   const s = text(value, 128); requireThat(/^[A-Za-z0-9_-]+$/.test(s), 400, 'invalid identifier'); return s;
 }
-/** How long a worker's sign-on or renewal holds. */
 export const LEASE_MS = 90_000;
-/** A tmux pane id as a boat reports it, such as `%12`. */
 export function tmuxPane(value: unknown): string {
   const s = text(value, 16); requireThat(/^%(0|[1-9][0-9]*)$/.test(s), 400, 'invalid tmux pane'); return s;
 }
@@ -36,7 +34,6 @@ export function boatName(value: unknown): string {
 function keys(b: Record<string, unknown>, allowed: string[]) {
   requireThat(Object.keys(b).every((k) => allowed.includes(k)), 400, 'unexpected field');
 }
-/** A hosted configured target carries routing identity only, never a local folder or repo substitute. */
 export function configuredTarget(value: unknown): ConfiguredTrapTarget {
   const target = object(value); keys(target, ['kind', 'profile', 'grounds', 'surface', 'parentDispatch']);
   requireThat(target.kind === 'configured-trap' && ['terminal', 'claude-desktop'].includes(String(target.surface)), 400, 'invalid configured target');

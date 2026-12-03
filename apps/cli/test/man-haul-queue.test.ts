@@ -9,7 +9,6 @@ import { DEFAULT_HELM, recordHelmPass } from '@lobstah/core';
 import { HELM_STOP_REMINDER } from '../src/charter.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// Exercise the built CLI: the bug is the Stop hook's control-flow gate.
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const sessionId = 'queued-haul-helm';
 const dispatchId = '88888888-8888-8888-8888-888888888888';
@@ -49,7 +48,7 @@ describe('man haul --park with queued-only work', () => {
       expect(res.signal).toBeNull();
       expect(res.status).toBe(0);
       expect(res.elapsedMs).toBeGreaterThanOrEqual(1_500);
-      expect(JSON.parse(res.stdout)).toEqual({ systemMessage: HELM_STOP_REMINDER }); // a quiet Stop hook allows the stop
+      expect(JSON.parse(res.stdout)).toEqual({ systemMessage: HELM_STOP_REMINDER });
       expect(Date.parse(helmOf(sessionId)!.heartbeatAt) - beforeHeartbeat).toBeGreaterThanOrEqual(1_000);
     });
   }

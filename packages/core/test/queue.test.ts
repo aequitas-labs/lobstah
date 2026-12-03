@@ -94,7 +94,7 @@ describe('cancelQueued', () => {
     enqueue(desc('q2'));
     expect(claimNext('work')).toBe('q2');
     expect(cancelQueued('q2', 'work')).toBe(false);
-    expect(activeIds('work')).toEqual(['q2']); // the claim stands untouched
+    expect(activeIds('work')).toEqual(['q2']);
   });
 
   it('an unknown id cancels nothing', () => {
@@ -109,11 +109,9 @@ describe('queuedAt', () => {
     const stamped = queuedDescriptor('q1', 'work')!.queuedAt!;
     expect(Date.parse(stamped)).toBeGreaterThanOrEqual(before - 1000);
     expect(queuedAt('q1', 'work')).toBe(stamped);
-    // A descriptor that already carries queuedAt keeps it.
     enqueue({ ...desc('q2'), queuedAt: '2026-01-02T03:04:05.000Z' });
     expect(queuedDescriptor('q2', 'work')!.queuedAt).toBe('2026-01-02T03:04:05.000Z');
     expect(queuedAt('q2', 'work')).toBe('2026-01-02T03:04:05.000Z');
-    // The claim carries it into active/ unchanged.
     expect(claimNext('work', (d) => d.id !== 'q2')).toBe('q2');
     expect(readDescriptor('q2', 'work').queuedAt).toBe('2026-01-02T03:04:05.000Z');
   });

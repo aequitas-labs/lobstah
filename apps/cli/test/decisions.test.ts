@@ -31,16 +31,6 @@ import { buildGlassSnapshot, serveAttachment, serveGlass } from '../src/glass.js
 import { decisionFromHash } from '../../../packages/glass-ui/src/glass-diff.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Decisions end to end: `man ask` stores one, asks stand side by side and
- * `--replace <key>` replaces one,
- * `--withdraw` removes it, and a framed decision hides the raw question on
- * its dispatch. An answer is a `decision-answer` request: the glass's
- * /requests POST files one (and refuses what it must), and `man wait`
- * delivers exactly one decision-answer event.
- */
-
-// Against the built CLI (`pnpm build` runs before `pnpm test`).
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 
 const A = 'aaaaaaaa-1111-4000-8000-000000000001';
@@ -73,7 +63,6 @@ const write = (name: string, body: string | Buffer) => {
   return file;
 };
 const keyOf = (stdout: string) => /^key: (decision:[a-f0-9]{8})$/m.exec(stdout)?.[1];
-/** A dispatch whose worker asked a question. */
 function question(note = 'which schema?') {
   enqueue({ id: A, repo: 'web', brief: 'b' });
   appendStatus(A, 'work', 'needs-decision', note, new Date(Date.now() - 60_000).toISOString());
@@ -164,7 +153,6 @@ describe('man ask', () => {
     fs.mkdirSync(path.join(src, 'shots'));
     write('shots/x.png', PNG);
     const detail = write('d.md', '![shot](shots/x.png) ![gone](shots/missing.png) ![web](https://example.com/w.png)\n');
-    // shots/x.png is not under the working directory: it is taken from the detail file's directory.
     const res = lobstah('man', 'ask', '--title', 'Which shot?', '--detail', detail, '--attach', 'shots/x.png');
     expect(res.status, res.stderr).toBe(0);
     const key = keyOf(res.stdout)!;
@@ -213,7 +201,6 @@ describe('man ask', () => {
     expect(readDecision(first)).toBeUndefined();
     expect(readDecision(other)).toBeDefined();
     expect(listDecisions().map((d) => d.title).sort()).toEqual(['an unrelated question', 'second framing']);
-    // An unknown or already-gone key is refused, and nothing is written.
     const bad = lobstah('man', 'ask', A, '--title', 'third framing', '--replace', first);
     expect(bad.status).toBe(2);
     expect(bad.stdout + bad.stderr).toContain(`no standing decision ${first} to replace`);
@@ -250,7 +237,6 @@ describe('man ask', () => {
   });
 });
 
-/** decision-answer requests on disk, and the unconsumed decision-answer notices that wake the helm. */
 const answerRequests = () => listRequests({ kind: 'decision-answer' });
 const answerWakes = () => unseenNotices(false).filter((n) => n.kind === 'decision-answer');
 
@@ -268,7 +254,6 @@ describe('man answer and the decision-answer event', () => {
     expect(answer.attachments.map((a) => a.path)).toEqual([stored]);
     expect(fs.readFileSync(stored)).toEqual(PNG);
     expect(answerWakes().map((n) => n.refId)).toEqual([answer.request]);
-    // Answered: no longer attention, and the question stays hidden until the helm sends it on.
     expect(buildTendReport().attention.filter((a) => a.id === A || a.key === key)).toEqual([]);
 
     const wait = lobstah('man', 'wait', '--timeout', '1');
@@ -280,7 +265,6 @@ describe('man answer and the decision-answer event', () => {
     expect(wait.stdout).toContain('option: v2');
     expect(wait.stdout).toContain('text: and keep v1 readable');
     expect(wait.stdout).toContain(stored);
-    // Delivered once.
     const again = lobstah('man', 'wait', '--timeout', '1');
     expect(again.stdout).not.toContain('decision-answer');
   });
@@ -363,7 +347,6 @@ describe('the glass answer POST', () => {
       headers: { Origin: base, 'content-type': 'application/json', 'x-lobstah-token': token, ...headers },
       body: typeof body === 'string' ? body : JSON.stringify(body),
     });
-  /** A decision-answer request for `key`. */
   const post = (key: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) =>
     send({ kind: 'decision-answer', payload: { key, ...payload } }, headers);
   const ask = () => keyOf(lobstah('man', 'ask', '--title', 'Cut 0.6.0?', '--option', 'yes', '--option', 'no').stdout)!;
@@ -413,17 +396,14 @@ describe('the glass answer POST', () => {
     expect(body).toMatchObject({ ok: true, first: true });
     expect(decisionViewedAt(key)).toBe(body.viewedAt);
     expect(JSON.parse(fs.readFileSync(path.join(decisionDir(key)!, 'viewed.json'), 'utf8'))).toEqual({ key, viewedAt: body.viewedAt });
-    // A second view leaves the first time.
     const again = (await (await view(key)).json()) as { viewedAt: string; first: boolean };
     expect(again).toMatchObject({ first: false, viewedAt: body.viewedAt });
     expect(readDecisionAnswer(key)).toBeUndefined();
     expect(answerRequests()).toEqual([]);
     expect(answerWakes()).toEqual([]);
     expect(unseenNotices(false)).toEqual([]);
-    // The API and tend carry it.
     expect(buildGlassSnapshot().decisions!.find((d) => d.key === key)?.viewedAt).toBe(body.viewedAt);
     expect(buildTendReport().attention.find((a) => a.key === key)).toMatchObject({ viewedAt: body.viewedAt, acked: { by: 'glass' } });
-    // Seeing keeps the card open; answering removes its attention.
     expect(buildGlassSnapshot().attention.some((a) => a.key === key)).toBe(true);
     expect(renderTend(buildTendReport())).toContain(`,yes ${body.viewedAt},Cut 0.6.0?`);
     expect((await view('decision:00000000')).status).toBe(404);
@@ -449,7 +429,6 @@ describe('the glass answer POST', () => {
     const seen = buildTendReport().attention.find((a) => a.key === q)?.viewedAt;
     expect(seen).toBeDefined();
     expect(buildGlassSnapshot().attention!.find((a) => a.key === q)?.viewedAt).toBe(seen);
-    // The worker asks again: a new question, unread.
     appendStatus(A, 'work', 'needs-decision', 'which port, really?', new Date(Date.now() + 1000).toISOString());
     expect(buildTendReport().attention.find((a) => a.key === q)?.viewedAt).toBeUndefined();
     expect(buildTendReport().attention.find((a) => a.key === q)?.acked).toBeUndefined();
@@ -467,7 +446,6 @@ describe('the glass answer POST', () => {
     expect(answer.attachments[0]!.path).toBe(path.join(requestsDir(), body.id, 'shot.png'));
     expect(fs.readFileSync(answer.attachments[0]!.path)).toEqual(PNG);
     expect(answerRequests()).toMatchObject([{ id: body.id, kind: 'decision-answer', from: 'glass', payload: { key, option: 'yes', text: 'ship it' } }]);
-    // Answered once; the snapshot no longer carries it.
     expect((await post(key, { option: 'no' })).status).toBe(409);
     expect(buildGlassSnapshot().decisions!.some((d) => d.key === key)).toBe(false);
     expect(answerWakes().map((n) => n.refId)).toEqual([body.id]);

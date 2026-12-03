@@ -28,7 +28,6 @@ export const USAGE_RESET_MESSAGE =
 type WakeTrap = Pick<TrapRegistration, 'harness' | 'sessionId' | 'window' | 'codexServer' | 'harnessProcess'>;
 type WakeResult = 'started' | 'busy' | { blocked: string; unavailable?: true };
 
-/** A prompt may enter an idle harness composer, never a permission or trust dialog. */
 export function usageComposerReady(harness: string, screen: string): boolean {
   if (/esc to interrupt|allow once|do you want to|trust this folder|enter to confirm/i.test(screen)) return false;
   return harness === 'codex'
@@ -36,7 +35,6 @@ export function usageComposerReady(harness: string, screen: string): boolean {
     : /(^|\n|⏎)\s*❯/.test(screen) && /bypass permissions|shift.tab|\? for shortcuts|accept edits|auto mode/i.test(screen);
 }
 
-/** Select only the recorded Terminal tab or iTerm session; inputs are argv, never interpolated script. */
 function terminalScript(window: WindowRef, writing: boolean): { script: string; id: string } | undefined {
   if (window.termProgram === 'Apple_Terminal' && window.tty)
     return {
@@ -76,23 +74,18 @@ function terminalScript(window: WindowRef, writing: boolean): { script: string; 
   return undefined;
 }
 
-/** Process and terminal seams let tests prove targeted delivery without touching a live pane. */
 export interface UsageLimitWatchOptions {
-  /** The opt-in handover, injectable so tests never stop a real harness. */
   swap?: typeof swapTrapCatch;
-  /** Verify the recorded writer before typing into a tab that might now hold a shell. */
   writerAlive?: (trap: WakeTrap) => boolean;
   tmux?: TmuxRunner;
   startTurn?: typeof startCodexTurn;
   native?: (script: string, args: string[]) => Promise<string>;
 }
 
-/** Wake one existing session; a shared Codex thread receives a turn, never a second process. */
 export async function wakeUsageSession(trap: WakeTrap, options: UsageLimitWatchOptions = {}): Promise<WakeResult> {
   return sendSessionPrompt(trap, USAGE_RESET_MESSAGE, options);
 }
 
-/** Send one prompt to a verified harness composer; compaction may queue behind a running turn. */
 export async function sendSessionPrompt(trap: WakeTrap, text: string, options: UsageLimitWatchOptions & { allowBusy?: boolean } = {}): Promise<WakeResult> {
   if (trap.codexServer) return (options.startTurn ?? startCodexTurn)(trap.sessionId, text);
   const alive = options.writerAlive ? options.writerAlive(trap) : !!trap.harnessProcess && harnessProcessAlive(trap.harnessProcess);
@@ -122,7 +115,6 @@ export async function sendSessionPrompt(trap: WakeTrap, text: string, options: U
   return { unavailable: true, blocked: 'no supported input route is recorded; open the session to send the prompt' };
 }
 
-/** Detect before ghost sweeping; retry reset prompts until their existing sessions receive them. */
 export function createUsageLimitWatch(options: UsageLimitWatchOptions = {}): (now: number, log: (message: string) => void) => void {
   const running = new Set<string>();
   const swapAttempts = new Map<string, number>();

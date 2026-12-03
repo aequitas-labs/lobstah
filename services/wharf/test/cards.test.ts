@@ -19,7 +19,6 @@ beforeEach(async () => {
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
 });
@@ -54,7 +53,6 @@ it('a decision is one card: its options as answers, then the glass answer ends t
   expect(standing).toMatchObject({ source: 'wharf', revision: 1, title: 'Choose a direction', item: { kind: 'decision', id: 'pick' },
     actions: [{ kind: 'answer', option: 'One' }, { kind: 'answer', option: 'Two' }, { kind: 'answer-text' }, { kind: 'seen' }] });
   expect(standing.terminal).toBeUndefined();
-  // Reading again restates the same state: the revision holds.
   expect((await card('decision', 'pick'))!.revision).toBe(1);
   expect((await call('documents/pick/answer', { option: 'Two' })).status).toBe(200);
   const answered = (await call(`cards/${standing.id}`)).json<GlassCard>();
@@ -67,7 +65,6 @@ it('a worker question is a card per status, framed by a standing decision and en
   const first = (await cards()).find((c) => c.family === 'question')!;
   expect(first).toMatchObject({ key: expect.stringMatching(/^job@/), title: 'Fix the flaky checkout', summary: 'Which branch?', item: { kind: 'job', id: 'job' } });
   await decision(b, 'framing', 'job');
-  // The decision asks it properly: the raw question does not stand beside it.
   expect((await call(`cards/${first.id}`)).status).toBe(200);
   expect(await (await call(`cards/${first.id}`)).json()).toMatchObject({ terminal: { state: 'resolved' }, actions: [] });
   expect((await call('dispatches/job/report', { verb: 'working', note: 'on it' }, job)).status).toBe(200);
@@ -95,13 +92,11 @@ it('a boat restates its own cards; what it stops stating ends, and no one else w
   const published = (await cards()).filter((c) => c.source === `boat:${fishing.id}`);
   expect(published.map((c) => c.family).sort()).toEqual(['permission', 'pr']);
   expect(published.find((c) => c.family === 'permission')).not.toHaveProperty('item');
-  // Another boat's set is its own: restating nothing leaves the fisher's cards standing.
   expect((await call('cards', { cards: [] }, other.token)).status).toBe(200);
   expect((await cards()).filter((c) => c.source === `boat:${fishing.id}` && !c.terminal)).toHaveLength(2);
   expect((await call('cards', { cards: [pr] }, fishing.token)).status).toBe(200);
   expect((await card('permission', 'grant:1'))).toMatchObject({ revision: 2, actions: [], terminal: { state: 'resolved' } });
   expect((await card('pr', 'pr:github.com/test/repo#7'))).toMatchObject({ revision: 1 });
-  // Only a boat publishes, and only what checks out field by field.
   expect((await call('cards', { cards: [pr] })).status).toBe(403);
   expect((await call('cards', { cards: [{ ...pr, links: [{ label: 'x', url: 'http://example.test' }] }] }, fishing.token)).status).toBe(400);
   expect((await call('cards', { cards: [{ ...pr, family: 'chat' }] }, fishing.token)).status).toBe(400);
@@ -111,7 +106,6 @@ it('a boat restates its own cards; what it stops stating ends, and no one else w
 
 it('cards move inside the command that changed their records and are gone with the account', async () => {
   const b = await helm(); await decision(b, 'pick');
-  // Projection rides the command's own transaction: the stored card exists with no read in between.
   expect(await sql("SELECT family,key FROM cards WHERE source='wharf' AND family='decision'")).toEqual([{ family: 'decision', key: 'pick' }]);
   expect((await call('cards/c999999')).status).toBe(404);
   expect((await call('cards/not-a-card')).status).toBe(404);

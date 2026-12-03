@@ -6,10 +6,8 @@ import { serverRuntime, type ServerInventory, type ServerProcess, type ServerRun
 
 const HOUR = 3_600_000;
 
-/** Parent directory of worktrees, with different idle rules for lobstah-owned checkouts. */
 export interface ServerWorktreeRoot { directory: string; lobstah: boolean }
 
-/** A preview row also retains the identities needed to recheck an apply. */
 export interface ServerCullItem {
   kind: 'server' | 'container' | 'tmux';
   id: string;
@@ -24,7 +22,6 @@ export interface ServerCullItem {
   startedAt: string;
 }
 
-/** Inject filesystem/liveness reads independently of OS effects. */
 export interface ServerCullOptions {
   idleHours?: number;
   graceSeconds?: number;
@@ -35,7 +32,6 @@ export interface ServerCullOptions {
   protectedPids?: number[];
 }
 
-/** Resolve aliases before comparing path components, so symlinks cannot escape the scope. */
 function canonical(directory: string): string {
   const expanded = directory.startsWith('~/') ? path.join(os.homedir(), directory.slice(2)) : directory;
   try { return fs.realpathSync.native(expanded); }
@@ -47,7 +43,6 @@ function inside(parent: string, child: string): boolean {
   return relative !== '' && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative);
 }
 
-/** Defaults always remain in scope; configured roots add other agent checkout locations. */
 export function serverWorktreeRoots(config: Config = loadConfig()): ServerWorktreeRoot[] {
   return [
     { directory: worktreesDir(), lobstah: true },
@@ -56,7 +51,6 @@ export function serverWorktreeRoots(config: Config = loadConfig()): ServerWorktr
   ];
 }
 
-/** Locate a checkout below a configured parent, including Codex's <id>/<repo> nesting. */
 export function serverWorktree(directory: string, roots: ServerWorktreeRoot[]): { directory: string; lobstah: boolean } | undefined {
   if (!path.isAbsolute(directory)) return undefined;
   const cwd = canonical(directory);
@@ -67,16 +61,14 @@ export function serverWorktree(directory: string, roots: ServerWorktreeRoot[]): 
     for (let current = cwd; inside(parent, current); current = path.dirname(current)) {
       try {
         if (fs.lstatSync(path.join(current, '.git')).isFile()) return { directory: current, lobstah: root.lobstah };
-      } catch { /* A cwd below a checkout has no .git of its own. */ }
+      } catch { }
     }
     return { directory: firstChild, lobstah: root.lobstah };
   }
   return undefined;
 }
 
-/** A live claim with missing state is busy; a parked unclaimed trap is idle. */
 export function busyServerWorktrees(): string[] {
-  // Unlike the display reader, fail closed on corrupt or unreadable registrations.
   const traps = fs.readdirSync(soakingDir()).filter((name) => name.endsWith('.json')).map((name) => {
     const trap = JSON.parse(fs.readFileSync(path.join(soakingDir(), name), 'utf8')) as TrapRegistration;
     if (!trap || typeof trap.worktree !== 'string') throw new Error('Could not read trap worktree state; services kept.');
@@ -88,7 +80,6 @@ export function busyServerWorktrees(): string[] {
     const verb = lane ? readStatusLog(trap.claimed, lane).at(-1)?.verb : undefined;
     return verb === undefined || verb === 'working';
   }).map((trap) => trap.worktree);
-  // Headless runners have no soaking registration, but still own their active checkout.
   for (const lane of ['work', 'chore'] as const) {
     for (const id of fs.readdirSync(laneDirs(lane).active)) {
       if (traps.some((trap) => trap.claimed === id)) continue;
@@ -99,7 +90,6 @@ export function busyServerWorktrees(): string[] {
   return [...new Set(busy)];
 }
 
-/** Newest file or directory edit; never follow symlinks into another checkout. */
 export function latestWorktreeEdit(directory: string): number {
   const stat = fs.lstatSync(directory);
   if (stat.isSymbolicLink()) return stat.mtimeMs;
@@ -107,7 +97,6 @@ export function latestWorktreeEdit(directory: string): number {
   return fs.readdirSync(directory).reduce((latest, name) => Math.max(latest, latestWorktreeEdit(path.join(directory, name))), stat.mtimeMs);
 }
 
-/** Agents, infrastructure and the caller's ancestors can never be signal targets. */
 function protectedProcess(row: ServerProcess, protectedPids: Set<number>): boolean {
   if (row.pid <= 1 || protectedPids.has(row.pid)) return true;
   const words = row.command.split(/\s+/).map((word) => path.basename(word.replace(/^["']|["']$/g, '')));
@@ -136,7 +125,6 @@ function descendants(processes: ServerProcess[], pid: number): ServerProcess[] {
   return processes.filter((row) => ids.has(row.pid));
 }
 
-/** Plan only scoped listeners/containers. Kept scoped items explain their safety gate. */
 export function planServerCull(inventory: ServerInventory, options: ServerCullOptions = {}): ServerCullItem[] {
   const idleHours = options.idleHours ?? 12;
   if (!Number.isFinite(idleHours) || idleHours < 0) throw new Error('--idle-hours must be a non-negative number');
@@ -190,7 +178,6 @@ export function planServerCull(inventory: ServerInventory, options: ServerCullOp
     const panes = inventory.panes.filter((pane) => pane.session === session);
     const members = inventory.processes.filter((row) => panes.some((pane) => descendants(inventory.processes, pane.pid).some((child) => child.pid === row.pid)));
     const directories = [...new Set(members.map(scope))];
-    // Close only dedicated server sessions: every pane owns a scoped listener and no agent.
     if (directories.length !== 1 || !directories[0] || members.some((row) => protectedProcess(row, protectedPids)) ||
         panes.some((pane) => !descendants(inventory.processes, pane.pid).some((row) => row.ports.length))) continue;
     const reason = keepReason([directories[0]]);
@@ -204,7 +191,6 @@ export function planServerCull(inventory: ServerInventory, options: ServerCullOp
   return items;
 }
 
-/** Stable user output shared by fixture samples and the CLI's dry run. */
 export function formatServerCull(items: ServerCullItem[]): string {
   return toonTable('servers', items.map((item) => ({
     kind: item.kind, id: item.id, port: item.ports.join(',') || '-', pid: item.pid ?? '-',
@@ -216,18 +202,16 @@ function sameProcess(left: ServerProcess, right: ServerProcess): boolean {
   return left.pid === right.pid && left.startedAt === right.startedAt && left.groupId === right.groupId && left.command === right.command && left.cwd === right.cwd;
 }
 
-/** Recheck scope, busy state, identities and all group members before each signal. */
 function signalStillSafe(item: ServerCullItem, current: ServerInventory, options: ServerCullOptions): boolean {
   const protectedPids = protectedProcessIds(current.processes, options.protectedPids ?? []);
   const remaining = item.groupId === undefined ? current.processes.filter((row) => row.pid === item.pid) : current.processes.filter((row) => row.groupId === item.groupId);
   if (!remaining.length || remaining.some((row) => protectedProcess(row, protectedPids) || !item.processes.some((original) => sameProcess(row, original)))) return false;
-  // Preserve the original listener selection even after SIGTERM closes its socket.
-  const check: ServerInventory = { ...current, containers: [], panes: [], processes: remaining.map((row) => ({ ...row, ports: [item.ports[0] ?? 1] })) };
-  const rows = planServerCull(check, options);
+  const plannedListenerPorts = [item.ports[0] ?? 1];
+  const asPlanned: ServerInventory = { ...current, containers: [], panes: [], processes: remaining.map((row) => ({ ...row, ports: plannedListenerPorts })) };
+  const rows = planServerCull(asPlanned, options);
   return rows.length > 0 && rows.every((row) => !row.reason && row.worktrees.every((directory) => item.worktrees.includes(directory)));
 }
 
-/** Stop servers before disk cleanup. Dry runs perform no signals or Docker/tmux mutations. */
 export async function runServerCull(apply: boolean, options: ServerCullOptions = {}, runtime: ServerRuntime = serverRuntime): Promise<string> {
   const grace = options.graceSeconds ?? 5;
   if (!Number.isFinite(grace) || grace < 0 || grace > 60) throw new Error('Server stop grace must be between 0 and 60 seconds');
@@ -260,7 +244,6 @@ export async function runServerCull(apply: boolean, options: ServerCullOptions =
     const panes = current.panes.filter((pane) => pane.session === item.id);
     const members = panes.flatMap((pane) => descendants(current.processes, pane.pid));
     const shellSurvives = panes.length > 0 && panes.every((pane) => members.some((row) => row.pid === pane.pid && item.processes.some((original) => sameProcess(row, original))));
-    // A newly opened pane or process makes this a different session; leave it alone.
     if (!shellSurvives || members.some((row) => !item.processes.some((original) => sameProcess(row, original))) ||
         !signalStillSafe({ ...item, groupId: undefined }, current, options)) {
       item.action = 'keep'; item.reason = 'session or worktree changed since inspection'; continue;

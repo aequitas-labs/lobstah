@@ -11,12 +11,6 @@ import type {
 } from '@lobstah/core';
 import { prBadge } from '@lobstah/core';
 
-/**
- * Three /data payloads for the glass DOM tests and the fidelity diff: an
- * empty fleet, an acceptance-style fleet with a PR stack, and a fleet with
- * attention of every kind; and bigFleet, a long-lived fleet sized like a
- * real one, for the poll's size bounds. Every time is relative to NOW.
- */
 export const NOW = Date.parse('2026-09-24T12:00:00Z');
 export const ago = (ms: number): string => new Date(NOW - ms).toISOString();
 const MIN = 60_000;
@@ -39,12 +33,10 @@ const base = (): GlassFullSnapshot => ({
   attentionKinds: ['question', 'landed', 'pr:draft', 'pr:review', 'pr:checks', 'pr:conflict', 'pr:ready'],
 });
 
-/** Nothing running: no daemon, no helm, nothing on disk. */
 export function emptyFleet(): GlassFullSnapshot {
   return base();
 }
 
-/** Fixture PR titles. A number with no entry has no title. */
 export const PR_TITLES: Record<number, string> = {
   30: 'Retire the legacy poller',
   41: "Question hold: walk a question only after the helm's turn",
@@ -153,11 +145,6 @@ const trap = (id: string, over: Partial<GlassTrap> = {}): GlassTrap => ({
   ...over,
 });
 
-/**
- * The acceptance fleet: a live daemon and helm, dispatches in every bucket
- * (one addressed to a trap, a follow-up chain), a live trap and a
- * signed-off one, and a three-PR stack (#41 → #42 → #43) with watches.
- */
 export function acceptanceFleet(): GlassFullSnapshot {
   const d = base();
   d.daemon = { version: '0.5.5', heartbeat: ago(5_000) };
@@ -272,7 +259,6 @@ export function acceptanceFleet(): GlassFullSnapshot {
   return d;
 }
 
-/** Two repos in every deck section, including dispatch-linked and repo-less items. */
 export function repoFilterFleet(): GlassFullSnapshot {
   const d = base();
   d.version = '0.7.4';
@@ -304,7 +290,6 @@ export function repoFilterFleet(): GlassFullSnapshot {
   return d;
 }
 
-/** One trap in each live state: working, listening, parked on review, and stale. */
 export function trapStatesFleet(): GlassFullSnapshot {
   const d = acceptanceFleet();
   const c = d.dispatches.find((x) => x.id.startsWith('cccccccc'))!;
@@ -326,7 +311,6 @@ export function trapStatesFleet(): GlassFullSnapshot {
   return d;
 }
 
-/** Every attention kind at once, some acked, plus a stale daemon and helm and more than a deck's worth of each list. */
 export function everyAttentionFleet(): GlassFullSnapshot {
   const d = acceptanceFleet();
   d.daemon = { version: '0.5.4', heartbeat: ago(10 * MIN) };
@@ -347,7 +331,6 @@ export function everyAttentionFleet(): GlassFullSnapshot {
     ...(kind.startsWith('pr:') ? { prUrl: `https://github.com/acme/web/pull/${41 + (i % 3)}` } : {}),
     ...(i % 3 === 1 ? { acked: { at: ago(MIN), by: 'pet' } } : {}),
   }));
-  // More questions than the deck shows, so the "+N more" links render.
   for (let i = 0; i < 4; i++) {
     d.attention.push({
       kind: 'question',
@@ -376,8 +359,6 @@ export function everyAttentionFleet(): GlassFullSnapshot {
   d.landed = landed;
   for (let i = 0; i < 5; i++) d.dispatches.push(dispatch(`9${i}999999-0000-4000-8000-000000000000`, { verb: i % 2 ? 'blocked' : 'working', sort: NOW - (40 + i) * MIN }));
   d.traps.push(trap('t3', { heartbeatAt: ago(2 * HOUR), firstParkedAt: undefined, harness: 'codex' }), trap('t4'));
-  // More traps than the deck shows, out of order: live seats have different
-  // heartbeats but the same sign-on (so name breaks ties), then stow/ghost history.
   const signedOff = (id: string, kind: 'trap-stowed' | 'trap-ghosted', at: string): GlassTrap => ({
     trapId: id,
     repo: 'web',
@@ -410,8 +391,6 @@ export function everyAttentionFleet(): GlassFullSnapshot {
     glassPr(behind, { stackId: 'pr:acme/web#61', position: 0 }),
     glassPr(merged, { stackId: 'pr:acme/web#30', position: 0 }),
   );
-  // Reports to read: a trap's with an image, a headless dispatch's, and the
-  // helm's. A fourth, newer but acked, sorts after the rest.
   d.reports = [
     {
       key: 'report:helm:fleet:99990000',
@@ -464,17 +443,9 @@ export function everyAttentionFleet(): GlassFullSnapshot {
   return d;
 }
 
-/** Deterministic filler text of about `n` characters. */
 const prose = (seed: string, n: number): string =>
   `${seed}: `.concat('Implement the change, run build, the full suite, and lint; report with the PR and the numbers. '.repeat(Math.ceil(n / 96))).slice(0, n);
 
-/**
- * A fleet that has run for ten days, sized like a real one: 300 dispatches
- * (5 queued, 5 active, 290 finished, about one an hour), each with a
- * 2.7 KB brief, a seven-entry log, a 0.8 KB note, and PR evidence; 320
- * notices over five days; 150 PRs in 120 stacks, 3 open; and 285 landed
- * catches.
- */
 export function bigFleet(): GlassFullSnapshot {
   const d = acceptanceFleet();
   const hex = (i: number) => i.toString(16).padStart(8, '0');

@@ -3,32 +3,22 @@ import { getState } from './store.js';
 import { sendPresence } from './presence.js';
 import { backend } from './backend.js';
 
-/**
- * Polling: /data every 2s, one request at a time, and not at all while the
- * tab is hidden. Each poll sends the last ETag: a 304 means nothing a person
- * reads changed, and only its beats (server time, heartbeats) apply. Each
- * snapshot goes to the store; rendering is Preact's. An open dispatch modal
- * refreshes its detail after every poll, and an open Stats tab its numbers
- * (/data/stats). Every poll also reports this page's
- * presence (presence.ts).
- */
+const DEFAULT_VISIBLE_POLL_MS = 2000;
 
 let inflight = false;
-/** Between startPolling and its stop. A timer or hint that fires after the stop reads nothing. */
-let active = false;
-/** A live socket brings every change (the hosted glass): no timer runs while it is open. */
-let live = false;
+let startedAndNotStopped = false;
+let liveSocketOpen = false;
 let timer: ReturnType<typeof setInterval> | null = null;
 let etag: string | null = null;
 
 export async function poll(): Promise<void> {
-  if (inflight || !active) return;
+  if (inflight || !startedAndNotStopped) return;
   inflight = true;
   void sendPresence();
   try {
     let answer = await backend().poll(etag);
-    // An unchanged answer that carried no beats: read the whole snapshot, without the ETag.
-    if (answer.kind === 'unchanged' && !answer.beats) {
+    const unchangedButCarriedNoBeats = answer.kind === 'unchanged' && !answer.beats;
+    if (unchangedButCarriedNoBeats) {
       etag = null;
       answer = await backend().poll(null);
     }
@@ -48,28 +38,22 @@ export async function poll(): Promise<void> {
 }
 
 const startPoll = () => {
-  if (!timer && !live) timer = setInterval(poll, backend().pollMs ?? 2000);
+  if (!timer && !liveSocketOpen) timer = setInterval(poll, backend().pollMs ?? DEFAULT_VISIBLE_POLL_MS);
 };
 const stopPoll = () => {
   if (timer) clearInterval(timer);
   timer = null;
 };
 
-/**
- * The host's live socket opened or closed. While it is open, changes arrive
- * on it and the page polls on no timer; when it closes, polling resumes at
- * once, so a dropped socket loses nothing.
- */
 export function setLive(open: boolean): void {
-  live = open;
+  liveSocketOpen = open;
   if (open) stopPoll();
-  else if (active && !document.hidden) {
+  else if (startedAndNotStopped && !document.hidden) {
     void poll();
     startPoll();
   }
 }
 
-/** First fetch now; poll while the tab is visible, pause while hidden. Returns the stop: no more polls, from any timer or tab change. */
 export function startPolling(): () => void {
   const visibility = () => {
     if (document.hidden) stopPoll();
@@ -79,11 +63,11 @@ export function startPolling(): () => void {
     }
   };
   document.addEventListener('visibilitychange', visibility);
-  active = true;
+  startedAndNotStopped = true;
   poll();
   if (!document.hidden) startPoll();
   return () => {
-    active = false;
+    startedAndNotStopped = false;
     document.removeEventListener('visibilitychange', visibility);
     stopPoll();
   };

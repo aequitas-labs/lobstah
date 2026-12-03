@@ -78,7 +78,6 @@ it('a throwing todo firing hook is logged, and the ghost sweep still runs', () =
   const id = signed.ok.trapId;
   heartbeatTrap(id, { parked: true });
   tick();
-  // Past the resume grace, so this tick's sweep takes the silent trap.
   const resume = Date.now() + TTL * 3;
   vi.setSystemTime(resume);
   tick();

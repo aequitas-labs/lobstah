@@ -28,7 +28,6 @@ import { prCard, prShapedCard, StatusChip } from './prs.js';
 import { reportCard } from './reports.js';
 import { isIconVerb, VerbIcon, VERB_TONE } from './run-status.js';
 
-/** A dispatch's current work, its outputs and brief, then its history. */
 export function DispatchView({
   snapshot,
   dispatch: x,

@@ -52,7 +52,6 @@ interface Call {
   path: string;
   body?: unknown;
 }
-/** A fake wharf: records requests and uploads; `create` decides the document's creation. */
 function wharf(calls: Call[], opts: { create?: 'ok' | 'taken'; requests?: unknown[] } = {}): () => ReviewWharf {
   let file = 0;
   return () => ({
@@ -85,13 +84,13 @@ describe('review documents on wharf grounds', () => {
     request();
     const calls: Call[] = [];
     draftReviews('chris', () => {}, Date.now());
-    expect(pendingIds('chore')).toEqual([]); // no document yet: no job
+    expect(pendingIds('chore')).toEqual([]);
     await claimReviewDocs(() => {}, { backend: wharf(calls, { create: 'taken' }) });
     expect(calls[0]).toMatchObject({ path: 'documents', body: { id: DOC, kind: 'review', review: { pr: 'https://github.com/acme/web/pull/7', round: 'RRE_7', state: 'requested' } } });
     expect(latestRound(readReview(KEY)!)).toMatchObject({ wharf: { doc: DOC, mine: false }, reason: expect.stringContaining('another boat') });
     draftReviews('chris', () => {}, Date.now());
     expect(pendingIds('chore')).toEqual([]);
-    expect(reviewAttention(Date.now())).toEqual([]); // the other boat's to show, not this one's
+    expect(reviewAttention(Date.now())).toEqual([]);
 
     const item = readReview(KEY)!;
     delete item.rounds[0]!.wharf;

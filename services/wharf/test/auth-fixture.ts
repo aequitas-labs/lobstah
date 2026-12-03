@@ -5,7 +5,6 @@ import slackSchema from '../migrations/0002_slack.sql?raw';
 import slackGroundsSchema from '../migrations/0003_slack_grounds.sql?raw';
 import slackWharfSchema from '../migrations/0004_slack_link_wharf.sql?raw';
 
-/** The committed Slack migrations' statements, in order; a create tolerates a table an earlier test made. */
 export const slackMigrations = (...files: string[]) => files.join('\n').replace(/^--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean)
   .map((s) => s.replace(/^CREATE (TABLE|INDEX) /, 'CREATE $1 IF NOT EXISTS '));
 export const SLACK_MIGRATIONS = { slackSchema, slackGroundsSchema, slackWharfSchema };
@@ -15,10 +14,8 @@ export async function authFixtures() {
   await (await getMigrations(auth.options)).runMigrations();
   await env.AUTH_DB.exec('CREATE TABLE IF NOT EXISTS deletionReceipt (account text primary key, credentialHash text not null, keyHash text not null)');
   await env.AUTH_DB.exec('DELETE FROM deletionReceipt');
-  // The Slack tables, from the committed migrations, empty for each test.
   await env.AUTH_DB.batch(slackMigrations(slackSchema, slackGroundsSchema, slackWharfSchema).map((s) => env.AUTH_DB.prepare(s)));
   for (const table of ['slackInstallation', 'slackLink', 'slackConnect']) await env.AUTH_DB.exec(`DELETE FROM ${table}`);
-  // Tests share native D1 storage, but not another test's rate-limit window.
   await env.AUTH_DB.exec('DELETE FROM rateLimit');
   const context = await auth.$context;
   for (const [id, githubId, token] of [['a', '123', 'test-helm-a'], ['b', '456', 'test-helm-b']]) {

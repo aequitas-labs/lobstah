@@ -14,7 +14,6 @@ const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 let home: string;
 let port: number;
 let reserved: ReservedPort[];
-/** Every glass pid this test saw on its ports. Teardown stops them without reading the state file. */
 let started: Set<number>;
 
 function run(...args: string[]) {
@@ -25,7 +24,6 @@ function run(...args: string[]) {
   });
 }
 
-/** Like run, but leaves this process's event loop free, so an in-test server can answer the CLI. */
 function runAsync(...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(
@@ -43,7 +41,6 @@ async function reserve(): Promise<number> {
   return r.port;
 }
 
-/** Records the pid of the glass that answers on `p`, if any. The port is reserved, so it is ours. */
 async function track(p: number) {
   const info = await probeGlass(p, 2000);
   if (info?.pid && info.pid !== process.pid) started.add(info.pid);
@@ -60,8 +57,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // Stop every glass this test started, pass or fail, and wait for it to exit
-  // before removing the temp home: on Windows a live glass holds logs/glass.log.
   for (const r of reserved) await track(r.port);
   for (const pid of started) await killAndWait(pid);
   for (const r of reserved) r.release();
@@ -71,8 +66,6 @@ afterEach(async () => {
 });
 
 describe('glass process lifecycle', () => {
-  // Seven serial CLI launches plus detached server startup and shutdown can
-  // exceed five seconds under suite load. Each launch waits for process close.
   it('detaches, answers, reports already running, then stops and removes state', async () => {
     const first = await runAsync('glass', '--detach');
     const answering = await track(port);
@@ -127,7 +120,6 @@ describe('glass process lifecycle', () => {
   });
 
   it('--detach restarts a tracked detached glass that runs another version', async () => {
-    // A separate process stands in for the old glass, so stopping it frees the port.
     const old = spawn(
       process.execPath,
       ['-e', `require('http').createServer((q, s) => s.end(JSON.stringify({ service: 'lobstah-glass', version: '0.0.1', pid: process.pid }))).listen(${port}, '127.0.0.1')`],
@@ -189,11 +181,6 @@ describe('glass process lifecycle', () => {
     }
   });
 
-  /**
-   * A glass whose version request gets no answer `unanswered` times (the
-   * connection is cut, as when the request arrives before the glass listens),
-   * then names `pid`. Its /data answers throughout, as a listening glass does.
-   */
   function glassAnsweringLate(pid: number, unanswered: number) {
     let cut = 0;
     return http.createServer((req, res) => {
@@ -211,8 +198,6 @@ describe('glass process lifecycle', () => {
     const server = glassAnsweringLate(process.pid, 1);
     await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
     try {
-      // The older data endpoint would answer, without a pid: --detach would
-      // take its own child for another glass, and stop would forget a live one.
       expect(await probeGlass(port)).toBeUndefined();
       expect(await probeGlass(port)).toMatchObject({ pid: process.pid });
     } finally {

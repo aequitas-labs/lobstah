@@ -5,30 +5,15 @@ import { followUpAncestors } from './worktrees.js';
 import { readStatusLog } from './status.js';
 import type { Lane, StatusEntry } from './types.js';
 
-/**
- * A send expects a reply. `lobstah send` to a dispatch records one
- * expectation per dispatch in the helm's state (`helm/.sent/<id>.json`); a
- * newer send replaces it, and `send --no-reply` records none.
- *
- * The first status entry on the dispatch after `sentAt` that the worker
- * reported (`lobstah report`), or any entry with a verb that already wakes
- * the helm, satisfies it. A waking verb needs nothing more: the helm hears
- * it anyway. A `working` note is delivered once as a reply.
- * Entries lobstah writes itself (a claim, a delivered message) are not
- * notes and do not satisfy it.
- */
 export interface SentExpectation {
   dispatchId: string;
   lane: Lane;
   sentAt: string;
   from: string;
-  /** The sent instruction's first line, for context. */
   line: string;
-  /** When `man haul` last listed it as a standing item. */
   listedAt?: string;
 }
 
-/** Verbs that wake the helm on their own; a send answered by one needs no reply event. */
 export const WAKING_VERBS: readonly string[] = ['needs-decision', 'blocked', 'paused', 'done', 'failed'];
 
 export type ReplyState =
@@ -52,7 +37,6 @@ function write(e: SentExpectation): void {
   atomicRenameSync(tmp, file);
 }
 
-/** The first non-empty line of a message. */
 export function firstLine(text: string): string {
   return (
     text
@@ -62,7 +46,6 @@ export function firstLine(text: string): string {
   );
 }
 
-/** Record (or replace) the expectation for one dispatch. */
 export function expectReply(opts: { dispatchId: string; lane: Lane; from: string; text: string; sentAt?: string }): SentExpectation {
   const e: SentExpectation = {
     dispatchId: opts.dispatchId,
@@ -100,13 +83,11 @@ export function clearExpectation(id: string): void {
   fs.rmSync(sentPath(id), { force: true });
 }
 
-/** Stamp a standing listing, for reminder pacing. */
 export function markListed(id: string, at = new Date().toISOString()): void {
   const e = readExpectation(id);
   if (e) write({ ...e, listedAt: at });
 }
 
-/** Where an expectation stands against its dispatch's status log. */
 export function replyState(e: SentExpectation): ReplyState {
   const sent = Date.parse(e.sentAt) || 0;
   for (const entry of readStatusLog(e.dispatchId, e.lane)) {
@@ -114,8 +95,6 @@ export function replyState(e: SentExpectation): ReplyState {
     if (WAKING_VERBS.includes(entry.verb)) return { kind: 'woke', entry };
     if (entry.reported) return { kind: 'reply', entry };
   }
-  // An old inbox can outlive its worker. A later finished descendant
-  // settles that send without manufacturing a second reply event.
   const originVerb = readStatusLog(e.dispatchId, e.lane).at(-1)?.verb;
   if (originVerb === 'done' || originVerb === 'failed') {
     const completion = finishedFollowUp(e, sent);
@@ -124,7 +103,6 @@ export function replyState(e: SentExpectation): ReplyState {
   return { kind: 'awaiting' };
 }
 
-/** Find a descendant's terminal report after this instruction was sent. */
 function finishedFollowUp(expectation: SentExpectation, sent: number): StatusEntry | undefined {
   const directories = laneDirs(expectation.lane);
   for (const bucket of ['active', 'done'] as const) {
@@ -138,7 +116,6 @@ function finishedFollowUp(expectation: SentExpectation, sent: number): StatusEnt
   return undefined;
 }
 
-/** The pending expectation for a dispatch, when its reply has not come. */
 export function awaitingReply(id: string): SentExpectation | undefined {
   const e = readExpectation(id);
   return e && replyState(e).kind === 'awaiting' ? e : undefined;
@@ -148,16 +125,9 @@ export interface ReplyEvent {
   id: string;
   lane: Lane;
   entry: StatusEntry;
-  /** The sent instruction's first line. */
   sent: string;
 }
 
-/**
- * Replies ready for the helm. With `consume`, every satisfied expectation
- * is cleared: a reply is delivered once, and one answered by a waking verb
- * is dropped (that verb is its own wake). A dispatch that `match` rejects
- * is left for its own grounds' helm.
- */
 export function takeReplies(consume = true, match?: (id: string, lane: Lane) => boolean): ReplyEvent[] {
   const out: ReplyEvent[] = [];
   for (const e of listExpectations()) {
@@ -170,11 +140,6 @@ export function takeReplies(consume = true, match?: (id: string, lane: Lane) => 
   return out;
 }
 
-/**
- * Unanswered sends due to be listed as standing items: once at first
- * sight, then every `remindMs` while still unanswered (0: once only).
- * With `consume`, each listed one is stamped.
- */
 export function dueUnanswered(
   consume: boolean,
   remindMs: number,

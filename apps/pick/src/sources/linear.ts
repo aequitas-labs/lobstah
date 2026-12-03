@@ -3,28 +3,17 @@ import type { Evidence, Verb } from '@lobstah/core';
 import { MARKER, lobstahWrote, marker } from '../types.js';
 import type { Source, TrackedItem, WorkItem } from '../types.js';
 
+type LinearTeamKey = string;
+type LobstahRepoKey = string;
+
 export interface LinearConfig {
   token: () => string;
-  /**
-   * Which Linear field marks work as ours: 'assignee' (default) for a user
-   * token, 'delegate' for an agent token — Linear's UI assigns work to agents
-   * through the delegate field, independent of the human assignee.
-   */
   assignField?: 'assignee' | 'delegate';
-  /** Display name of the state issues wait in for pickup. Also the reset target. */
   startState: string;
-  /**
-   * Optional: poll by state *type* (e.g. ["backlog", "unstarted"]) instead of
-   * the startState name — a delegated issue is meant to be done even while it
-   * still sits in Backlog. startState stays the named reset target.
-   */
   startStateTypes?: string[];
-  /** State the item moves to on claim. */
   claimedState: string;
-  /** State the item moves to when the dispatch reports done. */
   doneState: string;
-  /** Team key → lobstah repo key. */
-  route: Record<string, string>;
+  route: Record<LinearTeamKey, LobstahRepoKey>;
 }
 
 const API = 'https://api.linear.app/graphql';
@@ -43,8 +32,7 @@ interface IssuePage {
   issues: { nodes: LinearIssue[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
 }
 
-/** Verb → Linear state-name mapping; anything unlisted keeps the claimed state. */
-function stateFor(cfg: LinearConfig, verb: Verb): string | undefined {
+function stateAfterReport(cfg: LinearConfig, verb: Verb): string | undefined {
   if (verb === 'done') return cfg.doneState;
   if (verb === 'failed') return cfg.startState;
   return undefined;
@@ -175,7 +163,7 @@ export class LinearSource implements Source {
     const stillWaiting = this.cfg.startStateTypes?.length
       ? this.cfg.startStateTypes.includes(issue.state.type)
       : issue.state.name === this.cfg.startState;
-    if (!stillWaiting) return false; // someone else moved it first
+    if (!stillWaiting) return false;
     await this.moveTo(issue, this.cfg.claimedState);
     return true;
   }
@@ -187,9 +175,9 @@ export class LinearSource implements Source {
     if (evidence.branch) lines.push(`branch: \`${evidence.branch}\``);
     if (evidence.note) lines.push(evidence.note);
     await this.commentOn(issue, lines.join('\n'));
-    const target = stateFor(this.cfg, verb);
-    // Cancellation reports must not reopen an issue the human already closed.
-    if (target && !CLOSED_TYPES.includes(issue.state.type)) await this.moveTo(issue, target);
+    const target = stateAfterReport(this.cfg, verb);
+    const alreadyClosedByAHuman = CLOSED_TYPES.includes(issue.state.type);
+    if (target && !alreadyClosedByAHuman) await this.moveTo(issue, target);
   }
 
   async inbound(key: string, since?: string): Promise<string[]> {
@@ -207,7 +195,6 @@ export class LinearSource implements Source {
   }
 
   async inProgress(): Promise<TrackedItem[]> {
-    // A closed item has left the claimed state, but can still back live work.
     const issues = await this.assigned({
       or: [{ state: { name: { eq: this.cfg.claimedState } } }, { state: { type: { in: CLOSED_TYPES } } }],
     });

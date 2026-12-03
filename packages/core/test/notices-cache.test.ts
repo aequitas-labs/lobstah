@@ -17,7 +17,6 @@ afterEach(() => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** A notice file as an older lobstah would have left it, posted `ageMs` ago. */
 function oldNotice(ageMs: number, kind: string, n: number): string {
   const at = Date.now() - ageMs;
   const seq = `${String(at).padStart(15, '0')}-1-${String(n).padStart(8, '0')}`;
@@ -35,13 +34,10 @@ describe('notice listing', () => {
     fs.utimesSync(file, pinned, pinned);
     expect(listNotices(10).map((n) => n.text)).toEqual(['first', 'second']);
 
-    // Change a file's bytes in place, keeping its size and mtime: a cached listing
-    // still answers with what it read, so an unchanged file is never re-read.
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"first"', '"FIRST"'));
     fs.utimesSync(file, pinned, pinned);
     expect(listNotices(10)[0]!.text).toBe('first');
 
-    // A rewrite by rename (as pr-stacks updates a stack notice) is seen.
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ ...a, text: 'rewritten' }));
     fs.renameSync(tmp, file);
@@ -52,7 +48,6 @@ describe('notice listing', () => {
     expect(listNotices(10).map((n) => n.text)).toEqual(['rewritten', 'third']);
     expect(listNotices(1).map((n) => n.text)).toEqual(['third']);
 
-    // Callers get their own copies: changing one never changes the next listing.
     listNotices(10)[0]!.text = 'mutated';
     expect(listNotices(10)[0]!.text).toBe('rewritten');
   });

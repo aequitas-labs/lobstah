@@ -11,14 +11,6 @@ import { MIRROR_CAPABILITIES } from '../../../packages/glass-ui/ui/backends/mirr
 import { GLASS_ACTIONS } from '../../../packages/glass-ui/ui/backend.js';
 import { mirrorWriteAllowed } from '@lobstah/core';
 
-/**
- * A glass shows only what its source can fill and do (GlassBackend's
- * capabilities). The same UI runs twice on the same fleet: once as the local
- * page, with every capability, and once on a source that fills five tabs and
- * takes no optional action. Each check first sees the control on the local
- * page, so a missing control on the narrow one is the gate, not an empty fixture.
- */
-
 let limited = '';
 beforeAll(async () => {
   const result = await build({
@@ -44,9 +36,7 @@ afterEach(async () => {
   pages.length = 0;
 });
 
-/** The local page and the narrow one, on the same fleet at the same hash. */
 async function both(hash: string): Promise<{ local: GlassDom; narrow: GlassDom }> {
-  // On the trap's machine, with a page token: the viewer the focus button needs.
   const fleet = () => ({
     ...FIXTURES['every-attention']!(),
     viewer: { onMachine: true, windowFocus: true, machine: 'studio', device: 'desktop' as const },
@@ -119,7 +109,6 @@ describe('a glass shows only what its source can fill and do', () => {
     expect(WHARF_CAPABILITIES.actions.has('run')).toBe(false);
     expect(MIRROR_CAPABILITIES.actions.has('run')).toBe(true);
     for (const kind of ['run-challenge', 'run', 'run-output', 'run-line', 'run-stop', 'run-dismiss', 'run-pair-challenge', 'run-pair-register']) expect(mirrorWriteAllowed(kind), kind).toBe(true);
-    // The Mac's own passkey never goes through the relay.
     for (const kind of ['run-passkey-challenge', 'run-passkey-register']) expect(mirrorWriteAllowed(kind), kind).toBe(false);
   });
 });

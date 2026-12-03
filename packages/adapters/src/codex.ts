@@ -7,7 +7,6 @@ import type { CodexHeadlessSandbox, NormalizedEvent } from '@lobstah/core';
 import { AsyncQueue, InputGate, now } from './types.js';
 import type { Adapter, AdapterRun, AdapterStartOpts } from './types.js';
 
-/** Resolve once so the SDK and CLI fallback run the same executable. */
 export function resolveCodexCli(opts: Pick<AdapterStartOpts, 'codexCliPath' | 'cwd' | 'env'>): string | undefined {
   if (opts.codexCliPath !== undefined) {
     const file = path.resolve(opts.cwd, opts.codexCliPath);
@@ -27,12 +26,12 @@ export function resolveCodexCli(opts: Pick<AdapterStartOpts, 'codexCliPath' | 'c
   });
   if (found.status === 0) {
     const files = found.stdout.trim().split(/\r?\n/);
-    // npm also installs a Unix shim without an extension on Windows.
-    const file = process.platform === 'win32' ? files.find((file) => /\.(exe|com|cmd|bat)$/i.test(file)) : files[0];
+    const skipExtensionlessUnixShimOnWindows = (file: string) => /\.(exe|com|cmd|bat)$/i.test(file);
+    const file = process.platform === 'win32' ? files.find(skipExtensionlessUnixShimOnWindows) : files[0];
     if (file) return path.resolve(opts.cwd, file);
   }
-  // Minimal worker PATHs may contain Codex without a `which` executable.
-  if (found.error) {
+  const whichItselfMissingFromWorkerPath = found.error;
+  if (whichItselfMissingFromWorkerPath) {
     const file = resolveOnPath('codex', opts.env.PATH ?? process.env.PATH);
     if (file) return path.resolve(opts.cwd, file);
   }
@@ -40,26 +39,20 @@ export function resolveCodexCli(opts: Pick<AdapterStartOpts, 'codexCliPath' | 'c
   return undefined;
 }
 
-/**
- * Dispatches inherit auth but never interactive config: the operator's MCP
- * servers (often OAuth-gated) can hard-kill a headless run, and TOML config
- * merging cannot subtract them. A lobstah-managed CODEX_HOME gives every
- * dispatch a clean config while auth.json stays a symlink to the real one, so
- * token refresh writes through. Mirrors the Claude SDK, which loads no user
- * settings by default.
- */
-function isolatedCodexHome(): string {
+function linkAuthSoTokenRefreshWritesThrough(realAuth: string, inheritedAuth: string): void {
+  try {
+    fs.symlinkSync(realAuth, inheritedAuth);
+  } catch {
+    fs.copyFileSync(realAuth, inheritedAuth);
+  }
+}
+
+function codexHomeWithAuthButNoInteractiveConfig(): string {
   const dir = path.join(lobstahHome(), 'codex-home');
   fs.mkdirSync(dir, { recursive: true });
   const auth = path.join(dir, 'auth.json');
   const realAuth = path.join(os.homedir(), '.codex', 'auth.json');
-  if (!fs.existsSync(auth) && fs.existsSync(realAuth)) {
-    try {
-      fs.symlinkSync(realAuth, auth);
-    } catch {
-      fs.copyFileSync(realAuth, auth); // Windows without symlink rights
-    }
-  }
+  if (!fs.existsSync(auth) && fs.existsSync(realAuth)) linkAuthSoTokenRefreshWritesThrough(realAuth, auth);
   const cfg = path.join(dir, 'config.toml');
   if (!fs.existsSync(cfg)) {
     fs.writeFileSync(cfg, '# lobstah-managed: auth inherited from ~/.codex, interactive config not' + '\n');
@@ -67,14 +60,12 @@ function isolatedCodexHome(): string {
   return dir;
 }
 
-/** Worker reports live outside the checkout. */
 export function codexWritableDirectories(opts: AdapterStartOpts): string[] {
   const dirs = [opts.env.LOBSTAH_HOME ?? lobstahHome()];
   for (const dir of dirs) fs.mkdirSync(dir, { recursive: true });
   return dirs;
 }
 
-/** Sandbox and model settings used by a headless Codex SDK thread. */
 export interface CodexThreadOptions {
   workingDirectory: string;
   skipGitRepoCheck: boolean;
@@ -85,7 +76,6 @@ export interface CodexThreadOptions {
   modelReasoningEffort?: string;
 }
 
-/** Build SDK thread options with the same writable reporting roots as the CLI fallback. */
 export function codexThreadOptions(opts: AdapterStartOpts): CodexThreadOptions {
   return {
     workingDirectory: opts.cwd,
@@ -105,11 +95,6 @@ interface CodexEvent {
   error?: { message?: string };
 }
 
-/**
- * One codex thread event → normalized events. The SDK yields these objects;
- * `codex exec --json` prints the same stream as NDJSON — shared pump.
- * Returns a turn-failure message when the event carries one.
- */
 export function pumpCodexEvent(
   ev: CodexEvent,
   push: (e: NormalizedEvent) => void,
@@ -124,18 +109,19 @@ export function pumpCodexEvent(
   } else if (ev.type === 'item.started' && ev.item?.type === 'reasoning') {
     push({ at, type: 'thinking', data: {} });
   } else if (ev.type === 'item.started') {
-    // The primary target only (a command's first word, a changed file's
-    // path, an MCP tool's name): the input itself never enters the stream.
     const item = ev.item ?? {};
-    const target =
-      toolTarget(item) ?? (typeof item.tool === 'string' ? (typeof item.server === 'string' ? `${item.server}.${item.tool}` : item.tool) : undefined);
-    // A git push names its branches, never the rest of the command.
+    const mcpToolName = typeof item.tool === 'string' ? (typeof item.server === 'string' ? `${item.server}.${item.tool}` : item.tool) : undefined;
+    const primaryTargetOnly = toolTarget(item) ?? mcpToolName;
     const command = item.command;
-    const pushes =
+    const pushedBranchesOnly =
       typeof command === 'string' || (Array.isArray(command) && command.every((c) => typeof c === 'string'))
         ? gitPushTargets(command as string | string[])
         : undefined;
-    push({ at, type: 'tool-start', data: { name: item.type, ...(target ? { target } : {}), ...(pushes ? { pushes } : {}) } });
+    push({ at, type: 'tool-start', data: {
+      name: item.type,
+      ...(primaryTargetOnly ? { target: primaryTargetOnly } : {}),
+      ...(pushedBranchesOnly ? { pushes: pushedBranchesOnly } : {}),
+    } });
   } else if (ev.type === 'item.completed') {
     if (ev.item?.type === 'agent_message' && ev.item?.text) {
       push({ at, type: 'text', data: { text: String(ev.item.text).slice(0, 2000) } });
@@ -150,7 +136,6 @@ export function pumpCodexEvent(
   return undefined;
 }
 
-/** One headless turn's argv: `codex exec [resume <thread>] --json ... <prompt>`. */
 export function codexExecArgs(opts: AdapterStartOpts, prompt: string, resumeThread?: string): string[] {
   const args = ['exec'];
   args.push('--json', '--skip-git-repo-check');
@@ -164,12 +149,6 @@ export function codexExecArgs(opts: AdapterStartOpts, prompt: string, resumeThre
   return args;
 }
 
-/**
- * Drive the codex CLI over `exec --json` — the fallback when the codex SDK
- * is not importable (a compiled binary, or an npm install whose optional SDK
- * dependency failed). Each turn is one process; between-turn input resumes
- * the thread, mirroring the SDK's thread.run() loop.
- */
 export function startCodexCli(
   invoke: (argv: string[]) => { file: string; argv: string[] },
   opts: AdapterStartOpts,
@@ -185,7 +164,7 @@ export function startCodexCli(
       const inv = invoke(codexExecArgs(opts, prompt, resumeThread));
       const child = spawn(inv.file, inv.argv, {
         cwd: opts.cwd,
-        env: { ...process.env, ...opts.env, CODEX_HOME: isolatedCodexHome() },
+        env: { ...process.env, ...opts.env, CODEX_HOME: codexHomeWithAuthButNoInteractiveConfig() },
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: process.platform === 'win32' && inv.file !== process.execPath,
       });
@@ -207,7 +186,6 @@ export function startCodexCli(
             const failed = pumpCodexEvent(JSON.parse(line) as CodexEvent, (e) => events.push(e), (id) => (sessionId = id));
             if (failed) turnError = failed;
           } catch {
-            // non-JSON noise between protocol lines
           }
         }
       });
@@ -251,26 +229,19 @@ export function startCodexCli(
       try {
         current?.kill('SIGKILL');
       } catch {
-        // best effort; the supervisor owns hard kills
       }
       input.end();
     },
   };
 }
 
-/**
- * Codex adapter. Between-turn input runs `thread.run()` again on the same
- * thread. Codex has no interception surface, so the lobstah MCP tools are
- * unavailable here — status arrives through the CLI write path instead
- * (`lobstah report`), which the injected contract tells the agent to use.
- */
 export function createCodexAdapter(): Adapter {
   return {
     name: 'codex',
     async start(opts: AdapterStartOpts): Promise<AdapterRun> {
       const cliPath = resolveCodexCli(opts);
-      // The SDK spawns without a shell; npm's Windows launchers need one.
-      if (cliPath && process.platform === 'win32' && /\.(cmd|bat)$/i.test(cliPath)) {
+      const npmWindowsLauncherNeedsShellSdkLacks = cliPath && process.platform === 'win32' && /\.(cmd|bat)$/i.test(cliPath);
+      if (npmWindowsLauncherNeedsShellSdkLacks) {
         return startCodexCli((argv) => ({ file: cliPath, argv }), opts);
       }
       let mod: any;
@@ -285,13 +256,12 @@ export function createCodexAdapter(): Adapter {
       }
       const codex = new mod.Codex({
         ...(cliPath ? { codexPathOverride: cliPath } : {}),
-        env: { ...process.env, ...opts.env, CODEX_HOME: isolatedCodexHome() },
+        env: { ...process.env, ...opts.env, CODEX_HOME: codexHomeWithAuthButNoInteractiveConfig() },
       });
-      // The SDK defaults to a read-only sandbox; a dispatch owns its worktree.
-      const threadOptions = codexThreadOptions(opts);
+      const threadOptionsOverridingSdkReadOnlySandbox = codexThreadOptions(opts);
       const thread = opts.resumeSession
-        ? codex.resumeThread(opts.resumeSession, threadOptions)
-        : codex.startThread(threadOptions);
+        ? codex.resumeThread(opts.resumeSession, threadOptionsOverridingSdkReadOnlySandbox)
+        : codex.startThread(threadOptionsOverridingSdkReadOnlySandbox);
 
       const input = new InputGate();
       const events = new AsyncQueue<NormalizedEvent>();
@@ -312,8 +282,6 @@ export function createCodexAdapter(): Adapter {
           }
           return { sessionId };
         } catch (err) {
-          // The turn-level error names the cause (quota, auth); the process
-          // exit message does not. Prefer the specific one.
           const message = lastTurnError ?? (err instanceof Error ? err.message : String(err));
           events.push({ at: now(), type: 'error', data: { message } });
           return { sessionId, error: message };

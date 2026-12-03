@@ -4,7 +4,6 @@ import type { Config } from '@lobstah/core';
 
 let cached: { key: string; until: number; tools: Record<string, string> } | undefined;
 
-/** Only opted-in repos need resolution. Cache path-only origin reads across glass polls. */
 export function reviewTools(cfg: Pick<Config, 'repos'>, now = Date.now()): Record<string, string> {
   const repos = Object.entries(cfg.repos).filter(([, r]) => r.reviewTool && r.reviewTool !== 'github');
   const key = JSON.stringify(repos.map(([k, r]) => [k, r.path, r.origin, r.reviewTool]));

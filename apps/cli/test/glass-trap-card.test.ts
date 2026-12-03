@@ -5,12 +5,6 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, acceptanceFleet } from './fixtures/glass-snapshots.js';
 
-/**
- * The trap card (components/card.ts, traps.ts trapCard): the same four lines
- * on every glass and width. Parity between the local and the hosted glass is
- * glass-parity.test.ts's.
- */
-
 let open: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(open.map((g) => g.close()));
@@ -40,7 +34,6 @@ describe('the trap card', () => {
     const word = text(c.querySelector('.gchip'));
     expect(word).toBe('working');
     expect(word).toBe(word.toLowerCase());
-    // The catches share the repo's line; the foot names the boat.
     expect(text(c.querySelector('.gcontext .gtext'))).toBe('aequitas-labs/lobstah · 🦞 36');
     expect(text(c.querySelector('.gnow'))).not.toBe('');
     expect(text(c.querySelector('.gfoot'))).toBe('⛵ studio');
@@ -64,7 +57,6 @@ describe('the trap card', () => {
     const d = fleet({ onMachine: true, windowFocus: true, machine: 'studio', device: 'desktop' });
     d.focusToken = 'fixture-token';
     const { card: c } = await card(d);
-    // On the boat's line, at its right: the card has no bar of its own.
     const open = c.querySelector('.gfoot .gright .gopenbtn button')!;
     expect(open.getAttribute('aria-label')).toBe("Raise this trap's window on this Mac");
     expect(open.querySelector('svg.openicon')).toBeTruthy();

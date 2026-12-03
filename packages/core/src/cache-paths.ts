@@ -4,15 +4,14 @@ import { withDirLock } from './dir-lock.js';
 import { lobstahHome } from './paths.js';
 const heldCacheLocks = new Set<string>();
 
-/** Accept only worktree-relative globs; Windows paths and traversal are unsafe on every host. */
 export function validCacheGlob(pattern: string): boolean {
   return pattern.length > 0 && !/[\\\0:]/.test(pattern) && !path.posix.isAbsolute(pattern) &&
     !pattern.split('/').some((part) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git');
 }
 
-/** Serialize cache removal with a trap's claims and status transitions. */
 export function withTrapCacheLock<T>(trapId: string, action: () => T): T {
-  if (heldCacheLocks.has(trapId)) return action(); // A claim writes its initial working status under the same lock.
+  const reenteredFromClaimHoldingLock = heldCacheLocks.has(trapId);
+  if (reenteredFromClaimHoldingLock) return action();
   const dir = path.join(lobstahHome(), 'cache-locks');
   fs.mkdirSync(dir, { recursive: true });
   return withDirLock(path.join(dir, `trap-${encodeURIComponent(trapId)}`), () => {
@@ -39,7 +38,6 @@ function segmentPattern(segment: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-/** Expand directories without following any symlink or entering Git metadata, including through **. */
 export function cacheDirectories(root: string, patterns: readonly string[]): string[] {
   const matches = new Set<string>();
   const walk = (dir: string, parts: string[], index: number): void => {
@@ -58,6 +56,5 @@ export function cacheDirectories(root: string, patterns: readonly string[]): str
     if (!validCacheGlob(pattern)) continue;
     walk(root, pattern.split('/'), 0);
   }
-  // An overlapping glob must not count or delete a child a second time.
   return [...matches].sort().filter((dir, _i, dirs) => !dirs.some((parent) => dir !== parent && dir.startsWith(parent + path.sep)));
 }

@@ -13,16 +13,8 @@ import { RunRegistry, runEnvironment } from '../src/run-exec.js';
 import { SoftPasskey } from './fixtures/soft-passkey.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * Run cards, PR 3 (ume 3ef69c1d-026, intent run-execute): a Run confirmed
- * with the passkey runs the card's stored script under bash, with the typed
- * inputs on stdin only, and its scrubbed output answers the card. The checks
- * run real scripts, so they need /bin/bash (not on Windows).
- */
-
 const SECRET = 'S3cr3t-VALUE-9f8e7d6c5b';
 
-/** Whether python3 is on PATH, for the check that a Python script runs under python. */
 const hasPython = ((): boolean => {
   try {
     execFileSync('/usr/bin/env', ['python3', '--version'], { stdio: 'ignore' });
@@ -86,7 +78,6 @@ async function post(kind: string, payload: unknown) {
   return call(host, '/requests', { method: 'POST', body: { kind, payload }, headers: { Origin: `http://${host}`, 'x-lobstah-token': token } });
 }
 
-/** Post a run card for `script`, as `man ask --run` does. */
 function card(script: string, opts: { inputs?: string[]; output?: string; timeout?: string } = {}): { key: string; sha256: string } {
   const file = path.join(home, `s-${Math.random().toString(36).slice(2)}.sh`);
   fs.writeFileSync(file, script);
@@ -95,7 +86,6 @@ function card(script: string, opts: { inputs?: string[]; output?: string; timeou
   return { key: meta.key, sha256: run.card.scriptSha256 };
 }
 
-/** Confirm with the passkey and run, as the card's Run button does. */
 async function run(c: { key: string; sha256: string }, inputs: Record<string, string> = {}) {
   const challenge = (await post('run-challenge', c)).json.challenge as string;
   return post('run', { key: c.key, ...passkey.assert(challenge, origin()), inputs });
@@ -106,7 +96,6 @@ const answer = async (key: string) => {
   return listRequests({ kind: 'decision-answer' }).filter((request) => request.payload.key === key).at(-1)?.payload.text as string ?? '';
 };
 
-/** Every file under a directory, read as text. */
 function everyFile(dir: string): Array<{ file: string; text: string }> {
   return fs.readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).map((e) => {
     const file = path.join(e.parentPath, e.name);
@@ -282,7 +271,6 @@ print("python ran")
     const res = await post('run-output', { key: c.key, after: 0 });
     expect(res.json.text).toBe('key is ‹K›\n');
     expect(res.json.result).toMatchObject({ exitCode: 0, timedOut: false, scrubbed: 1 });
-    // A terminal outcome answers the card; another run needs a new card.
     const again = await post('run-challenge', c);
     expect(again.status).toBe(409);
     expect(readDecision(c.key)).toBeDefined();
@@ -402,7 +390,7 @@ wait
       expect((await post('run-output', { key: c.key })).json.text).toContain('captured-before-stop');
     } finally {
       runs.stop(c.key);
-      if (pid) try { process.kill(-pid, 'SIGKILL'); } catch { /* Already gone. */ }
+      if (pid) try { process.kill(-pid, 'SIGKILL'); } catch { }
     }
   });
 

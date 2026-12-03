@@ -6,7 +6,6 @@ const HELPER = '/usr/local/lib/node_modules/@openai/codex/vendor/bin/codex-code-
 const T1 = '01a1cc09-0f4e-73c0-8b48-7b1d57b46631';
 const T2 = '01a1cbec-a41f-7000-8000-000000000000';
 
-/** A pane whose own process is Codex (as tmux runs it), with Codex's helper under it. */
 function codexPane(pane: string, title: string, pid: number): { pane: PaneInfo; procs: ProcInfo[] } {
   return { pane: { pane, dead: false, pid, title }, procs: [{ pid, ppid: 1, command: CODEX }, { pid: pid + 1, ppid: pid, command: HELPER }] };
 }
@@ -45,7 +44,6 @@ describe('tidying lobstah panes', () => {
     const traps = [{ name: 'dune-harbor', sessionId: T2, window: { tmuxPane: '%50' } }, { name: 'open-valley', sessionId: T1, window: { tmuxPane: '%49' } }];
     const threadOf = (pid: number): ThreadUse | undefined => (pid === 190 ? { threadId: T2, writer: true } : undefined);
     expect(planPaneTidy([writer.pane], writer.procs, traps, threadOf)).toMatchObject([{ pane: '%19', action: 'keep' }]);
-    // Reading the thread is not writing it: a duplicate that only has the transcript open still stops.
     const reader = (pid: number): ThreadUse | undefined => (pid === 190 ? { threadId: T2, writer: false } : undefined);
     expect(planPaneTidy([writer.pane], writer.procs, traps, reader)).toMatchObject([{ pane: '%19', action: 'stop', codexPid: 190 }]);
   });

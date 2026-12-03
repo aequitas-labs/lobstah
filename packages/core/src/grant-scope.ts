@@ -2,22 +2,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { loadConfig } from './config.js';
 
-/**
- * Where an "Allow always" grant applies. Traps work in their own worktrees,
- * so a path or command a person allows always is read relative to the repo
- * it sits in: a write to `apps/x.sh` in one homebase worktree covers
- * `apps/x.sh` in every homebase checkout (the main checkout, trap and pool
- * worktrees, Codex's worktrees: any linked worktree git knows of). A path
- * outside every configured repo is not widened.
- */
-
-/** One checkout of a configured repo. */
 export interface CheckoutRoot {
   repo: string;
   root: string;
 }
 
-/** Marks a repo root in a stored command: `{repo:homebase}/apps/x.sh`. Not shell syntax, so a prefix grant may hold it. */
 const PLACEHOLDER = /\{repo:([A-Za-z0-9_-]+)\}/g;
 export const REPO_PLACEHOLDER_OPEN = '{repo:';
 
@@ -29,7 +18,6 @@ const real = (p: string): string => {
   }
 };
 
-/** A checkout's git directory shared by all its worktrees, from its `.git` entry. */
 function commonDir(root: string): string | undefined {
   const dotGit = path.join(root, '.git');
   let stat: fs.Stats;
@@ -50,7 +38,6 @@ function commonDir(root: string): string | undefined {
   }
 }
 
-/** The linked worktrees git records under a common dir: each `worktrees/<name>/gitdir` names `<worktree>/.git`. */
 function linkedWorktrees(common: string): string[] {
   let names: string[];
   try {
@@ -64,17 +51,11 @@ function linkedWorktrees(common: string): string[] {
       const gitdir = fs.readFileSync(path.join(common, 'worktrees', name, 'gitdir'), 'utf8').trim();
       if (gitdir) out.push(path.dirname(path.resolve(common, 'worktrees', name, gitdir)));
     } catch {
-      /* a half-removed worktree */
     }
   }
   return out;
 }
 
-/**
- * Every checkout of each configured repo, longest root first so a worktree
- * nested inside a main checkout (`.claude/worktrees/…`) wins over it. A
- * config that does not load gives none: grants then stay exact.
- */
 export function checkoutRoots(repos?: Record<string, { path: string }>): CheckoutRoot[] {
   let configured = repos;
   if (!configured) {
@@ -105,7 +86,6 @@ export function checkoutRoots(repos?: Record<string, { path: string }>): Checkou
   return out.sort((a, b) => b.root.length - a.root.length);
 }
 
-/** An absolute path with its symlinks resolved as far as it exists, so a link out of a checkout is not read as inside it. */
 function canonical(p: string): string {
   let head = path.resolve(p);
   const tail: string[] = [];
@@ -121,7 +101,6 @@ function canonical(p: string): string {
   }
 }
 
-/** The repo a path sits in and the path relative to that checkout's root, or nothing outside every checkout. */
 export function locateInRepo(p: string, roots: readonly CheckoutRoot[]): { repo: string; rel: string } | undefined {
   const abs = canonical(p);
   const hit = roots.find((r) => abs === r.root || abs.startsWith(r.root + path.sep));
@@ -130,12 +109,6 @@ export function locateInRepo(p: string, roots: readonly CheckoutRoot[]): { repo:
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * A command with each checkout root in it replaced by `{repo:<key>}`, so the
- * same command run from another worktree of that repo reads the same. A root
- * counts only as a whole path: not inside a longer one, not as the start of
- * a sibling (`/repo` in `/repo-old`).
- */
 export function normaliseCommand(command: string, roots: readonly CheckoutRoot[]): string {
   if (roots.length === 0) return command;
   const byRoot = new Map(roots.map((r) => [r.root, r.repo]));
@@ -143,12 +116,10 @@ export function normaliseCommand(command: string, roots: readonly CheckoutRoot[]
   return command.replace(re, (root) => `${REPO_PLACEHOLDER_OPEN}${byRoot.get(root)!}}`);
 }
 
-/** The repos a normalised command names. */
 export function commandRepos(command: string): string[] {
   return [...new Set([...command.matchAll(PLACEHOLDER)].map((m) => m[1]!))];
 }
 
-/** What an "Allow always" grant stores for a command or a path: repo-relative where it can be. */
 export function alwaysScope(
   target: { command: string } | { path: string },
   roots: readonly CheckoutRoot[],

@@ -23,7 +23,6 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-/** A finished work dispatch with a real git worktree on branch lobstah/<id>. */
 function finished(id: string, days: number, verb: 'done' | 'failed' = 'done', lane: 'work' | 'chore' = 'work'): string {
   const wt = path.join(home, 'worktrees', id);
   git(repo, 'worktree', 'add', '-q', '-b', `lobstah/${id}`, wt);
@@ -183,7 +182,6 @@ describe('retention cull (the daemon culler)', () => {
       return wt;
     });
     fs.writeFileSync(path.join(dirs[0]!, 'local.txt'), 'unsaved');
-    // No remote contains this repo's initial commit, so the other checkout is unpushed.
     expect(planPressureCull()).toEqual([]);
     expect(cliCuller.retention(1, Date.now(), () => {})).toBe(0);
     for (const id of ['dirty-review', 'unpushed-review']) {

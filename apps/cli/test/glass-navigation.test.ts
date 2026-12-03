@@ -111,7 +111,7 @@ describe('the tab bar and More', () => {
     expect(g.$('.nav-toggle')?.getAttribute('aria-expanded')).toBe('true');
     expect(g.$$('#more-sections a').map((a) => a.getAttribute('data-tab'))).toEqual(
       GLASS_TABS.filter((t) => t !== 'deck' && t !== 'reviews' && t !== 'helm' && t !== 'prs' && t !== 'boats'),
-    ); // Boats is the hosted glass's account page
+    );
     expect(g.document.activeElement?.getAttribute('data-tab')).toBe('dispatches');
     await click(g, '#more-sections [data-tab="todos"]');
     expect(g.window.location.hash).toBe('#todos');
@@ -128,7 +128,6 @@ describe('the tab bar and More', () => {
     const mine = acceptanceFleet().prs[0]!;
     d.prs = [{ ...mine, mine: true, state: 'OPEN', badge: { ...mine.badge, tone: 'bad', text: 'checks failed' } }];
     d.stacks = acceptanceFleet().stacks;
-    // Under glass.css's 1200px breakpoint every tab but the pinned ones sits behind More.
     const narrow = (w: Window) => {
       (w as unknown as { matchMedia: (q: string) => unknown }).matchMedia = (q: string) => ({
         matches: false,
@@ -146,7 +145,6 @@ describe('the tab bar and More', () => {
         .map((a) => a.getAttribute('data-tab')),
     ).toEqual(['deck', 'reviews', 'helm', 'prs']);
     expect(g.$('#tabs a[data-tab="prs"] .dbadge')?.getAttribute('aria-label')).toBe('1 of your PRs needs you');
-    // A window wide enough for every tab keeps the tabs' own order.
     const wide = await loadGlass(GLASS_PAGE, d, { now: NOW, hash: '#deck' });
     pages.push(wide);
     expect(wide.$$('#tabs a').map((a) => a.getAttribute('data-tab'))).toEqual(GLASS_TABS.filter((t) => t !== 'boats'));
@@ -154,7 +152,6 @@ describe('the tab bar and More', () => {
 
   it('handles Escape immediately when focus first enters the menu', async () => {
     const { g } = await page();
-    // The menu's first focus happens during commit, before deferred effects run.
     g.document.addEventListener('focusin', (e) => {
       if ((e.target as Element).closest?.('#more-sections'))
         setTimeout(() => g.document.dispatchEvent(new g.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), 0);

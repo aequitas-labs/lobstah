@@ -5,19 +5,15 @@ import { lobstahHome } from './paths.js';
 import { atomicRenameSync, uniqueTempPath } from './paths.js';
 import { archiveRecords } from './record-archive.js';
 
-/** A run attempt's state. A finished one leaves the active views after RUN_DONE_GRACE_MS (decisions.ts). */
 export type RunState = 'running' | 'succeeded' | 'failed' | 'stopped';
 
-/** A terminal run outcome stored with its decision answer and sent to the helm. */
 export interface RunDecisionOutcome {
   id: string;
   state: Exclude<RunState, 'running'>;
   exitCode: number;
-  /** Scrubbed terminal output, or empty when the card withholds output. */
   tail: string;
 }
 
-/** The result shared with the glass and the helm, without private output. */
 export interface RunResult {
   exitCode: number;
   timedOut: boolean;
@@ -28,7 +24,6 @@ export interface RunResult {
   scrubbed: number;
 }
 
-/** One immutable attempt identity with durable progress and terminal metadata. */
 export interface RunAttempt {
   id: string;
   key: string;
@@ -37,20 +32,16 @@ export interface RunAttempt {
   startedAt: string;
   finishedAt?: string;
   result?: RunResult;
-  /** Stream offset retained when the saved output is shorter than the live stream. */
   outputChars?: number;
-  /** OS identities keep restart recovery from signalling a reused pid. */
   owner?: import('./harness-process.js').HarnessProcess;
   processes?: import('./harness-process.js').HarnessProcess[];
 }
 
-/** Resolve only stored decision directories, including a card withdrawn during execution. */
 export function runHistoryDir(key: string): string | undefined {
   const cardDir = readDecision(key) ? decisionDir(key) : archivedDecisionDir(key);
   return cardDir && fs.existsSync(cardDir) ? path.join(cardDir, 'run') : undefined;
 }
 
-/** The latest attempt survives page reloads and glass restarts. */
 export function readRunAttempt(key: string): RunAttempt | undefined {
   const dir = runHistoryDir(key);
   if (!dir) return undefined;
@@ -62,7 +53,6 @@ export function readRunAttempt(key: string): RunAttempt | undefined {
   }
 }
 
-/** Find retained attempts at glass startup, including cards withdrawn while their command ran. */
 export function listRunAttempts(): RunAttempt[] {
   const attempts: RunAttempt[] = [];
   for (const root of [decisionsRoot(), path.join(decisionsRoot(), '.withdrawn')]) {
@@ -82,7 +72,6 @@ export function listRunAttempts(): RunAttempt[] {
   return attempts;
 }
 
-/** Keep at most 200 lines and 256 KiB of scrubbed output for the local person view. */
 export function runOutputTail(output: string): string {
   return output
     .split('\n')
@@ -91,10 +80,8 @@ export function runOutputTail(output: string): string {
     .slice(-256 * 1024);
 }
 
-/** Store each attempt and its output before updating the card's latest pointer. */
 export function writeRunAttempt(attempt: RunAttempt, output: string): void {
   if (!/^[a-f0-9-]{36}$/.test(attempt.id)) throw new Error('The run card is no longer available.');
-  // A withdrawal can move the directory during a write from another process.
   for (let location = 0; location < 2; location++) {
     const dir = runHistoryDir(attempt.key);
     if (!dir) throw new Error('The run card is no longer available.');
@@ -119,7 +106,6 @@ export function writeRunAttempt(attempt: RunAttempt, output: string): void {
   throw new Error('The run history moved. Reload the card.');
 }
 
-/** Read output through the local run endpoint, separately from snapshots and helm events. */
 export function readRunOutput(attempt: RunAttempt): string {
   const dir = runHistoryDir(attempt.key);
   if (!dir || !/^[a-f0-9-]{36}$/.test(attempt.id)) return '';
@@ -131,31 +117,21 @@ export function readRunOutput(attempt: RunAttempt): string {
   }
 }
 
-/** Recent runs lists finished runs from this many days. */
 export const RECENT_RUNS_DAYS = 7;
-/** Recent runs lists at most this many. */
 export const RECENT_RUNS_MAX = 20;
 
-/** One finished run as Recent runs shows it. */
 export interface RecentRun {
   key: string;
   title: string;
   state: Exclude<RunState, 'running'>;
   exitCode?: number;
-  /** It hit its time limit (a failed run, shown as timed out). */
   timedOut?: true;
-  /** How long it ran. */
   durationMs?: number;
   finishedAt: string;
   dispatch?: string;
   repo?: string;
 }
 
-/**
- * Withdraw each standing run card whose run ended past the grace period, as
- * Dismiss does: it leaves every active view, and its history stays with the
- * withdrawn card. Returns the keys withdrawn.
- */
 export function retireFinishedRuns(now = Date.now()): string[] {
   const retired: string[] = [];
   for (const d of listDecisions()) {
@@ -164,13 +140,11 @@ export function retireFinishedRuns(now = Date.now()): string[] {
       withdrawDecision(d.key, 'its run finished', new Date(now));
       retired.push(d.key);
     } catch {
-      // Answered or busy in the meantime: the next pass looks again.
     }
   }
   return retired;
 }
 
-/** Finished runs from the last RECENT_RUNS_DAYS whose cards no longer stand, newest first. */
 export function recentRuns(now = Date.now()): RecentRun[] {
   const since = now - RECENT_RUNS_DAYS * 86_400_000;
   const runs: RecentRun[] = [];
@@ -195,7 +169,6 @@ export function recentRuns(now = Date.now()): RecentRun[] {
   return runs.sort((a, b) => b.finishedAt.localeCompare(a.finishedAt)).slice(0, RECENT_RUNS_MAX);
 }
 
-/** When a stored attempt ended, or started for one that never recorded an end. */
 function attemptTime(file: string): number | undefined {
   try {
     const a = JSON.parse(fs.readFileSync(file, 'utf8')) as RunAttempt;
@@ -207,12 +180,6 @@ function attemptTime(file: string): number | undefined {
   }
 }
 
-/**
- * Archive run history older than `days`: each finished attempt's output and
- * state, a withdrawn run card whose last run ended before then (or that never
- * ran and was asked before then), and proposed scripts older than the same window. A running attempt is never removed. Returns how
- * many attempts, cards and proposals went.
- */
 export function pruneRunHistory(days: number, now = Date.now()): { attempts: number; cards: number; proposals: number } {
   const removed = { attempts: 0, cards: 0, proposals: 0 };
   const cutoff = now - days * 86_400_000;
@@ -276,7 +243,6 @@ export function pruneRunHistory(days: number, now = Date.now()): { attempts: num
       try {
         at = Date.parse((JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) as { at?: string }).at ?? '');
       } catch {
-        // An unreadable proposal is as old as its file.
       }
       if (!Number.isFinite(at)) at = fs.statSync(path.join(dir, file)).mtimeMs;
       if (days <= 0 || at >= cutoff) continue;
@@ -284,7 +250,6 @@ export function pruneRunHistory(days: number, now = Date.now()): { attempts: num
         path.join(dir, file), path.join(dir, file.replace(/\.json$/, '')), path.join(dir, file.replace(/\.json$/, '.sh')),
       ]);
       fs.rmSync(path.join(dir, file), { force: true });
-      // The copy lives in `<sha256>/` under its own name; older proposals kept it as `<sha256>.sh`.
       fs.rmSync(path.join(dir, file.replace(/\.json$/, '')), { recursive: true, force: true });
       fs.rmSync(path.join(dir, file.replace(/\.json$/, '.sh')), { force: true });
       removed.proposals += 1;
@@ -292,7 +257,6 @@ export function pruneRunHistory(days: number, now = Date.now()): { attempts: num
     try {
       if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
     } catch {
-      // Gone already.
     }
   }
   return removed;

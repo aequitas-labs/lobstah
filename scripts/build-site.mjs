@@ -1,18 +1,3 @@
-// Build the marketing page: apps/site/index.html with its stylesheet and
-// script inlined, written to apps/site/dist with the art it uses. The page
-// wears the glass's theme: the design tokens and the card, badge, button and
-// lobster rules are read from packages/glass-ui/ui/glass.css at build time, never
-// copied by hand. Nothing here deploys or publishes anything.
-//
-//   node scripts/build-site.mjs            build once into apps/site/dist
-//   node scripts/build-site.mjs --serve    build, serve on 127.0.0.1:4950, rebuild on change (pnpm site:dev)
-//   node scripts/build-site.mjs --wharf    include the wharf section (held out until the wharf ships)
-//   node scripts/build-site.mjs --out dir  write somewhere other than apps/site/dist (a second preview: --serve --wharf --port 4951 --out dir)
-//   node scripts/build-site.mjs --dev      unminified, for reading the page source
-//   node scripts/build-site.mjs --site-url https://example.org
-//                                          the address the site will be served from: adds the canonical link,
-//                                          the social card's address and image, sitemap.xml, and full addresses
-//                                          in llms.txt. Without it the build leaves those out and keeps links relative.
 import * as esbuild from 'esbuild';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
@@ -30,10 +15,8 @@ const REPO = 'https://github.com/aequitas-labs/lobstah';
 const NPM = 'https://www.npmjs.com/package/lobstah';
 const JS_TAG = '<script src="./src/main.ts"></script>';
 
-/** The page may weigh this much on first load, for any one screen size. */
 export const WEIGHT_BUDGET = 300 * 1024;
 
-/** Each art layer, the widths it was cut at, and the layers that share its canvas. */
 export const ART_WIDTHS = {
   'buoy-body': [160, 320],
   'buoy-flag': [160, 320],
@@ -45,24 +28,17 @@ export const ART_WIDTHS = {
   trap: [180, 320],
 };
 
-/** Files the page uses that live elsewhere in the repo: the glass's lobster, its star, its app icon and its favicon. */
-const SHARED = {
+const SHARED_FROM_ELSEWHERE_IN_REPO = {
   'lob-sprite.png': ['docs', 'assets', 'lob-sprite.png'],
   'star.png': ['docs', 'assets', 'star.png'],
   'icon-192.png': ['apps', 'cli', 'glass', 'assets', 'app-icon-192.png'],
   'favicon.png': ['docs', 'assets', 'favicon.png'],
 };
 
-/**
- * The card shown when a link to the page is shared. The build draws it: the
- * logo's lobster and star, lifted off their tile, on the glass's ground, with
- * the page's tagline beside them. The page itself never loads it.
- */
 const LOGO = ['plugins', 'codex', 'assets', 'logo.png'];
 const CARD = { name: 'social-card.png', width: 1200, height: 630 };
 const CARD_ALT = 'The lobstah lobster with its star, beside the words: lobstah. Nobody stares at the water.';
 
-/** The glass rules the page reuses, by selector, in the glass's own order. */
 export const GLASS_RULES = [
   ':root',
   '*',
@@ -89,7 +65,6 @@ export const GLASS_RULES = [
   '@keyframes step',
 ];
 
-/** Every top-level rule of a stylesheet: [{ selector, text }]. Comments are dropped. */
 export function topLevelRules(css) {
   const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const rules = [];
@@ -113,7 +88,6 @@ export function topLevelRules(css) {
   return rules;
 }
 
-/** The named rules of a stylesheet, joined. A selector the sheet no longer has fails the build. */
 export function pickRules(css, selectors) {
   const rules = topLevelRules(css);
   return selectors
@@ -125,7 +99,6 @@ export function pickRules(css, selectors) {
     .join('\n');
 }
 
-/** Pixel size of a WebP file (lossy, lossless or extended), read from its header. */
 export function webpSize(buf) {
   if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WEBP') throw new Error('not a WebP file');
   const kind = buf.toString('latin1', 12, 16);
@@ -138,36 +111,24 @@ export function webpSize(buf) {
   throw new Error(`unknown WebP chunk ${kind}`);
 }
 
-/** Drop the wharf section, or keep it and drop only its markers. */
 export function holdWharf(page, include) {
   const block = /[ \t]*<!-- wharf:start[^>]*-->\n([\s\S]*?)[ \t]*<!-- wharf:end -->\n/;
   if (!block.test(page)) throw new Error('index.html must mark the wharf section with wharf:start and wharf:end');
   return page.replace(block, include ? '$1' : '');
 }
 
-/**
- * Put a partial where the page asks for it: `<!-- include handoff.html id=hero -->`
- * becomes that file, with each `{{id}}` in it filled from the comment.
- */
 export function includePartials(page, readPartial) {
   return page.replace(/[ \t]*<!-- include (\S+)((?: \w+=\S+)*) -->\n/g, (_, file, pairs) => {
     const values = Object.fromEntries([...pairs.matchAll(/(\w+)=(\S+)/g)].map((m) => [m[1], m[2]]));
-    return (
-      readPartial(file)
-        // notes for the source reader go; an `icon` request stays for inlineIcons
-        .replace(/<!--(?! icon )[\s\S]*?-->\n?/g, '')
-        .replace(/\{\{(\w+)\}\}/g, (whole, key) => {
-          if (!(key in values)) throw new Error(`${file} needs ${key}= on its include line`);
-          return values[key];
-        })
-    );
+    return readPartial(file)
+      .replace(/<!--(?! icon )[\s\S]*?-->\n?/g, '')
+      .replace(/\{\{(\w+)\}\}/g, (whole, key) => {
+        if (!(key in values)) throw new Error(`${file} needs ${key}= on its include line`);
+        return values[key];
+      });
   });
 }
 
-/**
- * Draw a mark where the page asks for it: `<!-- icon github -->` becomes that
- * file's drawing, inline. Only the wrapper is ours; the shapes are untouched.
- */
 export function inlineIcons(page, readIcon) {
   return page.replace(/<!-- icon ([\w-]+) -->/g, (_, name) => {
     const svg = readIcon(name);
@@ -179,7 +140,6 @@ export function inlineIcons(page, readIcon) {
   });
 }
 
-/** Turn every `<img data-art="name" data-sizes="…">` into a sized image with one source per cut width. */
 export function expandArt(page, sizeOf) {
   const used = new Set();
   const html = page.replace(/<img([^>]*?)\s+data-art="([^"]+)"\s+data-sizes="([^"]+)"\s*([^>]*?)\/>/g, (_, before, name, sizes, after) => {
@@ -195,10 +155,6 @@ export function expandArt(page, sizeOf) {
   return { html, used: [...used] };
 }
 
-/**
- * What one screen downloads on first load: the page itself (compressed, as a
- * server sends it), the shared files, and one width of each art layer.
- */
 export function firstLoadWeight(html, files, pick) {
   const page = zlib.gzipSync(Buffer.from(html)).length;
   const widthOf = (name) => Number(name.match(/-(\d+)\.webp$/)?.[1]);
@@ -212,10 +168,6 @@ export function firstLoadWeight(html, files, pick) {
   return { page, art, shared, total: page + art + shared };
 }
 
-/**
- * The site's public address, without a trailing slash, or '' when none is
- * given. Only an http(s) address counts; anything else is an error, never a guess.
- */
 export function siteBase(siteUrl) {
   if (!siteUrl) return '';
   let url;
@@ -228,10 +180,6 @@ export function siteBase(siteUrl) {
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
 }
 
-/**
- * Read a PNG into its pixels. Enough for the files the card is made of:
- * 8 bits a channel, grey or RGBA, not interlaced.
- */
 export function pngDecode(buf) {
   if (buf.readUInt32BE(0) !== 0x89504e47 || buf.toString('latin1', 12, 16) !== 'IHDR') throw new Error('not a PNG file');
   const width = buf.readUInt32BE(16);
@@ -247,7 +195,6 @@ export function pngDecode(buf) {
   const raw = zlib.inflateSync(Buffer.concat(parts));
   const stride = width * channels;
   const data = Buffer.alloc(stride * height);
-  // Each row was stored as its difference from the pixels to its left and above; undo that.
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (stride + 1)];
     for (let x = 0; x < stride; x++) {
@@ -258,15 +205,14 @@ export function pngDecode(buf) {
         const [a, b, c] = [Math.abs(up - corner), Math.abs(left - corner), Math.abs(left + up - 2 * corner)];
         return a <= b && a <= c ? left : b <= c ? up : corner;
       };
-      const guess = [0, left, up, (left + up) >> 1, filter === 4 ? nearest() : 0][filter];
-      if (guess === undefined) throw new Error(`unknown PNG row filter ${filter}`);
-      data[y * stride + x] = (raw[y * (stride + 1) + 1 + x] + guess) & 255;
+      const predictedFromLeftAndAbove = [0, left, up, (left + up) >> 1, filter === 4 ? nearest() : 0][filter];
+      if (predictedFromLeftAndAbove === undefined) throw new Error(`unknown PNG row filter ${filter}`);
+      data[y * stride + x] = (raw[y * (stride + 1) + 1 + x] + predictedFromLeftAndAbove) & 255;
     }
   }
   return { width, height, channels, data };
 }
 
-/** Write RGB pixels as a PNG. */
 export function pngEncode(width, height, rgb) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n;
@@ -283,10 +229,11 @@ export function pngEncode(width, height, rgb) {
     out.writeUInt32BE((crc ^ 0xffffffff) >>> 0, body.length + 8);
     return out;
   };
+  const EIGHT_BIT_RGB_NOT_INTERLACED = [8, 2, 0, 0, 0];
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  header.set([8, 2, 0, 0, 0], 8); // 8 bits a channel, RGB, not interlaced
+  header.set(EIGHT_BIT_RGB_NOT_INTERLACED, 8);
   const rows = Buffer.alloc((width * 3 + 1) * height);
   for (let y = 0; y < height; y++) rgb.copy(rows, y * (width * 3 + 1) + 1, y * width * 3, (y + 1) * width * 3);
   return Buffer.concat([
@@ -297,45 +244,29 @@ export function pngEncode(width, height, rgb) {
   ]);
 }
 
-/** One of the glass's colours, by its token name, as [r, g, b]. */
 export function glassColor(css, token) {
   const hex = css.match(new RegExp(`--${token}:\\s*#([0-9a-f]{6})\\b`, 'i'))?.[1];
   if (!hex) throw new Error(`glass.css has no six-digit colour --${token}`);
   return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
 }
 
-/**
- * Lift a drawing off the flat tile it was drawn on. The result says, for each
- * pixel, how much of it is drawing (1) and how much is tile showing through
- * (0), so the drawing can be set on another ground with its edges kept as
- * they were drawn and none of the tile's colour left around it.
- *
- * Only the drawing's rim is ever part tile: the pale pixels the tile runs
- * into, and the one row of ink they touch. A pixel there is a blend of the
- * tile and of the ink beside it. The ink is taken to be the pixel nearby that
- * is least like the tile; how far this pixel has moved from the tile toward
- * that ink is its share. Everything inside the rim is drawing, whatever its
- * colour: the glint in an eye is not a hole.
- */
 export function liftFromTile(image) {
   const { width, height, data } = image;
   const size = width * height;
   const solid = (i) => data[i * 4 + 3] === 255;
-  // The tile's colour is the one most pixels have.
   const counts = new Map();
   for (let i = 0; i < size; i++) {
     if (!solid(i)) continue;
     const key = (data[i * 4] << 16) | (data[i * 4 + 1] << 8) | data[i * 4 + 2];
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  const most = [...counts].sort((a, b) => b[1] - a[1])[0][0];
-  const tile = [most >> 16, (most >> 8) & 255, most & 255];
-  // How unlike the tile each pixel is.
+  const commonestColour = [...counts].sort((a, b) => b[1] - a[1])[0][0];
+  const tile = [commonestColour >> 16, (commonestColour >> 8) & 255, commonestColour & 255];
   const far = new Float32Array(size);
   for (let i = 0; i < size; i++) far[i] = Math.hypot(data[i * 4] - tile[0], data[i * 4 + 1] - tile[1], data[i * 4 + 2] - tile[2]);
-  const NOISE = 14; // the tile is not perfectly flat: this close to its colour is tile
-  const PALE = 90; // nearer the tile than this is more tile than ink
-  const REACH = 3; // how far to look for the ink beside a rim pixel
+  const TILE_NOISE_DISTANCE = 14;
+  const MORE_TILE_THAN_INK_DISTANCE = 90;
+  const INK_SEARCH_RADIUS = 3;
   const neighbours = (i, each) => {
     const [x, y] = [i % width, Math.floor(i / width)];
     for (let dy = -1; dy <= 1; dy++) {
@@ -344,20 +275,19 @@ export function liftFromTile(image) {
       }
     }
   };
-  // The rim: walk in from the picture's edge through pale pixels, then take the one row of ink they touch.
   const rim = new Uint8Array(size);
   const queue = [];
   for (let i = 0; i < size; i++) {
     const [x, y] = [i % width, Math.floor(i / width)];
     const edge = x === 0 || y === 0 || x === width - 1 || y === height - 1;
-    if (!solid(i) || (edge && far[i] < PALE)) {
+    if (!solid(i) || (edge && far[i] < MORE_TILE_THAN_INK_DISTANCE)) {
       rim[i] = 1;
       queue.push(i);
     }
   }
   while (queue.length) {
     neighbours(queue.pop(), (n) => {
-      if (rim[n] || far[n] >= PALE) return;
+      if (rim[n] || far[n] >= MORE_TILE_THAN_INK_DISTANCE) return;
       rim[n] = 1;
       queue.push(n);
     });
@@ -368,37 +298,28 @@ export function liftFromTile(image) {
   const share = new Float32Array(size).fill(1);
   for (let i = 0; i < size; i++) {
     if (!rim[i]) continue;
-    if (!solid(i) || far[i] <= NOISE) {
+    if (!solid(i) || far[i] <= TILE_NOISE_DISTANCE) {
       share[i] = 0;
       continue;
     }
     const [x, y] = [i % width, Math.floor(i / width)];
     let ink = far[i];
-    for (let ny = Math.max(0, y - REACH); ny <= Math.min(height - 1, y + REACH); ny++) {
-      for (let nx = Math.max(0, x - REACH); nx <= Math.min(width - 1, x + REACH); nx++) {
+    for (let ny = Math.max(0, y - INK_SEARCH_RADIUS); ny <= Math.min(height - 1, y + INK_SEARCH_RADIUS); ny++) {
+      for (let nx = Math.max(0, x - INK_SEARCH_RADIUS); nx <= Math.min(width - 1, x + INK_SEARCH_RADIUS); nx++) {
         if (solid(ny * width + nx)) ink = Math.max(ink, far[ny * width + nx]);
       }
     }
-    // A pale smudge with no ink near it is the tile's own unevenness.
-    share[i] = ink < PALE ? 0 : far[i] / ink;
+    const paleSmudgeWithNoInkNear = ink < MORE_TILE_THAN_INK_DISTANCE;
+    share[i] = paleSmudgeWithNoInkNear ? 0 : far[i] / ink;
   }
   return { tile, share };
 }
 
-/**
- * Draw the social card. Everything on it is the repo's own: the ground and
- * the text colours are the glass's tokens, the lobster and its star are the
- * logo drawing at its own size, lifted off its tile, and the words are the
- * masks in art/card (drawn in the glass's type by art/card-text.py). Same
- * inputs, same picture: no fonts, no network and no drawing tool are needed
- * at build time.
- */
 export function socialCard({ css, logo, tagline, name }) {
   const { width, height } = CARD;
   const [bg, fg, dim] = ['bg', 'fg', 'dim'].map((token) => glassColor(css, token));
   const rgb = Buffer.alloc(width * height * 3);
   for (let i = 0; i < width * height; i++) rgb.set(bg, i * 3);
-  // Words: a mask says how much ink each pixel has; the colour is the glass's.
   const words = (mask, left, top, color) => {
     for (let y = 0; y < mask.height; y++) {
       for (let x = 0; x < mask.width; x++) {
@@ -409,7 +330,6 @@ export function socialCard({ css, logo, tagline, name }) {
     }
   };
 
-  // The drawing, and the box its ink fills.
   const { tile, share } = liftFromTile(logo);
   const box = { left: logo.width, top: logo.height, right: 0, bottom: 0 };
   for (let i = 0; i < share.length; i++) {
@@ -423,11 +343,11 @@ export function socialCard({ css, logo, tagline, name }) {
     });
   }
   const art = { width: box.right - box.left + 1, height: box.bottom - box.top + 1 };
-  const text = { height: name.height + 34 + tagline.height, width: Math.max(name.width, tagline.width) };
-  const gap = 76;
-  const left = Math.round((width - (art.width + gap + text.width)) / 2);
+  const nameToTaglineGap = 34;
+  const artToTextGap = 76;
+  const text = { height: name.height + nameToTaglineGap + tagline.height, width: Math.max(name.width, tagline.width) };
+  const left = Math.round((width - (art.width + artToTextGap + text.width)) / 2);
   const top = Math.round((height - art.height) / 2);
-  // A pixel of the logo is ink over tile. Take the tile's part out and put the ground's in.
   for (let y = 0; y < art.height; y++) {
     for (let x = 0; x < art.width; x++) {
       const i = (box.top + y) * logo.width + box.left + x;
@@ -438,22 +358,15 @@ export function socialCard({ css, logo, tagline, name }) {
       }
     }
   }
-  const textLeft = left + art.width + gap;
+  const textLeft = left + art.width + artToTextGap;
   const textTop = Math.round((height - text.height) / 2);
   words(name, textLeft, textTop, dim);
-  words(tagline, textLeft, textTop + name.height + 34, fg);
+  words(tagline, textLeft, textTop + name.height + nameToTaglineGap, fg);
   return { png: pngEncode(width, height, rgb), art: { left: left - box.left, top: top - box.top } };
 }
 
 const attr = (text) => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
-/**
- * What a search engine, an answer engine or a link preview reads, and a
- * visitor never sees: the social card, the structured data, and pointers to
- * the setup guide and llms.txt. Every statement here is already on the page
- * or in the repo. Addresses that need the site's own address are left out
- * until `base` is known, so the build never emits a wrong one.
- */
 export function headMeta({ title, description, base, image = CARD }) {
   const card = Boolean(base);
   const tags = [
@@ -505,18 +418,16 @@ export function headMeta({ title, description, base, image = CARD }) {
   return [...tags, `<script type="application/ld+json">${data}</script>`].join('\n');
 }
 
-/** robots.txt: everything may be crawled; the sitemap is named once the site has an address. */
 export function robotsTxt(base) {
   return `User-agent: *\nAllow: /\n${base ? `\nSitemap: ${base}/sitemap.xml\n` : ''}`;
 }
 
-/** sitemap.xml: the page, llms.txt and the setup guide. */
 export function sitemapXml(base) {
   const urls = ['', 'llms.txt', 'setup.md'].map((p) => `  <url><loc>${attr(`${base}/${p}`)}</loc></url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
 }
 
-function inline(page, tag, content) {
+function replaceTheOneTag(page, tag, content) {
   const at = page.indexOf(tag);
   if (at < 0 || page.indexOf(tag, at + 1) >= 0) throw new Error(`index.html must contain ${tag} exactly once`);
   return page.slice(0, at) + content + page.slice(at + tag.length);
@@ -524,8 +435,7 @@ function inline(page, tag, content) {
 
 export async function buildSite({ wharf = false, minify = true, outDir = path.join(site, 'dist'), write = true, siteUrl } = {}) {
   const base = siteBase(siteUrl);
-  // Line endings are the checkout's (CRLF on Windows); the page is the same bytes everywhere.
-  const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+  const readWithLfEndings = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
   const js = await esbuild.build({
     entryPoints: [path.join(site, 'src', 'main.ts')],
     bundle: true,
@@ -537,18 +447,17 @@ export async function buildSite({ wharf = false, minify = true, outDir = path.jo
     write: false,
     logLevel: 'silent',
   });
-  const sheet = `${pickRules(read(glassCss), GLASS_RULES)}\n${read(path.join(site, 'site.css'))}`;
+  const sheet = `${pickRules(readWithLfEndings(glassCss), GLASS_RULES)}\n${readWithLfEndings(path.join(site, 'site.css'))}`;
   const css = await esbuild.transform(sheet, { loader: 'css', minify, legalComments: 'none' });
   const assets = path.join(site, 'assets');
-  let page = holdWharf(read(path.join(site, 'index.html')), wharf);
-  page = includePartials(page, (file) => read(path.join(site, file)));
-  page = inlineIcons(page, (name) => read(path.join(site, 'icons', `${name}.svg`)));
+  let page = holdWharf(readWithLfEndings(path.join(site, 'index.html')), wharf);
+  page = includePartials(page, (file) => readWithLfEndings(path.join(site, file)));
+  page = inlineIcons(page, (name) => readWithLfEndings(path.join(site, 'icons', `${name}.svg`)));
   page = page.replace(/[ \t]*<!-- scripts\/build-site\.mjs[^>]*-->\n/g, '');
   const art = expandArt(page, (f) => webpSize(fs.readFileSync(path.join(assets, f))));
-  page = inline(art.html, CSS_TAG, `<style>${css.code.trimEnd().replace(/<\/(style)/gi, '<\\/$1')}</style>`);
-  page = inline(page, JS_TAG, `<script>${js.outputFiles[0].text.trimEnd().replace(/<\/(script)/gi, '<\\/$1')}</script>`);
+  page = replaceTheOneTag(art.html, CSS_TAG, `<style>${css.code.trimEnd().replace(/<\/(style)/gi, '<\\/$1')}</style>`);
+  page = replaceTheOneTag(page, JS_TAG, `<script>${js.outputFiles[0].text.trimEnd().replace(/<\/(script)/gi, '<\\/$1')}</script>`);
 
-  // What machines read. The title and the description are the page's own, so they are said once.
   const title = page.match(/<title>([^<]*)<\/title>/)?.[1];
   const description = page.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1];
   if (!title || !description) throw new Error('index.html must have a <title> and a meta description');
@@ -558,25 +467,24 @@ export async function buildSite({ wharf = false, minify = true, outDir = path.jo
       .replace(/&quot;/g, '"')
       .replace(/&lt;/g, '<')
       .replace(/&amp;/g, '&');
-  page = inline(page, META_TAG, headMeta({ title: unescape(title), description: unescape(description), base }));
+  page = replaceTheOneTag(page, META_TAG, headMeta({ title: unescape(title), description: unescape(description), base }));
   const png = (...parts) => pngDecode(fs.readFileSync(path.join(root, ...parts)));
   const card = socialCard({
-    css: read(glassCss),
+    css: readWithLfEndings(glassCss),
     logo: png(...LOGO),
     tagline: png('apps', 'site', 'art', 'card', 'tagline.png'),
     name: png('apps', 'site', 'art', 'card', 'name.png'),
   });
-  // Files served beside the page. In llms.txt, {{site}} stands before each address on this site.
   const beside = [
-    { name: 'llms.txt', text: read(path.join(site, 'llms.txt')).replaceAll('{{site}}', base ? `${base}/` : '') },
-    { name: 'setup.md', text: read(path.join(site, 'setup.md')) },
+    { name: 'llms.txt', text: readWithLfEndings(path.join(site, 'llms.txt')).replaceAll('{{site}}', base ? `${base}/` : '') },
+    { name: 'setup.md', text: readWithLfEndings(path.join(site, 'setup.md')) },
     { name: 'robots.txt', text: robotsTxt(base) },
     ...(base ? [{ name: 'sitemap.xml', text: sitemapXml(base) }] : []),
   ];
 
   const sources = [
     ...art.used.map((name) => [name, path.join(assets, name)]),
-    ...Object.entries(SHARED).map(([name, parts]) => [name, path.join(root, ...parts)]),
+    ...Object.entries(SHARED_FROM_ELSEWHERE_IN_REPO).map(([name, parts]) => [name, path.join(root, ...parts)]),
   ];
   const files = sources.map(([name, from]) => ({ name, from, bytes: fs.statSync(from).size }));
   if (write) {
@@ -599,7 +507,6 @@ const TYPES = {
   '.xml': 'application/xml; charset=utf-8',
 };
 
-/** Serve the built page on loopback for a local look. Not a production server. */
 function serve(outDir, port) {
   const server = http.createServer((req, res) => {
     const rel = decodeURIComponent((req.url ?? '/').split('?')[0]);
@@ -646,7 +553,6 @@ if (isMain) {
       clearTimeout(timer);
       timer = setTimeout(once, 50);
     };
-    // Watch the folder, not each file: an editor that saves by replacing a file would otherwise slip the watch.
     fs.watch(site, { recursive: true }, (_, file) => {
       if (file && !String(file).startsWith('dist')) rebuild();
     });

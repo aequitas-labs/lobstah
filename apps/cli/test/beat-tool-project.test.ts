@@ -6,8 +6,6 @@ import { ensureLayout, signOnTrap, toolProjectEnv } from '@lobstah/core';
 import { runBeat } from '../src/beat.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// The post-tool hook records the project a trap's own ume calls set inline,
-// so the daemon's wait for that session reads the same project.
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-beat-project-'));

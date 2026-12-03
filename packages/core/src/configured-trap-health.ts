@@ -5,7 +5,6 @@ import { lobstahHome } from './paths.js';
 import { postNotice } from './notices.js';
 import type { Config } from './config.js';
 
-/** Missing profiles retain their identities and catches; one notice marks each removal epoch. */
 export function reconcileConfiguredProfiles(config: Pick<Config, 'traps'>): void {
   for (const slot of configuredTrapSlots()) {
     const marker = path.join(lobstahHome(), 'configured-traps', `${slot.trapId}.missing`);

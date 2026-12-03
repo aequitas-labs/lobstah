@@ -7,13 +7,6 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom, GlassDomOptions } from './glass-dom.js';
 import { NOW, acceptanceFleet, ago, everyAttentionFleet, repoFilterFleet } from './fixtures/glass-snapshots.js';
 
-/**
- * Bare URLs in the glass's free text become links: one helper
- * (glass-links.ts) finds them for the markdown parser and for plain text in
- * both glasses, and the pages render them as `<a target="_blank"
- * rel="noopener noreferrer">` around text nodes, never as markup.
- */
-
 const url = (u: string) => ({ url: u });
 
 describe('glass links: what is a URL', () => {
@@ -193,7 +186,6 @@ function linkFleet(): GlassSnapshot {
 
 describe('glass links: the local glass', () => {
   it('a dispatch note links its URL as text, never markup, and the click stays off the row', async () => {
-    // The note is in the Dispatches table and the dispatch's modal; a dispatch card leaves it out.
     const g = await page(linkFleet(), { prefs: { view: 'table' }, hash: '#dispatches' });
     const host = g.$$('#dispatches tr').find((r) => r.textContent?.includes('cccccccc'))!;
     expect(links(host)).toEqual([['#pr/pr%3Aacme%2Fweb%2343', PR, null, null]]);
@@ -331,7 +323,6 @@ describe('glass links: leaving the glass', () => {
 
   it('marks no link whose label already shows ↗, though it still opens in a new tab', async () => {
     const g = await page(repoFilterFleet(), { hash: '#prs', prefs: { view: 'cards' } });
-    // A PR card's Open is its ↗ icon alone, named Open.
     const open = g.$$('#prs a').find((a) => a.getAttribute('aria-label') === 'Open' && !!a.querySelector('svg.openicon'));
     expect(open, 'a PR card has the Open icon').toBeTruthy();
     expect(open!.getAttribute('target')).toBe('_blank');

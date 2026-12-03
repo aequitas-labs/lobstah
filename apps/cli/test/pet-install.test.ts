@@ -31,7 +31,6 @@ afterEach(() => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** A build that writes a fake binary with the given contents, as SwiftPM would. */
 function buildWriting(contents: string): (sources: string) => PetBuild {
   return () => {
     const binary = path.join(home, 'pet', 'build', 'release', 'LobstahPet');
@@ -144,7 +143,6 @@ describe('daemon start: refresh a stale pet', () => {
     const opts = { platform: 'darwin' as const, sources: '/pkg/pet', plist, spawnInstall: (log: string) => logs.push(log) };
     expect(refreshStalePet(opts)).toEqual({ from: '0.8.0', to: lobstahVersion() });
     expect(logs).toEqual([path.join(home, 'logs', 'pet-install.log')]);
-    // A failed rebuild leaves the stamp stale; the next restart doesn't try again.
     expect(refreshStalePet(opts)).toBeUndefined();
     expect(logs).toHaveLength(1);
   });

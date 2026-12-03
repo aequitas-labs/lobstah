@@ -328,7 +328,6 @@ import { pluginBehindLine } from './plugin-version.js';
 import { detectHarness } from './harness-detect.js';
 import { alreadyArmed, armWatcher, awaitWatcher, liveWatcher, processGone, sessionWatcher, stopWatcher } from './watchers.js';
 
-/** The one trap on this session, for a stow that names none. Several would mean guessing which to sign off. */
 function soleTrapForStow(sessionId: string, quiet: boolean): string | undefined {
   const manned = listTraps().filter((t) => t.sessionId === sessionId);
   if (manned.length < 2) return manned[0]?.trapId;
@@ -626,17 +625,10 @@ or note text), so a literal "--session" can still be sent.
 Session id (--session verbs): the flag wins, then hook stdin, then
 $CLAUDE_CODE_SESSION_ID — inside Claude Code no flag is needed.`;
 
-/**
- * The calling session: `--session`, else hook stdin (only for verbs that
- * are also hook entry points — `withStdin`), else the harness env. See
- * resolveSessionId for the precedence contract.
- */
 function callerSession(flag: string | undefined, withStdin = false): ResolvedSession | undefined {
   return resolveSessionId({ flag, stdin: withStdin ? () => readHookStdin()?.session_id : undefined });
 }
 
-/** The strict helm rule, with the caller's discovered identity in the refusal. */
-/** A roster profile as `harness=codex model=… terminal=iTerm2 effort=high`. */
 function profileText(profile: ReturnType<typeof listRoster>[number]['profile']): string {
   if (!profile) return '';
   return [
@@ -655,11 +647,6 @@ function gateHelm(who: ResolvedSession | undefined, grounds?: string): void {
   if (refusal) throw new Error(explainRefusal(refusal, who));
 }
 
-/**
- * The conversation `dispatch --thread` or `send --thread` links its work to,
- * checked before anything is queued or sent: the claimed helm's own, open or
- * tracking. Undefined without --thread.
- */
 function threadForLink(thread: string | undefined, who: ResolvedSession | undefined, groundsFlag: string | undefined): string | undefined {
   if (thread === undefined) return undefined;
   const cfg = loadConfig();
@@ -669,7 +656,6 @@ function threadForLink(thread: string | undefined, who: ResolvedSession | undefi
   catch (error) { if (error instanceof ThreadError) throw new UsageError(error.message); throw error; }
 }
 
-/** Link a dispatch to the conversation `threadForLink` checked; the work is already under way, so a late refusal only warns. */
 function linkDispatchToThread(thread: string | undefined, dispatch: string, brief: string | undefined): void {
   if (thread === undefined) return;
   try {
@@ -681,7 +667,6 @@ function linkDispatchToThread(thread: string | undefined, dispatch: string, brie
   }
 }
 
-/** The arm-block tail: the hook already waited for a watcher that was still starting. */
 function armGraceNote(graceSecs: number): string {
   return `(No watcher registered within ${graceSecs}s of this stop; one started in the last few seconds would have been accepted.)`;
 }
@@ -690,11 +675,6 @@ function hookParkMode(configured: 'arm' | 'block' | undefined, harness?: string)
   return configured ?? (harness === 'claude' || (!harness && !!process.env.CLAUDE_CODE_SESSION_ID) ? 'arm' : 'block');
 }
 
-// Inline watch cadence when no pick process is stamping checks is
-// [pickup].pollSecs, the same as pick's (pollSecs()). Whoever polls first
-// stamps lastCheckedAt, so the two never double-poll a watch inside one window.
-
-/** Record that this session applied its sign-on title; sign-on is complete. */
 function confirmTitle(sessionFlag: string | undefined): void {
   const who = callerSession(sessionFlag);
   const trapId = trapIdAbove(process.cwd()) ?? (who ? trapBySession(who.id)?.trapId : undefined);
@@ -703,7 +683,6 @@ function confirmTitle(sessionFlag: string | undefined): void {
   console.log(toonKV({ trap: trapLabel(reg), title: reg.titleSet, signOn: 'complete' }));
 }
 
-/** A trap request as a man wait event: its id, repo, and harness. */
 function trapRequestFields(n: Notice): Record<string, string> | undefined {
   const r = n.kind === 'trap-request' && n.refId ? readRequest(n.refId) : undefined;
   return r?.kind === 'trap-request'
@@ -722,7 +701,6 @@ function emitNotices(notices: Notice[], sessionId?: string): void {
       if (item?.state === 'open') console.log(toonKV({ event: 'thread', id: item.id, grounds: item.grounds, kind: item.kind, title: item.title, ...(item.relay ? { via: 'slack' } : {}), text: n.text }));
       continue;
     }
-    // A decision answer is an event with its request's payload.
     const answer = n.kind === 'decision-answer' && n.refId ? readRequest(n.refId) : undefined;
     if (answer) console.log(toonKV(decisionEventFields(answer)));
     else console.log(toonKV(trapRequestFields(n) ?? { notice: n.kind, ...(n.refId ? { ref: n.refId } : {}), ...(n.url ? { url: n.url } : {}), text: n.text }));
@@ -744,7 +722,6 @@ function emitReplies(replies: ReplyEvent[], sessionId?: string): void {
   );
 }
 
-/** A haul line for a notice; requests carry their own payload and remedy. */
 function noticeLine(n: Notice, prefix = 'notice '): string {
   if (n.kind === 'thread-stale') {
     const fields = staleThreadNoticeFields(n);
@@ -770,12 +747,10 @@ function stopAttentionLine(event: StopAttention, now = Date.now()): string {
   return `- ${entry.verb} ${id}${entry.note ? ` — ${entry.note}` : ''}`;
 }
 
-/** A haul line for a send's answer. */
 function replyLine(r: ReplyEvent): string {
   return `- reply ${r.id} (${r.entry.verb})${r.entry.note ? ` — ${r.entry.note}` : ''} · sent: ${r.sent}`;
 }
 
-/** A haul standing item for a send still waiting on its reply. */
 function sentLine(e: SentExpectation, now = Date.now()): string {
   return `- sent · ${e.dispatchId} · ${e.line} · ${ageLabel(now - (Date.parse(e.sentAt) || now))}`;
 }
@@ -809,13 +784,11 @@ function findLane(id: string): Lane {
   throw new Error(`unknown dispatch ${id}`);
 }
 
-/** Queued bait can still wake the helm when a trap or daemon claims it. */
 function anythingInFlight(): boolean {
   const dispatches = (['work', 'chore'] as Lane[]).some((lane) => {
     const dirs = laneDirs(lane);
     return [dirs.queue, dirs.active].some((dir) => fs.readdirSync(dir).some((file) => !file.startsWith('.')));
   });
-  // A session-owned watch can be the only work left to wake the helm.
   return dispatches || listWatches().some((watch) => watch.owner === 'man');
 }
 
@@ -828,14 +801,11 @@ function inheritedAttachments(id: string | undefined): Descriptor['attachments']
   return undefined;
 }
 
-/** What `dispatch` prints for non-helm work with no --for, --trap-any or --pool, so a headless run is never a surprise. */
+const USAGE_MISTAKE_EXIT_CODE = 2;
+const MAN_WAIT_TIMEOUT_EXIT_CODE = 3;
+
 const UNADDRESSED_DELIVERY = 'unaddressed: a headless worker or any free trap may take it; --trap-any keeps it in traps';
 
-/**
- * What happens next to trap-bound work, from the daemon's own selection: a
- * free trap takes it, a stowed or new trap starts for it, or it waits at the
- * repo's traps cap (and says why).
- */
 function trapAnyOutlook(cfg: Config, repo: string, harness: string | undefined): { trap: string } {
   const choice = selectRepoTrap(cfg, repo, harness);
   if (choice.action === 'reuse') return { trap: `${trapLabel(choice.registration)} is free and takes it` };
@@ -850,7 +820,6 @@ interface ChainMember {
   bucket: 'queue' | 'active' | 'done';
 }
 
-/** Resolve both directions of a follow-up chain, including queued children. */
 function dispatchChain(target: string): ChainMember[] {
   const members = new Map<string, ChainMember>();
   for (const lane of ['work', 'chore'] as Lane[]) {
@@ -879,7 +848,6 @@ function dispatchChain(target: string): ChainMember[] {
     .sort((a, b) => (a.descriptor.queuedAt ?? '').localeCompare(b.descriptor.queuedAt ?? '') || a.id.localeCompare(b.id));
 }
 
-/** An active record only steers a worker while its runner or trap is live. */
 function liveChainMember(member: ChainMember): boolean {
   if (member.bucket !== 'active') return false;
   const lastVerb = readStatusLog(member.id, member.lane).at(-1)?.verb;
@@ -891,7 +859,6 @@ function liveChainMember(member: ChainMember): boolean {
     const reg = readTrap(claim.by.slice('wt:'.length));
     return reg?.claimed === member.id && Date.now() - (Date.parse(reg.heartbeatAt) || 0) < loadConfig().soak.ttlSecs * 1000;
   }
-  // Parked on `paused`: no runner, but a message wakes it into its session.
   if (isParked(member.id, member.lane)) return true;
   try {
     const runner = JSON.parse(fs.readFileSync(path.join(dir, 'runner.json'), 'utf8')) as { pid: number; processStartTime?: string };
@@ -938,11 +905,6 @@ function rowsFor(lane: Lane, bucket: 'queue' | 'active' | 'done'): Array<Record<
   });
 }
 
-/**
- * The trap a dispatch names — the one that claimed it, ran it, or is
- * addressed by it — as `crisp-heron (wt:68c5da5f)`, or `wt:<id>` when no
- * name is known. Empty for headless work.
- */
 function dispatchTrap(id: string, lane: Lane, names: (trapId: string) => string | undefined): { trap?: string } {
   const claimedBy = (bucket: 'active' | 'done'): unknown => {
     try {
@@ -957,7 +919,6 @@ function dispatchTrap(id: string, lane: Lane, names: (trapId: string) => string 
   return address ? { trap: trapAddressText(address, 'label', names) } : {};
 }
 
-/** Activity past the wedge threshold shows stale. */
 function wedgeSecs(): number {
   try {
     return loadConfig().limits.wedgeThresholdSecs;
@@ -966,14 +927,6 @@ function wedgeSecs(): number {
   }
 }
 
-/**
- * `lobstah hook <event>`: the command each plugin hook runs. Each detects
- * the session's role (helm, trap, or neither) as the older command does:
- * Stop parks a trap or the helm, SessionEnd stows a trap, PostToolUse beats
- * a trap, and each is inert for a session with neither role. SessionStart
- * announces the session id to every session: a Codex session learns its id
- * only from it.
- */
 const HOOK_COMMANDS: Record<string, string[]> = {
   'session-start': ['man', 'brief'],
   stop: ['man', 'haul'],
@@ -985,32 +938,22 @@ async function mainCli(): Promise<void> {
   const { wharfHook } = await import('./wharf-commands.js');
   if (await wharfHook(cmd, args)) return;
   if (cmd === 'hook' && args[0] === 'user-prompt-submit') {
-    // A new user turn resumes a trap; the helm gets its non-blocking reminder.
     try {
       const hook = readHookStdin();
       const trap = hook?.session_id ? trapBySession(hook.session_id) : undefined;
-      // A finished background task's notification (the quiet `man wait` or
-      // `soak --wait` itself) is a turn, but no person wrote it.
-      const person = !injectedPrompt(hook?.prompt);
-      // A person's prompt resets the quiet-waiter backoff; a notification does not.
-      if (hook?.session_id && (trap || helmOf(hook.session_id)) && person) resetWaitBackoff(hook.session_id);
-      // Every turn, injected or typed, ends a trap's idleness and earns its own correction.
+      const typedByPerson = !injectedPrompt(hook?.prompt);
+      if (hook?.session_id && (trap || helmOf(hook.session_id)) && typedByPerson) resetWaitBackoff(hook.session_id);
       if (trap) resumeTrapTurn(trap, true);
       if (hook?.session_id && !trapBySession(hook.session_id) && helmOf(hook.session_id)) {
         const { dailyGoalsContext } = await import('./goals.js');
         const helm = helmOf(hook.session_id)!;
-        // The day's goals prompt waits for the person's first message: a
-        // notification neither gets it nor uses up the day's claim.
-        const daily = person ? dailyGoalsContext(helm.grounds, loadConfig()) : undefined;
+        const daily = typedByPerson ? dailyGoalsContext(helm.grounds, loadConfig()) : undefined;
         const chatChange = consumeHelmChatChange(helm.grounds);
         console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: [HELM_REMINDER, chatChange === 'full' ? 'Helm chat: full.' : '', helmChatRule(helm.grounds), daily].filter(Boolean).join('\n') } }));
       }
-    } catch { /* a reminder never breaks the user's turn */ }
+    } catch { }
     return;
   }
-  // The grant hooks: the Claude Code mod's question, PermissionRequest, and
-  // PermissionDenied, which files a helm's refused command as a card. Before
-  // any layout or parsing work; they never fail, and an error means no grant.
   if (cmd === 'hook' && (args[0] === 'grant-check' || args[0] === 'permission-request' || args[0] === 'pre-tool-use' || args[0] === 'permission-denied')) {
     const { grantCheckHook, permissionDeniedHook, permissionRequestHook } = await import('./grants-cli.js');
     if (args[0] === 'grant-check') grantCheckHook();
@@ -1018,28 +961,19 @@ async function mainCli(): Promise<void> {
     else permissionRequestHook(args[0] === 'pre-tool-use', args.includes('codex') ? 'codex' : 'claude');
     return;
   }
-  // `trap grant|grants|revoke` are the long names of `grant|grants|revoke`.
   if (cmd === 'trap' && (args[0] === 'grant' || args[0] === 'grants' || args[0] === 'revoke')) [cmd, ...args] = args as [string, ...string[]];
-  // The post-tool hook: before any layout or parsing work, and it never
-  // fails. Errors go to the log; the exit code is always 0.
   if ((cmd === 'soak' && args[0] === 'beat') || (cmd === 'hook' && args[0] === 'post-tool-use')) {
     runBeat();
     return;
   }
-  // The role-neutral hook entry points each run what the older hook command
-  // runs; those older commands stay as aliases for installed plugins.
   if (cmd === 'hook' && args[0] !== undefined && HOOK_COMMANDS[args[0]]) [cmd, ...args] = [...HOOK_COMMANDS[args[0]]!, ...args.slice(1)];
   const ALIASES: Record<string, string> = { set: 'dispatch', buoys: 'ls', buoy: 'status' };
   cmd = cmd !== undefined ? (ALIASES[cmd] ?? cmd) : cmd;
-  // Lobstah man (orchestrator) commands live under their own namespace;
-  // bare `lobstah man` prints the lobstah man's manual.
   if (cmd === 'man') {
     cmd = args.length > 0 && args[0] !== '--help' ? `man:${args[0]}` : 'man:manual';
     args = args.slice(1);
   }
   ensureLayout();
-  // Telemetry's first-run notice (once, interactive runs only, on stderr) and
-  // the record of an environment off switch for the daemon. Never throws.
   if (cmd !== '__runner') {
     telemetryCliRun({
       interactive: !!process.stdout.isTTY && !!process.stderr.isTTY,
@@ -1048,11 +982,6 @@ async function mainCli(): Promise<void> {
     });
   }
 
-  // The one parsing step (axi.md P6/P10): registered flags are honored in
-  // any position, unknown flags and subverbs fail loudly with the usage card
-  // (exit 2), and `--help` prints it. What remains are the positionals; after
-  // a `--` terminator every token is positional, so message and note text can
-  // still carry a literal flag.
   let pos: string[] = args;
   let flags = new Map<string, FlagValue>();
   if (cmd !== undefined) {
@@ -1064,7 +993,6 @@ async function mainCli(): Promise<void> {
     if (parsed?.error) throw new UsageError(`${parsed.error}\n\n${usageFor(cmd)!}`);
     if (parsed) ({ positionals: pos, flags } = parsed);
   }
-  /** A value flag's value, wherever it appeared. */
   const opt = (flag: string): string | undefined => {
     const v = flags.get(flag);
     return typeof v === 'string' ? v : undefined;
@@ -1092,7 +1020,6 @@ async function mainCli(): Promise<void> {
       throw err;
     }
   };
-  /** The one dispatch creation path, shared by `dispatch` and waking `send`. */
   const startDispatch = (d: Descriptor, lane: Lane, files: string[], session?: ResolvedSession): string[] => {
     const warnings: string[] = [];
     let address = d.for;
@@ -1195,7 +1122,6 @@ async function mainCli(): Promise<void> {
       break;
     }
     case 'trap': {
-      // `trap title-set` is the older name of `soak title-set`.
       if (pos[0] === 'title-set') {
         confirmTitle(opt('--session'));
         break;
@@ -1343,14 +1269,12 @@ async function mainCli(): Promise<void> {
         for: opt('--for'),
         ...(poolName !== undefined ? { pool: poolName } : {}),
       };
-      // --pr: the dispatch works on this existing PR. The runner opens no PR of its own.
       const prTarget = opt('--pr');
       if (prTarget !== undefined) d.pr = resolvePrTarget(repo, prTarget);
       const lane: Lane = has('--chore') ? 'chore' : 'work';
       const caller = callerSession(opt('--session'));
       const callerHelm = caller?.id ? helmOf(caller.id) : undefined;
       if (has('--headless')) d.headless = true;
-      // The helm's unaddressed work goes to traps; headless is for one-offs it asks for.
       const helmDefault = callerHelm !== undefined && !d.headless && d.for === undefined && poolName === undefined && callerHelm.repos.includes(repo) && loadConfig().repos[repo] !== undefined;
       if (has('--trap-any') || helmDefault) {
         gateHelm(caller);
@@ -1432,7 +1356,6 @@ async function mainCli(): Promise<void> {
       const claimedAt = claim?.at;
       const limited = dispatchUsageLimit(id, lane);
       const state = limited ? 'limited' : displayState({ log, lastEventAt: lastEventAt(id, lane), queued: since !== undefined, claimedAt });
-      // Activity only while the dispatch is live: a finished one did its last thing.
       const live = fs.existsSync(path.join(laneDirs(lane).active, id));
       const activity = live ? activityView(readActivity(id, lane), wedgeSecs()) : undefined;
       const progress = live ? dispatchProgress().find((p) => p.id === id && p.lane === lane) : undefined;
@@ -1484,8 +1407,6 @@ async function mainCli(): Promise<void> {
       const lane = findLane(id);
       const file = eventsPath(id, lane);
       if (fs.existsSync(file)) {
-        // Truncate by default (axi.md P3) — a long-running dispatch's stream
-        // can be huge, and the reader is usually an agent on a token budget.
         const raw = fs.readFileSync(file, 'utf8');
         const lines = raw.split('\n').filter((l) => l.length > 0);
         const LIMIT = 50;
@@ -1515,14 +1436,9 @@ async function mainCli(): Promise<void> {
       break;
     }
     case 'send': {
-      // --session (anywhere) identifies the sender; the positionals after the
-      // target are the message.
       const [target, ...rest] = pos;
       if (!target || (rest.length === 0 && !has('--attach') && !has('--compact')))
         throw new Error('send requires a target (dispatch id, wt:<trap>, or session:<id>) and a message or --attach <file>');
-      // Sending is steering: with a helm claimed, only the helm steers — a
-      // worker processing untrusted content must not be able to instruct a
-      // sibling through our own delivery machinery.
       const cfgSend = loadConfig();
       const sender = callerSession(opt('--session'));
       const sid = sender?.id;
@@ -1530,7 +1446,6 @@ async function mainCli(): Promise<void> {
       const thread = threadForLink(opt('--thread'), sender, undefined);
       const noDispatchForThread = '--thread links a dispatch: this trap has none claimed. Send to the dispatch id instead';
       const claimedBrief = (id: string) => { try { return storedDescriptor(id, laneOf(id) ?? 'work')?.brief; } catch { return undefined; } };
-      // --for-decision: this send is what the helm did with a card's answer, so it acks that card once delivered.
       const forDecision = opt('--for-decision');
       if (forDecision !== undefined && decisionHandoff(forDecision)?.state !== 'answered')
         throw new UsageError(`${forDecision} has no answer awaiting your ack — \`lobstah man tend\` lists answered cards`);
@@ -1554,7 +1469,6 @@ async function mainCli(): Promise<void> {
           trapId = t.trapId;
         }
         const graceMs = cfgSend.soak.signOffGraceSecs * 1000;
-        // A trap that signed off moments ago (a restart) keeps its address for the grace.
         if (!trapId && !target.startsWith('session:')) {
           const v = target.replace(/^wt:/, '');
           const id = trapIdForName(v) ?? v;
@@ -1615,7 +1529,6 @@ async function mainCli(): Promise<void> {
           attachments,
         );
         console.log(`delivered: inbox of ${member.id}${member.bucket === 'queue' ? ' (queued)' : ''}`);
-        // A send to a finished dispatch joins the follow-up already started from it; name that id to wait on.
         if (member.id !== target) console.log(`joined: follow-up ${member.id} of ${target}`);
         if (member.bucket === 'queue') console.log(toonKV({ delivery: member.descriptor.for ?? member.descriptor.pool ?? 'unaddressed', queueReason: dispatchQueueReason(member.descriptor, member.lane) }));
         const expects = !has('--no-reply');
@@ -1638,8 +1551,6 @@ async function mainCli(): Promise<void> {
       try {
         claimedBy = (JSON.parse(fs.readFileSync(claimFile, 'utf8')) as { by?: string }).by;
       } catch {
-        // A trap receipt survives requeue. A later headless launch is the
-        // actual executor, not that earlier (possibly now busy) trap.
         const launched = Date.parse(originEvidence.worker?.observedAt ?? '') || 0;
         const delivered = Date.parse(originEvidence.deliveredAt ?? '') || 0;
         if (!originEvidence.worker || delivered > launched) claimedBy = originEvidence.deliveredTo;
@@ -1665,8 +1576,6 @@ async function mainCli(): Promise<void> {
       };
       const warnings = startDispatch(followUp, origin.lane, values('--attach'), sender);
       if (!has('--no-reply')) expectReply({ dispatchId: followUp.id, lane: origin.lane, from, text });
-      // A vanished worker's question is answered by this follow-up. Keep
-      // provenance in the old inbox so answeredAt clears the standing gate.
       if (lastVerb === 'needs-decision' || lastVerb === 'blocked') {
         sendMessage(origin.id, origin.lane, `[from ${from}]\n${text}`, from);
       }
@@ -1685,7 +1594,6 @@ async function mainCli(): Promise<void> {
       const lane = findLane(id);
       const note = rest.join(' ') || undefined;
       const askedWaiting = { waitingOn: opt('--waiting-on'), link: opt('--link'), until: opt('--until') };
-      // A trap doesn't park on its own PR's CI or review: that pause is recorded as done --pr, which frees the trap.
       const prDone = trapPrWaitAsDone(id, lane, asked, askedWaiting, values('--pr'));
       const verb = prDone ? 'done' : asked;
       const reportedPrs = prDone ? prDone.prs : values('--pr');
@@ -1700,9 +1608,6 @@ async function mainCli(): Promise<void> {
           throw new UsageError(`${err instanceof Error ? err.message : String(err)}\n\n${usageFor('report')!}`);
         }
       }
-      // A message that arrived while the worker worked is read before it may
-      // finish: done prints the unread messages, marks them read, and refuses.
-      // Nothing is written; the worker acts on them and reports done again.
       if (verb === 'done') {
         const unread = unhandled(id, lane);
         if (unread.length > 0) {
@@ -1725,7 +1630,6 @@ async function mainCli(): Promise<void> {
           if ('error' in draft) throw new Error(`not reported done: ${draft.error} Fix the review draft and report done again.`);
         }
       }
-      // A report page files before the status: a refused file changes nothing.
       const reportFile = opt('--report');
       const attachFiles = values('--attach');
       const attachDirs = values('--attach-dir');
@@ -1744,7 +1648,6 @@ async function mainCli(): Promise<void> {
           throw err;
         }
       }
-      // A permission request becomes a card with Allow once, Allow always and No.
       const permCommand = opt('--ask');
       const permPath = opt('--ask-path');
       if ((permCommand !== undefined || permPath !== undefined) && verb !== 'needs-decision')
@@ -1763,7 +1666,6 @@ async function mainCli(): Promise<void> {
           throw err;
         }
       }
-      // A trap's script for a run card is a proposal to the helm, never a card: stored by hash, named in the note.
       const runScript = opt('--run');
       let runNote = '';
       if (runScript !== undefined) {
@@ -1782,11 +1684,7 @@ async function mainCli(): Promise<void> {
       const asksPermission = permCommand !== undefined || permPath !== undefined;
       const entry = appendStatus(id, lane, verb, runNote ? `${note ?? ''}${runNote}`.trim() : note, undefined, saysWaiting ? waiting : undefined, true, asksPermission);
       if (prDone) console.log(`note: a trap doesn't park on its own PR; recorded done --pr ${prDone.prs.join(' --pr ')}. The PR's watch starts the next round on review feedback, a failing check or a merge.`);
-      // A PR-bound worker that could not push: mark its PR record and tell the helm.
       if (verb === 'failed') recordPushFailure(id, lane, note);
-      // A trap reports from its own checkout, or names its session from
-      // anywhere else (a primary checkout): keep its last commit as the
-      // ownership anchor for safe PR-watch repairs after the session moves on.
       if (verb === 'done' && !configuredReport) {
         const claim = readSessionClaim(id, lane);
         let ownCheckout = false;
@@ -1805,8 +1703,6 @@ async function mainCli(): Promise<void> {
             mergeEvidence(id, lane, { commits: [head.stdout.trim()], branch: branch.stdout.trim() });
         }
       }
-      // Each --pr, and the other PRs of a stack that holds one, belongs to
-      // this dispatch. The first reported PR stays its `prUrl`.
       let reportPrs: string[] = [];
       let discovery: ReturnType<typeof dispatchPrDiscovery> | undefined;
       if (prUrl) {
@@ -1825,12 +1721,6 @@ async function mainCli(): Promise<void> {
         try { await publishDispatchQuestions(id, lane); }
         catch (error) { console.log(`warning: PR question delivery will retry: ${error instanceof Error ? error.message : String(error)}`); }
       }
-      // A PR stays observed from the first report that names it: CI, review,
-      // and merge flow back through its pr: watch instead of lobstah going
-      // blind at "PR open". The watch is registered once per PR. A pause on
-      // the dispatch's own PR registers that PR's watch.
-      // A daemon repair is already bound to that PR's watch. Reporting the
-      // same URL must not register a replacement watch.
       const prWatches =
         verb !== 'failed' && prUrl && !noWatch && !storedDescriptor(id, lane)?.systemRepair
           ? reportPrs.map((u) => autoRegisterPrWatch(id, u)).filter((w): w is Watch => !!w)
@@ -1875,9 +1765,6 @@ async function mainCli(): Promise<void> {
           ...(filed ? { report: reportMarkdownPath(filed.key), reportKey: filed.key, reportTitle: filed.title } : {}),
         }),
       );
-      // Self-instructive next step, right where the reporter reads it: an
-      // instruction that lives only in session memory decays over a long
-      // thread; the one the command prints cannot.
       const soaked = readSessionClaim(id, lane)?.by.startsWith('wt:') ?? false;
       const next =
         verb === 'needs-decision' || verb === 'blocked'
@@ -1927,8 +1814,6 @@ async function mainCli(): Promise<void> {
             `or pass --force after cancelling.`,
         );
       }
-      // The session's own harness (evidence, else the claiming trap, else the
-      // id's UUID version, else the descriptor) — never guess from the ask.
       const { harness = 'claude', sessionId } = resolveSessionHarness(id, loadConfig(), lane);
       if (!sessionId) throw new Error(`${id} has no recorded harness session to attach to`);
       if (!has('--print')) {
@@ -1945,7 +1830,6 @@ async function mainCli(): Promise<void> {
       }
       const worktree = dispatchWorktree(id, lane).path;
       const cwd = fs.existsSync(worktree) ? worktree : process.cwd();
-      // codex may exist only as the SDK's vendored CLI, never on PATH.
       const invocation = harness === 'codex' ? codexInvocation(['resume', sessionId]) : { file: 'claude', argv: ['--resume', sessionId] };
       if (!invocation) throw new Error('no codex CLI found — neither on PATH nor vendored by @openai/codex-sdk');
       if (has('--print')) {
@@ -1959,7 +1843,6 @@ async function mainCli(): Promise<void> {
     case 'swap': {
       const id = pos[0];
       if (!id) throw new Error('swap requires a dispatch id');
-      // Swapping is steering — the claimed helm's alone.
       {
         gateHelm(callerSession(opt('--session')));
       }
@@ -1976,8 +1859,6 @@ async function mainCli(): Promise<void> {
 
       const descFile = path.join(activeDir, 'descriptor.json');
       const descriptor = JSON.parse(fs.readFileSync(descFile, 'utf8')) as Descriptor;
-      // The session's real harness, not the descriptor's ask — a trap-claimed
-      // or follow-up dispatch may be running on something else.
       const fromHarness = resolveSessionHarness(id, loadConfig(), lane).harness ?? descriptor.harness ?? 'default';
       for (const key of ['harness', 'model', 'effort'] as const) {
         const v = opt(`--${key}`);
@@ -1987,13 +1868,9 @@ async function mainCli(): Promise<void> {
       if (opt('--model')) descriptor.modelExplicit = true;
       fs.writeFileSync(descFile, JSON.stringify(descriptor, null, 2));
 
-      // Progress note: the conversation cannot cross harnesses, so the next
-      // incarnation gets brief + committed state + working-tree status.
       const worktree = dispatchWorktree(id, lane).path;
       fs.writeFileSync(path.join(activeDir, 'handoff'), handoffNote(fromHarness, worktreeProgress(worktree)));
 
-      // Kill the old incarnation and clear runner state; the daemon observes
-      // an unclaimed active dispatch and spawns fresh with the handoff note.
       const runnerFile = path.join(activeDir, 'runner.json');
       if (fs.existsSync(runnerFile)) {
         const runner = JSON.parse(fs.readFileSync(runnerFile, 'utf8')) as { pid: number; processStartTime?: string };
@@ -2154,8 +2031,6 @@ async function mainCli(): Promise<void> {
       break;
     }
     case 'todo': {
-      // The helm's own todo list, per grounds. A trap gets none; with a
-      // claimed helm, only that helm writes it.
       const verb = pos[0] ?? 'ls';
       const caller = callerSession(opt('--session'));
       if (caller?.id !== undefined && trapBySession(caller.id)) throw new Error('todos are the helm\'s alone — a trap keeps none. Report to the helm instead.');
@@ -2353,13 +2228,11 @@ async function mainCli(): Promise<void> {
       }
       const caller = callerSession(opt('--session'));
       let groundsName = opt('--grounds');
-      // Framing a question for the human is steering: the claimed helm's alone.
       gateHelm(caller, groundsName);
       const withdraw = opt('--withdraw');
       if (withdraw !== undefined) {
         if (pos.length > 0 || opt('--title') !== undefined) throw new UsageError(`--withdraw takes only a decision key\n\n${usageFor('man:ask')!}`);
         try {
-          // An answered card awaiting the helm has nothing left to withdraw: withdrawing it acks the answer.
           if (decisionHandoff(withdraw)?.state === 'answered') {
             const ack = ackDecision(withdraw, { note: 'Withdrawn', by: 'withdraw' });
             console.log(toonKV({ key: withdraw, withdrawn: true, acked: ack.ackedAt }));
@@ -2385,7 +2258,6 @@ async function mainCli(): Promise<void> {
       if (runScript !== undefined) {
         try {
           const prepared = prepareRunCard({ scriptFile: runScript, inputs: values('--input'), cwd: opt('--cwd'), timeout: opt('--timeout'), output: opt('--output'), interactive: has('--interactive') });
-          // A trap's proposal for this dispatch, posted unchanged: the card names the trap.
           const proposal = dispatch !== undefined ? findRunProposal(dispatch, prepared.card.scriptSha256) : undefined;
           run = proposal?.trap ? { ...prepared, card: { ...prepared.card, proposedBy: proposal.trap } } : prepared;
         } catch (err) {
@@ -2449,7 +2321,6 @@ async function mainCli(): Promise<void> {
     case 'man:ack': {
       const key = pos[0];
       if (!key || !key.startsWith('decision:') || pos.length > 2) throw new UsageError(`man ack requires one decision key and an optional note\n\n${usageFor('man:ack')!}`);
-      // Taking up a person's answer is the helm's: the claimed helm alone acks.
       gateHelm(callerSession(opt('--session')), opt('--grounds'));
       let ack: ReturnType<typeof ackDecision>;
       try {
@@ -2489,7 +2360,6 @@ async function mainCli(): Promise<void> {
     case 'attention': {
       const sub = pos[0];
       const report = buildTendReport();
-      // The pet's lobsters: the same list the glass's lobs walk, and every other mirror boat's.
       const walking = walkingAttention(report, Date.now(), { boats: true });
       if (loadConfig().reviews.enabled) report.attention.push(...reviewAttention(Date.now()));
       pruneStaleAcks(report.attention);
@@ -2505,7 +2375,6 @@ async function mainCli(): Promise<void> {
           if (!acknowledgeReview(key)) throw new UsageError('no such review');
           console.log(toonKV({ key, acked: true })); break;
         }
-        // A report acks by its key whether or not attentionKinds walks reports.
         const filed = key.startsWith('report:') ? readReport(key) : undefined;
         const item = report.attention.find((a) => a.key === key) ?? (filed && { kind: 'report', stateHash: filed.stateHash });
         if (!item) throw new UsageError(`no standing attention item "${key}" — \`lobstah attention\` lists the keys`);
@@ -2535,7 +2404,7 @@ async function mainCli(): Promise<void> {
     }
     case 'man:tend': {
       const report = buildTendReport();
-      pruneStaleAcks(report.attention); // a changed state re-stands its item; the stale ack goes
+      pruneStaleAcks(report.attention);
       console.log(has('--json') ? JSON.stringify(report, null, 2) : renderTend(report));
       break;
     }
@@ -2553,7 +2422,6 @@ async function mainCli(): Promise<void> {
       const json = has('--json');
       const reason = opt('--reason')?.trim();
       if (has('--reason') && !reason) throw new UsageError('--reason must explain why a new trap is needed');
-      // Bypass is a person's choice at a terminal, like `trap bypass`: an agent cannot start a trap in it.
       const bypass = has('--bypass');
       if (bypass && !dry) {
         const { personOnly, BYPASS_WARNING } = await import('./grants-cli.js');
@@ -2582,7 +2450,6 @@ async function mainCli(): Promise<void> {
         break;
       }
       if (has('--new')) {
-        // Fresh traps: --count of them, for --repo (or a glass request's repo, or the grounds' only repo).
         if (pos.length > 0 || has('--all')) throw new UsageError(`--new starts fresh traps: no names, no --all\n\n${usageFor('man:throw')!}`);
         const requestId = opt('--request');
         const request = requestId !== undefined ? readRequest(requestId) : undefined;
@@ -2689,12 +2556,10 @@ async function mainCli(): Promise<void> {
       if (repo !== undefined && !cfg.repos[repo]) {
         throw new Error(`no repo "${repo}" is configured (configured: ${Object.keys(cfg.repos).join(', ') || 'none'})`);
       }
-      // --all and --repo stay inside a grounds: --grounds, else the caller's helm grounds, else every repo.
       const caller = callerSession(opt('--session'));
       const groundsName = opt('--grounds') ?? (caller?.id !== undefined ? helmOf(caller.id)?.grounds : undefined);
       const grounds = groundsName !== undefined ? resolveGrounds(cfg, groundsName) : undefined;
       const rows = planThrow(cfg, { names: pos, all, repo }, { repos: grounds?.repos, harness: opt('--harness') });
-      // Each repo's traps in use against its cap: a resume past the cap waits like a new trap.
       const capacity = repoTrapRows(cfg, [...new Set(rows.flatMap((r) => (r.repo && cfg.repos[r.repo] ? [r.repo] : [])))].sort());
       if (has('--json')) {
         console.log(JSON.stringify({ plan: 'dry-run', grounds: grounds ? displayGrounds(grounds.name, cfg) : 'all', traps: rows, capacity }, null, 2));
@@ -2744,7 +2609,6 @@ async function mainCli(): Promise<void> {
       if (pos[0] === 'forget') {
         const address = pos[1];
         if (!address || pos.length !== 2) throw new UsageError(`man roster forget needs one trap name\n\n${usageFor('man:roster')!}`);
-        // Forgetting a trap is steering: the claimed helm's alone.
         gateHelm(callerSession(opt('--session')));
         let gone: Awaited<ReturnType<typeof forgetTrap>>;
         try {
@@ -2775,7 +2639,6 @@ async function mainCli(): Promise<void> {
       if (pos[0] === 'set') {
         const address = pos[1];
         if (!address) throw new UsageError(`man roster set needs a trap name\n\n${usageFor('man:roster')!}`);
-        // Editing a saved profile is steering: the claimed helm's alone.
         gateHelm(callerSession(opt('--session')));
         const entry = rosterByAddress(address);
         if (!entry) throw new Error(`no roster record for ${address} — a trap joins the roster when it signs on`);
@@ -2833,17 +2696,11 @@ async function mainCli(): Promise<void> {
       break;
     }
     case 'man:report': {
-      // The delta since the last report, then advance the cursor — the
-      // explicit acknowledgment every carrier defers to (man wait's timeout
-      // digest is a peek; this verb is what marks it handled). Strict helm
-      // rule: advancing the cursor is the helm's alone once claimed, and a
-      // grounds-scoped report only its own helm's.
       const cfgReport = loadConfig();
       const caller = callerSession(opt('--session'));
       const sid = caller?.id;
       let groundsName = opt('--grounds');
       gateHelm(caller, groundsName);
-      // An identified helm defaults to its own grounds.
       if (groundsName === undefined && sid !== undefined) groundsName = helmOf(sid)?.grounds;
       const grounds = groundsName !== undefined ? resolveGrounds(cfgReport, groundsName) : undefined;
       noticeStaleThreads(grounds ? displayGrounds(grounds.name, cfgReport) : undefined);
@@ -2851,7 +2708,6 @@ async function mainCli(): Promise<void> {
       const staleNotices = unseenNotices(!has('--peek'), (notice) => notice.kind === 'thread-stale' && (!noticeFilter || noticeFilter(notice)), noticeWakes(sid ? helmOf(sid) : undefined));
       const cursor = storageGrounds(opt('--cursor') ?? grounds?.name ?? 'fleet', cfgReport);
       const digest = buildDigest({ cursor, grounds: grounds?.name, repos: grounds ? new Set(grounds.repos) : undefined });
-      // Open todos are standing, not news: they show with or without a change.
       const todos = todoViews(Date.now(), grounds?.name);
       if (has('--json')) console.log(JSON.stringify({ ...digest, todos, ...(staleNotices.length ? { staleThreads: staleNotices.map(staleThreadNoticeFields) } : {}) }, null, 2));
       else if (digest.changed) console.log(renderDigest(digest));
@@ -2873,16 +2729,12 @@ async function mainCli(): Promise<void> {
       const caller = callerSession(opt('--session'));
       if (caller && trapBySession(caller.id)) throw new Error('a trap cannot change helm chat');
       const grounds = resolveGrounds(cfg, opt('--grounds') ?? (caller ? helmOf(caller.id)?.grounds : undefined));
-      // A person at a terminal may toggle it; an identified agent must own this helm.
       if (caller) gateHelm(caller, grounds.name);
       const seat = setHelmChat(grounds.name, chat);
       console.log(toonKV({ grounds: displayGrounds(seat.grounds, cfg), chat, note: "takes effect on the helm's next turn" }));
       break;
     }
     case 'man:helm': {
-      // Take the helm: sign this session on as the one lobstah man for its
-      // grounds. The registration enables the Stop-hook arm check (no marker file
-      // needed) and gates the periodic digest; the charter is the persona.
       const sessionId = callerSession(opt('--session'), true)?.id;
       if (!sessionId) {
         throw new Error(
@@ -2894,14 +2746,8 @@ async function mainCli(): Promise<void> {
       const errs = groundsErrors(cfg);
       if (errs.length > 0) throw new Error(`fix [grounds.*] in ${configPath()} first:\n${errs.map((e) => `- ${e}`).join('\n')}`);
       const grounds = resolveGrounds(cfg, opt('--grounds'));
-      // Who the man is: harness from the invoking environment, place from
-      // cwd/host, plus an optional human label. Every status surface renders
-      // this instead of a bare session id.
-      // Undecidable leaves the helm's harness unrecorded, as before.
       const { harness } = detectHarness({ flag: opt('--harness'), sessionId });
       const identity = { harness, cwd: process.cwd(), host: os.hostname(), label: opt('--label'), window: captureWindow() };
-      // A mirrored Mac's helm is the person's one helm: it takes the wharf's seat first, and a seat held elsewhere refuses.
-      // A grounds another session here holds refuses below, before the wharf hears of it.
       const ttlMs = cfg.helm.ttlSecs * 1000;
       const heldHere = !has('--take') && liveHelms(ttlMs).some((h) => h.grounds === grounds.name && h.sessionId !== sessionId);
       const { takeMirrorSeat } = await import('./wharf-mirror.js');
@@ -2962,12 +2808,10 @@ async function mainCli(): Promise<void> {
     case 'cancel': {
       const id = pos[0];
       if (!id) throw new Error('cancel requires a dispatch id');
-      // Cancelling is steering — the claimed helm's alone.
       {
         gateHelm(callerSession(opt('--session')));
       }
       const lane = findLane(id);
-      // A cancelled PR repair holds its PR: no new repair until `watch release`.
       const repairHeld = () => {
         const keys = holdCancelledRepair(id);
         return keys.length > 0 ? { repairHeld: `${keys.join(', ')} (lobstah watch release <key> frees it)` } : {};
@@ -2977,8 +2821,6 @@ async function mainCli(): Promise<void> {
         console.log(toonKV({ id, cancel: finalized ? 'finalized' : 'requested', note: finalized ? 'cancelled; worktree kept' : 'the claimant (daemon or trap) winds it down at its next check', ...repairHeld() }));
         break;
       }
-      // Unclaimed: finalize with a record — never a silent delete. The
-      // rename losing to a concurrent claim falls through to the flag path.
       if (cancelQueued(id, lane)) {
         console.log(toonKV({ id, cancel: 'finalized', note: 'cancelled before claim — recorded as failed in done/', ...repairHeld() }));
         break;
@@ -2991,28 +2833,16 @@ async function mainCli(): Promise<void> {
       throw new Error(`${id} is neither queued nor active — already finished (\`lobstah catch ${id}\`)`);
     }
     case 'man:wait': {
-      // --peek never parks, so a deadline has nothing to bound.
       if (has('--peek') && opt('--timeout') !== undefined) {
         throw new UsageError(`--peek never blocks — drop --timeout\n\n${usageFor('man:wait')!}`);
       }
       const caller = callerSession(opt('--session'));
       const sid = caller?.id;
-      // Register first: the Stop hook checks for this file right after the
-      // helm backgrounds the wait, so the only window left is process startup.
-      // A failed gate below exits, and the exit handler drops the file.
-      // Snapshot before advertising readiness. A completion posted once the
-      // registration is visible must not become part of a later baseline
-      // while gates or the initial watch checks are still running.
       const baseline = !has('--peek') ? captureWaitBaseline() : {};
       const waiter = !has('--peek') && sid ? armWatcher(sid, 'man') : undefined;
-      // Strict helm rule: wait consumes attention events — the helm's wakes.
-      // With a claimed lobstah man anywhere, only that session may run it, and
-      // a grounds-scoped wait only by that grounds' own helm.
       const cfgWait = loadConfig();
       let groundsName = opt('--grounds');
       gateHelm(caller, groundsName);
-      // An identified helm defaults to its own grounds, and waiting is
-      // liveness: the park heartbeats the registration for it.
       const callerHelm = sid !== undefined ? helmOf(sid) : undefined;
       const chatAtWait = helmChat(callerHelm, cfgWait);
       const currentChat = () => helmChat(sid ? helmOf(sid) : undefined, loadConfig());
@@ -3045,7 +2875,6 @@ async function mainCli(): Promise<void> {
         };
         const remindMs = (loadConfig().remindSecs ?? 900) * 1000;
         const consume = !has('--peek');
-        /** An explicit recheck wakes now, before consuming unrelated fleet events. */
         const requestedPass = (): boolean => {
           if (!callerHelm || !readHelmPassRequest(callerHelm.grounds)) return false;
           if (consume) {
@@ -3058,8 +2887,6 @@ async function mainCli(): Promise<void> {
           return true;
         };
         if (requestedPass()) break;
-        // A watcher delivery is a report through the newest event it printed.
-        // Reminders can be older than the cursor, so never move it backwards.
         const delivered = (keys: string[], ...times: string[]) => {
           if (consume) idle.woke(keys);
           if (!consume || !callerHelm) return;
@@ -3067,8 +2894,6 @@ async function mainCli(): Promise<void> {
           if (through > (Date.parse(readCursor(callerHelm.grounds) ?? '') || 0))
             advanceCursor(callerHelm.grounds, new Date(through).toISOString());
         };
-        // Grounds-scoped consumption: a helm's wait touches only its own
-        // repos' events and notices — the rest stand for their owner.
         const groundsScope = groundsName !== undefined ? resolveGrounds(cfgWait, groundsName) : undefined;
         const groundsRepos = groundsScope ? new Set(groundsScope.repos) : undefined;
         const matchGrounds =
@@ -3080,9 +2905,6 @@ async function mainCli(): Promise<void> {
               }
             : undefined;
         const noticeFilter = groundsScope ? noticeFilterForGrounds(groundsScope.name, cfgWait) : undefined;
-        // A helm's cursor starts at its sign-on: older notices and watch
-        // events are consumed without waking. Standing questions and
-        // standing conditions still wake (attentionNow, noticeWakes).
         const wakes = noticeWakes(callerHelm);
         const floorMs = wakeFloorMs(callerHelm);
         const threadMaintenance = () => {
@@ -3093,19 +2915,14 @@ async function mainCli(): Promise<void> {
           remindThreads(threadGrounds, remindMs);
         };
         threadMaintenance();
-        // A peek looks without changing anything: polling watches advances their cursors (and costs GitHub calls).
         if (consume) runDueManWatches();
-        // The grounds `todo add` would use. With several and none named, the todos stand for their helms.
         const todoGroundsName = groundsScope?.name ?? (groundsList(cfgWait).length === 1 ? resolveGrounds(cfgWait).name : undefined);
         const dueTodos = () => (todoGroundsName !== undefined ? takeTodoDue(todoGroundsName, consume) : []);
         const emitDueTodos = (events: TodoDueEvent[]) => emitTodoDue(events, (g) => displayGrounds(g, cfgWait));
         const standingTodos = dueTodos();
         const standing = attentionNow(consume, remindMs, Date.now(), matchGrounds);
         const standingWatches = pendingWatchEvents(consume, 'man', Date.now(), floorMs);
-        // Consumed as usual, but a session is never woken by its own action's
-        // notice — the echo carries no news for its author.
         const standingNotices = unseenNotices(consume, noticeFilter, wakes).filter((n) => n.by === undefined || n.by !== sid);
-        // A send's answer: a working or paused note delivered once.
         const standingReplies = takeReplies(consume, matchGrounds);
         if (standing.length > 0 || standingWatches.length > 0 || standingNotices.length > 0 || standingReplies.length > 0 || standingTodos.length > 0) {
           console.log(wakeIndex({ events: standing, watches: standingWatches, notices: standingNotices, replies: standingReplies, todos: standingTodos }));
@@ -3114,7 +2931,6 @@ async function mainCli(): Promise<void> {
           if (standingWatches.length > 0) emitWatchAttention(standingWatches, sid);
           if (standingNotices.length > 0) emitNotices(standingNotices, sid);
           if (standingReplies.length > 0) emitReplies(standingReplies, sid);
-          // A todo's firing time isn't in the list: it doesn't move the digest cursor.
           delivered(helmWakeKeys({ events: standing, watches: standingWatches, notices: standingNotices, replies: standingReplies, todos: standingTodos }),
             ...standing.map((e) => e.entry.at),
             ...standingWatches.flatMap((a) => a.events.map((e) => e.at)),
@@ -3123,8 +2939,6 @@ async function mainCli(): Promise<void> {
           );
           break;
         }
-        // The periodic timeout report is a peek: only event delivery or
-        // `man report` advances the cursor. Silent when nothing changed.
         const peekDigest = () => {
           const grounds = groundsName !== undefined ? resolveGrounds(cfgWait, groundsName) : undefined;
           const digest = buildDigest({ cursor: grounds?.name, repos: grounds ? new Set(grounds.repos) : undefined });
@@ -3132,8 +2946,6 @@ async function mainCli(): Promise<void> {
           return digest;
         };
         if (!consume) {
-          // --peek is a session-start check, not a park: nothing standing
-          // means return now (exit 0 — nothing timed out).
           const passNotice = callerHelm ? helmPassNotice(callerHelm.grounds, cfgWait) : undefined;
           if (passNotice) console.log(passNotice);
           else console.log(toonKV({ standing: 'none' }));
@@ -3149,11 +2961,9 @@ async function mainCli(): Promise<void> {
             idle.woke();
             return;
           }
-          if (callerHelm) heartbeatHelm(callerHelm.sessionId); // waiting IS liveness
+          if (callerHelm) heartbeatHelm(callerHelm.sessionId);
           if (requestedPass()) return;
           const fresh = freshWakeEvents(baseline, undefined, matchGrounds);
-          // Taken after the wake scan: a send answered by a waking verb is
-          // cleared here, and that verb is the wake.
           const replies = takeReplies(true, matchGrounds);
           if (fresh.length > 0 || replies.length > 0) {
             console.log(wakeIndex({ events: fresh, replies }));
@@ -3162,7 +2972,7 @@ async function mainCli(): Promise<void> {
             delivered(helmWakeKeys({ events: fresh, replies }), ...fresh.map((e) => e.entry.at), ...replies.map((r) => r.entry.at));
             return;
           }
-          runDueManWatches(); // no pick running? this loop is the poller
+          runDueManWatches();
           const watched = pendingWatchEvents(true, 'man', Date.now(), floorMs);
           if (watched.length > 0) {
             console.log(wakeIndex({ watches: watched }));
@@ -3186,12 +2996,6 @@ async function mainCli(): Promise<void> {
             return;
           }
         }
-        // A quiet timeout still shows the delta since the last report, so a
-        // `man wait` loop doubles as the periodic fleet report. It is a PEEK —
-        // only event delivery or `man report` moves the cursor —
-        // so a digest lost with a dead background task resurfaces on the next
-        // timeout instead of being marked delivered to nobody. Silent when
-        // nothing changed — the loop should not train its reader to skim.
         if (callerHelm) deliverHelmPass(callerHelm.grounds, cfgWait, (details) => console.log(details));
         const digest = peekDigest();
         if (digest.changed && callerHelm) {
@@ -3210,7 +3014,7 @@ async function mainCli(): Promise<void> {
               : []),
           ]),
         );
-        process.exitCode = 3; // 2 means a usage mistake; timeout gets its own code
+        process.exitCode = MAN_WAIT_TIMEOUT_EXIT_CODE;
         break;
       } finally {
         const rule = helmChatRule(callerHelm?.grounds ?? groundsName);
@@ -3219,9 +3023,6 @@ async function mainCli(): Promise<void> {
       }
     }
     case 'man:init': {
-      // --global installs once into the user's Claude settings; the haul hook
-      // still gates per directory (marker file or LOBSTAH_MAN=1), so a global
-      // install parks nothing until a project opts in.
       const file = has('--global')
         ? path.join(os.homedir(), '.claude', 'settings.json')
         : path.join('.claude', has('--shared') ? 'settings.json' : 'settings.local.json');
@@ -3252,14 +3053,6 @@ async function mainCli(): Promise<void> {
       break;
     }
     case 'man:haul': {
-      // Stop-hook entry point: everything non-actionable is a silent exit
-      // 0 — a hook must never break the user's stop with noise. A session
-      // that is soaking parks as a worker (waits for bait); otherwise the
-      // lobstah man gate applies (helm registration, marker file, or env).
-      // Hookless sessions have foreground verbs instead: `soak --wait` for
-      // workers, `man wait` for the lobstah man.
-      // A helm's turn end always says the card reminder, in the block when
-      // there is one. A Stop hook prints one JSON object, so the rest stays silent.
       let stopHelm: ReturnType<typeof helmOf>;
       let stopBlocked = false;
       try {
@@ -3267,8 +3060,6 @@ async function mainCli(): Promise<void> {
         const trapReg = hook?.session_id ? trapBySession(hook.session_id) : undefined;
         stopHelm = !trapReg && hook?.session_id ? helmOf(hook.session_id) : undefined;
         if (trapReg) {
-          // Cancellation and inbox steering keep their existing priority.
-          // This is a single peek, not the automatic background park.
           if (hasOpenCatch(trapReg)) {
             const last = readStatusLog(trapReg.claimed!, findLane(trapReg.claimed!)).at(-1);
             if (last?.verb === 'working' && last.reported && (await soakPark(trapReg.trapId, '0')) === 'woke') {
@@ -3279,12 +3070,9 @@ async function mainCli(): Promise<void> {
           const stop = trapWorkingStop(trapReg, hook?.stop_hook_active);
           if (stop) {
             if (stop.reason) console.log(JSON.stringify({ decision: 'block', reason: stop.reason }));
-            break; // Second Stop passes; never turn this into a park-renewal loop.
+            break;
           }
         }
-        // An unconfirmed sign-on title: remind once per turn (a continued turn
-        // is not reminded again), at most TITLE_REMINDERS times; the last one
-        // says so, and then the hook stops asking.
         if (trapReg?.titlePending && !hook?.stop_hook_active && (trapReg.titleReminders ?? 0) < TITLE_REMINDERS) {
           const n = countTitleReminder(trapReg.trapId);
           if (n !== undefined) {
@@ -3293,16 +3081,13 @@ async function mainCli(): Promise<void> {
           }
         }
         if (trapReg) {
-          // Both harnesses can wait in their Stop hook without starting a model turn on quiet deadlines.
           await soakPark(trapReg.trapId, opt('--timeout'), false, hook?.transcript_path);
           break;
         }
-        /** Every open card at an emitted Stop; recording the listing paces the next card-only block. */
         const cardsAtStop = (): string => {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
           return helmNow ? openCardsAtStop(helmNow, loadConfig(), true) : '';
         };
-        /** Peek: whether cards alone block this Stop. */
         const cardsDue = (): boolean => {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
           return helmNow ? cardsDueAtStop(helmNow, loadConfig()) : false;
@@ -3313,8 +3098,6 @@ async function mainCli(): Promise<void> {
           stopBlocked = true;
           console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), helmNow ? waitingCardsAtStop(helmNow, loadConfig()) : '', rule, helmNow ? HELM_STOP_REMINDER : ''].filter(Boolean).join('\n') }));
         };
-        // A displaced helm learns at its next park: deliver the stand-down
-        // notice once, then stop treating the session as an orchestrator.
         const relievedNotice = hook?.session_id ? consumeRelievedNotice(hook.session_id) : undefined;
         if (relievedNotice) {
           emit(
@@ -3324,10 +3107,8 @@ async function mainCli(): Promise<void> {
           );
           break;
         }
-        // A helm registration enables the hook without a marker file or env var.
         const helm = hook?.session_id ? helmOf(hook.session_id) : undefined;
         if (helm) heartbeatHelm(helm.sessionId);
-        // The helm ended a turn: a question it left unanswered walks to the human.
         if (helm) releaseHeldQuestions(helm);
         const cfgHaul = loadConfig();
         const chatAtPark = helmChat(helm, cfgHaul);
@@ -3336,15 +3117,11 @@ async function mainCli(): Promise<void> {
           emit(`Helm chat: ${chatChange}. Use the current mode; the Stop hook re-parks at turn end.`);
           break;
         }
-        // Strict helm rule: with a claimed lobstah man anywhere, no other
-        // session parks as one — a marker-armed bystander would consume the
-        // helm's wakes. Silent: a hook never breaks a stop with noise.
         if (!helm && liveHelms(cfgHaul.helm.ttlSecs * 1000).length > 0) break;
         if (!helm && process.env.LOBSTAH_MAN !== '1' && !fs.existsSync('.lobstah-man')) break;
         const blockPass = (): boolean => {
           return helm ? deliverHelmPass(helm.grounds, cfgHaul, emit) : false;
         };
-        // A due todo wakes its helm whatever the fleet is doing, like a pass.
         const blockTodos = (): boolean => {
           if (!helm) return false;
           const due = takeTodoDue(helm.grounds, true);
@@ -3353,17 +3130,12 @@ async function mainCli(): Promise<void> {
           emit(['A todo has come due:', ...due.map(todoDueLine), 'The Stop hook checks again at turn end.'].join('\n'));
           return true;
         };
-        // A pass stands even with an empty fleet or an already armed watcher.
         if (blockPass()) break;
         if (blockTodos()) break;
-        /** Scan the helm's threads before checking notices, including while the Stop hook parks. */
         const staleThreadsAtStop = (): void => {
           noticeStaleThreads(helm ? displayGrounds(helm.grounds, cfgHaul) : undefined);
         };
         staleThreadsAtStop();
-        // The periodic digest: for a helm session, when the report cadence
-        // has elapsed and the grounds delta is non-empty, a park delivers the
-        // digest as the wake. Change-gated, so it can never loop the hook.
         const dueDigest = () => (helm ? dueHelmDigest(helm, cfgHaul.helm.reportSecs) : undefined);
         const blockDigest = (d: NonNullable<ReturnType<typeof dueDigest>>) => {
           if (helm) new IdleWait(helm.sessionId, cfgHaul.wait).woke(digestWakeKeys(d));
@@ -3374,9 +3146,6 @@ async function mainCli(): Promise<void> {
           );
         };
         if (!anythingInFlight()) {
-          // Nothing in flight — but standing notices (a bounced message, an
-          // orphaned dispatch) and a helm's landed-then-idle delta still
-          // deserve one wake before the quiet sets in.
           const idleNotices = unseenNotices(
             true,
             helm ? noticeFilterForGrounds(helm.grounds, cfgHaul) : undefined,
@@ -3397,10 +3166,9 @@ async function mainCli(): Promise<void> {
           const d = dueDigest();
           if (d) blockDigest(d);
           else if (cardsDue()) emit('');
-          break; // otherwise conversational turns end free
+          break;
         }
         const remindMs = (cfgHaul.remindSecs ?? 900) * 1000;
-        // A helm's park consumes only its own grounds' events and notices.
         const helmRepos = helm ? new Set(helm.repos) : undefined;
         const matchHelm =
           helmRepos !== undefined
@@ -3412,20 +3180,13 @@ async function mainCli(): Promise<void> {
             : undefined;
         const helmNoticeFilter = helm ? noticeFilterForGrounds(helm.grounds, cfgHaul) : undefined;
         const progressLines = () => dispatchProgress().filter((p) => !helmRepos || !p.repo || helmRepos.has(p.repo)).map((p) => `- ${p.text}`);
-        // The helm's cursor starts at its sign-on (see `man wait`).
         const helmWakes = noticeWakes(helm);
         const helmFloorMs = wakeFloorMs(helm);
         if (!has('--park') && hookParkMode(cfgHaul.helm.park, helm?.harness) === 'arm' && hook?.session_id) {
-          // Peeking is level-triggered: a wake standing between watchers must
-          // block this stop even if a registration is still heartbeating.
           const evs = attentionNow(false, remindMs, Date.now(), matchHelm);
           const watched = pendingWatchEvents(false, 'man', Date.now(), helmFloorMs);
           const notices = unseenNotices(false, helmNoticeFilter, helmWakes, STOP_TRAP_CHANGES).filter((n) => n.by === undefined || n.by !== hook.session_id);
           const replies = takeReplies(false, matchHelm);
-          // A sent line waits on the worker, not the helm: the worker's next
-          // note wakes man wait. Alone it never blocks a stop that has a live
-          // watcher; with no watcher it rides on the arm block below. Due sent
-          // lines are listed with any block, paced like a question.
           const progress = progressLines();
           const blocking = evs.length > 0 || watched.length > 0 || notices.length > 0 || replies.length > 0 || progress.length > 0 || cardsDue();
           const unanswered = blocking ? dueUnanswered(true, remindMs, Date.now(), matchHelm) : [];
@@ -3444,13 +3205,10 @@ async function mainCli(): Promise<void> {
                 'Handle the standing item. The Stop hook will enforce a watcher at the next turn end.',
               ].join('\n'),
             );
-            // The blocking Stop output delivered these events to the helm;
-            // advance their cursors so the next turn does not repeat them.
             attentionNow(true, remindMs, Date.now(), matchHelm);
             unseenNotices(true, helmNoticeFilter, helmWakes, STOP_TRAP_CHANGES);
             break;
           }
-          // A wait backgrounded just before the turn ended may still be starting.
           const graceSecs = cfgHaul.helm.armGraceSecs;
           if (await awaitWatcher(hook.session_id, 'man', graceSecs * 1000)) break;
           const sent = dueUnanswered(true, remindMs, Date.now(), matchHelm);
@@ -3488,9 +3246,9 @@ async function mainCli(): Promise<void> {
             if (blockPass()) return;
             if (blockTodos()) return;
             staleThreadsAtStop();
-            if (helm) heartbeatHelm(helm.sessionId, { parked: true }); // a queued-only park is liveness too
+            if (helm) heartbeatHelm(helm.sessionId, { parked: true });
             evs = freshWakeEvents(baseline, undefined, matchHelm);
-            if (evs.length === 0) evs = attentionNow(true, remindMs, Date.now(), matchHelm); // reminders fire mid-park too
+            if (evs.length === 0) evs = attentionNow(true, remindMs, Date.now(), matchHelm);
             runDueManWatches();
             watched = pendingWatchEvents(true, 'man', Date.now(), helmFloorMs);
             fleetNotices = unseenNotices(true, helmNoticeFilter, helmWakes, STOP_TRAP_CHANGES).filter(notEcho);
@@ -3504,7 +3262,7 @@ async function mainCli(): Promise<void> {
           idle.timedOut();
           const d = dueDigest();
           if (d) blockDigest(d);
-          break; // timeout — allow the stop; tier 1 covers the horizon
+          break;
         }
         idle.woke(helmWakeKeys({ events: evs, watches: watched, notices: fleetNotices, replies }));
         const lines = [
@@ -3527,47 +3285,34 @@ async function mainCli(): Promise<void> {
           ].join('\n'),
         );
       } catch {
-        // never break a stop
       } finally {
         if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [waitingCardsAtStop(stopHelm, loadConfig()), HELM_STOP_REMINDER].filter(Boolean).join('\n') }));
       }
       break;
     }
     case 'hook': {
-      // A known event was routed above; bare `lobstah hook` prints its card.
       console.log(usageFor('hook')!);
       break;
     }
     case 'man:brief': {
-      // SessionStart-hook entry point: ambient context (axi.md P7) — the
-      // session id plus a one-line fleet state, so every conversation starts
-      // knowing where things stand. Silent without hook input.
       const hook = readHookStdin();
       if (!hook?.session_id) break;
-      // One extra line when the loaded plugin lags the CLI; silent otherwise.
       const behind = pluginBehindLine(lobstahVersion());
       const context = (await buildBriefContext(hook.session_id, hook.cwd ?? process.cwd())) + (behind ? `\n${behind}` : '');
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }));
       break;
     }
     case 'soak': {
-      // A trap confirms its sign-on title. The command avoids the word `trap`:
-      // Claude Code's worktree isolation refuses a command line that contains
-      // it (it reads it as the shell builtin that runs a string).
       if (pos[0] === 'title-set') {
         confirmTitle(opt('--session'));
         break;
       }
-      // Runs in a thrown pane before Codex starts: a trap on the shared server can't see its own pane later.
       if (pos[0] === 'remember-window') {
         const ticket = opt('--ticket');
         if (ticket === undefined) throw new UsageError(`soak remember-window requires --ticket <t>\n\n${usageFor('soak')!}`);
         rememberReservationWindow(ticket, captureWindow());
         break;
       }
-      // End this session's own `soak --wait` listener by the pid its
-      // registration records. Every session on the machine runs the same
-      // command line, so a pattern match (pkill -f) would hit theirs too.
       if (pos[0] === 'stop-listener') {
         const here = trapIdAbove(process.cwd());
         const sid = callerSession(opt('--session'))?.id ?? (here !== undefined ? readTrap(here)?.sessionId : undefined);
@@ -3629,9 +3374,6 @@ async function mainCli(): Promise<void> {
           `no repo "${repoFlag}" is configured (configured: ${Object.keys(cfg.repos).join(', ') || 'none'}) — \`lobstah repos\` lists them`,
         );
       }
-      // A reserved trap: a valid ticket (flag, else the environment) names
-      // the trap id, name, and repo this session signs on as. A stale
-      // ticket in the environment is ignored; a bad --ticket refuses.
       const ticketFlag = opt('--ticket');
       const ticket = ticketFlag ?? (process.env[TRAP_TICKET_ENV] || undefined);
       const reservation = ticket !== undefined ? reservationForTicket(ticket) : undefined;
@@ -3650,18 +3392,12 @@ async function mainCli(): Promise<void> {
           throw new Error(`the reserved trap ${trapLabel(reservation)} is for repo ${reservation.repo}, which is no longer configured`);
         }
       }
-      // Where the trap lives. A linked worktree is its own site: sign on
-      // there. Anywhere else (a primary checkout, a directory outside any
-      // repo), the session's own trap is re-used, else soak creates a
-      // worktree for the repo and signs on in it.
       let worktree: string | undefined;
       let repoKey: string | undefined;
       let prior: ReturnType<typeof readTrap>;
       let sessionId: string | undefined;
       let create: { key: string; repo: RepoConfig } | undefined;
       if (reservation) {
-        // A reserved trap signs on in a new worktree, or in a linked
-        // worktree of its repo that anchors no trap yet.
         sessionId = callerSession(opt('--session'), true)?.id;
         if (!sessionId) {
           throw new Error(
@@ -3677,8 +3413,6 @@ async function mainCli(): Promise<void> {
         }
         repoKey = reservation.repo;
         if (reservation.worktree !== undefined) {
-          // A thrown trap comes back in its own worktree, wherever the
-          // session started (Claude resumes from its transcript's directory).
           if (!fs.existsSync(reservation.worktree) || trapIdAt(reservation.worktree) !== reservation.trapId) {
             throw new Error(`the thrown trap ${trapLabel(reservation)} has no checkout anchoring it at ${reservation.worktree} — withdraw it with \`lobstah stow --wt ${reservation.name}\` and throw it again`);
           }
@@ -3697,9 +3431,6 @@ async function mainCli(): Promise<void> {
         }
         worktree = site.worktree;
         repoKey = site.repoKey;
-        // Identity is the worktree; the session id inside is the liveness
-        // principal. First sign-on needs it (flag or hook stdin); a re-run in
-        // the same worktree infers everything from the anchor file.
         const priorId = trapIdAt(site.worktree);
         prior = priorId !== undefined ? readTrap(priorId) : undefined;
         sessionId = callerSession(opt('--session'), true)?.id ?? prior?.sessionId;
@@ -3709,8 +3440,6 @@ async function mainCli(): Promise<void> {
               'by the lobstah plugin (`lobstah man brief`). Re-runs in this worktree need no flags.',
           );
         }
-        // A session that lost its trap to a sweep goes back to it, not on to a second trap here.
-        // A deliberate stow released it, so it may volunteer elsewhere.
         const owner = rosterTrapForSession(sessionId);
         if (owner && owner.trapId !== priorId && owner.state !== 'stowed' && !trapBySession(sessionId)) {
           throw new Error(
@@ -3727,7 +3456,6 @@ async function mainCli(): Promise<void> {
         }
         const mine = trapBySession(sessionId);
         if (mine) {
-          // Idempotent: the session's trap, wherever this runs from.
           if (repoFlag !== undefined && repoFlag !== mine.repo) {
             throw new Error(
               `this session already mans trap wt:${mine.trapId} (repo ${mine.repo ?? 'none'}) at ${mine.worktree}. ` +
@@ -3755,14 +3483,9 @@ async function mainCli(): Promise<void> {
             );
           }
           repoKey = key;
-          // The trap this session last signed on as comes back under its own
-          // name: however it started, never a second trap on one session.
           const owner = rosterTrapForSession(sessionId, key);
-          // A worktree soak already created for this session (its trap was
-          // swept, say) is re-used, never duplicated.
           const existing = soakWorktreeFor(worktreesDir(), sessionId, key);
           const ownerHere = owner && fs.existsSync(owner.worktree) && trapIdAt(owner.worktree) === owner.trapId;
-          // A deliberate `stow --remove` released the trap; a sweep didn't.
           if (owner && !ownerHere && owner.state !== 'stowed') {
             throw new Error(
               `this session belongs to trap ${trapLabel(owner)}, whose checkout at ${owner.worktree} is gone or anchors another trap. End this session, then \`lobstah man throw ${owner.name}\` restores it.`,
@@ -3780,9 +3503,6 @@ async function mainCli(): Promise<void> {
           }
         }
       }
-      // The harness: --harness, else what this same session signed on with,
-      // else the environment (session id format breaks a CLAUDE*/CODEX* tie).
-      // Undecidable refuses — a wrong label makes attach resume the wrong CLI.
       const sameSession = prior?.sessionId === sessionId;
       let resolved = detectHarness({ flag: opt('--harness'), prior: sameSession ? prior?.harness : undefined, sessionId });
       if (!resolved.harness && reservation?.harness) resolved = detectHarness({ prior: reservation.harness, sessionId });
@@ -3792,14 +3512,10 @@ async function mainCli(): Promise<void> {
         );
       }
       const harnessChanged = prior && prior.harness !== resolved.harness ? prior.harness : undefined;
-      // One listener per session: a second `soak --wait` refuses before any
-      // sign-on side effect, naming the live one and how to end it.
       if (has('--wait')) {
         const live = sessionWatcher(sessionId);
         if (live) throw new Error(alreadyArmed(live));
       }
-      // Created last, after every check that can refuse: a refusal leaves
-      // nothing behind.
       const made = create
         ? await createSoakWorktree({
             repoKey: create.key,
@@ -3810,8 +3526,6 @@ async function mainCli(): Promise<void> {
           })
         : undefined;
       if (made) worktree = canon(made.dir);
-      // The CLI, not the prose, decides whether a session link fits: a link
-      // for another surface (a vscode:// link from a terminal CLI) is dropped.
       const onCodexSharedServer = reservation?.codexServer ?? listTraps().find((t) => t.sessionId === sessionId)?.codexServer ?? false;
       const window = onCodexSharedServer ? reservation?.window : captureWindow();
       const linkFlag = opt('--link');
@@ -3827,9 +3541,6 @@ async function mainCli(): Promise<void> {
           one: has('--one') || undefined,
           name: opt('--name'),
           window,
-          // A throw won't resume a session whose process still runs. Claude's own
-          // variable confirms this CLI runs inside that session, not beside it.
-          // Not on Codex's shared server: there, the nearest harness process is the server, which hosts every other trap.
           ...(!onCodexSharedServer && (resolved.harness === 'codex' || process.env.CLAUDE_CODE_SESSION_ID === sessionId) ? { harnessProcess: captureHarnessProcess() } : {}),
           ...(onCodexSharedServer ? { codexServer: true } : {}),
           link: linkIgnored ? undefined : linkFlag,
@@ -3851,19 +3562,12 @@ async function mainCli(): Promise<void> {
             'one worker per worktree. Sign it off there (`lobstah stow`), or wait for it to go stale.',
         );
       }
-      // The session applies its title as a sign-on step, then confirms it.
       const reg = askTrapTitle(res.ok.trapId, res.ok.name ?? `wt:${res.ok.trapId}`) ?? res.ok;
-      // The phone lists threads by name: show the trap's.
       if (reg.codexServer && reg.name) await nameCodexThread(reg.sessionId, `lobstah ${reg.name}`);
       if (reservation) dropReservation(reservation.trapId);
-      // Pushes from here queue from this sign-on on. A trap needs no restart.
       applyHeavyHooks(reg.worktree);
-      // The terminal tab or tmux pane carries the trap's name while it soaks.
-      // Every sign-on sets it, so a pane whose title a throw failed to set still gets it.
       const shownTitle = reg.name ? trapTabTitle(reg.name, reg.repo) : undefined;
       const titled = shownTitle ? await setTerminalTitle(reg.window, shownTitle) : undefined;
-      // A command cannot move the session: a session outside the trap's
-      // worktree is told to change into it.
       const inside = (() => {
         const rel = path.relative(reg.worktree, canon(process.cwd()));
         return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
@@ -3902,9 +3606,6 @@ async function mainCli(): Promise<void> {
           `lobstah stow${sessionFlag}   (sign off; keeps this worktree${reg.createdWorktree ? ', --remove removes it when it holds no unpushed work' : ''})`,
         ]),
       );
-      // The hookless park: same soakPark as the Stop hook drives, as a plain
-      // foreground command — the trap waits in the water right here. Wakes
-      // print plain; quiet deadlines renew inside this process. --timeout 0 is a one-shot probe.
       if (has('--wait')) {
         const waiter = armWatcher(reg.sessionId, 'trap', reg.trapId);
         try {
@@ -3919,9 +3620,6 @@ async function mainCli(): Promise<void> {
       if (has('--remove') && has('--keep')) throw new UsageError(`--remove and --keep contradict each other\n\n${usageFor('stow')!}`);
       if (has('--force') && !has('--remove')) throw new UsageError(`--force only goes with --remove (it lets removal discard unsaved files)\n\n${usageFor('stow')!}`);
       const quiet = has('--quiet');
-      // Resolve the trap from where we stand, from the session (flag or
-      // hook stdin), or from an explicit wt: id. Hook stdin is read at most
-      // once, and only when no --session was given.
       let hook: ReturnType<typeof readHookStdin>;
       let hookRead = false;
       const hookInput = () => {
@@ -3934,8 +3632,6 @@ async function mainCli(): Promise<void> {
       const wtFlag = opt('--wt');
       const caller = resolveSessionId({ flag: opt('--session'), stdin: () => hookInput()?.session_id });
       const sessionId = caller?.id;
-      // A session that ends (or clears) may go on in the same directory:
-      // the SessionEnd hook signs off and keeps the worktree.
       const sessionEnd = hookRead && hook?.hook_event_name === 'SessionEnd';
       const site = inspectSoakSite(process.cwd(), loadConfig().repos);
       const configuredOwner = sessionId ? trapBySession(sessionId) : undefined;
@@ -3950,11 +3646,7 @@ async function mainCli(): Promise<void> {
         if (wtFlag) throw new Error(unknownTrapMessage(wtFlag));
         throw new Error("nothing to stow here — run from the trap's worktree, or pass --wt <trap-id> / --session <id>");
       }
-      // An ending session owns only its current registration. It cannot
-      // withdraw the replacement's ticket after a ghost sweep or re-throw.
       if (sessionEnd && readTrap(trapId)?.sessionId !== sessionId) break;
-      // A reserved trap no session has signed on as: withdraw the
-      // reservation. No session owns it, so this is steering.
       if (!readTrap(trapId) && reservationByAddress(trapId)) {
         gateHelm(caller);
         const withdrawn = withdrawReservation(trapId, sessionId)!;
@@ -3970,42 +3662,25 @@ async function mainCli(): Promise<void> {
         }
         break;
       }
-      // The SessionEnd hook (`stow --quiet`) signs a trap off only for the
-      // session registered as its trap. Any other session ending in the
-      // worktree (a second window, a child session) leaves the trap alone.
       if ((quiet || sessionEnd) && readTrap(trapId) && readTrap(trapId)!.sessionId !== sessionId) break;
-      // Nor for another process on the same session: the trap's own may still be running.
       if (sessionEnd && !endingProcessOwnsTrap(readTrap(trapId)?.harnessProcess, harnessAncestorPid())) break;
-      // A trap always signs itself off from its own worktree (or its own
-      // session id). Stowing someone ELSE's trap is steering — with a
-      // claimed helm, that force path is the helm's alone.
       const own =
         (site && !site.primary && trapIdAt(site.worktree) === trapId) ||
         (sessionId !== undefined && trapBySession(sessionId)?.trapId === trapId);
       if (!own) {
         gateHelm(caller);
       }
-      // Read before the sign-off: the listener drops its claim as it leaves.
       const manned = readTrap(trapId);
       const listener = manned ? liveWatcher(manned.sessionId, 'trap', trapId) : undefined;
       const reg = stowTrap(trapId, own ? 'signed off' : 'stowed by the helm', sessionId);
-      // Clear the tab name sign-on set.
       if (reg?.window) await setTerminalTitle(reg.window, '');
-      // A Codex trap stowed from outside its session: end its process. Codex
-      // lets one process write a thread, so a live one would block the resume
-      // a later throw starts. A trap stowing itself keeps its session.
       const harnessEnding: HarnessEnding | undefined =
         reg?.harness === 'codex' && reg.harnessProcess && !own && !sessionEnd ? await endHarnessProcess(reg.harnessProcess) : undefined;
-      // On Codex's shared server, stop the thread: the process there hosts every other trap too.
       const threadStop: CodexThreadStop | undefined = reg?.codexServer && !own && !sessionEnd ? await stopCodexThread(reg.sessionId) : undefined;
       const released = reg ? releaseCatch(reg) : {};
-      // Unread messages wait for a re-soak of this worktree within the grace
-      // (a restart signs off and on again); the daemon bounces them after it.
       const graceSecs = loadConfig().soak.signOffGraceSecs;
       let held = reg ? unhandledTrapMessages(trapId).length : 0;
       let bounced = 0;
-      // The trap's worktree: removed only when soak created it and it holds
-      // no work that exists nowhere else.
       const wtDir =
         reg?.worktree ??
         (site && !site.primary && trapIdAt(site.worktree) === trapId ? site.worktree : undefined) ??
@@ -4014,7 +3689,6 @@ async function mainCli(): Promise<void> {
       const created = !reg?.configured && (reg?.createdWorktree === true || anchor?.createdBy === 'soak');
       let worktreeOut: Record<string, unknown> = {};
       if (wtDir !== undefined && fs.existsSync(wtDir)) {
-        // Stow keeps the worktree unless asked to remove it (--remove).
         const keepReason = !has('--remove')
           ? 'stow keeps the worktree; --remove removes it'
           : sessionEnd
@@ -4025,12 +3699,7 @@ async function mainCli(): Promise<void> {
         if (keepReason) {
           worktreeOut = reg?.configured ? { folder: 'kept', path: wtDir, reason: 'configured working folders are kept' } : { worktree: 'kept', path: wtDir, reason: keepReason };
         } else {
-          // Branch cleanup may follow: keep the revision under the trap's protected ref.
           recordRosterRevision(trapId, protectTrapRevision(wtDir, trapId));
-          // The trap's `soak --wait` listener stands in the worktree, and
-          // Windows cannot remove a directory a process stands in. The
-          // listener leaves on its own at its next poll, now that the
-          // registration is gone: wait until it has.
           if (listener && process.platform === 'win32') await processGone(listener.pid, 5_000);
           const removal = await removeIfSafe(wtDir, {
             ignore: [TRAP_ANCHOR_FILE],
@@ -4050,7 +3719,6 @@ async function mainCli(): Promise<void> {
             : { worktree: 'kept', path: wtDir, reason: removal.reason };
         }
       }
-      // A removed worktree cannot re-soak: its messages bounce now.
       if (reg && (worktreeOut.worktree === 'removed' || graceSecs <= 0)) {
         bounced = bounceTrapMessages(trapId);
         held = 0;
@@ -4130,12 +3798,10 @@ async function mainCli(): Promise<void> {
       }
       let hostedBroker: Awaited<ReturnType<typeof import('./wharf-trap-broker.js').startWharfBroker>> | undefined;
       if (kind === 'daemon') {
-        // An upgrade restarts the daemon; the detached glass would keep serving the old build.
         void refreshStaleGlass().then(
           (r) => r && console.log(`glass restarted on ${glassUrl(r.port)}: v${r.from} → v${r.to}`),
           (err: unknown) => console.log(`glass refresh failed: ${err instanceof Error ? err.message : String(err)}`),
         );
-        // The desktop pet, too: an installed pet keeps running the build it had.
         try {
           const pet = refreshStalePet();
           if (pet) console.log(`pet rebuilding in the background: ${pet.from} → v${pet.to} (logs/pet-install.log)`);
@@ -4145,15 +3811,12 @@ async function mainCli(): Promise<void> {
         await daemon(Number(opt('--interval') ?? '5000'), console.log, {
           hostedStart: async () => {
             if (!loadConfig().wharves || !Object.keys(loadConfig().wharves!).length) return;
-            // `[glass] mirror` shows this machine's glass on that wharf's hosted glass; without it, no wharf request.
-            // A mirror that cannot start is logged and left off; it never stops the daemon.
             try {
               const { startWharfMirror } = await import('./wharf-mirror.js');
               startWharfMirror(loadConfig());
             } catch (err) {
               console.log(`wharf mirror: ${err instanceof Error ? err.message : String(err)}`);
             }
-            // One socket per wharf account: the boat reads, claims and renews on what it hears.
             const { openChannel } = await import('./wharf-channel.js');
             for (const s of backendScopes(loadConfig())) if (s.kind === 'wharf') openChannel(s);
             const { startWharfBroker, daemonBrokerOptions } = await import('./wharf-trap-broker.js');
@@ -4164,14 +3827,12 @@ async function mainCli(): Promise<void> {
             return async () => {
               const { hostedRefresh, openChannel } = await import('./wharf-channel.js');
               const config = loadConfig();
-              // A grounds added since the daemon started gets its socket too.
               for (const s of backendScopes(config)) if (s.kind === 'wharf') openChannel(s);
               await refreshHostedViews(config, refresh ??= hostedRefresh());
             };
           })(),
           hostedPoll: async () => {
             await hostedBroker?.broker.poll();
-            // This boat's own glass cards, for the grounds bound to a wharf.
             await (await import('./wharf-cards.js')).publishBoatCards(Date.now(), console.log);
           },
           idleTraps: createIdleTrapWatch(),
@@ -4182,12 +3843,9 @@ async function mainCli(): Promise<void> {
           prWatches: (now, log) => {
             syncPrWatches(now);
             observeWaitedPrs({ everySecs: pollSecs(), now });
-            // Before the cull pass: a merged PR's release needs the chain finished.
             finishResolvedWaits(log);
             deliverPrRepairs(log, loadConfig().watch.maxForksPerCycle);
-            // "Merge when green" from the glass: merge, repair, or tell the helm it's stuck.
             mergeRequestedPrs(log);
-            // "Merge stack when green": repair, link on GitHub, then one merge for the whole stack.
             mergeRequestedStacks(log);
             stampRepairerBeat(now);
           },
@@ -4234,14 +3892,12 @@ async function mainCli(): Promise<void> {
             glass: status.info ? 'running' : 'stopped',
             port: status.port,
             ...(status.info ? { ...(status.info.pid ? { pid: status.info.pid } : {}), version: status.info.version } : {}),
-            // A glass keeps serving the build it started with, after an upgrade too.
             ...(status.info && status.info.version !== lobstahVersion() ? { stale: `CLI is v${lobstahVersion()}: run lobstah glass restart` } : {}),
           }),
         );
         break;
       }
       if (pos[0] === 'deliver') {
-        // The glass starts this after it records an answer or message: one JSON status line per settled submission.
         const { deliverPending } = await import('./glass-submissions.js');
         await deliverPending((status) => process.stdout.write(`${JSON.stringify(status)}\n`));
         break;
@@ -4269,7 +3925,6 @@ async function mainCli(): Promise<void> {
           const before = await probeGlass(port);
           const res = restartService('glass');
           if (!res.ok) throw new Error(`\`${res.command}\` failed: ${res.out || 'no output'}`);
-          // Wait for the port to answer again, from a new process.
           const deadline = Date.now() + RESTART_WAIT_MS;
           let info = await probeGlass(port);
           while (Date.now() < deadline && (!info || (before?.pid !== undefined && info.pid === before.pid))) {
@@ -4295,7 +3950,6 @@ async function mainCli(): Promise<void> {
             `${restartRefusal({ kind: 'glass', installed: false, active: 0, force: false })}, or start a detached glass with \`lobstah glass --detach\``,
           );
         }
-        // A detached glass has no service manager: stop it, then start it again on its port.
         await stopGlass();
         const { info } = await startDetachedGlass(detached.port);
         console.log(toonKV({ glass: glassUrl(detached.port), restarted: 'detached (stop, then --detach)', running: `v${info.version}` }));
@@ -4334,7 +3988,7 @@ async function mainCli(): Promise<void> {
           stop: 'ctrl-c',
         }),
       );
-      return; // the open server keeps the process alive
+      return;
     }
     case 'doctor': {
       const rows = await runDoctor();
@@ -4376,7 +4030,6 @@ async function mainCli(): Promise<void> {
     case 'watch': {
       const sub = pos[0];
       if (sub === 'check-pr') {
-        // The shipped check behind pr: watches — contract JSON, not TOON.
         const ref = pos[1];
         if (!ref) throw new Error('watch check-pr requires pr:<owner>/<repo>#<n>');
         console.log(runPrCheck(ref, opt('--cursor'), opt('--for')));
@@ -4387,7 +4040,6 @@ async function mainCli(): Promise<void> {
         const check = opt('--check');
         const forId = opt('--for');
         const every = opt('--every');
-        // Preset: a PR key or URL with no --check installs the shipped check.
         const prRef = !check && key ? parsePrRef(key) : undefined;
         if (prRef) {
           const w = addPrWatch(prRef, { forId, everySecs: every ? Number(every) : undefined });
@@ -4421,7 +4073,6 @@ async function mainCli(): Promise<void> {
         break;
       }
       if (sub === 'backfill') {
-        // Explicit migration for PRs in old dispatch history. Dry run unless --apply.
         const apply = has('--apply');
         const rows = backfillPrWatches({ apply });
         console.log(
@@ -4447,7 +4098,7 @@ async function mainCli(): Promise<void> {
         if (!raw) throw new Error('watch hold requires a key');
         const key = parsePrRef(raw)?.key ?? raw;
         const forId = opt('--for');
-        if (forId) findLane(forId); // an unknown dispatch throws
+        if (forId) findLane(forId);
         const w = holdWatch(key, new Date(), {
           reason: forId ? `held for dispatch ${forId.slice(0, 8)}` : 'held by `lobstah watch hold`',
           ...(forId ? { forId } : {}),
@@ -4462,7 +4113,6 @@ async function mainCli(): Promise<void> {
         const key = pos[1];
         if (!key && !has('--all')) throw new Error('watch release requires a key or --all');
         const released = releaseHeldWatches(has('--all') ? undefined : key);
-        // A release resets stopped repairs and skips the remaining cooldown once.
         const resumed = resetRepairStreaks(has('--all') ? undefined : key);
         const { readWorkerHolds, repairHold } = await import('./repair-holds.js');
         const workers = readWorkerHolds(), records = readPrs();
@@ -4480,7 +4130,6 @@ async function mainCli(): Promise<void> {
         const prRef = parsePrRef(key);
         if (prRef) {
           const { removed, stale } = removePrWatch(prRef);
-          // No watch, and nothing waits on it: the record is what stands, so it goes.
           const recordCleared = !removed && clearUntrackedPrRecord(prRef.key);
           console.log(toonKV({ key: prRef.key, removed, ...(recordCleared ? { recordCleared } : {}) }));
           if (stale) console.log(`warning: could not refresh ${prRef.key} before removing its watch; its record may be stale (${stale})`);
@@ -4503,8 +4152,6 @@ async function mainCli(): Promise<void> {
     }
     case 'init': {
       if (!fs.existsSync(configPath())) {
-        // --scan fills [repos.*] with real repos; only a bare init shows the
-        // shape, commented out so doctor never checks a made-up path.
         const exampleRepo = has('--scan')
           ? ''
           : `# [repos.example]
@@ -4549,9 +4196,9 @@ wallClockSecs      = 3600
         for (const repo of scanForRepos(roots)) {
           const taken = known.get(repo.key);
           if (taken !== undefined) {
-            // The same repo scanned again is quiet; another repo with the key is not.
-            const same = (p: string) => path.resolve(p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
-            if (same(taken) !== same(repo.path)) skipped.push(`${repo.path} (key "${repo.key}" is taken; lobstah repos add ${repo.path} --key <other-name>)`);
+            const expandedPath = (p: string) => path.resolve(p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
+            const anotherRepoHasKey = expandedPath(taken) !== expandedPath(repo.path);
+            if (anotherRepoHasKey) skipped.push(`${repo.path} (key "${repo.key}" is taken; lobstah repos add ${repo.path} --key <other-name>)`);
             continue;
           }
           known.set(repo.key, repo.path);
@@ -4560,14 +4207,11 @@ wallClockSecs      = 3600
           if (!pickup) unmarked.push(repo.key);
         }
       }
-      // The npm package ships docs/ next to dist/; running from source falls
-      // back to the canonical URL rather than printing a path that isn't there.
       let reference = 'https://github.com/aequitas-labs/lobstah/blob/main/docs/configuration.md';
       try {
         const local = fileURLToPath(new URL('../docs/configuration.md', import.meta.url));
         if (fs.existsSync(local)) reference = local;
       } catch {
-        // keep the URL
       }
       console.log(
         toonKV({
@@ -4600,17 +4244,12 @@ wallClockSecs      = 3600
       break;
     }
     case '__pool-warm': {
-      // Hidden: the compiled binary re-execs itself with this verb to run one
-      // pool warm-up pass, as the daemon's spawnPoolWarm does.
       if (!pos[0]) throw new Error('__pool-warm requires the pool name');
       const { runPoolWarm } = await import('@lobstah/runner');
       runPoolWarm(pos[0]);
       break;
     }
     case '__runner': {
-      // Hidden: the compiled binary re-execs itself with this verb to run a
-      // dispatch — the daemon's spawnRunner uses it when there is no
-      // runner.js on disk to point node at.
       if (!pos[0]) throw new Error('__runner requires the active dispatch directory');
       const { runRunner } = await import('@lobstah/runner');
       runRunner(pos[0], pos[1]);
@@ -4621,8 +4260,6 @@ wallClockSecs      = 3600
       console.log(lobstahVersion());
       break;
     case undefined: {
-      // Content first (axi.md P8): bare `lobstah` shows the live fleet, not
-      // help text. `lobstah help` remains the full reference.
       console.log(`lobstah ${lobstahVersion()} — supervision for coding agents (home: ${lobstahHome()})`);
       console.log('');
       console.log(renderTend(buildTendReport()));
@@ -4647,16 +4284,8 @@ wallClockSecs      = 3600
 }
 
 mainCli().catch((err) => {
-  // Structured errors on stdout (axi.md P6) — the reader is usually an
-  // agent, and stderr interleaves unpredictably in harness transcripts.
-  // Exit 2 marks a usage mistake (unknown command, flag, or subverb); 1 is
-  // every other error. A usage message carries its card on the lines below
-  // the error, printed raw so it stays readable.
   const msg = err instanceof Error ? err.message : String(err);
   const [first, ...rest] = msg.split('\n');
-  // A hook fails open: a harness reads exit 2 as "block" and exit 1 as an
-  // error it shows every turn. Record it for `lobstah doctor`, say it on
-  // stderr, and let the turn go on.
   if (process.argv[2] === 'hook') {
     recordHookFailure(process.argv.slice(3), first ?? '');
     process.stderr.write(`lobstah hook ${process.argv[3] ?? ''}: ${first} (ignored; \`lobstah doctor\` shows it)\n`);
@@ -4664,5 +4293,5 @@ mainCli().catch((err) => {
   }
   console.log(toonKV({ error: first }));
   if (rest.length > 0) console.log(rest.join('\n').trimStart());
-  process.exit(err instanceof UsageError ? 2 : 1);
+  process.exit(err instanceof UsageError ? USAGE_MISTAKE_EXIT_CODE : 1);
 });

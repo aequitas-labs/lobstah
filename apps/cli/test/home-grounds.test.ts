@@ -35,7 +35,6 @@ function invoke(args: string[], input?: string) {
   return spawnSync(process.execPath, [cli, ...args], { cwd: home, env: { ...env, LOBSTAH_HOME: home }, input, encoding: 'utf8', timeout: 15_000 });
 }
 
-/** The pre-rename local layout: legacy embedded grounds, report key, cursor and ack. */
 function legacyState() {
   takeHelm({ sessionId: 'old-session', grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000 });
   const source = path.join(home, 'notes.md');
@@ -54,7 +53,6 @@ it('reads a pre-rename fixture as home without moving state or changing report/a
   expect(snapshot.helms.map((h) => h.grounds)).toEqual(['home']);
   expect(snapshot.backends?.map((b) => b.grounds)).toEqual(['home']);
   expect(snapshot.reports?.map((r) => r.grounds)).toEqual(['home']);
-  // The glass crawler/preview consumes the same /data helm display identity.
   expect(JSON.parse(glassPoll(false).body).helms[0]?.grounds).toBe('home');
   const tend = buildTendReport();
   expect(tend.helms[0]?.grounds).toBe('home');
@@ -89,7 +87,6 @@ it('home and fleet address one old/new helm seat; only an explicit fleet flag pr
   expect(refused.stdout + refused.stderr).toContain('grounds \\"home\\" is held');
   expect(listHelms()).toHaveLength(1);
   expect(readHelm('fleet')?.sessionId).toBe('old-session');
-  // Simulate an unchanged older writer, still using the permanent fleet identity.
   expect('held' in takeHelm({ sessionId: 'old-cli', grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000 })).toBe(true);
   const alias = run('man', 'helm', '--session', 'old-session', '--grounds', 'fleet');
   expect(alias.status, alias.stdout + alias.stderr).toBe(0);
@@ -97,7 +94,6 @@ it('home and fleet address one old/new helm seat; only an explicit fleet flag pr
     .toEqual(['lobstah: the implicit grounds is now called home; --grounds fleet remains an alias.']);
   expect(alias.stdout).toContain('helm: home');
   expect(fs.existsSync(path.join(home, 'helm', 'home.json'))).toBe(false);
-  // A short quiet wait: the test reads what it prints, not how long it waits.
   const wait = run('man', 'wait', '--session', 'old-session', '--grounds', 'home', '--timeout', '0.1');
   expect(wait.status, wait.stdout + wait.stderr).toBe(3);
   expect(wait.stdout).toContain('--grounds home');

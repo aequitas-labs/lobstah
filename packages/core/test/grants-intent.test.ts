@@ -123,7 +123,6 @@ describe('what a pattern allows through', () => {
     'never covers writing %s, even under a pattern that matches it',
     (file) => {
       const grant = grantFor([{ kind: 'path', pattern: 'reports/' }, { kind: 'path', pattern: '*.md' }, { kind: 'path', pattern: 'a*/' }]);
-      // Whatever a stored pattern says: this is the check at match time.
       const broad = { ...grant, intent: { ...grant.intent!, patterns: [{ kind: 'path' as const, pattern: file }, { kind: 'path' as const, pattern: file.split('/')[0] + '/' }] } };
       const request: GrantRequest = { harness: 'claude', tool: 'Write', trap: 'pearl-gull', repo: 'web', path: path.join(checkout, file) };
       expect(grantCovers(broad, request, roots)).toBe(false);

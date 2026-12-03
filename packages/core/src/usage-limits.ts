@@ -11,7 +11,6 @@ import { storedDescriptor } from './queue.js';
 import type { Lane } from './types.js';
 import { postNotice } from './notices.js';
 
-/** A provider's terminal usage error, separate from the worker's own reported verb. */
 export interface UsageLimit {
   reason: string;
   at: string;
@@ -19,7 +18,6 @@ export interface UsageLimit {
   fingerprint: string;
 }
 
-/** One account surface's limit, with the traps and work held behind it. */
 export interface UsageLimitGroup extends UsageLimit {
   account: string;
   harness: string;
@@ -27,7 +25,6 @@ export interface UsageLimitGroup extends UsageLimit {
   waiting: string[];
 }
 
-/** A reset wake is kept until its session receives it, including across daemon restarts. */
 export interface UsageResetWake {
   trapId: string;
   sessionId: string;
@@ -68,10 +65,8 @@ interface TranscriptEntry {
     rate_limits?: { primary?: QuotaWindow; secondary?: QuotaWindow };
   };
 }
-/** Provider errors and quota percentages observed without reading credentials or estimating tokens. */
 export interface TranscriptObservation {
   limit?: UsageLimit;
-  /** A later model response proves the session got past its provider hold. */
   recoveredAt?: string;
   warning?: { used: number; resetAt: string };
 }
@@ -81,7 +76,6 @@ const files = new Map<string, string>();
 const observations = new Map<string, { size: number; modified: number; value: TranscriptObservation }>();
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 24);
 
-/** Read the daemon's observations; an absent or damaged cache does not block work. */
 function readStore(): LimitStore {
   try {
     const value = JSON.parse(fs.readFileSync(fileFor(), 'utf8')) as LimitStore;
@@ -107,7 +101,6 @@ function readStore(): LimitStore {
   }
 }
 
-/** Interpret a provider's reset clock in its stated timezone, retaining unknown clocks as raw text. */
 export function usageResetAt(reason: string, at: number): string | undefined {
   const instant = /\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))\b/.exec(reason)?.[1];
   if (instant && Number.isFinite(Date.parse(instant)) && Date.parse(instant) > at) return new Date(instant).toISOString();
@@ -121,7 +114,6 @@ export function usageResetAt(reason: string, at: number): string | undefined {
   }
 }
 
-/** Read only a bounded transcript tail; tool output and model prose never count as limit signals. */
 export function transcriptUsage(file: string, harness: string): TranscriptObservation {
   let stat: fs.Stats;
   try {
@@ -208,7 +200,6 @@ export function transcriptUsage(file: string, harness: string): TranscriptObserv
   return observation;
 }
 
-/** Local CLI credentials share a bucket; app-owned sessions remain separate from the CLI subscription. */
 export function usageAccount(trap: Pick<TrapRegistration, 'harness' | 'window' | 'link' | 'configured'>): string {
   const app =
     trap.configured?.surface === 'claude-desktop' ||
@@ -219,7 +210,6 @@ export function usageAccount(trap: Pick<TrapRegistration, 'harness' | 'window' |
     : `${trap.harness === 'codex' ? 'Codex' : trap.harness} account`;
 }
 
-/** Current limits grouped by account and reset window, without one notice per trap. */
 export function usageLimitGroups(): UsageLimitGroup[] {
   const groups = new Map<string, UsageLimitGroup>();
   const live = listTraps();
@@ -244,12 +234,10 @@ export function usageLimitGroups(): UsageLimitGroup[] {
   return [...groups.values()];
 }
 
-/** An account limit blocks pickup without changing a worker's report or a sticky address. */
 export function trapUsageLimit(trap: Pick<TrapRegistration, 'harness' | 'window' | 'link' | 'configured'>): UsageLimitGroup | undefined {
   return usageLimitGroups().find((group) => group.account === usageAccount(trap));
 }
 
-/** An unfinished sticky catch shows its provider limit instead of its stale worker verb. */
 export function dispatchUsageLimit(id: string, lane: Lane): UsageLimitGroup | undefined {
   const dirs = laneDirs(lane);
   if (!fs.existsSync(path.join(dirs.active, id)) && !fs.existsSync(path.join(dirs.queue, `${id}.json`))) return undefined;
@@ -259,7 +247,6 @@ export function dispatchUsageLimit(id: string, lane: Lane): UsageLimitGroup | un
   return trap ? trapUsageLimit(trap) : undefined;
 }
 
-/** Observe real provider signals before ghost sweeping, then queue each reset wake once. */
 export function observeUsageLimits(now = Date.now()): UsageResetWake[] {
   const store = readStore();
   const before = JSON.stringify(store);
@@ -334,7 +321,6 @@ export function observeUsageLimits(now = Date.now()): UsageResetWake[] {
     .map((limit) => ({ trapId: limit.trapId, sessionId: limit.sessionId, fingerprint: limit.fingerprint, resetAt: limit.resetAt }));
 }
 
-/** A delivered reset prompt must not be replayed after the next daemon tick or restart. */
 export function acknowledgeUsageReset(wake: UsageResetWake): void {
   const store = readStore(),
     limit = store.traps[wake.trapId];

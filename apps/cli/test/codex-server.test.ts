@@ -21,13 +21,10 @@ const CONTENT_HASH = `sha256:${'b'.repeat(64)}`;
 let home: string;
 let codexHome: string;
 let socketDir: string;
-/** Every request the fake server received. */
 let received: Array<{ method: string; params: Record<string, unknown> }>;
-/** Answers for particular methods; anything else gets an empty result. */
 let answers: Map<string, (params: Record<string, unknown>) => unknown>;
 let stopServer: (() => Promise<void>) | undefined;
 
-/** A stand-in for Codex's shared server: WebSocket JSON-RPC on a Unix socket, behind the symlink Codex uses. */
 const startServer = async (socketName = 's.sock'): Promise<void> => {
   const socket = path.join(socketDir, socketName);
   const server = http.createServer();
@@ -50,7 +47,6 @@ const startServer = async (socketName = 's.sock'): Promise<void> => {
   try {
     fs.unlinkSync(link);
   } catch {
-    // No link yet.
   }
   fs.symlinkSync(socket, link);
   stopServer = async () => {
@@ -75,7 +71,6 @@ const trap = (session: string, codexServer: boolean): TrapRegistration => {
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-codex-server-'));
   codexHome = path.join(home, 'codex');
-  // A Unix socket's path has a short limit, so not under a long per-user temp directory.
   socketDir = fs.mkdtempSync(process.platform === 'win32' ? path.join(os.tmpdir(), 'lcs-') : '/tmp/lcs-');
   fs.mkdirSync(path.join(codexHome, 'app-server-control'), { recursive: true });
   process.env.LOBSTAH_HOME = path.join(home, 'lobstah');

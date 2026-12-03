@@ -13,28 +13,19 @@ export { reapStarted, startedBy, listProcesses, stopPids } from './reap.js';
 export type { ProcRow } from './reap.js';
 export type { StartPlan } from './plan.js';
 
-/** How long the runner process may linger once `main` has finished. */
 const EXIT_LINGER_MS = 5000;
 
-/**
- * Entry shared by the script build (dist/runner.js under node) and the
- * compiled binary (`lobstah __runner <dir> <lane>` re-execs itself). The
- * runner is its own process here, so it stops what it started on the way
- * out, and exits even when an abandoned harness handle is still open.
- */
 export function runRunner(activeDirArg: string, laneArg?: string): void {
   const lane = (laneArg === 'chore' ? 'chore' : 'work') as Lane;
   const id = path.basename(activeDirArg);
   main(activeDirArg, lane, { reap: () => reapStarted(process.pid) })
     .catch((err) => {
       try {
-        // The worker's own `done` or `failed` stands over a runner error.
         if (!isFinished(id, lane)) {
           appendStatus(id, lane, 'failed', String(err instanceof Error ? err.message : err).slice(0, 500));
         }
         fs.renameSync(activeDirArg, path.join(laneDirs(lane).done, id));
       } catch {
-        // the daemon's reconcile owns whatever is left
       }
       process.exitCode = 1;
     })
@@ -44,11 +35,6 @@ export function runRunner(activeDirArg: string, laneArg?: string): void {
     });
 }
 
-/**
- * Entry for one pool warm-up pass (`--pool-warm <name>` under node, or
- * `lobstah __pool-warm <name>` in the compiled binary). The daemon spawns
- * it detached, so a long install never holds up its tick.
- */
 export function runPoolWarm(name: string): void {
   const log = (m: string) => console.log(`[pool-warm] ${new Date().toISOString()} ${m}`);
   warmPool(name, { log })
@@ -65,8 +51,7 @@ export function runPoolWarm(name: string): void {
 }
 
 const [activeDirArg, laneArg] = process.argv.slice(2);
-// Self-run as a script; when the compiled CLI imports this module its own
-// argv starts with __runner, and the CLI case calls runRunner explicitly.
+const importedByCompiledCli = activeDirArg === '__runner' || activeDirArg === '__pool-warm';
 if (activeDirArg === '--pool-warm') {
   if (laneArg) runPoolWarm(laneArg);
-} else if (activeDirArg && activeDirArg !== '__runner' && activeDirArg !== '__pool-warm') runRunner(activeDirArg, laneArg);
+} else if (activeDirArg && !importedByCompiledCli) runRunner(activeDirArg, laneArg);

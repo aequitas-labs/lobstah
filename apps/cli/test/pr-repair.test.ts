@@ -18,7 +18,6 @@ const SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const URL = 'https://github.com/acme/web/pull/17';
 const KEY = 'pr:acme/web#17';
 const SETTLED = '[watch]\nrepairSettleSecs = 0\n';
-/** The latest runs still fail: what the check re-read sees for these tests. */
 const stillFailing = { readChecks: (p: PrRecord) => ({ headSha: p.headSha, checks: (p.failingChecks ?? []).map((c) => ({ name: c.name, outcome: 'failed' as const })) }) };
 let dir: string;
 
@@ -57,7 +56,6 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-pr-repair-'));
   process.env.LOBSTAH_HOME = dir;
   ensureLayout();
-  // These tests cover the repair itself; pr-repair-holds.test.ts covers the settle time.
   fs.writeFileSync(path.join(dir, 'config.toml'), SETTLED);
   owner();
 });
@@ -161,7 +159,7 @@ describe('PR watch repairs', () => {
     addWatch('ci:other', 'echo {}', { owner: `dispatch:${OTHER}` });
     appendWatchEvents('ci:other', [{ seq: 1, summary: 'failed', at: new Date().toISOString() }]);
     deliverDispatchOwned(() => {}, 1);
-    expect(queued()).toHaveLength(2); // one repair and one generic continuation
+    expect(queued()).toHaveLength(2);
     expect(deliverPrRepairs(() => {}, 1)).toBe(0);
     expect(queued()).toHaveLength(2);
   });
@@ -212,7 +210,6 @@ describe('PR watch repairs', () => {
     expect(queued().find((d) => d.id === repair.id)?.for).toBeUndefined();
     expect(queued().find((d) => d.id === repair.id)?.systemRepair).toEqual({});
     expect(readPr(KEY)?.repair?.dispatchId).toBe(repair.id);
-    // A person's addressed work stays sticky after the repair timeout.
     enqueue({ id: 'person', repo: 'web', brief: 'person task', for: 'wt:gone' });
     expect(daemonSkip(listTraps(), 0, now + 10_000)(queued().find((d) => d.id === 'person')!)).toBe(true);
   });
@@ -260,7 +257,6 @@ describe('PR watch repairs', () => {
     expect(deliverPrRepairs(() => {}, 3, me)).toBe(0);
     expect(queued()).toHaveLength(0);
     expect(readPr(KEY)?.repair).toBeUndefined();
-    // The same conflict on the person's own PR is repaired.
     upsertPr(pr({ author: 'ChrisHsu' }), OWNER);
     expect(deliverPrRepairs(() => {}, 3, me)).toBe(1);
   });

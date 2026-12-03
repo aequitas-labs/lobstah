@@ -17,7 +17,6 @@ import {
 } from '@lobstah/core';
 import { removeIfSafe } from '@lobstah/worktree';
 
-/** A forget that would lose work: the message names it. `--force` overrides. */
 export class ForgetRefusedError extends Error {}
 
 export interface ForgetResult {
@@ -25,10 +24,8 @@ export interface ForgetResult {
   worktree: 'removed' | 'kept' | 'absent';
   worktreeNote?: string;
   ref: 'deleted' | 'absent';
-  /** Branches removal deleted, and branches kept with why. */
   branchDeleted?: string[];
   branchKept?: string[];
-  /** Commits on no remote that a forced forget let go of from the protected ref. */
   dropped: string[];
   bounced: number;
 }
@@ -38,14 +35,12 @@ function git(gitDir: string, ...args: string[]): { ok: boolean; out: string } {
   return { ok: r.status === 0, out: (r.stdout ?? '').trim() };
 }
 
-/** Modified or untracked files in a checkout, apart from the trap anchor. */
 function unsavedFiles(dir: string): string[] | undefined {
   const r = spawnSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8', timeout: 20_000 });
   if (r.status !== 0) return undefined;
   return r.stdout.split('\n').filter((l) => l.trim() && l.slice(3) !== TRAP_ANCHOR_FILE).map((l) => l.slice(3));
 }
 
-/** Pending assistance and an app-start card retain their slot until their work or start is withdrawn. */
 async function assertConfiguredInstanceIdle(profile: string, grounds: string, label: string): Promise<void> {
   const { pendingIds, activeIds, storedDescriptor, standingDecisions } = await import('@lobstah/core');
   if (standingDecisions().some((card) => card.appStart?.profile === profile && card.grounds === grounds)) throw new ForgetRefusedError(`${label} has a pending app start; withdraw its start card first`);
@@ -55,16 +50,6 @@ async function assertConfiguredInstanceIdle(profile: string, grounds: string, la
   }
 }
 
-/**
- * `lobstah man roster forget <trap>`: the trap leaves the roster for good.
- * Its worktree is removed (one soak did not create is left in place, minus
- * its anchor), its protected ref is deleted, held messages bounce, and its
- * name is freed. A live or starting trap refuses. Work that exists nowhere
- * else refuses unless `force`: modified or untracked files in the checkout,
- * and commits (in the protected ref, the checkout, or its branch) that are
- * on no remote branch and not merged to trunk. A branch with such commits is
- * kept even when forced; only the ref goes.
- */
 export async function forgetTrap(address: string, cfg: Config, opts: { force?: boolean } = {}): Promise<ForgetResult> {
   const entry = rosterByAddress(address);
   if (!entry) {
@@ -97,7 +82,6 @@ export async function forgetTrap(address: string, cfg: Config, opts: { force?: b
   const present = fs.existsSync(entry.worktree);
   const anchored = present && readTrapAnchor(entry.worktree)?.trapId === entry.trapId;
 
-  // What exists nowhere else.
   const unsaved = anchored ? unsavedFiles(entry.worktree) : [];
   if (unsaved === undefined && !opts.force) throw new ForgetRefusedError(`cannot read git status in ${entry.worktree} — inspect it, or pass --force`);
   const tips: string[] = [];

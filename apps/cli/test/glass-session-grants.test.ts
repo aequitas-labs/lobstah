@@ -54,7 +54,6 @@ it('shows session cards with only duration buttons, and active scopes/audit with
   expect(dom.$('.session-grants')).toBeNull();
   await dom.go('#grants');
   expect(dom.$('.session-grants')?.textContent).toContain('mcp__browser__*');
-  // The card shows its tools, session and time left; a tap shows its uses, hosts and id.
   expect(dom.$('.session-grants .card')?.textContent).not.toContain('example.com');
   (dom.$('.session-grants .card') as unknown as HTMLElement).click();
   await dom.settle();
@@ -82,7 +81,6 @@ it.each(['table', 'cards'])(
     dom = await loadGlass(GLASS_PAGE, d, { now: NOW, prefs: { view } });
     expect(dom.$('.session-grants')).toBeNull();
     expect(dom.$$('.chips .grant-chip').map((x) => x.textContent)).toEqual(['grant · 12m left']);
-    // On deck has no individual trap details.
     expect(dom.$$('main .grant-chip')).toHaveLength(0);
     await dom.go('#traps');
     if (view === 'cards') {

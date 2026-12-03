@@ -47,7 +47,7 @@ afterEach(() => {
 describe('man wait delivers a due todo', () => {
   it('prints one todo-due event naming the id, then nothing the second time', () => {
     seat();
-    run(['man', 'wait', '--session', SESSION, '--peek']); // a first pass out of the way
+    run(['man', 'wait', '--session', SESSION, '--peek']);
     addTodo('fleet', 'Retry the staging deploy', Date.now() - HOUR, { dueAt: ago(1000) });
 
     const first = wait('--timeout', '1');
@@ -119,7 +119,7 @@ describe('the Stop hook delivers a due todo', () => {
   it('blocks once with the todo, with nothing in flight, then lets the turn end', () => {
     seat();
     wait('--peek');
-    stop(); // a pass due at sign-on is out of the way
+    stop();
     addTodo('fleet', 'Tell Sam', Date.now() - HOUR, { dueAt: ago(1000) });
 
     const first = stop();

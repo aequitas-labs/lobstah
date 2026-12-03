@@ -5,8 +5,6 @@ import { loadGlass } from './glass-dom.js';
 import type { GlassDom, GlassDomOptions } from './glass-dom.js';
 import { NOW, acceptanceFleet } from './fixtures/glass-snapshots.js';
 
-/** The PRs tab lists owned PRs in both layouts; review requests stay on Reviews. */
-
 let open: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(open.map((g) => g.close()));
@@ -18,13 +16,11 @@ async function page(d: GlassFullSnapshot, opts: Partial<GlassDomOptions> = {}): 
   return g;
 }
 const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-/** Open every stack card, as clicks would: the cards view shows a stack's PRs only once it is open. */
 async function openStacks(g: GlassDom): Promise<void> {
   for (const card of g.$$('#prs .stackcard')) (card as HTMLElement).click();
   await g.settle();
 }
 
-/** The acceptance fleet's three-PR stack, plus one more PR in its own stack; `mine` marks which are the person's. */
 function fleet(mine: number[]): GlassFullSnapshot {
   const d = acceptanceFleet();
   const lone = { ...d.prs[0]!, key: 'pr:acme/web#50', url: 'https://github.com/acme/web/pull/50', number: 50, title: 'A lone PR', stackId: 'pr:acme/web#50', position: 0 };
@@ -33,7 +29,6 @@ function fleet(mine: number[]): GlassFullSnapshot {
   return d;
 }
 
-/** Adds #51, a merged PR the person owns, in a closed stack of its own. */
 function withClosed(d: GlassFullSnapshot): GlassFullSnapshot {
   const lone = d.prs.find((p) => p.number === 50)!;
   const merged = {
@@ -136,7 +131,6 @@ it('leaves Reviews its own tab', async () => {
 });
 
 describe('Merge when green', () => {
-  /** A boat that stores the request, as glass.ts does. */
   const boat: GlassDomOptions['post'] = (_url, req) => {
     const { kind, payload } = JSON.parse(req.body);
     expect(kind).toBe('pr-merge');
@@ -153,7 +147,6 @@ describe('Merge when green', () => {
   for (const view of ['cards', 'table'] as const) {
     it(`asks the boat in one click, the repo's way, then offers Cancel merge, as ${view}`, async () => {
       const g = await page(mergeFleet(), { hash: '#prs', post: boat, prefs: { view } });
-      // Only your PR has it, and its hover says what it merges into and how; the card offers no other choice.
       expect(g.$$('#prs button').filter((b) => text(b) === 'Merge when green')).toHaveLength(1);
       expect(button(g, 'Merge when green')!.getAttribute('title')).toBe('Merges #50 into main as a merge commit once green');
       button(g, 'Merge when green')!.click();
@@ -172,7 +165,6 @@ describe('Merge when green', () => {
     });
   }
 
-  /** A card the helm asked with `man ask --pr pr:acme/web#50`, open on the deck. */
   const CARD = 'decision:5050abcd';
   const withCard = (d: GlassFullSnapshot, prs = ['pr:acme/web#50']): GlassFullSnapshot => {
     d.attention = [...(d.attention ?? []), { kind: 'decision', key: CARD, stateHash: 'c1', verb: 'decision', ageSecs: 60, at: d.now, standingSince: d.now, note: 'Merge #50 when green?', repo: 'web' }];
@@ -180,7 +172,6 @@ describe('Merge when green', () => {
       references: prs.map((key) => ({ kind: 'pr' as const, key })), askedBy: 'helm', askedAt: d.now, stateHash: 'c1' }];
     return d;
   };
-  /** The boat as glass.ts answers once requestPrMerge has answered the open card about the PR. */
   const answeringBoat: GlassDomOptions['post'] = (_url, req) => {
     const { kind, payload } = JSON.parse(req.body);
     expect(kind).toBe('pr-merge');
@@ -205,11 +196,9 @@ describe('Merge when green', () => {
     merge.click();
     await g.settle();
     expect(mergePosts(g).map((p) => JSON.parse(p.body).payload)).toEqual([{ key: 'pr:acme/web#50' }]);
-    // The boat answered the card: the modal moves on, as after any answer, and the page sends no answer of its own.
     expect(g.$('.dmodal')?.getAttribute('data-decision')).not.toBe(CARD);
     expect(g.window.location.hash).not.toBe('#decision/' + encodeURIComponent(CARD));
     expect(g.posts().filter((p) => JSON.parse(p.body).kind === 'decision-answer')).toHaveLength(0);
-    // The card reads answered on the deck, and the PR card now offers Cancel merge.
     await g.go('#deck');
     expect(g.$(`#deck .drow[data-decision="${CARD}"]`)?.className).toContain('answered');
     await g.go('#prs');

@@ -8,20 +8,6 @@ import { codexHome, planCodex, writeCodexPlan } from './codex-permissions.js';
 import type { CodexPlan, ExecpolicyCheck } from './codex-permissions.js';
 import { HELM_RELAY_COMMANDS, TRAP_COORDINATION_COMMANDS, lobstahContext } from './permission-context.js';
 
-/**
- * lobstah's Claude Code auto-mode profile. Traps and the helm run Claude Code
- * in auto mode, whose classifier knows nothing about lobstah: it blocks
- * routine trap work in lobstah's worktrees and reads the helm finishing a
- * step for the person as a bypass. The profile gives it that context
- * (`autoMode.environment`) plus narrow rules (`permissions.allow`/`deny`).
- *
- * Claude Code honours `autoMode.environment` only in user settings
- * (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`),
- * managed settings, or `--settings`, so that is the file lobstah merges into.
- * It merges, never replaces: every key and rule already there stays.
- * A sidecar (`<lobstah home>/claude-permissions.json`) records the entries
- * lobstah added, so a re-run removes only lobstah's own stale ones.
- */
 export interface Profile {
   environment: string[];
   allow: string[];
@@ -34,16 +20,13 @@ const LISTS: Array<{ key: ListKey; at: string; parent: 'autoMode' | 'permissions
   { key: 'allow', at: 'permissions.allow', parent: 'permissions', field: 'allow' },
   { key: 'deny', at: 'permissions.deny', parent: 'permissions', field: 'deny' },
 ];
-/** Keeps Claude Code's built-in environment entries alongside lobstah's. */
-const DEFAULTS = '$defaults';
+const CLAUDE_BUILTIN_ENVIRONMENT = '$defaults';
 
-/** A path as Claude Code's absolute permission rules write it: `//` + POSIX form (`C:\x` is `//c/x`). */
 export function rulePath(p: string, platform = process.platform): string {
   const posix = platform === 'win32' ? p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`) : p;
   return `/${posix.replace(/\/+$/, '')}`;
 }
 
-/** The generic profile: no user data beyond where lobstah keeps its worktrees and serves its glass. */
 export function baseProfile(worktrees = worktreesDir(), glassPort?: number): Profile {
   const glob = `${rulePath(worktrees)}/**`;
   return {
@@ -53,7 +36,6 @@ export function baseProfile(worktrees = worktreesDir(), glassPort?: number): Pro
   };
 }
 
-/** The base profile plus `[permissions]` from config.toml, each entry once. */
 export function desiredProfile(ext: PermissionsConfig, base = baseProfile()): Profile {
   const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
   return { environment: union(base.environment, ext.environment), allow: union(base.allow, ext.allow), deny: union(base.deny, ext.deny) };
@@ -69,7 +51,6 @@ export interface Change {
 
 export interface Plan {
   settings: Record<string, unknown>;
-  /** The entries lobstah owns once the plan is written. */
   owned: Profile;
   changes: Change[];
 }
@@ -84,17 +65,8 @@ function list(settings: Record<string, unknown>, parent: string, field: string, 
   return value as string[];
 }
 
-/** An environment entry's bold `**name**:` lead, or '' when it has none. */
 const heading = (e: string) => /^\*\*[^*]+\*\*:/.exec(e)?.[0] ?? '';
 
-/**
- * Merge `desired` into `settings`. Entries lobstah owns that are no longer
- * desired go; desired entries that are missing are added and owned. An entry
- * the user already had is left alone and never owned, so it survives a
- * removal, unless it rewrote an owned entry in place under that entry's
- * `**name**:` heading. A new `autoMode.environment` starts with `$defaults`, keeping
- * Claude Code's built-in context; an existing list is the user's choice.
- */
 export function planProfile(current: unknown, desired: Profile, owned: Profile = EMPTY_PROFILE): Plan {
   if (typeof current !== 'object' || current === null || Array.isArray(current)) throw new Error('Claude Code settings must be a JSON object');
   const settings = structuredClone(current) as Record<string, unknown>;
@@ -105,23 +77,19 @@ export function planProfile(current: unknown, desired: Profile, owned: Profile =
     const mine = new Set(owned[key]);
     const before = list(settings, parent, field, at);
     let entries = before ? [...before] : [];
-    // An owned entry rewritten in place under its own `**name**:` heading is
-    // still lobstah's: its new text is owned, so it is never added twice.
-    const rewritten = new Set([...mine].filter((e) => !entries.includes(e)).map(heading).filter(Boolean));
-    const ours = (e: string) => mine.has(e) || rewritten.has(heading(e));
-    // `$defaults` stays while the list holds anything else: without it, the
-    // list would replace Claude Code's built-in context instead of adding to it.
-    const keepDefaults = key === 'environment' && (want.size > 0 || entries.some((e) => e !== DEFAULTS && (!ours(e) || want.has(e))));
+    const headingsRewrittenInPlace = new Set([...mine].filter((e) => !entries.includes(e)).map(heading).filter(Boolean));
+    const ours = (e: string) => mine.has(e) || headingsRewrittenInPlace.has(heading(e));
+    const keepDefaults = key === 'environment' && (want.size > 0 || entries.some((e) => e !== CLAUDE_BUILTIN_ENVIRONMENT && (!ours(e) || want.has(e))));
     entries = entries.filter((e) => {
-      const stale = ours(e) && !want.has(e) && !(e === DEFAULTS && keepDefaults);
+      const stale = ours(e) && !want.has(e) && !(e === CLAUDE_BUILTIN_ENVIRONMENT && keepDefaults);
       if (stale) changes.push({ op: '-', at, entry: e });
       else if (ours(e)) nextOwned[key].push(e);
       return !stale;
     });
     if (key === 'environment' && before === undefined && want.size > 0) {
-      entries.push(DEFAULTS);
-      nextOwned.environment.push(DEFAULTS);
-      changes.push({ op: '+', at, entry: DEFAULTS });
+      entries.push(CLAUDE_BUILTIN_ENVIRONMENT);
+      nextOwned.environment.push(CLAUDE_BUILTIN_ENVIRONMENT);
+      changes.push({ op: '+', at, entry: CLAUDE_BUILTIN_ENVIRONMENT });
     }
     for (const e of want) {
       if (entries.includes(e)) continue;
@@ -132,7 +100,6 @@ export function planProfile(current: unknown, desired: Profile, owned: Profile =
     const holder = settings[parent] as Record<string, unknown> | undefined;
     if (entries.length > 0) settings[parent] = { ...holder, [field]: entries };
     else if (holder && before !== undefined && before.length > 0) {
-      // Everything in the list was lobstah's: the list goes, and so does a parent left empty.
       const { [field]: _gone, ...rest } = holder;
       if (Object.keys(rest).length > 0) settings[parent] = rest;
       else delete settings[parent];
@@ -141,14 +108,12 @@ export function planProfile(current: unknown, desired: Profile, owned: Profile =
   return { settings, owned: nextOwned, changes };
 }
 
-/** The user settings file Claude Code reads auto-mode configuration from. */
 export function claudeSettingsFile(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   return path.join(env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), 'settings.json');
 }
 
 const ownedFile = () => path.join(lobstahHome(), 'claude-permissions.json');
 
-/** What lobstah added to `file`, from the sidecar; nothing when it has no record for that file. */
 export function readOwned(file: string): Profile {
   try {
     const all = JSON.parse(fs.readFileSync(ownedFile(), 'utf8')) as Record<string, Partial<Profile>>;
@@ -164,7 +129,6 @@ function writeOwned(file: string, owned: Profile): void {
   try {
     all = JSON.parse(fs.readFileSync(ownedFile(), 'utf8')) as Record<string, unknown>;
   } catch {
-    /* first record */
   }
   if (owned.environment.length + owned.allow.length + owned.deny.length === 0) delete all[file];
   else all[file] = { ...owned, at: new Date().toISOString() };
@@ -174,7 +138,6 @@ function writeOwned(file: string, owned: Profile): void {
   atomicRenameSync(tmp, ownedFile());
 }
 
-/** The settings file as JSON; a missing file is `{}`, an unreadable one is an error naming it. */
 export function readSettings(file: string): Record<string, unknown> {
   let text: string;
   try {
@@ -192,7 +155,6 @@ export function readSettings(file: string): Record<string, unknown> {
   }
 }
 
-/** The changes as a diff: one line per entry added (+) or removed (-). */
 export function renderDiff(file: string, changes: Change[]): string {
   if (changes.length === 0) return `${file}: lobstah's profile is applied and current`;
   return [`--- ${file}`, `+++ ${file} (lobstah profile)`, ...changes.map((c) => `${c.op} ${c.at}: ${JSON.stringify(c.entry)}`)].join('\n');
@@ -205,11 +167,6 @@ export interface WriteResult {
   removed: number;
 }
 
-/**
- * Write a plan: back up the previous file, write atomically, read it back,
- * and confirm the merge holds (a second plan finds nothing to change)
- * before recording ownership.
- */
 export function writePlan(file: string, plan: Plan, desired: Profile, now = new Date()): WriteResult {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let backup: string | undefined;
@@ -244,7 +201,6 @@ export interface PermissionsApplication {
   diff: string;
 }
 
-/** Preview the same Claude/Codex merge used by terminal apply and a person's glass approval. */
 export function planPermissionApplication(ext: PermissionsConfig, env: NodeJS.ProcessEnv = process.env, remove: boolean = false): PermissionsApplication {
   const file = claudeSettingsFile(env);
   const desired = remove ? EMPTY_PROFILE : desiredProfile(ext);
@@ -254,14 +210,12 @@ export function planPermissionApplication(ext: PermissionsConfig, env: NodeJS.Pr
   return { file, desired, claude, ...(codex ? { codex } : {}), diff };
 }
 
-/** Write only an already-authorized merge; callers own the terminal or glass approval boundary. */
 export function writePermissionApplication(application: PermissionsApplication, env: NodeJS.ProcessEnv = process.env, check?: ExecpolicyCheck): Record<string, unknown> {
   const codexResult = application.codex?.changes.length ? writeCodexPlan(application.codex, env, check) : undefined;
   const result = application.claude.changes.length ? writePlan(application.file, application.claude, application.desired) : undefined;
   return { written: true, ...result, ...codexResult };
 }
 
-/** Doctor: whether lobstah's profile is in the Claude Code user settings and current. */
 export function permissionsRow(ext: PermissionsConfig, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): DoctorRow {
   const check = 'claude permissions';
   const file = claudeSettingsFile(env, home);
@@ -283,12 +237,6 @@ export function permissionsRow(ext: PermissionsConfig, env: NodeJS.ProcessEnv = 
   }
 }
 
-/**
- * `lobstah permissions [apply|remove] [--yes]`. Bare: the diff, read-only.
- * apply merges the profile; remove takes lobstah's entries back out. Both
- * widen or narrow what agents may do, so they are a person's: refused in an
- * agent's shell, and confirmed at the terminal unless --yes.
- */
 export async function permissionsCommand(
   sub: string | undefined,
   opts: { yes: boolean },
@@ -312,6 +260,5 @@ export async function permissionsCommand(
       return;
     }
   }
-  // Codex first: its checks (TOML round trip, execpolicy) can refuse before anything is written.
   log(toonKV(writePermissionApplication(application, env, io.check)));
 }

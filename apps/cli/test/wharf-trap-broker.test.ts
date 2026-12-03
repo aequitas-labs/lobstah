@@ -24,7 +24,6 @@ repos = ['repo']
 wharf = 'cloud'
 `);
 });
-// A test run inside a harness session must not read that session as the bound agent's.
 const harnessSession = process.env.CLAUDE_CODE_SESSION_ID;
 beforeEach(() => { delete process.env.CLAUDE_CODE_SESSION_ID; });
 afterEach(() => {
@@ -83,7 +82,7 @@ it('renews only while the exact session process and its heartbeat are live; end 
   await f.broker.handle('heartbeat', body(a)); expect(f.request).toHaveBeenCalledTimes(2);
   alive = false; await f.broker.poll(); expect(f.request).toHaveBeenCalledTimes(2);
   await expect(f.broker.handle('heartbeat', body(a))).rejects.toThrow('gone');
-  alive = true; await expect(f.broker.handle('heartbeat', body(a))).rejects.toThrow('unknown'); // PID reuse cannot revive a dead session.
+  alive = true; await expect(f.broker.handle('heartbeat', body(a))).rejects.toThrow('unknown');
   const next = await signOn(f.broker); await f.broker.handle('end', body(next));
   f.request.mockClear(); await f.broker.poll(); expect(f.request).not.toHaveBeenCalled();
 });
@@ -209,7 +208,6 @@ it('rejects a configured desktop session on a terminal surface before registerin
 });
 
 describe('on the boat’s socket', () => {
-  /** Signals whose due topics the test sets; renewals go on the socket while `open`. */
   function signals() {
     const due = new Set<string>(), asked: string[] = [];
     let open = true;
@@ -229,14 +227,11 @@ describe('on the boat’s socket', () => {
     expect(sig.renew).toHaveBeenCalledTimes(1);
     await f.broker.handle('poll', body(a)); await f.broker.poll();
     expect(sig.renew).toHaveBeenCalledTimes(1);
-    // Work queued: the next poll claims it.
     sig.due.add('claim');
     expect(await f.broker.handle('poll', body(a))).toEqual({ claim: receipt });
     expect(f.claim).toHaveBeenCalledTimes(1);
-    // The trap works on, beating: its worker is renewed again once 30 seconds have passed.
     now += RENEW_EVERY_MS; await f.broker.handle('heartbeat', body(a));
     expect(sig.renew).toHaveBeenCalledTimes(2);
-    // No HTTP at all while the socket carries the renewals.
     expect(f.request).not.toHaveBeenCalled();
   });
 
@@ -256,7 +251,6 @@ describe('on the boat’s socket', () => {
     expect(inbox).not.toHaveBeenCalled(); expect(f.validateClaim).not.toHaveBeenCalled();
     sig.due.add('messages:job');
     expect(await f.broker.handle('poll', body(a))).toEqual({ claim: null, dispatch: 'job', messages: [{ id: '1', text: 'answer', received: false }] });
-    // The job is cancelled: the claim is checked once, and dropped.
     f.validateClaim.mockRejectedValue(new BackendError(409, 'dispatch no longer active'));
     sig.due.add('job:job');
     expect(await f.broker.handle('heartbeat', body(a))).toEqual({ claim: null });

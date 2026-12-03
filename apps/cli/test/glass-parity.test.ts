@@ -14,26 +14,10 @@ import { acceptanceFleet, NOW as FLEET_NOW } from './fixtures/glass-snapshots.js
 import type { GlassSettings, StatsPage } from '@lobstah/core';
 import { pollBody } from '../src/glass-poll.js';
 
-/**
- * The gates that keep the local and hosted glass one UI.
- *
- * Parity: the same snapshot, rendered by the local page's own entry on the
- * wharf's capabilities and by the hosted glass, must give the same HTML for
- * every view they share. The hosted glass may add only its host parts
- * (sign-in, its chips, Boats, notices); a list, card or modal it renders its
- * own way fails here.
- *
- * Boundary: services/wharf/glass holds only those host parts, and its
- * stylesheet only the sign-in screen's rules. Shared views belong in
- * packages/glass-ui.
- */
-
 const NOW = Date.parse('2026-10-10T17:05:00Z');
 const DESKTOP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15';
-/** The hosted page's DESKTOP browser is a Mac; the local page gets the same platform, so both name the same send shortcut. */
 const onMac = (w: unknown) => Object.defineProperty((w as { navigator: object }).navigator, 'platform', { value: 'MacIntel', configurable: true });
 
-/** The world both glasses read: the hosted glass's fixture, with a second job, a landing and no attachments (whose URLs are each host's own). */
 const glass = {
   ...snapshot,
   requests: [],
@@ -41,20 +25,16 @@ const glass = {
   workers: [...snapshot.workers, { ...snapshot.workers[0]!, id: 'calm-eel', live: true, harness: 'claude', session: 'eel-session', lastCheckIn: '2026-10-10T17:04:00Z' }],
 };
 const world = [
-  // Its current status names the PR its detail names, so the row and the modal agree, as they do in a live wharf.
   { ...jobs[0]!, status: { ...jobs[0]!.status!, evidence: { prUrls: ['https://github.com/aequitas-labs/lobstah/pull/205'] } } },
   { ...jobs[0]!, id: 'asks', brief: 'Pick the base\nWhich branch?', status: { verb: 'needs-decision' as const, note: 'Which base should the PR target?', at: '2026-10-10T17:02:00Z' } },
   { ...jobs[0]!, id: 'landed', state: 'done' as const, brief: 'Land it', status: { verb: 'done' as const, note: 'Merged', at: '2026-10-10T16:00:00Z' } },
 ];
 const details = new Map([['md', markdown]]);
-/** What the hosted glass will show, as one snapshot; the local page reads it from /data. */
 const expected = (): GlassFullSnapshot => {
   const d = wharfSnapshot(glass, world, NOW, details, 'wharf-session', 'desktop');
-  // The dispatch modal reads the full record; the local page gets it from /data/dispatch/<id>.
   return { ...d, dispatches: d.dispatches.map((x) => (x.id === 'job' ? dispatchDetail(detail) : { ...x, brief: '', attachments: [], messageAttachments: [], log: [], inbox: [] })) } as GlassFullSnapshot;
 };
 
-/** The local page's own entry, built on another backend's capabilities, as the reference a hosted glass must match. */
 async function referencePage(entry: string): Promise<string> {
   const result = await build({
     entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
@@ -85,7 +65,6 @@ afterEach(async () => {
   locals.length = 0;
 });
 
-/** What the hosted glass's wharf answers: the wharf world the wharf parity tests share. */
 async function wharfWorld(path: string, init: RequestInit = {}): Promise<Response> {
   if (init.method && init.method !== 'GET') return Response.json({ success: true });
   if (path === '/api/glass') return Response.json(glass);
@@ -95,7 +74,6 @@ async function wharfWorld(path: string, init: RequestInit = {}): Promise<Respons
   return Response.json({ error: 'not found' }, { status: 404 });
 }
 
-/** The hosted glass on the same world, its clock pinned as the local harness pins its own. */
 async function hosted(hash: string, respond: (path: string, init?: RequestInit) => Promise<Response> = wharfWorld, now = NOW) {
   const window = new Window({
     url: 'https://glass.test/' + hash,
@@ -129,18 +107,12 @@ async function hosted(hash: string, respond: (path: string, init?: RequestInit) 
   return { doc: window.document, settle };
 }
 
-/** The local page's own entry on the wharf's capabilities, reading the same snapshot from /data. */
 async function local(hash: string): Promise<GlassDom> {
   const g = await loadGlass(reference, expected(), { now: NOW, hash, prepare: onMac });
   locals.push(g);
   return g;
 }
 
-/**
- * A view's HTML, without what Preact leaves between renders. A listed file's
- * URL is each host's own (/decision/... locally, /api/glass/... on a wharf),
- * so it compares as empty; remote URLs compare as they are.
- */
 const html = (el: Element | null | undefined) =>
   (el?.innerHTML ?? '').replace(/<!--.*?-->/g, '').replace(/ src="(?!https?:)[^"]*"/g, ' src=""');
 
@@ -151,7 +123,6 @@ describe('the hosted glass renders exactly what the local glass renders', () => 
       const page = `#page-${tab}`;
       expect(html(l.$(page)).length, 'the view renders').toBeGreaterThan(40);
       if (tab === 'settings') {
-        // Run cards' passkeys differ on purpose: the Mac registers its own; the hosted glass says how a phone pairs.
         expect(h.doc.querySelector('.runpasskeys')?.textContent).toContain('lobstah run passkey add --hosted');
         const without = (el: Element | null | undefined) => {
           const copy = el?.cloneNode(true) as Element | undefined;
@@ -190,7 +161,6 @@ describe('the hosted glass holds only its host parts', () => {
   const root = new URL('../../../services/wharf/glass/', import.meta.url);
 
   it('keeps every shared view in packages/glass-ui', () => {
-    // Sign-in, the page's socket, Boats and its Slack setup, boat approval, passkey pairing, the API helper and the wharf's types: nothing that lists or shows glass items.
     const host = ['api.ts', 'assets.d.ts', 'auth-screen.ts', 'boats.ts', 'common.ts', 'device.ts', 'main.ts', 'model.ts', 'pairing.ts', 'slack.ts', 'socket.ts'];
     const files = fs.readdirSync(new URL('src/', root)).sort();
     expect(files, 'a new view belongs in packages/glass-ui/ui/components, shared by both glasses').toEqual(host);
@@ -203,20 +173,12 @@ describe('the hosted glass holds only its host parts', () => {
       .filter((s) => !s.startsWith('@'))
       .flatMap((s) => s.split(',').map((x) => x.trim()));
     expect(selectors.length).toBeGreaterThan(0);
-    // The sign-in screen's own classes, its GitHub mark, and the page while it shows.
     for (const s of selectors) expect(s, s).toMatch(/(^|[\s>+~(])(\.auth-|#auth-|\.github-mark|body:has\(\.auth-shell\))/);
   });
 });
 
-/**
- * A mirror boat: the hosted glass shows the boat's own glass. With one boat,
- * every tab and modal renders from the snapshot the boat put exactly as the
- * local page renders it on the mirror's capabilities: the same tabs as the
- * local glass, with Boats beside them, and no ↗ Open off the boat.
- */
 describe('the hosted glass on one mirror boat renders exactly what the local glass renders', () => {
   const BOAT = { boat: 'boat-1', name: 'studio' };
-  /** The boat's glass, as its /data serves it to an off-machine viewer. */
   const fleet = (): GlassFullSnapshot => {
     const d = acceptanceFleet();
     d.viewer = { onMachine: false, windowFocus: false, machine: BOAT.name, device: 'desktop' };
@@ -226,7 +188,6 @@ describe('the hosted glass on one mirror boat renders exactly what the local gla
   };
   const stats: StatsPage = { today: '2026-09-24', catchesToday: 2, catchesThisWeek: 3, totalCatches: 9, weeks: [[{ date: '2026-09-24', count: 2, level: 4 }]], months: [], max: 2, perTrap: [{ name: 'pearl-gull', catches: 9 }], undated: 0, historyFrom: '2026-09-24' };
   const settings: GlassSettings = { file: '~/.lobstah/config.toml', versions: { rows: [{ name: 'cli', version: '0.8.6' }], match: true, text: 'all current' }, grounds: [{ name: 'home', repos: ['web'] }], repos: [], sections: [{ title: 'glass', rows: [{ key: 'port', value: '4949', source: 'default' }] }] };
-  /** The boat's own answer to a read the hosted glass relays. */
   const boatAnswer = (path: string): Response => {
     const d = fleet();
     if (path === '/data/stats') return Response.json(stats);
@@ -241,7 +202,6 @@ describe('the hosted glass on one mirror boat renders exactly what the local gla
     if (path === '/api/glass') return Response.json({ ...glass, documents: [], boats: [{ id: BOAT.boat, name: BOAT.name, revoked: 0, permissions: ['mirror', 'read'], lastCheckIn: null, repos: [] }] });
     if (path === '/api/glass/dispatches') return Response.json([]);
     if (path.startsWith('/api/glass/mirror?') || path === '/api/glass/mirror') {
-      // What the boat puts is what its /data serves: the slim poll body, without the page token.
       const { focusToken: _token, ...put } = JSON.parse(pollBody(fleet(), FLEET_NOW).body) as GlassFullSnapshot;
       return Response.json({ boats: [{ ...BOAT, at: new Date(FLEET_NOW - 5_000).toISOString(), etag: 'e'.repeat(64), bytes: 1, snapshot: put }] });
     }

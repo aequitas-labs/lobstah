@@ -1,4 +1,3 @@
-/** File types accepted by messages and card answers, shared with the wharf. */
 export const MESSAGE_FILE_TYPES: Readonly<Record<string, string>> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf',
   '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv', '.json': 'application/json', '.log': 'text/plain', '.diff': 'text/plain',

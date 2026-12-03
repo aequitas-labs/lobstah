@@ -15,11 +15,9 @@ import { ResolvedThreads } from './review-threads.js';
 import { Button } from './button.js';
 import { LinkedText } from './links.js';
 
-/** Shared safe Markdown for review summaries and complete findings. */
 const markdown = (text: string): Children =>
   html`<${MarkdownElements} text=${text} surface="card" copyCode openImage=${openLightbox} image=${(_name: string, alt: string) => alt} />`;
 
-/** Findings precede the PR description whenever a draft is available. */
 function Findings({ review }: { review: GlassReview }) {
   const blocking = review.blocking ?? [];
   const comments = (review.comments ?? []).filter(
@@ -33,7 +31,6 @@ function Findings({ review }: { review: GlassReview }) {
   </section>`;
 }
 
-/** One PR destination for cards, review drafts, lobs and the pet; callers acknowledge notifications when opening. */
 export function PrView({ snapshot, prKey }: { snapshot: GlassSnapshot; prKey: string }) {
   const p = snapshot.prs?.find((pr) => pr.key === prKey);
   const review = snapshot.reviews?.find((round) => round.key.replace('review:', 'pr:') === prKey);

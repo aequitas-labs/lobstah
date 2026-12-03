@@ -30,7 +30,6 @@ afterEach(() => {
   removeTempDir(dir);
 });
 
-/** A check script that pages two events after cursor 0, then goes quiet. */
 function pagingCheck(): string {
   const script = path.join(dir, 'check.cjs');
   fs.writeFileSync(
@@ -94,7 +93,7 @@ describe('runWatchCheck', () => {
     runWatchCheck(w);
     const pending = pendingWatchEvents(true);
     expect(pending[0]!.events[0]!.summary).toBe('final');
-    expect(listWatches()).toHaveLength(0); // consumed + done = retired
+    expect(listWatches()).toHaveLength(0);
   });
 });
 
@@ -103,9 +102,9 @@ describe('pendingWatchEvents', () => {
     const w = addWatch('ume:abc', pagingCheck());
     runWatchCheck(w);
     expect(pendingWatchEvents(false)).toHaveLength(1);
-    expect(pendingWatchEvents(false)).toHaveLength(1); // still standing
+    expect(pendingWatchEvents(false)).toHaveLength(1);
     expect(pendingWatchEvents(true)).toHaveLength(1);
-    expect(pendingWatchEvents(true)).toHaveLength(0); // consumed
+    expect(pendingWatchEvents(true)).toHaveLength(0);
   });
 
   it('separates man-owned from dispatch-owned delivery', () => {
@@ -125,7 +124,7 @@ describe('watchDue', () => {
     w.lastCheckedAt = new Date(Date.now() - 46_000).toISOString();
     expect(watchDue(w, 45)).toBe(true);
     w.everySecs = 120;
-    expect(watchDue(w, 45)).toBe(false); // per-watch override wins
+    expect(watchDue(w, 45)).toBe(false);
   });
 });
 
@@ -140,9 +139,7 @@ describe('removeWatch', () => {
   });
 });
 
-// Shell-script checks and a `#!/bin/sh` gh stub: POSIX only (the pure rules below run everywhere).
 describe('watch failures', () => {
-  /** A stubbed `gh` that fails the way a GitHub App without Checks: read does. */
   function stubGh(stderr: string, code = 1): string {
     const bin = path.join(dir, 'bin');
     fs.mkdirSync(bin, { recursive: true });
@@ -230,9 +227,7 @@ describe('watch failures', () => {
     for (const kind of ['auth', 'not-found', 'rate-limit', 'permission'] as const) {
       expect(watchIntervalSecs({ everySecs: 45, errorKind: kind, failures: 2 }, 45)).toBe(180);
     }
-    // A transient or unknown failure retries at cadence.
     expect(watchIntervalSecs({ everySecs: 45, errorKind: 'unknown', failures: 4 }, 45)).toBe(45);
-    // A watch already slower than the cap is not sped up.
     expect(watchIntervalSecs({ everySecs: 7200, errorKind: 'auth', failures: 3 }, 45)).toBe(7200);
   });
 
@@ -242,7 +237,7 @@ describe('watch failures', () => {
     w.lastCheckedAt = new Date(now - 60_000).toISOString();
     w.failures = 2;
     w.errorKind = 'auth';
-    expect(watchDue(w, 45, now)).toBe(false); // 180s interval
+    expect(watchDue(w, 45, now)).toBe(false);
     expect(watchDue(w, 45, now + 120_001)).toBe(true);
   });
 });

@@ -17,12 +17,6 @@ function dispatchActive(uuid: string): Lane | undefined {
   return undefined;
 }
 
-/**
- * Both directions of tracker drift. An orphan verdict requires a trustworthy
- * mapping: a missing entry is unknown and triggers a rebuild from the tracker
- * trail first — only a rebuilt table may declare an orphan. Losing a file
- * must never cancel live work.
- */
 export async function reconcileLoop(
   source: Source,
   state: PickupState,
@@ -52,7 +46,6 @@ export async function reconcileLoop(
           requestCancel(entry.uuid, lane);
           log(`${key}: item closed, cancelled orphaned dispatch ${entry.uuid}`);
         } catch {
-          // still queued (no active dir) — the claim/spawn path will notice
         }
       }
     }

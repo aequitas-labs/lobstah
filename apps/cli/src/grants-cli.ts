@@ -59,14 +59,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { isTrapReportCommand } from './permission-context.js';
 
-/**
- * Grants from the command line and the hooks: a person grants, revokes and
- * lists; the Claude Code mod and the Codex PermissionRequest hook ask the
- * ledger whether a trap's call is covered; a trap files a permission card;
- * a glass answer to that card writes the grant and tells the trap.
- */
-
-/** Environment variables a harness sets in the shells its agent runs. */
 const AGENT_ENV = [
   'CLAUDECODE',
   'CLAUDE_CODE_SESSION_ID',
@@ -76,12 +68,6 @@ const AGENT_ENV = [
   'CODEX_MANAGED_BY_NPM_SESSION',
 ];
 
-/**
- * A grant is a person's act. Refuse when the command runs without a terminal
- * (an agent's tool call has none) or inside an agent's shell. This keeps an
- * agent from granting itself; the harness checks, which see the agent run
- * the command, are the other half.
- */
 export function personOnly(
   action: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -99,18 +85,10 @@ function refuseAgentSession(action: string, env: NodeJS.ProcessEnv = process.env
     );
 }
 
-/** The harness variable that marks this shell as an agent's, if any. */
 export function agentSession(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return AGENT_ENV.find((k) => env[k] !== undefined);
 }
 
-/**
- * One line of the person's answer from stdin. Reading `process.stdin` at all
- * (even `isTTY`) leaves a terminal's stdin non-blocking, so a read gets
- * EAGAIN until a line is typed: that means "not yet", never "no". End of
- * input without an answer or a terminal is an error; other read errors
- * also fail explicitly, never as a silent no.
- */
 export function readAnswer(read: (buf: Buffer) => number = (buf) => fs.readSync(0, buf, 0, buf.length, null)): string {
   const buf = Buffer.alloc(1);
   let answer = '';
@@ -131,7 +109,6 @@ export function readAnswer(read: (buf: Buffer) => number = (buf) => fs.readSync(
   }
 }
 
-/** Ask the person to confirm at the terminal; only y or yes is a yes. */
 export function confirm(question: string, read?: (buf: Buffer) => number): boolean {
   process.stdout.write(`${question} [y/N] `);
   return /^\s*y(es)?\s*$/i.test(readAnswer(read));
@@ -152,18 +129,12 @@ function what(g: Pick<Grant, 'command' | 'match' | 'path' | 'repo' | 'tools' | '
   return g.match === 'prefix' ? `${g.command} …` : g.command!;
 }
 
-/** A long repo-relative path with its middle folded: `apps/…/apply-exterior.sh`. */
 function shortPath(rel: string): string {
   const parts = rel.replace(/\/$/, '').split('/');
   const short = parts.length > 3 ? `${parts[0]}/…/${parts[parts.length - 1]}` : parts.join('/');
   return rel.endsWith('/') ? `${short}/` : short;
 }
 
-/**
- * What "Allow always" grants, as the card says it: the repo-relative path in
- * any checkout of its repo, the command from any of its repos' checkouts, or
- * the exact thing where no repo holds it.
- */
 export function alwaysScopeText(
   ask: Pick<PermissionAsk, 'command' | 'path'>,
   roots: readonly CheckoutRoot[] = checkoutRoots(),
@@ -197,7 +168,6 @@ function permissionScopeText(ask: PermissionAsk): { short: string; long: string 
   return alwaysScopeText(ask);
 }
 
-/** `lobstah grant <command> [--prefix] [--once] [--harness] [--expires] [--path <p>] [--trap <name>]`. */
 export function grantCommand(opts: {
   command?: string;
   path?: string;
@@ -243,7 +213,6 @@ export function grantCommand(opts: {
   );
 }
 
-/** `lobstah grants [--all] [--json]`: what a person has granted, with who, when and how often used. */
 export function grantsCommand(opts: { all: boolean; json: boolean }): void {
   const { grants, intact, problem } = listGrants({ all: opts.all });
   if (opts.json) {
@@ -293,34 +262,26 @@ export function grantsCommand(opts: { all: boolean; json: boolean }): void {
   );
 }
 
-/** `lobstah grant revoke <id>`, also `lobstah revoke <id>`: anyone may take a permission away. */
 export function revokeCommand(id: string): void {
   const g = revokeGrant(id, AGENT_ENV.some((k) => process.env[k] !== undefined) ? 'agent' : localPerson());
   console.log(toonKV({ revoked: g.id, what: what(g), at: g.revokedAt! }));
 }
 
-/** A call as a harness hook or mod hands it over: the tool and its arguments. */
 interface CallInput {
   harness: 'claude' | 'codex';
   tool: string;
   input: Record<string, unknown>;
   session?: string;
   callId?: string;
-  /** Codex's turn: both its hooks name it, though only PreToolUse names the call. */
   turn?: string;
 }
 
-/** The files an `apply_patch` call touches, from its patch text. */
 export function patchPaths(patch: string): string[] {
   const paths: string[] = [];
   for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)) paths.push((m[1] ?? m[2]!).trim());
   return paths;
 }
 
-/**
- * The grant requests one call makes: one for a shell command, one per file
- * for a write. A call is covered only when every request is.
- */
 export function callRequests(call: CallInput, trap: string | undefined, cwd: string): GrantRequest[] {
   const tool = call.tool.split('.').at(-1);
   const base = { harness: call.harness, tool: tool!, ...(trap ? { trap } : {}) };
@@ -338,13 +299,6 @@ export function callRequests(call: CallInput, trap: string | undefined, cwd: str
   return [];
 }
 
-/**
- * Is this call covered by grants? A session grant or a session command grant
- * covers its own session, the helm's too. Every other grant is for a
- * signed-on trap's calls, never for the helm or a person's own session. Every
- * request the call makes must be covered; each covering grant's use is
- * recorded. Returns the grant ids that covered it, or nothing.
- */
 export function checkCall(call: CallInput, cwd: string, sessionOnly = false): string[] | undefined {
   const trap = call.session ? trapBySession(call.session) : undefined;
   if (call.session) {
@@ -366,24 +320,23 @@ export function checkCall(call: CallInput, cwd: string, sessionOnly = false): st
     if (grant?.mode === 'session' || (grant?.mode === 'once' && grant.session === call.session)) return [grant.id];
   }
   if (!trap) return undefined;
-  // The trap's own harness, as it signed on: the hook entry is shared by both plugins.
-  const harness = trap.harness === 'codex' ? 'codex' : trap.harness === 'claude' ? 'claude' : call.harness;
-  const requests = callRequests({ ...call, harness }, trap.name ?? trap.trapId, cwd);
-  const intentIds = intentGrantIds(requests, { harness, tool: call.tool, input: call.input, cwd, trap: trap.name ?? trap.trapId, ...(trap.repo ? { repo: trap.repo } : {}) }, call);
+  const signedOnHarness = trap.harness === 'codex' ? 'codex' : trap.harness === 'claude' ? 'claude' : call.harness;
+  const requests = callRequests({ ...call, harness: signedOnHarness }, trap.name ?? trap.trapId, cwd);
+  const intentIds = intentGrantIds(requests, { harness: signedOnHarness, tool: call.tool, input: call.input, cwd, trap: trap.name ?? trap.trapId, ...(trap.repo ? { repo: trap.repo } : {}) }, call);
   if (intentIds) return intentIds;
   if (sessionOnly) return undefined;
-  if (requests.length === 0) {
-    // A connector or other tool names no command or file: a standing tool grant covers it in every trap.
+  const namesNoCommandOrFile = requests.length === 0;
+  if (namesNoCommandOrFile) {
     const g = useGrant(
-      { harness, tool: call.tool, input: call.input, cwd, trap: trap.name ?? trap.trapId },
+      { harness: signedOnHarness, tool: call.tool, input: call.input, cwd, trap: trap.name ?? trap.trapId },
       { ...(call.session ? { session: call.session } : {}), ...(call.callId ? { callId: call.callId } : {}) },
     );
     return g?.mode === 'always' && g.tools !== undefined ? [g.id] : undefined;
   }
-  // Check every request before spending any: a once-grant is not spent on a call that is refused anyway.
   const { grants, intact } = listGrants();
   const roots = checkoutRoots();
-  if (!intact || !requests.every((req) => grants.some((g) => grantCovers(g, req, roots)))) return undefined;
+  const everyRequestCoveredBeforeSpending = intact && requests.every((req) => grants.some((g) => grantCovers(g, req, roots)));
+  if (!everyRequestCoveredBeforeSpending) return undefined;
   const ids: string[] = [];
   for (const req of requests) {
     const g = useGrant(req, { session: call.session });
@@ -393,12 +346,6 @@ export function checkCall(call: CallInput, cwd: string, sessionOnly = false): st
   return ids;
 }
 
-/**
- * The intent grants allowing a trap's call straight through, or nothing. Every
- * request the call makes must match; only then is each use recorded. Honoured
- * wherever the hook runs, so a grant means the same on Claude Code and Codex,
- * from the moment it's made.
- */
 function intentGrantIds(requests: GrantRequest[], base: GrantRequest, call: CallInput): string[] | undefined {
   const scoped = (requests.length ? requests : [{}]).map((request) => ({ ...base, ...request }));
   const { grants, intact } = listGrants();
@@ -408,16 +355,14 @@ function intentGrantIds(requests: GrantRequest[], base: GrantRequest, call: Call
   if (!scoped.every((request) => intents.some((grant) => grantCovers(grant, request, roots)))) return undefined;
   const ids: string[] = [];
   for (const request of scoped) {
-    // Codex fires PreToolUse and then PermissionRequest for one call, and only the first names it: the turn and the command do both.
-    const callId = call.turn ? `${call.turn}:${request.command ?? request.path ?? request.tool}` : call.callId;
-    const used = useGrant(request, { only: 'intent', ...(call.session ? { session: call.session } : {}), ...(callId ? { callId } : {}) });
+    const idAcrossBothCodexHooks = call.turn ? `${call.turn}:${request.command ?? request.path ?? request.tool}` : call.callId;
+    const used = useGrant(request, { only: 'intent', ...(call.session ? { session: call.session } : {}), ...(idAcrossBothCodexHooks ? { callId: idAcrossBothCodexHooks } : {}) });
     if (!used) return undefined;
     ids.push(used.id);
   }
   return [...new Set(ids)];
 }
 
-/** Read a hook's JSON from stdin; undefined when there is none. */
 function readStdinJson(): Record<string, unknown> | undefined {
   try {
     const text = fs.readFileSync(0, 'utf8');
@@ -429,11 +374,6 @@ function readStdinJson(): Record<string, unknown> | undefined {
   }
 }
 
-/**
- * `lobstah hook grant-check`: the Claude Code mod's question. Input:
- * `{ tool, input, session, cwd }`. Prints `{"grants":[...]}` when grants
- * cover the call, `{}` otherwise. Never fails: an error means no grant.
- */
 export function grantCheckHook(): void {
   try {
     const q = readStdinJson();
@@ -454,28 +394,10 @@ export function grantCheckHook(): void {
   }
 }
 
-/**
- * Codex runs this hook before choosing the reviewer and exposes no later
- * refusal/human-wait hook. Uncovered MCP calls without shell/file targets
- * must defer to native approval, rather than predicting a need for a person.
- */
 function defersCodexConnectorApproval(call: CallInput, harness: string | undefined, cwd: string): boolean {
   return harness === 'codex' && call.tool.startsWith('mcp__') && callRequests(call, undefined, cwd).length === 0;
 }
 
-/**
- * `lobstah hook permission-request`: the PermissionRequest hook of both
- * plugins. With a grant that covers a trap's call it allows it: in Codex
- * before the approval reviewer, in Claude Code where a permission prompt
- * would show (the mod covers auto mode). Otherwise it prints nothing, and
- * the normal approval flow goes on. Uncovered Codex connector calls defer
- * without a card; other uncovered calls keep their existing card behavior.
- */
-/**
- * A trap or worker on a dispatch ran a heavy command outside the line. Adds
- * one line of context, with no permission decision: it approves nothing,
- * blocks nothing and changes nothing. Never fails the hook.
- */
 function heavyReminder(call: CallInput, cwd: string): void {
   try {
     const command = call.tool === 'Bash' ? call.input.command : undefined;
@@ -486,11 +408,9 @@ function heavyReminder(call: CallInput, cwd: string): void {
     if (!pattern || !firstHeavyReminder(who.dispatch, pattern)) return;
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: heavyReminderText(command) } }));
   } catch {
-    /* a reminder is never worth a failed hook */
   }
 }
 
-/** The dispatch this session's trap holds, or the one whose runner holds this worktree. */
 function heavyDispatchOf(session: string | undefined, cwd: string): { dispatch: string; repo?: string } | undefined {
   const trap = session ? trapBySession(session) : undefined;
   if (trap?.claimed && hasOpenCatch(trap)) return { dispatch: trap.claimed, ...(trap.repo ? { repo: trap.repo } : {}) };
@@ -529,7 +449,6 @@ export function permissionRequestHook(preToolUse = false, preHarness: 'claude' |
         : { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: cancelled } } }));
       return;
     }
-    // Auto mode's classifier decides before any PermissionRequest, so there a trap's card grants are honoured in PreToolUse.
     const autoMode = call.harness === 'claude' && h.permission_mode === 'auto';
     const ids = report ? undefined : checkCall(call, cwd, preToolUse && !autoMode);
     if (report || ids) {
@@ -542,7 +461,6 @@ export function permissionRequestHook(preToolUse = false, preHarness: 'claude' |
       );
       return;
     }
-    // Configured desks keep the harness reviewer as the only approval flow; existing grants above still reduce friction.
     if (trap?.configured) return;
     if (preToolUse) {
       heavyReminder(call, cwd);
@@ -574,15 +492,9 @@ export function permissionRequestHook(preToolUse = false, preHarness: 'claude' |
     }
     askTrapPermission(call, trap, trap.claimed, cwd);
   } catch {
-    /* no decision: the normal approval flow */
   }
 }
 
-/**
- * File a claimed trap's permission cards for a call no grant covers: a
- * command or write card per request, or a session card for a tool that names
- * neither. One open card per request.
- */
 function askTrapPermission(call: CallInput, trap: TrapRegistration, dispatch: string, cwd: string): void {
   const lane = (['work', 'chore'] as const).find((lane) => readSessionClaim(dispatch, lane)?.by === `wt:${trap.trapId}`);
   if (!lane) return;
@@ -632,12 +544,6 @@ function askTrapPermission(call: CallInput, trap: TrapRegistration, dispatch: st
   }
 }
 
-/**
- * `lobstah hook permission-denied`: Claude Code's PermissionDenied hook, run
- * when auto mode refuses a call. A trap's pending call card is retired;
- * the helm's refused shell command gets a helm command card. It never
- * changes the denial. Never fails: an error files nothing.
- */
 export function permissionDeniedHook(): void {
   try {
     const h = readStdinJson();
@@ -646,7 +552,6 @@ export function permissionDeniedHook(): void {
     const cwd = typeof h.cwd === 'string' ? h.cwd : process.cwd();
     const trap = trapBySession(h.session_id);
     if (trap) {
-      // The denied call has ended. Any retry that needs permission files its own card.
       return;
     }
     const command = input.command;
@@ -660,34 +565,21 @@ export function permissionDeniedHook(): void {
       cwd,
     });
   } catch {
-    /* no card: the denial stands as it is */
   }
 }
 
-/** The shell tools whose refused command can become a helm card. */
 const SHELL_TOOL_NAMES = ['Bash'];
 
-/** The one way a helm command card allows: this exact command, once. */
 export const HELM_COMMAND_OPTION = 'Allow once';
 
-/** What the harness refused: the helm's session and the exact command, with what it said and where. */
 export interface HelmCommandAsk {
   session: string;
   command: string;
-  /** The reviewer's reason, such as `[Merge Without Review]`. */
   reason?: string;
-  /** The helm's own description of the command. */
   description?: string;
   cwd?: string;
 }
 
-/**
- * File a card for a helm command its harness's reviewer refused. Allow once
- * mints a one-use grant for exactly this command in this helm session, which
- * lobstah's PreToolUse hook honours when the helm runs it again. Asking writes
- * a decision, never a grant. One open card per session and command; a
- * command a grant could never cover (one touching grants or settings) gets none.
- */
 export function askHelmCommand(ask: HelmCommandAsk): DecisionMeta | undefined {
   const helm = listHelms().find((h) => h.sessionId === ask.session);
   if (!helm) return undefined;
@@ -721,7 +613,6 @@ export function askHelmCommand(ask: HelmCommandAsk): DecisionMeta | undefined {
   }).meta;
 }
 
-/** What a card's "this kind" buttons approve, as the person reads it before choosing. */
 function intentCardText(intent: GrantIntent): string[] {
   return [
     '**This kind of action:**',
@@ -737,11 +628,6 @@ function intentCardText(intent: GrantIntent): string[] {
   ];
 }
 
-/**
- * File a trap's permission request as a card with Allow once, Allow always and No.
- * When the trap proposes a kind of action, the card offers Allow once, the two
- * kind options and No instead: three ways to allow.
- */
 export function askPermission(opts: { dispatch: string; lane: Lane; repo?: string; ask: PermissionAsk; note?: string; description?: string }): DecisionMeta {
   const session = opts.ask.session ?? listTraps().find((t) => t.name === opts.ask.trap || t.trapId === opts.ask.trap)?.sessionId;
   if (session) opts.ask = { ...opts.ask, session, tool: opts.ask.tool ?? (opts.ask.command ? 'Bash' : 'Write') };
@@ -811,13 +697,6 @@ export function askPermission(opts: { dispatch: string; lane: Lane; repo?: strin
   }).meta;
 }
 
-/**
- * Before a permission card is answered: only a person may allow, in the
- * glass or through the wharf (a verified answer this boat agreed to take,
- * checked in wharf-answers.ts before it arrives here). An answer from the
- * command line (`man answer`, which the helm runs) may say No but never
- * grants.
- */
 export function permissionAnswerAllowed(decision: DecisionMeta, option: string | undefined, by: AnswerSource): void {
   if (!decision.permission || answeredInGlass(by)) return;
   if (option !== undefined && option !== 'No') {
@@ -827,13 +706,6 @@ export function permissionAnswerAllowed(decision: DecisionMeta, option: string |
   }
 }
 
-/**
- * After a permission card is answered by a person, in the glass or through
- * the wharf: write the grant and tell the trap. "Allow once" is good for the
- * asking trap alone; "Allow always" for every trap. A wharf answer's grant is
- * by `wharf:<receipt>`: the same receipt finds its grant again rather than
- * writing a second.
- */
 export function applyPermissionAnswer(decision: DecisionMeta, answer: DecisionAnswer): Grant | undefined {
   const ask = decision.permission;
   if (!ask) return undefined;
@@ -844,7 +716,6 @@ export function applyPermissionAnswer(decision: DecisionMeta, answer: DecisionAn
     const earlier = listGrants({ all: true }).grants.find((g) => g.by === grantedBy);
     if (earlier) return earlier;
   }
-  /** Every grant this answer writes names who allowed it. */
   const grantFromAnswer = (g: Omit<Parameters<typeof addGrant>[0], 'by'>) => addGrant({ ...g, by: grantedBy });
   if (ask.helm) {
     if (!answeredInGlass(answer.by) || answer.option !== HELM_COMMAND_OPTION || !ask.session || ask.command === undefined) return undefined;
@@ -886,24 +757,22 @@ export function applyPermissionAnswer(decision: DecisionMeta, answer: DecisionAn
     return grant;
   }
   if (answeredInGlass(answer.by) && ask.intent && (answer.option === INTENT_HOUR_OPTION || answer.option === INTENT_ALWAYS_OPTION)) {
-    const hour = answer.option === INTENT_HOUR_OPTION;
-    // For an hour, this trap only. Always, every trap in the repo. Each falls back to the other's scope when a card has only that.
-    const scope = hour ? (ask.trap ? { trap: ask.trap } : { repo: decision.repo }) : decision.repo ? { repo: decision.repo } : { trap: ask.trap };
+    const thisTrapForAnHour = answer.option === INTENT_HOUR_OPTION;
+    const scope = thisTrapForAnHour ? (ask.trap ? { trap: ask.trap } : { repo: decision.repo }) : decision.repo ? { repo: decision.repo } : { trap: ask.trap };
     const grant = addGrant({
       mode: 'intent',
       intent: ask.intent,
-      // The patterns mean the same under either harness: lobstah's own hook matches them.
       harness: 'any',
       by: 'glass',
       ...scope,
       ...(decision.dispatch ? { dispatch: decision.dispatch } : {}),
-      ...(hour ? { expiresAt: new Date(Date.now() + INTENT_HOUR_MS).toISOString() } : {}),
+      ...(thisTrapForAnHour ? { expiresAt: new Date(Date.now() + INTENT_HOUR_MS).toISOString() } : {}),
     });
     if (decision.dispatch) {
       sendPermissionAnswer(
         decision.dispatch,
         decision.lane ?? 'work',
-        `Chris allowed this kind of action ${hour ? 'for this trap, for an hour' : `for every trap in ${grant.repo ?? 'this repo'}, until revoked`}: grant ${grant.id}. ` +
+        `Chris allowed this kind of action ${thisTrapForAnHour ? 'for this trap, for an hour' : `for every trap in ${grant.repo ?? 'this repo'}, until revoked`}: grant ${grant.id}. ` +
           `Commands matching ${grant.intent!.patterns.map((item) => `\`${intentPatternText(item)}\``).join(', ')} now run without asking. ` +
           "Anything else goes to your harness's reviewer as usual.",
         decision.key,
@@ -949,12 +818,6 @@ export function applyPermissionAnswer(decision: DecisionMeta, answer: DecisionAn
   return g;
 }
 
-/**
- * `man roster set --config key=value ...` as a profile patch (`key=` clears
- * the key). Saving bypass (`permissionMode=bypass`, `bypassPermissions`, or
- * `bypass=true`) is a person's choice at a terminal, as for `trap bypass`:
- * it refuses in an agent session, the helm's too. Clearing it is anyone's.
- */
 export function rosterConfigPatch(
   pairs: string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -973,16 +836,9 @@ export function rosterConfigPatch(
   return { config, bypass };
 }
 
-/** The warning a bypass trap carries, in one line. */
 export const BYPASS_WARNING =
   'A bypass trap acts as your account with no permission checks: it runs any command and writes any file without asking. Meant for isolated machines.';
 
-/**
- * `lobstah trap bypass <trap> on|off`: from its next start, the trap runs with
- * no permission checks (Claude Code --dangerously-skip-permissions; Codex
- * --dangerously-bypass-approvals-and-sandbox). A person's choice, at a
- * terminal: an agent cannot turn it on for itself.
- */
 export function bypassCommand(address: string, on: boolean, yes = false): void {
   if (on) refuseAgentSession('lobstah trap bypass');
   const entry = rosterByAddress(address);
@@ -1007,7 +863,6 @@ export function bypassCommand(address: string, on: boolean, yes = false): void {
 }
 
 export const TOOL_FAMILY_OPTION = 'Allow this tool family for 15 min';
-/** How long the card's "for 1h" kind of grant lasts. */
 const INTENT_HOUR_MS = 3_600_000;
 export const toolFamily = (tool: string): string =>
   tool.startsWith('mcp__') && tool.lastIndexOf('__') > 4 ? `${tool.slice(0, tool.lastIndexOf('__'))}__*` : tool;
@@ -1044,14 +899,8 @@ type SessionOptions = {
   call?: PermissionAsk['call'];
 };
 
-/** The card option that allows a tool glob for every trap, until revoked. */
 export const STANDING_TOOL_OPTION = 'Allow always';
 
-/**
- * Asking is agent-safe: this writes a decision, never a grant. A trap's card
- * for a tool glob also offers Allow always, so one answer covers every trap
- * and later session.
- */
 export function requestSessionGrant(opts: SessionOptions): DecisionMeta {
   const session = sessionTarget(opts);
   const durationMs = sessionDuration(opts.duration);

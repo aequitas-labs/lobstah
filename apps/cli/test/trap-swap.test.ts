@@ -121,7 +121,6 @@ it('hands an unaddressed catch over before it is claimable, so another parked tr
   enqueue({ id: 'plain-work', repo: 'r', brief: 'Unaddressed work' });
   expect(claimBait(swapping)?.id).toBe('plain-work');
   const bystander = sign('bystander', 'other');
-  // A parked trap casts the moment the requeue clears the active record.
   const activeRecord = path.join(laneDirs('work').active, 'plain-work');
   const casts: Array<string | null> = [];
   const remove = fs.rmSync;
@@ -164,7 +163,6 @@ it('keeps an unaddressed catch for its trap when SessionEnd requeues it while th
     harness: 'claude',
     newDispatch: true,
     endProcess: async () => {
-      // The session's SessionEnd hook stows the trap and requeues its catch.
       stowTrap(swapping.trapId);
       releaseCatch({ claimed: 'fresh-work' });
       stolen = claimBait(bystander)?.id ?? null;

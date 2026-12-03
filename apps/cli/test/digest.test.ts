@@ -116,22 +116,18 @@ describe('man report — the delta digest', () => {
 
   it('the helm park digest is due only past the cadence AND with a non-empty delta', () => {
     const helm = { grounds: 'fleet', repos: ['r'] };
-    expect(dueHelmDigest(helm, 900)).toBeUndefined(); // no delta — never due
+    expect(dueHelmDigest(helm, 900)).toBeUndefined();
     land('aaaaaaaa-0000-0000-0000-000000000020', 'done');
     const due = dueHelmDigest(helm, 900);
-    expect(due?.changed).toBe(true); // never reported — due immediately
+    expect(due?.changed).toBe(true);
     advanceCursor('fleet', due!.now);
-    // The delta is strictly after the cursor (ms resolution): a status
-    // stamped in the cursor's own millisecond reads as already reported, so
-    // let the clock tick before landing the next one.
     while (Date.now() <= Date.parse(due!.now)) {
-      /* spin to the next millisecond */
     }
     land('aaaaaaaa-0000-0000-0000-000000000021', 'done');
-    expect(dueHelmDigest(helm, 900)).toBeUndefined(); // delta exists, cadence not elapsed
+    expect(dueHelmDigest(helm, 900)).toBeUndefined();
     const old = new Date(Date.now() - 901_000);
     fs.utimesSync(path.join(home, 'reported', 'fleet.json'), old, old);
-    expect(dueHelmDigest(helm, 900)?.changed).toBe(true); // cadence elapsed + delta
+    expect(dueHelmDigest(helm, 900)?.changed).toBe(true);
   });
 
   it('never reaches back past 24 hours, cursor or none', () => {

@@ -152,9 +152,7 @@ it('opens the approval link that carries the code, and still prints it', async (
     expect(spawn.mock.calls[0]![1]).toEqual(process.platform === 'win32' ? ['url.dll,FileProtocolHandler', complete.verification_uri_complete] : [complete.verification_uri_complete]);
     expect(String(output.mock.calls[0]![0])).toContain(`at ${complete.verification_uri_complete}, code ABCD-EFGH. Opening it in your browser.`);
 
-    // A code link on another host is never opened or printed: the plain page is.
     spawn.mockClear(); output.mockClear();
-    // The first login saved a boat, so this one names it first.
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ name: 'laptop' })).mockResolvedValueOnce(Response.json({ ...code, verification_uri_complete: 'https://evil.test/device?user_code=ABCD-EFGH' })).mockResolvedValueOnce(Response.json(issued())));
     await wharfLogin(scope, 'login', opts({ '--name': 'laptop' }));
     expect(spawn.mock.calls[0]![1]).toContain('https://glass.test/device');

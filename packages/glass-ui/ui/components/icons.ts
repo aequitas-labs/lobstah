@@ -2,29 +2,17 @@ import type { GlassTab } from '../../src/glass-diff.js';
 import type { Children } from '../html.js';
 import { html } from '../html.js';
 
-/**
- * The glass's one menu icon set (Feather, MIT) and its one mapping: every
- * view and menu item shows the same icon on a desktop and a phone, in the tab
- * bar, More, the phone's bottom bar and its menu. Import from here; never
- * draw a menu icon anywhere else. Each sits beside its words, so it carries
- * no name of its own.
- */
-
 const svg = (body: string) =>
   html`<svg class="navicon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" dangerouslySetInnerHTML=${{ __html: body }}></svg>`;
 
-/** The dispatch kind: the selected simple side-view fish for Dispatches navigation. */
 export const DispatchIcon = html`<svg class="dispatch-icon navicon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12-4-4v8z"/><ellipse cx="13" cy="12" rx="8" ry="5"/><circle cx="17" cy="11.5" r=".8" fill="currentColor" stroke="none"/></svg>`;
 
-/** The helm's wheel, used for the message entry point. */
 export const HelmIcon = svg(
   '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v8M12 14v8M2 12h8M14 12h8M5 5l5.5 5.5M13.5 13.5 19 19M5 19l5.5-5.5M13.5 10.5 19 5"/>',
 );
 
-/** The person, beside their own messages in a conversation. */
 export const PersonIcon = svg('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>');
 
-/** Each view's icon. Configuration (the `settings` tab) is lobstah's own settings: sliders, apart from the glass's gear. */
 export const TAB_ICON: Record<GlassTab, Children> = {
   deck: svg(
     '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
@@ -53,7 +41,6 @@ export const TAB_ICON: Record<GlassTab, Children> = {
   ),
 };
 
-/** The menus' other items: the glass's own Settings (a gear), Search, Menu, Sign out and New trap. */
 export const ITEM_ICON = {
   recheck: svg('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'),
   snooze: svg('<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>'),
@@ -68,11 +55,6 @@ export const ITEM_ICON = {
   newTrap: svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'),
 } satisfies Record<string, Children>;
 
-/**
- * The kinds of work a conversation links to, each with its view's icon: a
- * card is a decision on the deck. A plan has no view of its own, so it gets a
- * map.
- */
 export const WORK_ICON = {
   dispatch: DispatchIcon,
   pr: TAB_ICON.prs,
@@ -85,14 +67,12 @@ export const WORK_ICON = {
 } satisfies Record<string, Children>;
 export type WorkKind = keyof typeof WORK_ICON;
 
-/** Only the missing dispatch states; the six existing report icons stay unchanged. */
 export const DISPATCH_STATE_ICON = {
   queued: html`<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h12v10H2zM2 8h3l1.5 2h3L11 8h3"/></svg>`,
   limited: html`<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 1.5h8M4 14.5h8M5 1.5v3L8 8l-3 3.5v3M11 1.5v3L8 8l3 3.5v3"/></svg>`,
   unknown: html`<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M6 5.8a2 2 0 1 1 3 1.7L8 8.3v1.2M8 12h.01"/></svg>`,
 } satisfies Record<'queued' | 'limited' | 'unknown', Children>;
 
-/** The three Boats statuses; no other card state drawings are changed. */
 export const BOAT_STATE_ICON = {
   online: svg(
     '<circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4m8.4-8.4a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2m14.2-14.2a10 10 0 0 1 0 14.2"/>',

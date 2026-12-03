@@ -1,5 +1,3 @@
-/** Pure, shared telemetry vocabulary. Never accept a provider prefix as proof:
- * custom identifiers (even gpt-* or claude-*) collapse to `other`. */
 export const WORKER_HARNESSES = ['claude', 'codex', 'other'] as const;
 import { WORKER_EFFORTS, WORKER_PERMISSIONS } from './worker-metadata.js';
 import type { WorkerMetadata } from './worker-metadata.js';
@@ -36,7 +34,6 @@ export function safeModel(value: unknown): string | null {
   return typeof value === 'string' && WORKER_MODEL_RE.test(value) && (WORKER_MODELS as readonly string[]).includes(value) ? value : 'other';
 }
 
-/** Construct fresh objects: extra keys can never hitch a ride. */
 export function workerProfile(input: { harness?: unknown; model?: unknown; effort?: unknown; permissionMode?: unknown } = {}): WorkerProfile {
   return {
     harness: input.harness === undefined || input.harness === null ? null : choice(input.harness, WORKER_HARNESSES) ?? 'other',
@@ -45,7 +42,6 @@ export function workerProfile(input: { harness?: unknown; model?: unknown; effor
   };
 }
 
-/** Revalidate even local records before crossing the serialization boundary. */
 export function sanitizeWorker(value: Partial<WorkerMetadata> | undefined): WorkerProfile {
   return workerProfile({ harness: value?.harness, model: value?.model, effort: value?.config?.effort, permissionMode: value?.config?.permissionMode });
 }

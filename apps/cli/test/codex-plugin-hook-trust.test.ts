@@ -38,7 +38,6 @@ function install(marketplace: string, name: string, version: string, hooks: unkn
 const config = (text: string) => fs.writeFileSync(path.join(home, 'config.toml'), `[plugins."lobstah@lobstah"]\nenabled=true\n${text}`);
 const sessionState = (listed?: CodexHookList, pluginHooks: 'skip' | 'trust' = 'trust') => (parse(codexTrapHookArgs({ env: env(), cwd, listed, pluginHooks })[1]!) as { hooks: { state: Record<string, Record<string, string>> } }).hooks.state;
 
-/** What Codex 0.166 reports for a hook declared in `hooks`, with a two-part hash. */
 function listedFor(key: string, event: string, handler: { command: string }, trustStatus: string, matcher?: string): [string, CodexListedHook] {
   return [key, { key, command: handler.command, currentHash: `${codexHookHash(event as never, matcher, handler as never)}/${CONTENT_HASH}`, trustStatus }];
 }

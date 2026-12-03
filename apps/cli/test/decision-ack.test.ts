@@ -32,12 +32,6 @@ import { wakeIndex } from '../src/wait-wakes.js';
 import { decisionCards, openDecisionOrder } from '../../../packages/glass-ui/src/glass-diff.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A card's answer is handed to the helm: it stays `answered` until the helm
- * acks it with `man ack`, then `acked`, and the glass clears it after
- * ACK_CLEAR_MS. With no helm on the card's grounds, an answer needs no ack.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const sessionId = 'ack-helm';
 const dispatchId = '22222222-2222-4222-8222-222222222222';
@@ -73,7 +67,6 @@ function lobstah(args: string[], input?: string) {
   return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, input, timeout: 15_000 });
 }
 
-/** The helm's Stop hook: its block reason, or '' when the stop goes through. */
 function stop(): string {
   const result = lobstah(['man', 'haul'], JSON.stringify({ session_id: sessionId }));
   expect(result.status, result.stderr).toBe(0);
@@ -179,7 +172,6 @@ describe('the helm acks', () => {
     expect(first).toContain('answered-cards[1]{key,title,answer,age}:');
     expect(first).toContain(`  ${card.key},Ship 0.9?,"Ship" · after the docs land,`);
     expect(first).toContain(`lobstah man ack <key> "<what you did>"`);
-    // Unpaced: an answer awaiting the helm blocks every turn end, unlike an open card's reminder.
     expect(stop()).toContain(card.key);
 
     const report = lobstah(['man', 'report', '--session', sessionId]);
@@ -274,7 +266,6 @@ describe('the glass', () => {
     expect(openDecisionOrder(cards, () => false)).toEqual([]);
 
     ackDecision(card.key, { note: 'Released' });
-    // The glass gets the state only: the note stays in the record and the CLI.
     const acked = glassDecisions().find((d) => d.key === card.key)?.handoff;
     expect(acked).toEqual({ state: 'acked', answeredAt: readDecisionAnswer(card.key)!.answeredAt, ackedAt: readDecisionAck(card.key)!.ackedAt });
     expect(glassDecisions([...handoffDecisions(Date.now() + ACK_CLEAR_MS)])).toEqual([]);

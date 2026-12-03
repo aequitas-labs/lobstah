@@ -7,7 +7,6 @@ import { listTraps } from './soak.js';
 import { readRoster } from './roster.js';
 import type { ConfiguredTrapProfile } from './configured-trap-model.js';
 
-/** A configured worker's visible capacity and retained instances, independent of repositories. */
 export interface ConfiguredTrapView {
   profile: string;
   grounds: string;
@@ -21,7 +20,6 @@ export interface ConfiguredTrapView {
   instances: Array<{ trapId: string; sessionId?: string; cwd: string; state: string; claimed?: string }>;
 }
 
-/** Join profile configuration to durable slots; missing configuration never retargets an instance. */
 export function configuredTrapViews(config: Pick<Config, 'traps'>): ConfiguredTrapView[] {
   const slots = configuredTrapSlots(), live = listTraps();
   const defective = listNotices(Number.MAX_SAFE_INTEGER).filter((notice) => notice.kind === 'trap-defective');

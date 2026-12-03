@@ -19,12 +19,6 @@ import {
 } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A trap signed off by SessionEnd on a restart and re-soaked a minute later
- * lost its messages (bounced as never delivered) and its bait was flagged
- * orphaned. Its address is now held for [soak].signOffGraceSecs.
- */
-
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SESSION = 'restarting-session';
 const GRACE_MS = 600_000;
@@ -87,7 +81,6 @@ describe('a trap that signs off keeps its address for the grace', () => {
     expect(bounceExpiredSignOffs(GRACE_MS, Date.now() + GRACE_MS + 1_000)).toEqual([trapId]);
     expect(bounces().map((n) => n.text)).toEqual([expect.stringContaining('never delivered (from terminal): are you back?')]);
     expect(readSignedOff(trapId)).toBeUndefined();
-    // The address is gone after the grace.
     expect(run(['send', 'wt:crisp-crab', 'late']).status).not.toBe(0);
   });
 
@@ -126,7 +119,6 @@ describe('only the trap session signs its trap off', () => {
     expect(readSignedOff(trapId)).toBeUndefined();
     const stop = run(['hook', 'stop'], { session_id: SESSION, hook_event_name: 'Stop' });
     expect(stop.stdout).toContain('still there?');
-    // The alias behaves the same, and the trap's own session still signs off.
     expect(run(['stow', '--quiet', '--session', 'second-window']).stdout).toBe('');
     expect(readSignedOff(trapId)).toBeUndefined();
     sessionEnd();

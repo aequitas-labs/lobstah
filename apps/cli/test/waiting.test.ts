@@ -60,7 +60,6 @@ describe('report paused --waiting-on --link', () => {
     expect(d.waiting).toMatchObject({ on: 'review', link: LINK, since: e.at });
     expect(renderTend(tend)).toContain(`${id.slice(0, 8)}:paused (waiting on review for`);
     expect(renderTend(tend)).toContain('— PR is in review');
-    // paused is a state, not a question: no attention.
     expect(tend.attention).toEqual([]);
     expect(tend.verdict).not.toBe('needs-attention');
 

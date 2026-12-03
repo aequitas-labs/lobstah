@@ -5,7 +5,6 @@ import {
 } from '@lobstah/core';
 import { stopCodexThread } from './codex-server.js';
 
-/** An empty park stays idle across liveness heartbeats, but work and messages always take priority. */
 export function idleTrapDue(trap: TrapRegistration, minutes: number, now = Date.now()): boolean {
   if (!minutes || !trap.idleSince || hasOpenCatch(trap) || trap.hostedCatch || unhandledTrapMessages(trap.trapId).length) return false;
   const since = Date.parse(trap.idleSince);
@@ -17,13 +16,11 @@ export function idleTrapDue(trap: TrapRegistration, minutes: number, now = Date.
   }));
 }
 
-/** Shutdown runs in the daemon, outside the harness that must end. */
 export interface IdleTrapOptions {
   endProcess?: typeof endHarnessProcess;
   stopThread?: typeof stopCodexThread;
 }
 
-/** Stow empty traps normally and stop only their recorded writer; never remove their checkout. */
 export function createIdleTrapWatch(options: IdleTrapOptions = {}): (cfg: Config, now: number, log: (message: string) => void) => void {
   const stopping = new Set<string>();
   return (cfg, now, log) => {

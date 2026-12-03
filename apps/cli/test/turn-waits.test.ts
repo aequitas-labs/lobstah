@@ -34,12 +34,6 @@ import { soakPark } from '../src/trap-park.js';
 import { runBeat } from '../src/beat.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * The turn-end contract, lobstah's side: a trap's sign-on takes its session's
- * turn end, another tool registers a wait instead of waiting, and the daemon
- * runs it and wakes the trap with a pointer, or resumes a trap that's gone.
- */
-
 const SESSION = '7b1d4c52-0d1e-4f3a-9a77-3c2f1e0b9d10';
 let dir: string;
 let exitListeners: Set<(...args: unknown[]) => void>;
@@ -70,7 +64,6 @@ function trap(session = SESSION): TrapRegistration {
   return r.ok;
 }
 
-/** A trap working dispatch `id`, as a plan's author would be. */
 function working(id = 'plan'): TrapRegistration {
   const t = trap();
   enqueue({ id, repo: 'web', brief: 'write the plan', for: `wt:${t.trapId}` });
@@ -79,13 +72,11 @@ function working(id = 'plan'): TrapRegistration {
   return t;
 }
 
-/** What another tool's Stop hook writes when it finds an owner. */
 function register(name: string, reg: object, session = SESSION): void {
   const owner = readTurnOwner(session)!;
   fs.writeFileSync(path.join(owner.waits, name), JSON.stringify(reg));
 }
 
-/** A wait that remains registered without launching an external program. */
 function idleWait(): ChildProcess {
   return Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() }) as unknown as ChildProcess;
 }

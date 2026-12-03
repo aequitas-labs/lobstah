@@ -4,7 +4,6 @@ import { createHash, type Hash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 const BLOCK = 512;
-/** Compress in members of about this size so memory stays bounded; gzip readers join concatenated members. */
 const MEMBER = 4 * 1024 * 1024;
 const READ = 1024 * 1024;
 
@@ -12,7 +11,6 @@ function octal(header: Buffer, offset: number, width: number, value: number): vo
   header.write(`${value.toString(8).padStart(width - 1, '0')}\0`, offset, width, 'ascii');
 }
 
-/** Pax records carry what a ustar header cannot: long or non-ASCII names, large sizes. */
 function paxBody(fields: Record<string, string>): Buffer {
   let text = '';
   for (const [key, value] of Object.entries(fields)) {
@@ -51,7 +49,6 @@ const padding = (size: number) => Buffer.alloc((BLOCK - (size % BLOCK)) % BLOCK)
 class TarGzWriter {
   private pending: Buffer[] = [];
   private pendingBytes = 0;
-  /** Each gzip member's length on disk, so verification can read them back one at a time. */
   readonly members: number[] = [];
   readonly digest: Hash = createHash('sha256');
 
@@ -110,12 +107,6 @@ class TarGzWriter {
   }
 }
 
-/**
- * Write a gzip-compressed POSIX tar of `paths` (relative to `root`, directories
- * recursively) to `file`, then read it back and check every byte. Written in
- * Node so it works the same on Windows, where a shelled-out GNU tar reads a
- * drive letter as a remote host.
- */
 export function writeTarGz(file: string, root: string, paths: readonly string[]): void {
   const fd = fs.openSync(file, 'w', 0o600);
   const writer = new TarGzWriter(fd);
@@ -143,7 +134,6 @@ export function writeTarGz(file: string, root: string, paths: readonly string[])
   verify(file, writer.members, writer.digest.digest('hex'));
 }
 
-/** Decompress each member back off disk and compare with what was written. */
 function verify(file: string, members: readonly number[], expected: string): void {
   const digest = createHash('sha256');
   const fd = fs.openSync(file, 'r');

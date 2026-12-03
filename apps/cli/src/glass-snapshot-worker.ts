@@ -3,13 +3,6 @@ import type { GlassOlderKind } from '@lobstah/core';
 import { glassDispatchJson, glassOlderJson, glassPoll } from './glass.js';
 import type { PollBody } from './glass-poll.js';
 
-/**
- * The glass's snapshot thread. The server's own thread only answers HTTP;
- * this thread builds each /data body, each page of older history, and each
- * dispatch's detail, so a page load or a focus click never waits behind a
- * snapshot. It lives as long as the server, which keeps its git answers
- * (liveness-view.ts) warm between polls.
- */
 export type SnapshotAsk =
   | { id: number; want: 'poll'; local: boolean }
   | { id: number; want: 'older'; kind: GlassOlderKind; offset: number; limit: number }

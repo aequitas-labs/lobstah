@@ -91,7 +91,6 @@ it('accepts an explicit question-comment link and review-thread replies from its
   await syncDispatchPrQuestions(id, 'work', transport);
   expect(routePrQuestionReply(pr, reply({ body: `${pr.url}#issuecomment-100: use A` }), transport.identity)).toBe(true);
   expect(unhandled(id, 'work')).toHaveLength(1);
-  // A second referenced answer is recognized, but cannot replace the first one.
   expect(routePrQuestionReply(pr, reply({ id: 201, body: 'Use B', in_reply_to_id: 88 }), transport.identity, 'review')).toBe(true);
   expect(unhandled(id, 'work')).toHaveLength(1);
 });

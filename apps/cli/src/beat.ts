@@ -7,7 +7,6 @@ import { probeTrapPr } from './beat-pr.js';
 import type { ProbeRun } from './beat-pr.js';
 import { readHookStdin } from './soak-site.js';
 
-/** The post-tool hook's stdin: Claude Code and Codex share these fields. */
 export interface PostToolHookInput {
   session_id?: string;
   cwd?: string;
@@ -15,7 +14,6 @@ export interface PostToolHookInput {
   tool_input?: unknown;
 }
 
-/** Errors go here, never to the tool call. */
 function logError(err: unknown): void {
   try {
     const dir = path.join(lobstahHome(), 'logs');
@@ -23,11 +21,9 @@ function logError(err: unknown): void {
     const msg = err instanceof Error ? err.message : String(err);
     fs.appendFileSync(path.join(dir, 'beat.log'), `${new Date().toISOString()} ${msg.replace(/\s+/g, ' ').slice(0, 300)}\n`);
   } catch {
-    // nowhere left to say it
   }
 }
 
-/** The PR lookup for the trap this hook call belongs to. Errors are logged, never thrown. */
 function probePr(input: PostToolHookInput | undefined, opts: { now?: number; run?: ProbeRun }): void {
   try {
     const cwd = input?.cwd ?? process.cwd();
@@ -40,10 +36,6 @@ function probePr(input: PostToolHookInput | undefined, opts: { now?: number; run
   }
 }
 
-/**
- * A trap's inline tool project, such as `UME_PROJECT=… ume …`, for the waits
- * the daemon runs for its session. Errors are logged, never thrown.
- */
 function recordTrapToolProjects(input: PostToolHookInput | undefined, now: number | undefined): void {
   try {
     const command = shellCommandText(input?.tool_input);
@@ -54,12 +46,6 @@ function recordTrapToolProjects(input: PostToolHookInput | undefined, now: numbe
   }
 }
 
-/**
- * `lobstah soak beat`: the post-tool hook. Refreshes the trap's liveness,
- * writes its catch's activity, and records the catch's PR once its branch
- * has one. It never fails the tool call: every path returns normally and
- * prints only a cancellation stop, and errors go to logs/beat.log.
- */
 export function runBeat(
   input: PostToolHookInput | undefined = readHookStdin() as PostToolHookInput | undefined,
   opts: { now?: number; run?: ProbeRun } = {},

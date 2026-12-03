@@ -39,9 +39,9 @@ it('queues wake at 180s, dedupe across scans/restarts, back off, and clear when 
   const n = listNotices()[0]!;
   expect(noticeStands(n)).toBe(true);
   claimNext('work');
-  expect(dispatchProgress()).toHaveLength(0); // No activity signal yet: unknown.
+  expect(dispatchProgress()).toHaveLength(0);
   expect(noticeStands(n)).toBe(false);
-  expect(unseenNotices(false)).toHaveLength(0); // No obsolete wake after a claim.
+  expect(unseenNotices(false)).toHaveLength(0);
 });
 
 it('uses the newest note, activity or runner event and exempts waiting/terminal verbs', () => {
@@ -114,7 +114,6 @@ it('reports only the stalled holder while queued chores wait their turn', () => 
   expect(notices.every((notice) => !noticeStands(notice))).toBe(true);
 });
 
-/** Claim a headless chore whose runner process (this test process) is alive. */
 function liveChore(id: string): void {
   enqueue({ id, repo: 'r', brief: 'review a PR' }, 'chore');
   claimNext('chore');
@@ -277,7 +276,6 @@ it.each(['queuedNoticeSecs', 'choreQueuedNoticeSecs', 'stalledNoticeSecs'])('val
   }
 });
 
-/** A live runner keeps producing events while another chore waits for its slot. */
 function queueBehindLiveChore(): void {
   enqueue({ id: 'holder', repo: 'r', brief: 'review a PR' }, 'chore');
   claimNext('chore');
@@ -294,7 +292,6 @@ it('keeps a running chore queue quiet beyond the former long-wait threshold', ()
   expect(dispatchProgress()).toEqual([]);
   noticeDispatchProgress();
   expect(listNotices()).toEqual([]);
-  // A terminal report releases capacity even while its active directory remains.
   appendStatus('holder', 'chore', 'done');
   expect(dispatchProgress()).toEqual([
     expect.objectContaining({ id: 'waiting', state: 'queued-too-long', thresholdSecs: 180 }),

@@ -9,8 +9,6 @@ import { ensureLayout, listNotices, listTraps, loadConfig, planThrow, readRoster
 import { throwBatch, type TerminalAdapter, type TerminalLaunch } from '../src/throw.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// Batches, fresh traps, and forget, through the real reservation, checkout,
-// and sign-on paths. Only the terminal is fake (see trap-throw.test.ts).
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const processTest = (name: string, run: () => Promise<void> | void) => it(name, run, 120_000);
 const session = (n: number) => `11111111-2222-4333-8444-${String(n).padStart(12, '0')}`;
@@ -53,7 +51,6 @@ function lobstah(cwd: string, ...args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', env: { ...base, LOBSTAH_HOME: home, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude') }, input: '', timeout: 60_000 });
 }
 
-/** A trap that signed on, listened once, and (unless `live`) stowed with its worktree kept. */
 function trap(n: number, name: string, live = false): TrapRegistration {
   const res = lobstah(primary, 'soak', '--session', session(n), '--harness', 'claude', '--name', name);
   expect(res.status, res.stderr).toBe(0);
@@ -63,14 +60,13 @@ function trap(n: number, name: string, live = false): TrapRegistration {
   return reg;
 }
 
-/** A terminal that signs a session on for every launch except those `refuse` names. */
 function fakeTerminal(seen: TerminalLaunch[], refuse: (l: TerminalLaunch) => boolean = () => false): (app: 'terminal' | 'iterm') => TerminalAdapter {
   let next = 50;
   return (app) => ({
     app,
     async launch(launch) {
       seen.push(launch);
-      if (refuse(launch)) return; // the session never starts
+      if (refuse(launch)) return;
       const ticket = /--ticket (\S+)/.exec(launch.argv.at(-1)!)![1]!;
       const s = session(next++);
       const on = lobstah(launch.cwd, 'soak', '--ticket', ticket, '--session', s, '--harness', 'claude');
@@ -86,7 +82,7 @@ describe('man throw --all', () => {
     const a = trap(1, 'amber-gull');
     trap(2, 'blue-heron');
     const c = trap(3, 'crisp-tern');
-    trap(4, 'dawn-otter', true); // live: skipped
+    trap(4, 'dawn-otter', true);
     unseenNotices(true);
     const before = listNotices(100).at(-1)!.seq;
 
@@ -113,7 +109,6 @@ describe('man throw --all', () => {
     expect(fresh.every((n) => n.quiet)).toBe(true);
     const summary = listNotices(100).find((n) => n.kind === 'trap-batch')!;
     expect(summary.text).toContain('2 available (0 resumed, 2 cold, 0 new), 1 skipped, 1 failed — failed: r · crisp-tern');
-    // What wakes the helm: the summary and the failed start, nothing per trap.
     expect(unseenNotices(true).map((n) => n.kind).sort()).toEqual(['trap-batch', 'trap-start-failed']);
   });
 
@@ -134,7 +129,6 @@ describe('man throw --all', () => {
     expect(seen[0]!.argv[0]).toBe('claude');
     const traps = listTraps();
     expect(traps).toHaveLength(2);
-    // The title a tmux pane opens with is the one sign-on sets.
     expect(seen.map((l) => l.trap).sort()).toEqual(traps.map((t) => `r · ${t.name}`).sort());
     expect(new Set(traps.map((t) => t.trapId)).size).toBe(2);
     expect(traps.every((t) => t.worktree.includes(`soak-${t.trapId}`))).toBe(true);
@@ -176,7 +170,6 @@ describe('man roster forget', () => {
     expect(readRoster(reg.trapId)).toBeDefined();
     expect(fs.existsSync(reg.worktree)).toBe(true);
 
-    // Merged to trunk: forget goes through.
     const head = git(reg.worktree, 'rev-parse', 'HEAD');
     git(primary, 'merge', '-q', '--ff-only', head);
     const res = lobstah(primary, 'man', 'roster', 'forget', 'amber-gull');

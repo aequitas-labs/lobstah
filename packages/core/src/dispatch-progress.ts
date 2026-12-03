@@ -19,7 +19,6 @@ import { trapCapacityReason } from './trap-availability.js';
 import type { Descriptor, Lane, RunnerInfo } from './types.js';
 import { dispatchUsageLimit, trapUsageLimit } from './usage-limits.js';
 
-/** Observational only: never reroute sticky work or acquire a worker slot. */
 export function dispatchQueueReason(d: Descriptor, lane: Lane, cfg = loadConfig(), now = Date.now()): string {
   const turn: string | undefined = dispatchQueueTurn(d, lane);
   if (turn) return turn;
@@ -57,13 +56,6 @@ export interface DispatchProgress {
   thresholdSecs: number;
 }
 
-/**
- * When an idle trap's quiet started, counting its heavy work as working: undefined
- * while a command of its dispatch waits or runs in the heavy line, else the later
- * of `idleSince` and the end of its latest heavy run. A trap that ends its turn
- * while its checks run in the line is waiting on them, the same as a report of
- * `paused` waiting on heavy; once they finish, the usual grace period starts over.
- */
 export function idleSinceAfterHeavy(dispatchId: string, trapId: string, idleSince: string, now = Date.now()): string | undefined {
   const match = { dispatch: dispatchId, trap: trapId };
   if (liveHeavyTickets(match, now).length > 0) return undefined;
@@ -71,17 +63,10 @@ export function idleSinceAfterHeavy(dispatchId: string, trapId: string, idleSinc
   return ended !== undefined && ended > Date.parse(idleSince) ? new Date(ended).toISOString() : idleSince;
 }
 
-/**
- * A dispatch-progress notice: a dispatch queued too long or stalled, or a
- * trap idle while reporting working. Like their attention items, the glass
- * lists them only when attentionKinds names `dispatch-progress`; the helm
- * always gets them (`man wait`, `man tend`, the Stop hook).
- */
 export function progressNotice(n: { kind: string }): boolean {
   return n.kind === 'dispatch-progress' || n.kind === 'trap-idle-working';
 }
 
-/** Resolve the signed-on trap named by either form of sticky delivery. */
 function queueTrap(d: Descriptor): TrapRegistration | undefined {
   const target: Descriptor['target'] = d.target;
   if (!target) return d.for ? trapByAddress(d.for) : undefined;
@@ -89,14 +74,12 @@ function queueTrap(d: Descriptor): TrapRegistration | undefined {
     trap.configured.grounds === target.grounds && trap.configured.surface === target.surface);
 }
 
-/** Queued items share a turn only when they can use the same worker capacity. */
 function queueCapacity(d: Descriptor): string {
   if (d.for || d.target) return `trap:${queueTrap(d)?.trapId ?? d.for ?? JSON.stringify(d.target)}`;
   if (d.trapAny) return `traps:${d.repo}:${d.harness ?? 'any'}`;
   return 'headless';
 }
 
-/** A missing runner file can precede launch; only ESRCH proves its process is gone. */
 function runnerIsDead(id: string, lane: Lane): boolean {
   let runner: Partial<RunnerInfo>;
   try { runner = JSON.parse(fs.readFileSync(path.join(laneDirs(lane).active, id, 'runner.json'), 'utf8')) as Partial<RunnerInfo>; }
@@ -108,7 +91,14 @@ function runnerIsDead(id: string, lane: Lane): boolean {
   return false;
 }
 
-/** The runner record of a headless slot holder whose process answers a signal check. */
+function headlessRunnerStartedAt(id: string, lane: Lane): string | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(laneDirs(lane).active, id, 'runner.json'), 'utf8')).startedAt;
+  } catch {
+    return undefined;
+  }
+}
+
 function liveRunner(id: string, lane: Lane): RunnerInfo | undefined {
   let runner: Partial<RunnerInfo>;
   try { runner = JSON.parse(fs.readFileSync(path.join(laneDirs(lane).active, id, 'runner.json'), 'utf8')) as Partial<RunnerInfo>; }
@@ -120,7 +110,6 @@ function liveRunner(id: string, lane: Lane): RunnerInfo | undefined {
   return runner as RunnerInfo;
 }
 
-/** Headless slot holders alive past the max age with no note, activity or event in that time. */
 function hungSlotHolders(lane: Lane, now: number, cfg: Config): DispatchProgress[] {
   const maxAgeSecs: number = cfg.limits.slotMaxAgeSecs ?? DEFAULT_LIMITS.slotMaxAgeSecs ?? 0;
   if (maxAgeSecs <= 0) return [];
@@ -142,7 +131,6 @@ function hungSlotHolders(lane: Lane, now: number, cfg: Config): DispatchProgress
   });
 }
 
-/** Count running capacity that can release a turn for this queued dispatch. */
 function queueRunningCount(d: Descriptor, lane: Lane): number {
   if (d.for || d.target) {
     const trap: TrapRegistration | undefined = queueTrap(d);
@@ -154,7 +142,6 @@ function queueRunningCount(d: Descriptor, lane: Lane): number {
     !isTrapCatch(id, lane) && !runnerIsDead(id, lane)).length;
 }
 
-/** A healthy queue waits its turn indefinitely; queue age alone is not a stall. */
 function dispatchQueueTurn(d: Descriptor, lane: Lane): string | undefined {
   const running: number = queueRunningCount(d, lane);
   if (running === 0) return undefined;
@@ -172,7 +159,6 @@ function dispatchQueueTurn(d: Descriptor, lane: Lane): string | undefined {
   return `queued behind ${running} running ${holder} (${ahead} ahead)`;
 }
 
-/** Current attention, after Codex recovery; the daemon can also request conditions eligible for recovery. */
 export function dispatchProgress(now = Date.now(), cfg: Config = loadConfig(), opts: { includeRecoverableCodex?: boolean } = {}): DispatchProgress[] {
   const out: DispatchProgress[] = [];
   for (const lane of ['work', 'chore'] as const) {
@@ -189,7 +175,8 @@ export function dispatchProgress(now = Date.now(), cfg: Config = loadConfig(), o
         text: `queued-too-long ${id} (${ageLabel(ageSecs * 1000)}): ${reason}. ${remedy}` });
     }
     for (const id of activeIds(lane)) {
-      if (dispatchUsageLimit(id, lane)) continue; // A provider quota is already explained by the fleet limit notice.
+      const explainedByFleetLimitNotice = dispatchUsageLimit(id, lane);
+      if (explainedByFleetLimitNotice) continue;
       if (cancelRequested(id, lane)) continue;
       const last = readStatusLog(id, lane).at(-1);
       if (last && ['done', 'failed', 'paused', 'needs-decision', 'blocked'].includes(last.verb)) continue;
@@ -199,29 +186,28 @@ export function dispatchProgress(now = Date.now(), cfg: Config = loadConfig(), o
       const idle = trap ? idleWorkingTrap(trap, now) : undefined;
       if (d && idle) {
         const since = idleSinceAfterHeavy(id, trap!.trapId, idle.since, now);
-        if (since === undefined) continue; // Its command waits or runs in the heavy line: the trap is working.
+        const workingInHeavyLine = since === undefined;
+        if (workingInHeavyLine) continue;
         const ageSecs = (now - Date.parse(since)) / 1000;
         if (cfg.helm.idleWorkingNoticeSecs > 0 && ageSecs >= cfg.helm.idleWorkingNoticeSecs) {
           if (trap!.harness === 'codex' && !opts.includeRecoverableCodex) {
             const wokeAt = codexIdleWakeAt(trap!);
-            // Recover once before asking the helm; activity withdraws the idle condition.
             if (wokeAt === undefined || now - wokeAt < cfg.helm.idleWorkingNoticeSecs * 1000) continue;
           }
           out.push({ id, lane, repo: d.repo, state: 'idle-while-working', since, ageSecs,
             thresholdSecs: cfg.helm.idleWorkingNoticeSecs, stateHash: `idle-working:${since}`,
             text: `idle-while-working ${id}: ${trapRepoLabel(trap!)} ended its turn ${ageLabel(ageSecs * 1000)} ago while reporting working; last note: ${idle.note}. Read the note, resolve the question on a card, or ask the worker to keep working.` });
         }
-        continue; // Explicitly idle is not a silent execution stall.
+        continue;
       }
-      let startedAt: string | undefined;
-      try { startedAt = JSON.parse(fs.readFileSync(path.join(laneDirs(lane).active, id, 'runner.json'), 'utf8')).startedAt; }
-      catch { /* A trap has a claim, not a runner. */ }
-      const signal = Math.max(Date.parse(startedAt ?? '') || 0, Date.parse(claim?.at ?? '') || 0, Date.parse(last?.at ?? '') || 0,
+      const startedAt = headlessRunnerStartedAt(id, lane);
+      const lastSignalMs = Math.max(Date.parse(startedAt ?? '') || 0, Date.parse(claim?.at ?? '') || 0, Date.parse(last?.at ?? '') || 0,
         Date.parse(readActivity(id, lane)?.at ?? '') || 0, lastEventAt(id, lane) ?? 0);
-      if (!d || !signal) continue; // Missing signal is unknown, not proof of a stall.
-      const ageSecs = (now - signal) / 1000;
+      const stallUnknowable = !d || !lastSignalMs;
+      if (stallUnknowable) continue;
+      const ageSecs = (now - lastSignalMs) / 1000;
       if (cfg.helm.stalledNoticeSecs <= 0 || ageSecs < cfg.helm.stalledNoticeSecs) continue;
-      const since = new Date(signal).toISOString();
+      const since = new Date(lastSignalMs).toISOString();
       out.push({ id, lane, repo: d.repo, state: 'stalled', since, ageSecs,
         thresholdSecs: cfg.helm.stalledNoticeSecs, stateHash: `stalled:${since}`,
         text: `stalled ${id}: no activity or note for ${ageLabel(ageSecs * 1000)} (last activity/note ${since}); last note: ${last?.note ?? '(none)'}. ${lane === 'chore' ? `Check the chore with lobstah status ${id}, or cancel it.` : `Check the worker with lobstah status ${id}; resolve or cancel and re-dispatch.`}` });
@@ -231,7 +217,6 @@ export function dispatchProgress(now = Date.now(), cfg: Config = loadConfig(), o
   return out;
 }
 
-/** First wake at the threshold; reminders at +15m, +45m, +105m, … . A hung slot holder wakes once. */
 export function noticeDispatchProgress(now = Date.now(), cfg = loadConfig()): void {
   for (const p of dispatchProgress(now, cfg)) {
     if (p.state === 'hung') {

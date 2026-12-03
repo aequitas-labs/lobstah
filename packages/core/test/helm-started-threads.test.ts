@@ -17,7 +17,6 @@ it('starts a helm thread unread for the person, waiting on no one, with its summ
   expect(item.rounds[0]?.entries).toEqual([{ by: 'helm', text: 'We discussed this across three cards.', attachments: [], at: at.toISOString(), seq: 1 }]);
   expect(responseState(item)).toMatchObject({ unreadResponse: true, responseText: 'We discussed this across three cards.' });
   expect(threadSummaries('home')[0]).toMatchObject({ id: item.id, startedBy: 'helm', unreadResponse: true, waitingForHelm: false });
-  // The helm needs no reminder about its own thread.
   expect(listNotices()).toEqual([]);
   const bare = startHelmThread({ grounds: 'home', title: 'No summary yet', now: at });
   expect(bare.rounds[0]?.entries).toEqual([]);
@@ -56,11 +55,9 @@ it('keeps a replacement card in the replaced card\'s thread, and drops the gone 
   expect(replaced).toEqual([first.key]);
   expect(second.thread).toBe(item.id);
   expect(threadView(readThread(item.id)!).cards.map((c) => c.key)).toEqual([second.key]);
-  // A card attached with man note keeps its thread through --replace too.
   const loose = card('Loose card');
   noteThread(item.id, { link: `decision:${loose.key}` }, at);
   expect(askDecision({ title: 'Loose card, reworded', replace: loose.key, askedBy: 'helm', maxBytes: 100 }).meta.thread).toBe(item.id);
-  // Resolving with a standing card keeps the thread tracking, so its replacement still joins it.
   const done = startHelmThread({ grounds: 'home', title: 'Done', now: at });
   const last = card('Last one?', done.id);
   expect(resolveThread(done.id, 'answered', 'Settled').state).toBe('tracking');

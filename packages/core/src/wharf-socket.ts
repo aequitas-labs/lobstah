@@ -1,60 +1,32 @@
 import type { BackendEvent, WharfAttentionList, WharfMirrorCall } from './backend-model.js';
 
-/**
- * The wharf's live channel: one hibernatable WebSocket per boat and per
- * glass tab, on the account's `wake` upgrade. A client asks for
- * WHARF_SOCKET_PROTOCOL; the wharf refuses any other upgrade with 426 and
- * MINIMUM_SOCKET_CLIENT. Every message is one JSON object with a `t` field,
- * except the keepalive: the client sends the bare text `ping`, and the wharf
- * answers `pong` without waking its account's object.
- */
-
-/** The subprotocol a client asks for on the upgrade. */
 export const WHARF_SOCKET_PROTOCOL = 'lobstah.2';
 
-/** The first lobstah release whose boats speak WHARF_SOCKET_PROTOCOL. Raise it with the release that ships the boat's socket client. */
 export const MINIMUM_SOCKET_CLIENT = '0.8.10';
 
-/** The keepalive's two texts. The wharf's auto-response answers PING_TEXT with PONG_TEXT. */
 export const PING_TEXT = 'ping';
 export const PONG_TEXT = 'pong';
 
-/** How often a client pings, and how long it waits for any message before it reconnects. */
 export const SOCKET_PING_MS = 30_000;
 export const SOCKET_SILENCE_MS = 75_000;
 
-/** The most events one `event` message carries; a resume sends several when more were missed. */
 export const SOCKET_EVENTS_PER_MESSAGE = 100;
 
-/** Catch up from a cursor: every event after it, then `hello`. With no cursor, `hello` alone. */
 export interface ResumeMessage {
   t: 'resume';
   after?: string;
-  /** The client's lobstah version, recorded on its boat. */
   client?: string;
 }
 
-/**
- * Run one command, as the same HTTP route would. `id` is its idempotency
- * key: the wharf applies a command once and answers a repeat with the same
- * result.
- */
 export interface CommandMessage {
   t: 'command';
   id: string;
   method: 'GET' | 'POST' | 'PUT';
   path: string;
   body?: unknown;
-  /** The helm session, as `X-Lobstah-Helm` on HTTP. */
   session?: string;
 }
 
-/**
- * A glass tab's relayed call to one boat: a read of its glass, or a write,
- * with files uploaded first over HTTP. `id` is the call's id: the boat's
- * answer comes back as an `answer` frame under it, and a repeat of the same
- * id is the same call.
- */
 export interface CallMessage {
   t: 'call';
   id: string;
@@ -64,13 +36,11 @@ export interface CallMessage {
   files?: string[];
 }
 
-/** A mirror boat's own walking list, sent when it changed; the wharf keeps the latest and passes it to the boats granted attention. */
 export interface AttentionMessage {
   t: 'attention';
   attention: unknown[];
 }
 
-/** A mirror boat's local grounds, sent on each connect and when they change: the wharf routes those grounds' Slack requests to this boat. */
 export interface GroundsMessage {
   t: 'grounds';
   grounds: string[];
@@ -78,21 +48,18 @@ export interface GroundsMessage {
 
 export type ClientSocketMessage = ResumeMessage | CommandMessage | CallMessage | AttentionMessage | GroundsMessage;
 
-/** New events, in order; `cursor` is the newest one's. */
 export interface EventMessage {
   t: 'event';
   events: BackendEvent[];
   cursor: string;
 }
 
-/** Sent after a resume's events: the client is caught up to `cursor`. */
 export interface HelloMessage {
   t: 'hello';
   protocol: typeof WHARF_SOCKET_PROTOCOL;
   cursor: string;
 }
 
-/** A command's outcome, under the command's id: the HTTP status and body the same route would give. */
 export interface ResultMessage {
   t: 'result';
   id: string;
@@ -100,35 +67,27 @@ export interface ResultMessage {
   value: unknown;
 }
 
-/** A message the wharf could not act on, and why. */
 export interface ErrorMessage {
   t: 'error';
   reason: string;
   id?: string;
 }
 
-/** To a mirror boat: whether a glass tab is open on the account now. While one is, the boat sends its snapshot when it changes. */
 export interface WatchMessage {
   t: 'watch';
   on: boolean;
 }
 
-/** To a mirror boat: a relayed call addressed to it, to carry out against its own glass and answer with an `answer` frame. */
 export interface CallPushMessage {
   t: 'call';
   call: WharfMirrorCall;
 }
 
-/** To a boat granted attention: every other mirror boat's walking list, as it stands now. */
 export interface AttentionListsMessage {
   t: 'attention';
   boats: WharfAttentionList[];
 }
 
-/**
- * To one boat: something it reads changed that raises no event, so it reads
- * it now instead of on a timer. `read` names the route.
- */
 export interface NudgeMessage {
   t: 'nudge';
   read: 'cards/answers';
@@ -136,11 +95,6 @@ export interface NudgeMessage {
 
 export type ServerSocketMessage = EventMessage | HelloMessage | ResultMessage | ErrorMessage | WatchMessage | CallPushMessage | AttentionListsMessage | NudgeMessage;
 
-/**
- * A boat's new glass snapshot, pushed to glass tabs as a binary frame whose
- * payload is the gzip the boat put: the tab unpacks it and shows it, with no
- * request.
- */
 export interface SnapshotFrame {
   t: 'snapshot';
   boat: string;
@@ -149,11 +103,6 @@ export interface SnapshotFrame {
   etag: string;
 }
 
-/**
- * A boat's answer to a relayed call, as a binary frame whose payload is the
- * boat's response body. An answer over ANSWER_INLINE_MAX_BYTES comes with
- * `large` and no payload: a read is fetched again over HTTP.
- */
 export interface AnswerFrame {
   t: 'answer';
   id: string;
@@ -164,10 +113,8 @@ export interface AnswerFrame {
 
 export type SocketFrame = SnapshotFrame | AnswerFrame;
 
-/** The largest answer body pushed in its frame; a larger one is read over HTTP. */
 export const ANSWER_INLINE_MAX_BYTES = 1024 * 1024;
 
-/** A binary frame: the header's length (4 bytes, big-endian), the header as JSON, then the payload. */
 export function encodeFrame(header: SocketFrame, payload: Uint8Array = new Uint8Array()): Uint8Array {
   const head = new TextEncoder().encode(JSON.stringify(header));
   const out = new Uint8Array(4 + head.byteLength + payload.byteLength);
@@ -177,9 +124,7 @@ export function encodeFrame(header: SocketFrame, payload: Uint8Array = new Uint8
   return out;
 }
 
-/** A binary frame's header and payload, or undefined when the bytes are not a frame. */
 export function decodeFrame(data: ArrayBuffer | Uint8Array): { header: SocketFrame; payload: Uint8Array } | undefined {
-  // A view or a buffer, from this realm or another (a frame handed across realms fails instanceof).
   const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
   if (bytes.byteLength < 4) return undefined;
   const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
@@ -193,11 +138,9 @@ export function decodeFrame(data: ArrayBuffer | Uint8Array): { header: SocketFra
   }
 }
 
-/** Command ids share HTTP's Idempotency-Key alphabet. */
 const COMMAND_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const METHODS = new Set(['GET', 'POST', 'PUT']);
 
-/** A client's message as the wharf accepts it, or the reason it doesn't. */
 export function parseClientMessage(text: string): ClientSocketMessage | { invalid: string } {
   let value: unknown;
   try {
@@ -260,7 +203,6 @@ export function parseClientMessage(text: string): ClientSocketMessage | { invali
   return { invalid: 'unknown message type' };
 }
 
-/** Whether an upgrade's `Sec-WebSocket-Protocol` header offers WHARF_SOCKET_PROTOCOL. */
 export function offersSocketProtocol(header: string | null | undefined): boolean {
   return (header ?? '').split(',').some((p) => p.trim() === WHARF_SOCKET_PROTOCOL);
 }

@@ -50,7 +50,6 @@ interface Pr {
   sha: string;
   owner: string;
 }
-/** A stack of three: #1 on main, #2 on #1's branch, #3 on #2's branch. */
 const STACK: Pr[] = [
   { n: 1, base: 'main', head: 'b1', sha: sha('1'), owner: uuid('1') },
   { n: 2, base: 'b1', head: 'b2', sha: sha('2'), owner: uuid('2') },
@@ -94,7 +93,6 @@ function activeDispatch(id: string, evidence: Parameters<typeof mergeEvidence>[2
   mergeEvidence(id, 'work', evidence);
 }
 
-/** Register the PR's owner and watch, and observe it twice (the first is a baseline). */
 function stand(p: Pr, over: Partial<PrEvidence> = {}): void {
   doneDispatch(p.owner, [p.sha, sha('9')]);
   addWatch(key(p.n), 'echo {}', { owner: `dispatch:${p.owner}` });
@@ -102,7 +100,6 @@ function stand(p: Pr, over: Partial<PrEvidence> = {}): void {
   upsertPr(observed(p, over), p.owner);
 }
 
-/** Register the PR's owner and watch; its head is first seen at T0. */
 function standFresh(p: Pr): void {
   doneDispatch(p.owner, [p.sha]);
   addWatch(key(p.n), 'echo {}', { owner: `dispatch:${p.owner}` });
@@ -110,7 +107,6 @@ function standFresh(p: Pr): void {
   upsertPr(observed(p, { observedAt: iso(T0 + 1_000) }), p.owner);
 }
 
-/** A checkout made of files: `.git/HEAD` names the branch. */
 function checkout(name: string, branch: string): string {
   const wt = path.join(dir, name);
   fs.mkdirSync(path.join(wt, '.git'), { recursive: true });
@@ -235,7 +231,6 @@ describe('the per-PR repair cooldown', () => {
     finish(sha('9'));
     expect(repair(3, { now: end + 10_000 })).toBe(0);
     expect(readPr(key(1))?.repair?.heldBy).toBe('cooldown');
-    // A hand dispatch goes straight to the queue, not through deliverPrRepairs.
     enqueue({ id: uuid('a'), repo: 'web', brief: 'repair by hand', pr: { url: observed(P).url } }, 'chore');
     expect(claimNext('chore')).toBe(uuid('a'));
   });
@@ -280,7 +275,6 @@ describe('the per-PR repair cooldown', () => {
 
 describe('the repair circuit breaker', () => {
   const P = STACK[0]!;
-  /** The last queued repair finishes done at `head`, and the PR is seen still conflicting there. */
   const repairedAt = (head: string, at: number) => {
     const id = readPr(key(1))!.repair!.dispatchId!;
     mergeEvidence(id, 'chore', { commits: [`${head.slice(0, 7)} resolve conflicts`] });
@@ -306,7 +300,6 @@ describe('the repair circuit breaker', () => {
     expect(listNotices(50).filter((n) => n.kind === 'repair-stopped')).toHaveLength(1);
     const tend = buildTendReport();
     expect(tend.attention.find((a) => a.kind === 'pr:conflict' && a.key === key(1))?.note ?? JSON.stringify(tend.attention)).toContain('no merge progress');
-    // It stays stopped on the next pass.
     expect(repair(3, { now: later + 2 * step + 60_000 })).toBe(0);
   });
 
@@ -321,7 +314,6 @@ describe('the repair circuit breaker', () => {
     expect(readPr(key(1))?.repairStreak).toBeUndefined();
     expect(repair(3, { now: later + step + 2000 })).toBe(1);
     repairedAt(sha('5'), later + step + 3000);
-    // Reading the same review again does not buy another repair.
     upsertPr(observed(P, { headSha: sha('5'), review, observedAt: iso(later + step + 4000) }), P.owner);
     expect(repair(3, { now: later + 2 * step })).toBe(0);
     expect(readPr(key(1))?.repair?.status).toBe('gave-up');
@@ -481,14 +473,12 @@ describe('the repair circuit breaker', () => {
     const id = readPr(key(1))!.repair!.dispatchId!;
     mergeEvidence(id, 'chore', { commits: [`${sha('4').slice(0, 7)} resolve conflicts`] });
     appendStatus(id, 'chore', 'done', 'repaired');
-    // Another push after the repair (here the owner's): the head is not the repair's.
     mergeEvidence(P.owner, 'work', { commits: [sha('6')] });
     upsertPr(observed(P, { headSha: sha('6'), observedAt: iso(T0 + 100_000) }), P.owner);
     upsertPr(observed(P, { headSha: sha('6'), observedAt: iso(T0 + 101_000) }), P.owner);
     expect(repair(3, { now: later + step })).toBe(1);
     expect(readPr(key(1))?.repairStreak?.count).toBe(0);
 
-    // Two repairs without progress stop it; a release lets it repair again.
     repairedAt(sha('7'), T0 + step + 100_000);
     expect(repair(3, { now: later + 2 * step })).toBe(1);
     repairedAt(sha('8'), T0 + 2 * step + 100_000);
@@ -557,13 +547,11 @@ describe('repairing the bottom of a stack updates the PRs above it', () => {
     expect(repair()).toBe(1);
     const bottomRepair = readPr(key(1))!.repair!.dispatchId!;
     expect(readPr(key(2))?.repair).toMatchObject({ status: 'waiting', heldBy: 'stack' });
-    // The bottom's repair finished; the top still conflicts with its updated base.
     appendStatus(bottomRepair, 'chore', 'done', 'merged main; #2 conflicts, left for its own repair');
     expect(repair(3, { now: later + 600_000 })).toBe(1);
     const topRepair = queued().find((d) => d.followUp === top.owner)!;
     expect(topRepair.pr?.url).toBe('https://github.com/acme/web/pull/2');
     expect(readPr(key(2))?.repair).toMatchObject({ status: 'repairing', kind: 'conflict' });
-    // #2 is stacked on b1: its own repair rebases onto it.
     expect(topRepair.brief).toContain('This PR is stacked on its base branch b1.');
   });
 });
@@ -661,7 +649,6 @@ describe('a live worker holds the branch', () => {
     activeDispatch(uuid('c'), { prUrl: 'https://github.com/acme/web/pull/3' });
     expect(repair()).toBe(1);
     expect(readPr(key(1))?.repair?.status).toBe('repairing');
-    // The bottom's repair updates #2 and stops below #3, which the worker holds.
     const brief = queued()[0]!.brief;
     expect(brief).toContain('PRs are stacked on this PR: #2 (');
     expect(brief).not.toContain('#3 (');

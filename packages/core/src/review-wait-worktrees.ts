@@ -13,7 +13,6 @@ import { listTraps } from './soak.js';
 import { dispatchWorktree, followUpAncestors } from './worktrees.js';
 import type { Lane } from './types.js';
 
-/** A finished chain's checkout, retained only for PRs that need another review. */
 export interface ReviewWaitWorktree {
   owner: string;
   worktree: string;
@@ -21,7 +20,6 @@ export interface ReviewWaitWorktree {
   heads: string[];
 }
 
-/** Unknown checks or review threads are not proof that review is the only remaining work. */
 function onlyWaitingForReview(pr: PrRecord): boolean {
   return !!pr.checks && pr.state === 'OPEN' && !pr.draft && !pr.discoveryPending &&
     !pr.checks.unknown && pr.checks.failed === 0 && pr.checks.pending === 0 &&
@@ -36,7 +34,6 @@ const names = (dir: string): string[] => {
   try { return fs.readdirSync(dir).filter((name) => !name.startsWith('.')); } catch { return []; }
 };
 
-/** Never offer live, shared-with-live, external, or unobserved PR checkouts for pressure cleanup. */
 export function reviewWaitWorktrees(cfg: Config = loadConfig()): ReviewWaitWorktree[] {
   const records = new Map(readPrs().map((pr) => [pr.key, pr]));
   const refsByDispatch = new Map<string, Set<string>>();

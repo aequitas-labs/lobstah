@@ -3,24 +3,16 @@ import type {
   CardAnswerReceipt, DispatchView, GlassCard, GlassCardAction, GlassCardFamily, GlassCardInput, GlassCardItem, GlassCardLink, GlassCardRelay, GlassCardSource, GlassCardTerminal,
   GlassReviewEvent, WharfAck, WharfDocument, WharfHumanRequest,
 } from '../../../packages/core/src/backend-model.js';
-import { identifier, object, requireThat, text } from './protocol.js';
+import { LEASE_MS, identifier, object, requireThat, text } from './protocol.js';
 import type { Actor, Command } from './account.js';
 
-/**
- * One row per card. `seq` names the card in links (`c<seq>`); source, family
- * and key are its identity, so a source restating an item finds its card.
- * `card_answers` holds each person's answer to a boat's card, for that boat.
- * `card_sources` says when each boat last restated its set, to the hour.
- */
 export const cardSchema = `
   CREATE TABLE IF NOT EXISTS cards (seq INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, family TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(source,family,key));
   CREATE TABLE IF NOT EXISTS card_answers (id TEXT PRIMARY KEY, card INTEGER NOT NULL, source TEXT NOT NULL, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS card_sources (source TEXT PRIMARY KEY, at INTEGER NOT NULL);
 `;
 export const cardTables = ['cards', 'card_answers', 'card_sources'];
-/** An answer its boat has not taken in this long expires: an offline boat never applies a stale answer late. */
 export const ANSWER_RECEIPT_MS = 15 * 60_000;
-/** The answer a relayed action gives, in the words its card showed. */
 export function answerLabel(action: GlassCardAction, words?: string): string {
   switch (action.kind) {
     case 'answer': return action.option;
@@ -36,26 +28,15 @@ export function answerLabel(action: GlassCardAction, words?: string): string {
     default: return action.kind;
   }
 }
-/** A card that ended is kept this long, so a projection of it can still close where it was shown. */
 export const ENDED_CARD_MS = 7 * 86400_000;
-/**
- * A mirror boat's cards lapse when it has not restated them in this long:
- * they end as expired, so their Slack messages close, and LAPSED_CLOSE_MS
- * later they are deleted with their answers and Slack delivery. A wharf
- * grounds' cards never lapse.
- */
 export const MIRRORED_CARD_MS = 7 * 86400_000;
-export const LAPSED_CLOSE_MS = 3_600_000;
-/** How stale a source's restatement time may get before a restatement writes it again: one row an hour, not one per restatement. */
-const RESTATED_STEP_MS = 3_600_000;
-/** At most this many cards in one boat's published set. */
+export const LAPSED_CLOSE_MS = 60 * 60_000;
+const RESTATED_STEP_MS = 60 * 60_000;
 export const BOAT_CARDS_MAX = 100;
-/** A worker or boat counts as online while it checked in within this window: the claim lease. */
-const ONLINE_MS = 90_000;
+const ONLINE_WITHIN_CLAIM_LEASE_MS = LEASE_MS;
 
 type Worker = { id: string; boatName: string; repoRemote: string; lastCheckIn: string; current: string | null; harness?: string };
 type Boat = { id: string; name: string; revoked: number; permissions: string[]; lastCheckIn: string | null; repos: string[] };
-/** The wharf's own records a projection reads. The account supplies them, as its glass reads them. */
 export interface CardRecords {
   dispatches(): DispatchView[];
   documents(): WharfDocument[];
@@ -63,7 +44,6 @@ export interface CardRecords {
   workers(): Worker[];
   boats(): Boat[];
 }
-/** A card as a projection derives it, before the store gives it an id and a revision. */
 export type ProjectedCard = GlassCardInput & { item?: GlassCardItem };
 
 const firstLine = (s: string, max = 150) => {
@@ -74,7 +54,6 @@ const prLinks = (urls: string[] | undefined): GlassCardLink[] =>
   (urls ?? []).slice(0, 4).map((url) => ({ label: `PR #${url.split('/').at(-1)}`, url }));
 const seenAction = (seen: WharfAck | undefined): GlassCardAction[] => (seen ? [] : [{ kind: 'seen' }]);
 
-/** A published decision: its options as answers while it stands, its answer or withdrawal once it does not. */
 export function decisionCard(d: WharfDocument): ProjectedCard {
   const terminal: GlassCardTerminal | undefined = d.answer
     ? { state: 'answered', at: d.answer.at, by: d.answer.by, outcome: d.answer.option ?? firstLine(d.answer.text ?? '', 300) }
@@ -86,7 +65,6 @@ export function decisionCard(d: WharfDocument): ProjectedCard {
     ...(d.ack ? { seen: d.ack } : {}), ...(terminal ? { terminal } : {}),
   };
 }
-/** A report stands until a person has seen it; it never asks for an answer. */
 export function reportCard(d: WharfDocument): ProjectedCard {
   return {
     family: 'report', key: d.id, stateHash: `${d.at}:${d.withdrawn ? 'withdrawn' : ''}`, sourceAt: d.at, ...(d.grounds ? { grounds: d.grounds } : {}), title: firstLine(d.title, 300),
@@ -95,7 +73,6 @@ export function reportCard(d: WharfDocument): ProjectedCard {
   };
 }
 const REVIEW_ENDED: Record<string, GlassCardTerminal['state']> = { posted: 'resolved', dismissed: 'resolved', withdrawn: 'withdrawn' };
-/** A review request: open it in its review tool; dismiss it while it asks for the person. */
 export function reviewCard(d: WharfDocument): ProjectedCard {
   const r = d.review!;
   const ended = d.withdrawn ? 'withdrawn' : REVIEW_ENDED[r.state];
@@ -108,7 +85,6 @@ export function reviewCard(d: WharfDocument): ProjectedCard {
     ...(ended ? { terminal: { state: ended, at: d.at, outcome: r.state } } : {}),
   };
 }
-/** A job's progress: what it is doing and where it waits. It ends when the job lands or is cancelled. */
 export function dispatchCard(v: DispatchView): ProjectedCard {
   const s = v.status;
   const terminal: GlassCardTerminal | undefined = v.state === 'cancelled' ? { state: 'cancelled', at: '' }
@@ -124,11 +100,6 @@ export function dispatchCard(v: DispatchView): ProjectedCard {
     ...(terminal ? { terminal } : {}),
   };
 }
-/**
- * A worker's raw question, one card per question: the status it stands on is
- * part of the key, so a new question is a new card and the old one ends.
- * A standing decision that names the job asks it properly, and this does not.
- */
 export function questionCard(v: DispatchView, framed: boolean): ProjectedCard | undefined {
   const s = v.status;
   if (v.state !== 'active' || !s || !['needs-decision', 'blocked'].includes(s.verb) || framed) return undefined;
@@ -140,7 +111,6 @@ export function questionCard(v: DispatchView, framed: boolean): ProjectedCard | 
     ...(seen ? { seen } : {}),
   };
 }
-/** A landing stands until a person has seen it. */
 export function landedCard(v: DispatchView): ProjectedCard | undefined {
   const s = v.status;
   if (v.state === 'cancelled' || !s || !['done', 'failed'].includes(s.verb)) return undefined;
@@ -152,7 +122,6 @@ export function landedCard(v: DispatchView): ProjectedCard | undefined {
     ...(seen ? { seen } : {}),
   };
 }
-/** A person's request of the fleet: its receipt and outcome. It ends fulfilled or expired. */
 export function requestCard(r: WharfHumanRequest): ProjectedCard {
   if (r.kind === 'work') return workRequestCard(r);
   const ended = r.state === 'fulfilled' || r.state === 'expired';
@@ -165,13 +134,6 @@ export function requestCard(r: WharfHumanRequest): ProjectedCard {
     ...(ended ? { terminal: { state: r.state as 'fulfilled' | 'expired', at: r.state === 'expired' ? r.expiresAt : '', ...(r.outcome ? { outcome: r.outcome } : {}) } } : {}),
   };
 }
-/**
- * A person's request for work, as its receipt: what was asked, and where it
- * went, in canned words. It never carries the helm's words: the conversation
- * is in the glass, and an update there is a new message in the thread
- * (SlackOutbox.repost). Received is not running: only a dispatch is, and the
- * card then opens it.
- */
 export function workRequestCard(r: WharfHumanRequest): ProjectedCard {
   const waiting = r.state === 'queued' && r.waitingForHelm;
   const boat = r.mirror;
@@ -189,14 +151,12 @@ export function workRequestCard(r: WharfHumanRequest): ProjectedCard {
     family: 'request', key: r.id, sourceAt: r.at, ...(r.grounds ? { grounds: r.grounds } : {}),
     stateHash: `${r.state}:${r.dispatch ?? ''}:${r.followUps?.length ?? 0}:${waiting ? 'waiting' : ''}:${boat?.state ?? ''}:${boat?.thread ?? ''}`,
     title: firstLine(r.text ?? '', 150) || 'Work request', summary: [stands, notes].filter(Boolean).join('\n'),
-    // A mirror request opened a helm thread on its boat: the glass opens that thread.
     ...(r.dispatch ? { item: { kind: 'job', id: r.dispatch } } : boat?.thread ? { item: { kind: 'thread', id: boat.thread } } : {}),
     quiet: true,
     ...(ended ? { terminal: { state: r.state as 'fulfilled' | 'expired', at: r.state === 'expired' ? r.expiresAt : '', ...(r.outcome ? { outcome: r.outcome } : {}) } } : {}),
   };
 }
-const online = (lastCheckIn: string | null, now: number) => !!lastCheckIn && now - Date.parse(lastCheckIn) < ONLINE_MS;
-/** A signed-on worker: online or not, and its current job. Check-ins do not change it; going offline does. */
+const online = (lastCheckIn: string | null, now: number) => !!lastCheckIn && now - Date.parse(lastCheckIn) < ONLINE_WITHIN_CLAIM_LEASE_MS;
 export function trapCard(w: Worker, now: number): ProjectedCard {
   const live = online(w.lastCheckIn, now);
   return {
@@ -205,7 +165,6 @@ export function trapCard(w: Worker, now: number): ProjectedCard {
     item: { kind: 'trap', id: w.id }, quiet: true,
   };
 }
-/** A boat's access: online, offline or revoked, and what it may do. */
 export function boatCard(b: Boat, now: number): ProjectedCard {
   const state = b.revoked ? 'revoked' : online(b.lastCheckIn, now) ? 'online' : 'offline';
   return {
@@ -213,7 +172,6 @@ export function boatCard(b: Boat, now: number): ProjectedCard {
     title: b.name, summary: [state, b.permissions.join(', '), ...b.repos.slice(0, 4)].join(' · '), quiet: true,
   };
 }
-/** Every card the wharf's own records hold. Boats publish the rest. */
 export function wharfCards(records: CardRecords, now: number): ProjectedCard[] {
   const dispatches = records.dispatches();
   const documents = records.documents().map((document) => ({ ...document, grounds: document.grounds ?? dispatches.find((dispatch) => dispatch.id === document.dispatch)?.grounds }));
@@ -231,7 +189,6 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const isoTime = (value: unknown): string => {
   const s = text(value, 40); requireThat(ISO.test(s) && Number.isFinite(Date.parse(s)), 400, 'card times are ISO UTC timestamps'); return s;
 };
-/** A card's links are HTTPS: a phone opens them straight from a message. */
 function cardLink(value: unknown): GlassCardLink {
   const l = object(value), url = text(l.url, 2048);
   let parsed: URL | undefined;
@@ -241,7 +198,6 @@ function cardLink(value: unknown): GlassCardLink {
 }
 const ACTION_KINDS = ['answer', 'answer-text', 'allow-once', 'allow-always', 'deny', 'seen', 'message-helm', 'cancel', 'review-dismiss', 'review-mute', 'review-unmute', 'review-submit', 'review-approve'];
 const REVIEW_EVENTS: GlassReviewEvent[] = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'];
-/** The PR a review action posts on: a positive whole number. */
 const prNumber = (value: unknown): number => {
   requireThat(Number.isSafeInteger(value) && (value as number) > 0, 400, 'a review action names its PR number'); return value as number;
 };
@@ -257,7 +213,6 @@ function cardAction(value: unknown): GlassCardAction {
   return { kind: a.kind } as GlassCardAction;
 }
 const TERMINAL_STATES = ['answered', 'withdrawn', 'resolved', 'landed', 'cancelled', 'expired', 'fulfilled'];
-/** A boat's statement of one card, checked field by field: nothing it sends becomes an instruction. */
 export function boatCardInput(value: unknown): GlassCardInput {
   const c = object(value);
   requireThat(Object.keys(c).every((k) => ['family', 'key', 'stateHash', 'sourceAt', 'title', 'summary', 'grounds', 'links', 'actions', 'quiet', 'seen', 'terminal'].includes(k)), 400, 'unexpected card field');
@@ -281,32 +236,24 @@ export function boatCardInput(value: unknown): GlassCardInput {
 }
 
 type CardRow = { seq: number; data: string };
-/**
- * The account's canonical cards. Each source restates what it holds; the
- * store keeps one card per item, advances its revision when its state does,
- * and ends a card its source no longer states.
- */
 export class CardStore {
   constructor(private sql: SqlStorage) {}
   private row(source: GlassCardSource, family: string, key: string): CardRow | undefined {
     return this.sql.exec<CardRow>('SELECT seq,data FROM cards WHERE source=? AND family=? AND key=?', source, family, key).toArray()[0];
   }
-  /** Store one card's current state. Returns the card when anything about it changed. */
   upsert(source: GlassCardSource, input: ProjectedCard, now: number): GlassCard | undefined {
     const row = this.row(source, input.family, input.key);
     const before = row ? (JSON.parse(row.data) as GlassCard) : undefined;
-    // An end keeps the time it was first seen: restating it is not a new end.
-    // A source that does not know when an item ended leaves the time empty; the wharf saw it now.
-    const terminal = !input.terminal ? undefined
+    const wharfSawItNow = new Date(now).toISOString();
+    const endAtFirstSeen = !input.terminal ? undefined
       : before?.terminal?.state === input.terminal.state ? { ...input.terminal, at: before.terminal.at }
-      : { ...input.terminal, at: input.terminal.at || new Date(now).toISOString() };
+      : { ...input.terminal, at: input.terminal.at || wharfSawItNow };
     const restated = before && before.stateHash === input.stateHash && before.grounds === input.grounds;
-    // An answer relayed to the card's boat belongs to the state it answered: it stays while that state does.
-    const relay = restated ? before.relay : undefined;
+    const relayOfTheStateAnswered = restated ? before.relay : undefined;
     const card: GlassCard = {
-      ...input, links: input.links ?? [], actions: input.actions ?? [], ...(terminal ? { terminal } : {}),
+      ...input, links: input.links ?? [], actions: input.actions ?? [], ...(endAtFirstSeen ? { terminal: endAtFirstSeen } : {}),
       id: before?.id ?? '', source, revision: restated ? before.revision : (before?.revision ?? 0) + 1,
-      observedAt: restated ? before.observedAt : new Date(now).toISOString(), ...(relay ? { relay } : {}),
+      observedAt: restated ? before.observedAt : new Date(now).toISOString(), ...(relayOfTheStateAnswered ? { relay: relayOfTheStateAnswered } : {}),
     };
     if (before && JSON.stringify(before) === JSON.stringify({ ...card, id: before.id })) return undefined;
     if (row) {
@@ -319,11 +266,6 @@ export class CardStore {
     }
     return card;
   }
-  /**
-   * Restate a source's whole set: each card is stored, and a standing card
-   * the source no longer states ends as resolved. That is a new revision, so
-   * wherever it was shown can close. Long-ended cards are removed.
-   */
   replace(source: GlassCardSource, cards: ProjectedCard[], now: number): GlassCard[] {
     const changed: GlassCard[] = [];
     const stated = new Set(cards.map((c) => `${c.family}\n${c.key}`));
@@ -342,7 +284,6 @@ export class CardStore {
     }
     return changed;
   }
-  /** Where an answer relayed to this card's boat stands. Returns the card as changed. */
   setRelay(card: GlassCard, relay: GlassCardRelay): GlassCard {
     const changed: GlassCard = { ...card, relay };
     this.sql.exec('UPDATE cards SET data=? WHERE seq=?', JSON.stringify(changed), Number(card.id.slice(1)));
@@ -353,7 +294,6 @@ export class CardStore {
     const row = seq ? this.sql.exec<CardRow>('SELECT seq,data FROM cards WHERE seq=?', Number(seq)).toArray()[0] : undefined;
     return row ? JSON.parse(row.data) : undefined;
   }
-  /** Standing cards and those that ended within a day, newest state first. */
   list(now: number): GlassCard[] {
     const since = new Date(now - 86400_000).toISOString();
     return this.sql.exec<CardRow>(`SELECT seq,data FROM cards WHERE json_extract(data,'$.terminal') IS NULL OR json_extract(data,'$.terminal.at')>=?
@@ -361,21 +301,15 @@ export class CardStore {
   }
 }
 
-/** `changed` hears every card that moved, inside the same transaction: where cards are shown follows. */
 type Hooks = {
   read: (actor: Actor) => void; publish: (actor: Actor) => void; changed: (cards: GlassCard[], now: number) => void;
-  /** A person answered a boat's card: that boat (`boat:<id>`) is told to read its answers. */
   answered?: (source: GlassCardSource) => void;
-  /** Whether a source is a mirror boat, whose cards are a mirrored grounds' and lapse. */
   mirrored?: (source: GlassCardSource) => boolean;
-  /** Cards deleted from the store (by seq): where they were shown forgets them. */
   forgotten?: (cards: number[]) => void;
 };
-/** The account's card routes: read the cards, and a boat's restatement of its own. */
 export class Cards {
   readonly store: CardStore;
   constructor(private sql: SqlStorage, private records: CardRecords, private hooks: Hooks) { this.store = new CardStore(sql); }
-  /** Bring the wharf's own cards up to date with its records, and expire answers no boat took. Runs inside every command's transaction. */
   project(now: number): GlassCard[] {
     const changed = this.store.replace('wharf', wharfCards(this.records, now), now);
     this.expireAnswers(now, changed);
@@ -383,33 +317,24 @@ export class Cards {
     if (changed.length) this.hooks.changed(changed, now);
     return changed;
   }
-  /** Answers no boat took in time expire before anyone reads them: a boat is never handed a stale one. */
-  /** When the oldest answer still waiting for its boat expires, or a mirror boat's cards lapse or close; none when nothing waits. */
   nextExpiry(now: number): number | undefined {
     const row = this.sql.exec<{ at: string | null }>("SELECT min(json_extract(data,'$.at')) AS at FROM card_answers WHERE json_extract(data,'$.state')='pending'").toArray()[0];
     const times = [...(row?.at ? [Date.parse(row.at) + ANSWER_RECEIPT_MS] : []), ...this.lapses(now)];
     return times.length ? Math.max(Math.min(...times), now) : undefined;
   }
-  /** The mirror boats that still have cards, and when each last restated them. */
   private mirroredSources(): Array<{ source: GlassCardSource; at: number }> {
     return this.sql.exec<{ source: GlassCardSource; at: number }>('SELECT s.source,s.at FROM card_sources s WHERE EXISTS (SELECT 1 FROM cards c WHERE c.source=s.source)').toArray()
       .filter((s) => this.hooks.mirrored?.(s.source));
   }
-  /** When each mirror boat's cards next move: they lapse, or, lapsed, the first to have ended closes. */
   private lapses(now: number): number[] {
-    return this.mirroredSources().map(({ source, at }) => {
-      if (at + MIRRORED_CARD_MS > now) return at + MIRRORED_CARD_MS;
-      const ended = this.sql.exec<{ at: string | null }>("SELECT min(json_extract(data,'$.terminal.at')) AS at FROM cards WHERE source=?", source).one().at;
-      const close = Date.parse(ended ?? '') + LAPSED_CLOSE_MS;
-      return Number.isFinite(close) ? close : now;
+    return this.mirroredSources().map(({ source, at: restatedAt }) => {
+      const lapsesAt = restatedAt + MIRRORED_CARD_MS;
+      if (lapsesAt > now) return lapsesAt;
+      const firstEndedAt = this.sql.exec<{ at: string | null }>("SELECT min(json_extract(data,'$.terminal.at')) AS at FROM cards WHERE source=?", source).one().at;
+      const closesAt = Date.parse(firstEndedAt ?? '') + LAPSED_CLOSE_MS;
+      return Number.isFinite(closesAt) ? closesAt : now;
     });
   }
-  /**
-   * A mirror boat that has not restated its cards in MIRRORED_CARD_MS: each
-   * standing card ends as expired, a new revision, so its Slack messages
-   * close; one ended LAPSED_CLOSE_MS ago is deleted with its answers and
-   * Slack delivery. Restating brings a card that still stands back.
-   */
   private lapse(now: number, changed: GlassCard[]) {
     const forgotten: number[] = [], iso = new Date(now).toISOString();
     for (const { source, at } of this.mirroredSources()) {
@@ -436,12 +361,6 @@ export class Cards {
       this.settleReceipt(r, row.card, 'expired', 'its boat did not take it in time; answer again', now, changed);
     }
   }
-  /**
-   * A person's answer to a boat's card. The wharf records it for that boat,
-   * which alone applies it; the card shows it awaits the boat. The first
-   * answer to a state stands: pressing it again is the same answer, another
-   * one is refused.
-   */
   answerForBoat(card: GlassCard, action: GlassCardAction, words: string | undefined, person: string, now: number): { done: true } | { refused: string } {
     const seq = Number(card.id.slice(1));
     const prior = this.sql.exec<{ data: string }>("SELECT data FROM card_answers WHERE card=? AND json_extract(data,'$.revision')=? AND json_extract(data,'$.state') IN ('pending','applied')",
@@ -458,7 +377,6 @@ export class Cards {
     this.hooks.answered?.(card.source);
     return { done: true };
   }
-  /** A receipt's end, and the card's relay with it while the card is about the state answered. */
   private settleReceipt(r: CardAnswerReceipt, seq: number, state: 'applied' | 'refused' | 'expired', outcome: string | undefined, now: number, changed: GlassCard[]) {
     const settled: CardAnswerReceipt = { ...r, state, ...(outcome ? { outcome } : {}) };
     this.sql.exec('UPDATE card_answers SET data=? WHERE id=?', JSON.stringify(settled), r.id);
@@ -467,7 +385,6 @@ export class Cards {
       changed.push(this.store.setRelay(card, { ...card.relay, state: state === 'applied' ? 'applied' : state, at: new Date(now).toISOString(), ...(outcome ? { outcome } : {}) }));
     }
   }
-  /** Disconnecting Slack stops its pending answers before a boat can take them. */
   refuseSlackAnswers(person: string, now: number): void {
     const changed: GlassCard[] = [];
     for (const row of this.sql.exec<{ card: number; data: string }>("SELECT card,data FROM card_answers WHERE json_extract(data,'$.state')='pending' AND json_extract(data,'$.by')=?", person).toArray()) {
@@ -479,14 +396,12 @@ export class Cards {
     const parts = c.path.split('/');
     if (parts[0] !== 'cards') return undefined;
     if (parts[1] === 'answers') return this.boatAnswers(c, actor, parts, now);
-    // A read sees this command's records, not the last command's.
     if (parts.length === 1 && c.method === 'GET') { this.hooks.read(actor); this.project(now); return { status: 200, value: this.store.list(now) }; }
     if (parts.length === 2 && c.method === 'GET') {
       this.hooks.read(actor); this.project(now);
       const card = this.store.get(text(parts[1], 20)); requireThat(card, 404, 'card not found'); return { status: 200, value: card };
     }
     if (parts.length === 1 && c.method === 'POST') {
-      // A boat restates the cards of its own glass. It cannot write another source's cards.
       this.hooks.publish(actor); requireThat(actor.kind === 'boat', 403, 'boat credential required');
       const b = object(c.body);
       requireThat(Array.isArray(b.cards) && b.cards.length <= BOAT_CARDS_MAX, 400, `at most ${BOAT_CARDS_MAX} cards`);
@@ -499,10 +414,6 @@ export class Cards {
     }
     return undefined;
   }
-  /**
-   * A boat reads the answers people gave its own cards, and says what became
-   * of each: applied, or refused and why. It never sees another boat's.
-   */
   private boatAnswers(c: Command, actor: Actor, parts: string[], now: number): { status: number; value: unknown } {
     this.hooks.publish(actor); requireThat(actor.kind === 'boat', 403, 'boat credential required');
     const source = `boat:${actor.id}`;

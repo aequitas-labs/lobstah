@@ -14,21 +14,12 @@ import { CARDS_CHECK_MS } from '../src/wharf-cards.js';
 import { closeChannels } from '../src/wharf-channel.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/**
- * A mirror boat's local grounds on its wharf: its standing cards go out on
- * the mirror's own socket, and answers people give them come back and apply
- * once through the boat's ledger. A machine with no mirror and no wharf
- * grounds sends nothing.
- */
-
 type Wharf = { url: string; sockets: ServerSocket[]; commands: Array<{ path: string; body: Record<string, unknown> }>; http: string[]; push: (m: unknown) => void };
 let home: string;
 let stopWharf: () => Promise<void> = async () => {};
 let stopMirror: (() => void) | undefined;
-/** The answers the loopback wharf hands this boat. */
 let receipts: CardAnswerReceipt[] = [];
 
-/** A wharf on loopback: commands on the socket answer 200; `GET cards/answers` over HTTP answers `receipts`. */
 async function wharf(): Promise<Wharf> {
   const http: string[] = [], commands: Wharf['commands'] = [], sockets: ServerSocket[] = [];
   const server = createServer((request, response) => {
@@ -63,7 +54,6 @@ async function wharf(): Promise<Wharf> {
 const until = async (check: () => boolean, ms = 3000) => {
   for (const deadline = Date.now() + ms; !check(); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > deadline) throw new Error('timed out');
 };
-/** This machine: one implicit home grounds and, unless `mirror` is false, `[glass] mirror` on the wharf. */
 function configure(url: string, opts: { mirror?: boolean; remoteAnswers?: boolean } = {}) {
   fs.writeFileSync(path.join(home, 'config.toml'), `
 [repos.local]
@@ -106,11 +96,9 @@ it('a decision standing on a mirrored home goes to the mirror’s wharf on its o
   await publishBoatCards(t0);
   expect(w.commands.filter((c) => c.path === 'cards')).toEqual([{ path: 'cards', body: { cards: [] } }]);
   const d = ask();
-  // The daemon checks every CARDS_CHECK_MS: a card that stands now is on the wharf by the next check.
   await publishBoatCards(t0 + CARDS_CHECK_MS);
   const sent = w.commands.filter((c) => c.path === 'cards').at(-1)!.body.cards as Array<Record<string, unknown>>;
   expect(sent).toEqual([expect.objectContaining({ family: 'permission', key: d.key, grounds: 'home', stateHash: d.stateHash })]);
-  // One socket, the mirror's: the cards never went over HTTP.
   expect(w.sockets).toHaveLength(1);
   expect(w.http.filter((r) => r === 'POST cards')).toEqual([]);
 });
@@ -120,7 +108,6 @@ it('applies an answer from the wharf to a mirrored card once, when the wharf say
   await until(() => w.sockets.length === 1);
   const { applyWharfAnswers } = await import('../src/wharf-answers.js');
   const d = ask(); const r = receipt(d, { kind: 'allow-once' });
-  // With the socket open, the boat reads its answers when the wharf nudges, not on a timer.
   expect(await applyWharfAnswers(Date.now())).toBe(0);
   const reads = () => w.http.filter((x) => x === 'GET cards/answers').length;
   const first = reads();
@@ -133,7 +120,6 @@ it('applies an answer from the wharf to a mirrored card once, when the wharf say
   expect(reads()).toBe(first + 1);
   expect(readDecisionAnswer(d.key)).toMatchObject({ option: 'Allow once', by: 'wharf', receipt: r.id });
   expect(w.commands.find((c) => c.path === `cards/answers/${r.id}`)?.body).toEqual({ state: 'applied', outcome: expect.stringMatching(/^grant /) });
-  // The same receipt again, as a retried read would hand it: the ledger answers, and nothing applies twice.
   w.push({ t: 'nudge', read: 'cards/answers' });
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(await applyWharfAnswers(Date.now())).toBe(1);

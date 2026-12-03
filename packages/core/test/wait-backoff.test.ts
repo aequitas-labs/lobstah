@@ -13,7 +13,6 @@ beforeEach(() => {
 });
 afterEach(() => { delete process.env.LOBSTAH_HOME; removeTempDir(home); });
 
-/** Advance virtual time, not the runner's clock or a real timeout. */
 function quiet(session = 'helm', count = 7): void {
   for (let i = 0; i < count; i++) {
     const wait = new IdleWait(session, DEFAULT_WAIT, undefined, 0);
@@ -26,7 +25,6 @@ describe('idle waiter polling', () => {
     const wait = new IdleWait(undefined, DEFAULT_WAIT, '1', 0);
     expect(wait.pollMs(1500, 0)).toBe(1000);
     expect(wait.pollMs(1500, 900)).toBe(100);
-    // At the deadline it still sleeps a moment, never zero (no busy loop).
     expect(wait.pollMs(1500, 1000)).toBe(1);
     expect(new IdleWait(undefined, DEFAULT_WAIT, '60', 0).pollMs(1500, 0)).toBe(1500);
   });
@@ -63,7 +61,6 @@ describe('idle waiter history', () => {
   it('uses an explicit timeout as the base, without growing the re-arm command', () => {
     for (let i = 0; i < 3; i++) new IdleWait('trap', DEFAULT_WAIT, '600', 0).timedOut(600_000);
     expect(new IdleWait('trap', DEFAULT_WAIT, '600').timeoutSecs).toBe(1200);
-    // Switching between a foreground override and a Stop park keeps history.
     expect(new IdleWait('trap', DEFAULT_WAIT).timeoutSecs).toBe(1800);
   });
 
@@ -136,7 +133,6 @@ describe('idle waiter history', () => {
     expect(old.timeoutSecs).toBe(14400);
     if (trigger === 'prompt') resetWaitBackoff('helm');
     if (trigger === 'global') resetWaitBackoff();
-    // The old invocation must not overwrite the reset on completion.
     old.timedOut(14_400_000);
     expect(new IdleWait('helm', DEFAULT_WAIT).timeoutSecs).toBe(900);
     expect(new IdleWait('trap', DEFAULT_WAIT).timeoutSecs).toBe(trigger === 'prompt' ? 14400 : 900);

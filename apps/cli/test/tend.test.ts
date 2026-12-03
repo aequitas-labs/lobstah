@@ -36,7 +36,6 @@ describe('man tend — the fleet verdict', () => {
     expect(renderTend(r)).toContain('not signed on');
   });
   it('dispatch progress always reaches the helm, and walks on the pet and the glass only when attentionKinds names it', () => {
-    // Chris's list: no dispatch-progress.
     fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["pr:ready", "decision", "review"]\n');
     heartbeat();
     enqueue({ id: 'waiting', repo: 'r', brief: 'work', for: 'wt:missing', queuedAt: new Date(Date.now() - 200_000).toISOString() });
@@ -44,19 +43,15 @@ describe('man tend — the fleet verdict', () => {
     expect(claimNext('work', (d) => d.id !== 'silent')).toBe('silent');
     fs.writeFileSync(statusPath('silent', 'work'), JSON.stringify({ at: new Date(Date.now() - 1300_000).toISOString(), verb: 'working', note: 'old note' }) + '\n');
     noticeDispatchProgress();
-    // The helm: man tend lists both and needs attention, and both notices wake man wait and the Stop hook.
     let r = buildTendReport();
     expect(r.verdict).toBe('needs-attention');
     expect(renderTend(r)).toContain('queued-too-long');
     expect(renderTend(r)).toContain('stalled');
     expect(listNotices().filter((n) => n.kind === 'dispatch-progress').map((n) => n.refId).sort()).toEqual(['silent', 'waiting']);
-    // The pet and the glass's lobs walk what is neither quiet nor acked: neither walks.
     const progress = (report: typeof r) => Object.fromEntries(walkingAttention(report).filter((a) => a.kind === 'dispatch-progress').map((a) => [a.verb, !!a.quiet]));
     expect(progress(r)).toEqual({ 'queued-too-long': true, stalled: true });
     expect(lobItems(walkingAttention(r), { lobs: true, preview: false })).toEqual([]);
-    // The glass's notices leave both out.
     expect(buildGlassSnapshot().notices.filter((n) => n.kind === 'dispatch-progress')).toEqual([]);
-    // Named in attentionKinds, both walk and the glass lists both.
     fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["pr:ready", "decision", "review", "dispatch-progress"]\n');
     r = buildTendReport();
     expect(progress(r)).toEqual({ 'queued-too-long': false, stalled: false });
@@ -274,6 +269,6 @@ describe('man tend — watches join', () => {
     const r = buildTendReport();
     const story = r.stories.find((s) => s.dispatches.some((d) => d.id === owner));
     expect(story?.watch).toBe('ume:story');
-    expect(r.verdict).toBe('working'); // dispatch-owned pending is machinery's job, not the human's
+    expect(r.verdict).toBe('working');
   });
 });

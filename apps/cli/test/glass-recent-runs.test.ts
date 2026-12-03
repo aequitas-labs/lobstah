@@ -12,8 +12,6 @@ import type { GlassDom } from './glass-dom.js';
 import { emptyFleet, NOW } from './fixtures/glass-snapshots.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-/** Finished runs leave the deck's decisions for a closed Recent runs list; the daemon withdraws their cards. */
-
 let pages: GlassDom[] = [];
 afterEach(async () => {
   await Promise.all(pages.map((g) => g.close()));
@@ -101,7 +99,6 @@ describe('the run cleanup on the daemon and the glass', () => {
     const snapshot = buildGlassSnapshot();
     expect(snapshot.decisions?.map((d) => d.title)).toEqual(['Just finished']);
     expect(snapshot.recentRuns?.map((r) => r.title)).toEqual(['Finished earlier']);
-    // It carries what the status icon names: the exit code and how long it ran.
     expect(snapshot.recentRuns?.[0]).toMatchObject({ state: 'succeeded', exitCode: 0, durationMs: MIN });
     expect(snapshot.recentRuns?.[0]?.timedOut).toBeUndefined();
   });

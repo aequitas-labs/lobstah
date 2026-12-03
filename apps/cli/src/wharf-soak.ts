@@ -7,15 +7,10 @@ import { detectHarness } from './harness-detect.js';
 import { TMUX_SOCKET } from './tmux-terminal.js';
 type Scope = Extract<BackendScope, { kind: 'wharf' }>;
 type Options = { opt: (flag: string) => string | undefined; has: (flag: string) => boolean };
-/**
- * The pane to publish to the wharf, only when it's on lobstah's own tmux
- * server, because that's the server the command wharf offers will name.
- */
 export function lobstahTmuxPane(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const socket = env.TMUX?.split(',')[0];
   return env.TMUX_PANE && socket && path.basename(socket) === TMUX_SOCKET ? env.TMUX_PANE : undefined;
 }
-/** How often a waiting hosted trap asks the boat's broker for work: a job queued is claimed within about a second. */
 export const BROKER_POLL_MS = 1_000;
 export const brokerBody = (a: BrokerAgent) => ({ grounds: a.grounds, session: a.session, capability: a.capability });
 export async function endBrokerAgent(a: BrokerAgent) {
@@ -31,13 +26,11 @@ export async function waitBrokerAgent(a: BrokerAgent, seconds?: number): Promise
     const p = await brokerRequest<BrokerPoll>('poll', brokerBody(a));
     if (p.claim || p.messages?.length) { idle.woke(); return p; }
     if (!idle.probe && idle.expired()) break;
-    // The broker is on loopback and asks the wharf only when its socket heard of work, so a second's wait costs nothing remote.
     await new Promise((resolve) => setTimeout(resolve, Math.min(BROKER_POLL_MS, idle.probe ? BROKER_POLL_MS : idle.remainingMs())));
   } while (idle.probe || !idle.expired());
   idle.timedOut();
   return { claim: null };
 }
-/** Every live hosted trap signs on and gets work through the boat daemon. */
 export async function wharfSoak(scope: Scope, opts: Options): Promise<void> {
   let a = readBrokerAgent(scope.grounds);
   const session = resolveSessionId({ flag: opts.opt('--session') })?.id ?? a?.session;

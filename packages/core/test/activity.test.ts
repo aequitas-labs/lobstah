@@ -118,19 +118,19 @@ describe('ActivityTracker throttling', () => {
     const writes: Activity[] = [];
     const tracker = new ActivityTracker((a) => writes.push(a), { throttleMs: 10_000, now: () => t });
     const tool = (name: string) => tracker.observe({ at: '', type: 'tool-start', data: { name } });
-    tool('Read'); // first write
+    tool('Read');
     t = 1000;
-    tool('Edit'); // same kind, inside the window: held
+    tool('Edit');
     t = 2000;
-    tool('Grep'); // replaces the held one
+    tool('Grep');
     expect(writes.map((w) => w.summary)).toEqual(['Read']);
     t = 3000;
-    tracker.observe({ at: '', type: 'thinking', data: {} }); // kind change: written now
+    tracker.observe({ at: '', type: 'thinking', data: {} });
     expect(writes.map((w) => w.kind)).toEqual(['tool', 'thinking']);
     t = 4000;
-    tracker.observe({ at: '', type: 'thinking', data: {} }); // held
+    tracker.observe({ at: '', type: 'thinking', data: {} });
     t = 13_000;
-    vi.advanceTimersByTime(10_000); // the window closes: the held record is written
+    vi.advanceTimersByTime(10_000);
     expect(writes).toHaveLength(3);
     t = 14_000;
     tracker.observe({ at: '', type: 'thinking', data: {} });

@@ -139,7 +139,6 @@ import { RunRegistry } from './run-exec.js';
 import { SUBMISSION_ID, SUBMISSION_KINDS, SubmissionRefused, attachmentLimit, checkSubmission, decisionAnswerRequest, pendingSubmissions, pruneSettledSubmissions, readSubmissionStatus, recordSubmission } from './glass-submissions.js';
 import type { SubmissionKind, SubmissionStatus } from './glass-submissions.js';
 
-/** The HTTP answer for a submission's state: 202 while it waits for delivery, 200 once applied, its refusal's status once failed. */
 export function submissionReply(status: SubmissionStatus): [number, { ok: boolean; submission: string; state: SubmissionStatus['state']; reason?: string; result?: SubmissionStatus['result'] }] {
   const body = { submission: status.id, state: status.state };
   if (status.state === 'pending') return [202, { ok: true, ...body }];
@@ -149,31 +148,12 @@ export function submissionReply(status: SubmissionStatus): [number, { ok: boolea
 import { startSubmissionDelivery } from './glass-delivery.js';
 import type { DeliveryRunner } from './glass-delivery.js';
 
-/**
- * The spyglass: a localhost dashboard over ~/.lobstah — the same
- * observational stance as `man tend`, with room for detail a terminal
- * can't afford. It binds 127.0.0.1 only; /data registers no watch, never
- * advances a cursor, and never consumes attention.
- * Look freely, steer only from the helm. The glass writes only through
- * same-origin, token-gated POSTs: focus a live trap, and file a request
- * (`/requests`) that wakes the helm. It runs nothing itself. Its pages report
- * their presence (`/api/presence`), and the local pet or CLI may ask an open
- * page to show an item (`/api/show`, glass-presence.ts). The
- * ⚙ settings keeps view/lobs in browser localStorage; helm chat writes only
- * the selected grounds' seat through a token-gated request.
- */
-
 const REPO_URL = 'https://github.com/aequitas-labs/lobstah';
 
-/**
- * The /requests body cap: room for the largest kind, an answer's files as
- * base64 with its text. Each kind's own limit applies after parsing.
- */
 export function requestBodyCap(): number {
   return Math.ceil((attachmentLimit() * 4) / 3) * ANSWER_FILES_MAX + ANSWER_TEXT_MAX * 4 + 64 * 1024;
 }
 
-/** Per-kind body limits, checked once the kind is known. A kind not listed has only the shared cap. */
 export const REQUEST_KIND_MAX_BYTES: ReadonlyMap<string, number> = new Map([
   ['trap-request', 4096],
   ['helm-request', 80 * 1024],
@@ -219,33 +199,17 @@ const mtime = (f: string): number => {
   }
 };
 
-/**
- * A docs/assets file: installed package layout first (dist/ → ../docs), then
- * the workspace (apps/cli/dist/ → ../../../docs). The workspace path was one
- * level too deep, so every workspace-built glass served its HTML for
- * /lob-sprite.png and /star.png: the sprite probe failed and the pixel lob
- * fell back to the waddling emoji.
- */
 function assetPath(name: string): string | undefined {
   for (const rel of [`../docs/assets/${name}`, `../../../docs/assets/${name}`]) {
     try {
       const p = fileURLToPath(new URL(rel, import.meta.url));
       if (fs.existsSync(p)) return p;
     } catch {
-      // keep looking
     }
   }
   return undefined;
 }
 
-/**
- * A live Claude trap's link, found per trap: its own running process, in
- * Claude's record of it, shows whether Remote Control is connected right now.
- * Two processes on the session would take a phone's message to two writers,
- * so the page says so instead of offering the link. No process means nothing
- * can open. Only a Claude that keeps no such records falls back on the URL it
- * wrote to the transcript of a run started with --remote-control.
- */
 function trapLiveView(t: GlassTrap, processes: ClaudeProcess[] | undefined): Pick<GlassTrap, 'liveLink' | 'sessionWriters'> {
   if (!t.sessionId) return {};
   const manual = validRemoteLink(t.remoteLink) ? t.remoteLink : undefined;
@@ -263,7 +227,6 @@ function trapLiveView(t: GlassTrap, processes: ClaudeProcess[] | undefined): Pic
   return liveLink ? { liveLink } : {};
 }
 
-/** Claude Code transcript: the cwd munged to '-' under ~/.claude/projects. */
 function transcriptPath(harness?: string, cwd?: string, sessionId?: string): string | undefined {
   if (harness !== 'claude' || !cwd || !sessionId) return undefined;
   const p = path.join(os.homedir(), '.claude', 'projects', cwd.replace(/[^A-Za-z0-9-]/g, '-'), `${sessionId}.jsonl`);
@@ -278,11 +241,6 @@ function messageAttachments(dir: string): Attachment[] {
   );
 }
 
-/**
- * A trap's full mail history. Core's unhandledTrapMessages reads only what
- * still waits; the glass also wants what was already delivered, which lives
- * as the same envelopes under handled/.
- */
 function trapMessages(trapId: string): GlassMessage[] {
   const dir = path.join(laneDirs('work').inbox, `trap-${trapId}`);
   const parse = (file: string, state: GlassMessage['state']): GlassMessage | undefined => {
@@ -307,7 +265,6 @@ function trapMessages(trapId: string): GlassMessage[] {
   return rows.filter((m): m is GlassMessage => m !== undefined).sort((a, b) => a.file.localeCompare(b.file));
 }
 
-/** A dispatch's existing mail and sidecars, including delivered envelopes, read with its detail. */
 function dispatchMessages(dir: string): GlassMessage[] {
   const rows: GlassMessage[] = [];
   for (const [folder, state] of [[dir, 'pending'], [path.join(dir, 'handled'), 'delivered']] as const) {
@@ -315,13 +272,12 @@ function dispatchMessages(dir: string): GlassMessage[] {
       try {
         const meta = readJson<{from?: string; at?: string; attachments?: Attachment[]}>(path.join(folder, file.replace(/\.msg$/, '.meta.json')));
         rows.push({file, state, from: meta?.from ?? 'unknown', at: meta?.at ?? '', text: fs.readFileSync(path.join(folder, file), 'utf8').trim(), attachments: meta?.attachments});
-      } catch { /* A message moved to handled while this detail was read. The next read sees it. */ }
+      } catch { }
     }
   }
   return rows.sort((a,b) => a.file.localeCompare(b.file));
 }
 
-/** Activity older than this shows stale. A config error falls back to the default. */
 function wedgeSecs(): number {
   try {
     return loadConfig().limits.wedgeThresholdSecs;
@@ -330,12 +286,10 @@ function wedgeSecs(): number {
   }
 }
 
-/** A dispatch on disk: its lane, where it sits, its descriptor, and its sort time. */
 interface DispatchOnDisk {
   lane: Lane;
   bucket: 'queued' | 'active' | 'done';
   d: Descriptor;
-  /** Its record's mtime: the order's fallback when no real update is known (dispatch-order.ts). */
   sort: number;
 }
 
@@ -363,7 +317,6 @@ function dispatchesOnDisk(): DispatchOnDisk[] {
   return rows;
 }
 
-/** One dispatch on disk, by id, in either lane. */
 function dispatchOnDisk(id: string): DispatchOnDisk | undefined {
   for (const lane of ['work', 'chore'] as Lane[]) {
     const dirs = laneDirs(lane);
@@ -399,16 +352,11 @@ function dispatchRow(r: DispatchOnDisk, hold: ReturnType<typeof readHold>, stale
     attachments: r.d.attachments ?? [],
     messageAttachments: messageAttachments(inboxDir),
     ...(withMessages ? { messages: dispatchMessages(inboxDir) } : {}),
-    // A queued descriptor with no log is waiting, not unknown; its time
-    // is the queue time.
-    // An active dispatch a trap claimed, with no log, is working since
-    // the claim.
     verb: usageLimit ? 'limited' :
       r.bucket === 'queued' && log.length === 0
         ? ('queued' as const)
         : (last?.verb ?? (claim ? ('working' as const) : ('unknown' as const))),
     ...(last?.verb === 'failed' && last.note?.startsWith('budget:') ? { outOfTimeWorkSaved: true } : {}),
-    // Held for free space: the note carries the reason.
     note: (usageLimit ? `Waiting on ${usageLimit.account} usage limit${usageLimit.resetAt ? ` · resets ${usageLimit.resetAt}` : ''}` : undefined) ?? (r.bucket === 'queued' && r.d.systemRepair?.trapWaitUntil && r.d.for
       ? `repair chore waits for ${r.d.for} until ${r.d.systemRepair.trapWaitUntil}` : undefined) ??
       (r.bucket === 'queued' && hold && r.d.for === undefined ? holdReason(hold) : undefined) ?? questionParkNote(id, r.lane, last) ?? last?.note,
@@ -426,12 +374,9 @@ function dispatchRow(r: DispatchOnDisk, hold: ReturnType<typeof readHold>, stale
     evidence: Object.keys(evidence).length > 0 ? evidence : undefined,
     ...(r.bucket === 'queued' ? {} : worktreeView(id, r.lane)),
     ...(r.bucket === 'queued' ? {} : livenessView(id, r.lane)),
-    // A trap's catch: the trap's own checkout. A headless dispatch: the
-    // worktree it ran in, the origin's for a follow-up that reused it.
     transcript: claim
       ? transcriptPath(claim.harness, claim.worktree, claim.sessionId)
       : transcriptPath(evidence.harness, evidence.sessionId ? dispatchWorktree(id, r.lane).path : undefined, evidence.sessionId),
-    // The last real update, never the directory's mtime: activity and liveness writes bump that every tick.
     sort: lastRealUpdateMs(dispatchUpdateTimes(id, r.lane, r.bucket, log), r.sort),
   };
 }
@@ -444,10 +389,6 @@ function dispatchRows(): Array<Omit<GlassDispatch, 'prBadge' | 'prGate'>> {
     .sort(compareByLastUpdate);
 }
 
-/**
- * One dispatch with everything its modal shows: `/data/dispatch/<id>`. Its
- * PR badges and gate are in its summary.
- */
 export function dispatchDetail(id: string): Omit<GlassDispatch, 'prBadge' | 'prGate'> | undefined {
   const r = dispatchOnDisk(id);
   return r && dispatchRow(r, readHold(), wedgeSecs(), true);
@@ -458,12 +399,6 @@ function awaitingOf(id: string): Pick<GlassDispatch, 'awaitingReply'> {
   return e ? { awaitingReply: { sentAt: e.sentAt, from: e.from, line: e.line } } : {};
 }
 
-/**
- * Attention exactly as `man tend` derives it (the one place kinds are
- * decided), as the pet walks it (walkingAttention), plus the active
- * attentionKinds for the read-only line under the heading. A config error
- * surfaces on the page instead of failing /data.
- */
 function attentionSnapshot(): { attention: TendAttention[]; landed: LandedCatch[]; attentionKinds: string[]; attentionError?: string } {
   try {
     const cfg = loadConfig();
@@ -473,8 +408,6 @@ function attentionSnapshot(): { attention: TendAttention[]; landed: LandedCatch[
   }
 }
 
-/** Every filed report, newest first, with its ack. Never its markdown: the modal fetches that. */
-/** One report's row, as the Reports tab and the report page show it. */
 export function reportRow(key: string): GlassReport | undefined {
   return reportRows().find((r) => r.key === key);
 }
@@ -502,10 +435,8 @@ function reportRows(): GlassReport[] {
   });
 }
 
-/** `/report/<key>` (the report's page) and `/report/<key>/meta` (its row as JSON). */
 const REPORT_PAGE_RE = /^\/report\/([^/?#]+)(\/meta)?\/?$/;
 
-/** Image types a report may serve. Anything else (an SVG, a script, HTML) is not served. */
 const REPORT_IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -514,13 +445,6 @@ const REPORT_IMAGE_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
 };
 
-/**
- * `/report/<key>/md` and `/report/<key>/files/<name>`: a report's markdown as
- * text, and an image from that report's own attachments by basename.
- * `/decision/<key>/files/<name>` serves any file from a decision's own
- * attachments directory (see serveDecisionFile). The key names a report or a
- * decision, never a path; a name with any path part is refused.
- */
 export function serveReport(url: string, res: http.ServerResponse): boolean {
   const m = /^\/(report|decision)\/([^/?#]+)\/(md|files\/([^/?#]+))$/.exec(url.split('?')[0] ?? '');
   if (!m) return false;
@@ -538,7 +462,6 @@ export function serveReport(url: string, res: http.ServerResponse): boolean {
     return true;
   }
   const decision = m[1] === 'decision';
-  // A decision's detail rides in the snapshot; only its images are served.
   if (decision && m[3] === 'md') return notFound(), true;
   if (m[3] === 'md') {
     const text = readReportMarkdown(key);
@@ -556,17 +479,10 @@ export function serveReport(url: string, res: http.ServerResponse): boolean {
   return true;
 }
 
-/**
- * One file from a decision card's own attachments directory, with the
- * content type its name gives. A file the card cannot preview (anything but
- * an image, text or Markdown) is sent as a download. An unknown key, an
- * unknown name, a path, or a symlink out of the directory is not found.
- */
 function serveDecisionFile(key: string, name: string | undefined, res: http.ServerResponse, headers: Record<string, string>): void {
   const file = name === undefined ? undefined : resolveDecisionFile(key, name);
   let data: Buffer | undefined;
   try {
-    // Read before sending headers, so a file culled meanwhile is not found too.
     if (file) data = fs.readFileSync(file);
   } catch {
     data = undefined;
@@ -585,11 +501,6 @@ function serveDecisionFile(key: string, name: string | undefined, res: http.Serv
   res.end(data);
 }
 
-/**
- * Trap id → name for every trap the page can show: each trap row, and every
- * `wt:<id>` a dispatch, a note, or a log line names. Ids with no known name
- * are left out.
- */
 function trapNamesShown(
   traps: GlassTrap[],
   dispatches: GlassDispatch[],
@@ -613,11 +524,6 @@ function trapNamesShown(
   return out;
 }
 
-/**
- * `/attachment/dispatch/<lane>/<id>/<name>` and `/attachment/trap/<id>/<name>`:
- * an image from a dispatch's or a trap's own attachments directory, by
- * basename. Nothing but an image in that directory is served.
- */
 export function serveAttachment(url: string, res: http.ServerResponse): boolean {
   if (!url.startsWith('/attachment/')) return false;
   const m = /^\/attachment\/(?:dispatch\/(work|chore)\/([^/?#]+)|trap\/([^/?#]+))\/([^/?#]+)$/.exec(url.split('?')[0] ?? '');
@@ -645,11 +551,8 @@ export function serveAttachment(url: string, res: http.ServerResponse): boolean 
   const type = file && REPORT_IMAGE_TYPES[path.extname(file).toLowerCase()];
   let data: Buffer | undefined;
   try {
-    // A symlink is not an attachment image. Read before sending headers so
-    // a disappearing or unreadable file is a not-found response too.
     if (file && type && fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) data = fs.readFileSync(file);
   } catch {
-    // The attachments may be culled while the glass is open.
   }
   if (!data || !type) {
     res.writeHead(404, { ...headers, 'content-type': 'text/plain; charset=utf-8' });
@@ -661,7 +564,6 @@ export function serveAttachment(url: string, res: http.ServerResponse): boolean 
   return true;
 }
 
-/** Finished runs whose cards have left the glass; an unreadable run never fails /data. */
 function glassRecentRuns(): Pick<GlassFullSnapshot, 'recentRuns'> {
   try {
     const runs = recentRuns();
@@ -671,7 +573,6 @@ function glassRecentRuns(): Pick<GlassFullSnapshot, 'recentRuns'> {
   }
 }
 
-/** The helms' open to-dos and their stale note; an unreadable file never fails /data. */
 function glassTodos(): Pick<GlassFullSnapshot, 'todos' | 'todoNote'> {
   try {
     const todos = todoViews();
@@ -682,13 +583,7 @@ function glassTodos(): Pick<GlassFullSnapshot, 'todos' | 'todoNote'> {
   }
 }
 
-/** Everything the page renders; missing multi-PR records are refreshed once. */
-/**
- * `local`: the snapshot goes to this machine's own glass page (a same-host
- * request), so starting cards may carry their start command and ticket.
- */
 export function buildGlassSnapshot(options: { local?: boolean } = {}): GlassFullSnapshot {
-  // Every trap's session lookup in this build shares one process table.
   return withProcessTable(() => buildSnapshot(options));
 }
 function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
@@ -709,8 +604,6 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
     desktopThread: (h.harness === 'codex' && !!codexDesktopThread(h.sessionId)) || undefined,
   }));
   const mergeView = readMergeView();
-  // PR state per dispatch: the evidence badge (the shared derivation tend and
-  // catch use) plus the merge view's gate verdict where pick has one.
   const dispatches: GlassDispatch[] = [...dispatchRows().map((x) => {
     const observation = recordsByUrl.get(x.evidence?.prUrl ?? x.evidence?.pr?.url ?? '') ??
       ((x.evidence?.prUrls?.length ?? 0) > 1 ? undefined : x.evidence?.pr);
@@ -724,10 +617,7 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
       prGate: open?.gate,
     };
   }), ...hostedDispatches(cfg)];
-  // The glass shows a failing watch's whole error cell (reason, exit code,
-  // remedy, streak start) wherever it shows lastError — the same text as tend.
   const watches = listWatches().map((w) => (w.lastError ? { ...w, lastError: watchErrorCell(w) } : w));
-  // PR records first (every observation, man-owned or not); evidence for PRs with none yet.
   const { prs, stacks } = deriveGlassPrs(
     dispatches.map((d) => ({ id: d.id, followUp: d.followUp, repoKey: d.repo, pr: d.evidence?.pr, prGate: d.prGate })),
     watches,
@@ -735,9 +625,7 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
     { readySettleSecs: cfg.readySettleSecs, now: Date.now() },
     () => githubViewer(),
   );
-  // Your open PRs say how Merge when green would merge them, so its second tap can.
   for (const p of prs) if (p.mine && p.state === 'OPEN') p.mergeMethod = prMergeMethod(cfg, p.forgeRepo);
-  // A dispatch with several PRs lists each, in stack order, with its state.
   for (const d of dispatches as GlassDispatch[]) {
     const urls = d.evidence?.prUrls;
     if (urls && urls.length > 1) d.prList = dispatchPrList(urls.filter((url) => recordsByUrl.get(url)?.state !== 'CLOSED'), prs, d.evidence?.prPositions);
@@ -747,9 +635,6 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
   }
   const allNotices = listNotices(Number.MAX_SAFE_INTEGER);
   const live = listTraps();
-  // Historical traps: a stowed or ghosted registration is gone, but its mail
-  // dir, notices, and delivery receipts survive — list those ids too so a
-  // seat's story stays inspectable after sign-off.
   const reserved = listReservations();
   const requested = listRequests({ kind: 'trap-request', open: true });
   const liveIds = new Set([...live.map((t) => t.trapId), ...reserved.map((r) => r.trapId), ...requested.map((r) => r.id)]);
@@ -773,7 +658,6 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
     if (id) seenIds.add(id);
   }
   const catches = new Map(stats.perTrap.map((t) => [t.name, t.catches]));
-  // Read once per snapshot, and only if a live Claude trap needs it.
   let claudeRead: { processes: ClaudeProcess[] | undefined } | undefined;
   const claudeProcesses = () => (claudeRead ??= { processes: readClaudeProcesses() }).processes;
   const rosterEntries = listRoster();
@@ -781,13 +665,11 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
     const notices = allNotices.filter((n) => n.refId === t.trapId).reverse();
     const signed = notices.find((n) => n.kind === 'trap-signed-on');
     const roster = readRoster(t.trapId);
-    // A departed registration retains the repo and folder already known to its roster.
     const repo = t.repo ?? roster?.repo;
     const name = t.name ?? names(t.trapId);
     const window = t.window ?? (!registered ? roster?.window : undefined);
     const link = t.link ?? (!registered ? roster?.link : undefined);
     const savedSession = t.sessionId ?? roster?.sessionId ?? signed?.by;
-    // A trap that isn't live offers its session to resume, unless the session is another trap's.
     const sessionId = !registered && savedSession && sessionClaimedElsewhere(savedSession, t.trapId, { traps: live, roster: rosterEntries }) ? undefined : savedSession;
     const harness = t.harness ?? roster?.harness ?? (/\((claude|codex)(?:,| ·)/.exec(signed?.text ?? '')?.[1]);
     return {
@@ -800,8 +682,6 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
       totalCatches: catches.get(name ?? `wt:${t.trapId}`) ?? 0,
       label: trapLabel({ trapId: t.trapId, name }),
       repoLabel: trapRepoLabel({ trapId: t.trapId, name, repo }),
-      // A link that contradicts the trap's window (a vscode:// link on a
-      // terminal session) is not shown; focus falls back to the window.
       window,
       attachCommand: registered ? tmuxAttachCommand(window, { onMachine: !!options.local, machine: machineName() }) : undefined,
       link: validSessionLink(link) && linkMismatch(link, window) === undefined ? link : undefined,
@@ -871,7 +751,6 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
     configuredTraps: configuredTrapViews(loadConfig()),
     stats: { catchesToday: stats.catchesToday, totalCatches: stats.totalCatches },
     trapNames: trapNamesShown(traps, dispatches, attention, names),
-    // Dispatch progress is the helm's to act on; the glass lists it only when attentionKinds names it, as its attention walks.
     notices: (cfg.attentionKinds.includes('dispatch-progress') ? allNotices : allNotices.filter((n) => !progressNotice(n))).reverse(),
     repoKeys: Object.keys(cfg.repos),
     repoTraps: Object.keys(cfg.repos).map((repo) => {
@@ -912,40 +791,24 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
   };
 }
 
-/** The /data body: the snapshot slimmed for the poll (glass-poll.ts). */
 export function glassPoll(local: boolean, snapshot: (o: { local?: boolean }) => GlassFullSnapshot = buildGlassSnapshot): PollBody {
   return pollBody(snapshot({ local }), Date.now());
 }
 
-/** A `/data/older` page as JSON. */
 export function glassOlderJson(kind: GlassOlderKind, offset: number, limit: number, snapshot: (o: { local?: boolean }) => GlassFullSnapshot = buildGlassSnapshot): string {
   return JSON.stringify(olderPage(snapshot({ local: false }), kind, offset, limit, Date.now()));
 }
 
-/** A `/data/dispatch/<id>` body as JSON, or null when there is no such dispatch. */
 export function glassDispatchJson(id: string, snapshot?: (o: { local?: boolean }) => GlassFullSnapshot): string | null {
   const x = snapshot ? snapshot({ local: false }).dispatches.find((d) => d.id === id) : dispatchDetail(id) ?? hostedDispatches(loadConfig()).find((d) => d.id === id);
   return x ? JSON.stringify(x) : null;
 }
 
-/** `/data/dispatch/<id>`: a dispatch id is a uuid or another short safe name. */
 const DISPATCH_DETAIL_RE = /^\/data\/dispatch\/([A-Za-z0-9-]{1,64})$/;
 const OLDER_KINDS: readonly GlassOlderKind[] = ['dispatches', 'notices', 'prs'];
 
-/**
- * The page itself: built from apps/cli/glass (index.html and the TypeScript
- * under src/) and the shared packages/glass-ui (glass.css and the components
- * both glasses use) by scripts/build-glass.mjs into one self-contained
- * HTML string — CSS and JS inlined, nothing else to serve.
- */
 const PAGE = GLASS_PAGE;
 
-/**
- * The page's Content-Security-Policy. Its one inline script runs by hash;
- * its inline stylesheet and style attributes are allowed. Images load from
- * the glass, data and blob URLs (pasted files), and https (a card's remote
- * images). Fetches and the manifest stay on the glass itself.
- */
 export function glassPageCsp(page: string): string {
   const script = /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? '';
   const hash = createHash('sha256').update(script, 'utf8').digest('base64');
@@ -962,31 +825,22 @@ export function glassPageCsp(page: string): string {
   ].join('; ');
 }
 
-/** The headers the page is served with. */
 const PAGE_HEADERS = { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': glassPageCsp(PAGE) };
 
-/** Serve the glass on 127.0.0.1. Returns the listening server. */
 export function serveGlass(
   port: number,
   options: {
     focus?: (reg: TrapRegistration) => Promise<FocusResult>;
     snapshot?: (options?: { local?: boolean }) => GlassFullSnapshot;
     presence?: GlassPresence;
-    /** Read a fresh PR description with this server's forge sign-in. */
     prDetails?: typeof readPrDetails;
-    /** Run-card challenges this server issued (tests share one to sign them). */
     runChallenges?: RunChallenges;
     runWindows?: RunWindows;
-    /** A phone's hosted-glass passkeys and the pending pairing (tests); ~/.lobstah/run by default. */
     hostedPasskeysFile?: string;
     pairingFile?: string;
-    /** Chris's go-ahead to store a run passkey, asked outside the browser; resolves to a refusal reason. */
     confirmPasskeyRegistration?: () => Promise<string | undefined>;
-    /** Where run passkeys are kept (tests). */
     passkeysFile?: string;
-    /** The runs this server starts (tests read them). */
     runs?: RunRegistry;
-    /** How recorded submissions are delivered: `lobstah glass deliver` by default (glass-delivery.ts). */
     deliver?: DeliveryRunner;
   } = {},
 ): http.Server {
@@ -996,38 +850,24 @@ export function serveGlass(
   const confirmWithMacPassword = macPasswordGate();
   const presence = options.presence ?? new GlassPresence();
   const snapshot = options.snapshot ?? buildGlassSnapshot;
-  // A caller's own snapshot function runs here; the default builds on the snapshot thread.
   const thread = options.snapshot ? undefined : startSnapshotThread();
-  // A delivered answer or message shows on the next poll.
   const delivery = startSubmissionDelivery({ run: options.deliver, onSettled: () => thread?.invalidate() });
   pruneSettledSubmissions();
-  // What an earlier glass recorded and did not deliver.
   if (pendingSubmissions().length > 0) delivery.kick();
   const logged = new Set<string>();
   const focusToken = randomBytes(32).toString('hex');
-  // In every ETag: a restarted glass (a new page token) never matches an old one.
-  const instance = randomBytes(6).toString('base64url');
+  const serverInstanceTag = randomBytes(6).toString('base64url');
   const icon = assetPath('favicon.png') ?? assetPath('lob-star.png');
   const lob = assetPath('lob.png');
   const sprite = assetPath('lob-sprite.png');
   const star = assetPath('star.png');
-  // A compiled binary carries no asset files; the favicon degrades to the
-  // emoji mark instead of a broken tab icon.
   const fallbackIcon = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>\u{1F99E}</text></svg>`;
-  /** The port this server listens on. */
   const ownPort = () => {
     const address = server.address();
     return typeof address === 'object' && address ? address.port : port;
   };
-  /** This server's canonical address. */
   const ownHost = () => `127.0.0.1:${ownPort()}`;
-  /**
-   * A Host header naming this server: 127.0.0.1 or localhost on its own port.
-   * localhost is the WebAuthn relying party a run card's passkey needs (an IP
-   * can't be one); any other name, a rebound domain included, is refused.
-   */
   const isOwnHost = (host: string | undefined): host is string => host === ownHost() || host === `localhost:${ownPort()}`;
-  /** Same host, same origin, and this server's page token: the only writes the glass accepts. */
   const authorized = (req: http.IncomingMessage, header: string): boolean => {
     const supplied = req.headers[header];
     const token = typeof supplied === 'string' ? supplied : '';
@@ -1038,12 +878,6 @@ export function serveGlass(
       timingSafeEqual(Buffer.from(token), Buffer.from(focusToken))
     );
   };
-  /**
-   * Record a page's answer, message or card view, and reply as soon as the
-   * record is on disk. `lobstah glass deliver` applies it after the reply
-   * (glass-submissions.ts); the page asks /api/submissions/<id> how it went.
-   * The same id sent again answers with the first record's state.
-   */
   const submit = (kind: SubmissionKind, id: string, payload: unknown, reply: (status: number, result: unknown) => void): void => {
     if (!SUBMISSION_ID.test(id)) return reply(400, { ok: false, reason: 'Reload the page and try again.' });
     const known = readSubmissionStatus(id);
@@ -1063,7 +897,6 @@ export function serveGlass(
       () => reply(500, { ok: false, submission: id, state: 'failed', reason: kind === 'decision-answer' ? 'The answer could not be stored.' : 'The message could not be saved' }),
     );
   };
-  /** Same host, this page's token, and no other site's Origin: who may read a submission's state. */
   const pageReader = (req: http.IncomingMessage): boolean => {
     const supplied = req.headers['x-lobstah-token'];
     const token = typeof supplied === 'string' ? supplied : '';
@@ -1074,7 +907,6 @@ export function serveGlass(
       timingSafeEqual(Buffer.from(token), Buffer.from(focusToken))
     );
   };
-  /** Raise one live trap's window: the local page's ↗ Open, and the hosted glass's when it runs on this machine. */
   const focusTrap = (trapId: string, reply: (status: number, result: unknown) => void): void => {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(trapId)) return reply(400, { focused: false, reason: 'Invalid trap id' });
     const reg = liveTrap(trapId);
@@ -1083,20 +915,14 @@ export function serveGlass(
       .then((result) => reply(result.focused ? 200 : 409, result))
       .catch(() => reply(500, { focused: false, reason: 'Window focus failed' }));
   };
-  /**
-   * The hosted glass's two loopback calls, for its one origin only (the one
-   * the wharf named to this machine's mirror): the probe, which answers this
-   * mirror's id and a focus-only token, and focus with that token. The token
-   * opens nothing else: every other write here needs this page's own origin.
-   */
   const mirrorFocusToken = randomBytes(32).toString('hex');
   const mirrorFocus = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     res.setHeader('cache-control', 'no-store');
     res.setHeader('vary', 'Origin');
     const status = readMirrorStatus();
-    let named: string | undefined;
-    try { named = loadConfig().glass.mirror; } catch { named = undefined; } // a broken config mirrors nothing
-    const mirrored = status && named === status.wharf ? status : undefined;
+    let configuredMirrorWharf: string | undefined;
+    try { configuredMirrorWharf = loadConfig().glass.mirror; } catch { configuredMirrorWharf = undefined; }
+    const mirrored = status && configuredMirrorWharf === status.wharf ? status : undefined;
     const origin = req.headers.origin;
     if (!mirrored?.glass || !mirrored.id || origin !== mirrored.glass || req.headers.host !== ownHost()) {
       req.resume();
@@ -1104,7 +930,6 @@ export function serveGlass(
       res.end(JSON.stringify({ ok: false, reason: 'Not this machine’s hosted glass.' }));
       return;
     }
-    // A public page reaching a loopback address: the browser asks first (CORS and private network access).
     res.setHeader('access-control-allow-origin', origin);
     res.setHeader('access-control-allow-headers', 'x-lobstah-focus-token');
     res.setHeader('access-control-allow-methods', 'GET, POST');
@@ -1172,16 +997,12 @@ export function serveGlass(
           return reply(400, { ok: false, reason: 'Invalid JSON.' });
         }
         const kindMax = typeof body?.kind === 'string' ? REQUEST_KIND_MAX_BYTES.get(body.kind) : undefined;
-        // A mirror boat's daemon carries out on this glass what a person did on the hosted glass, and says so.
-        // The header counts only on a request this glass already authorized with its own page token.
         const source: AnswerSource = req.headers['x-lobstah-relay'] === 'wharf' ? 'wharf' : 'glass';
         if (kindMax !== undefined && size > kindMax) return reply(413, { ok: false, reason: 'The request is too large.' });
-        // This glass's own page names its answers, messages and card views: they are recorded and delivered after the reply.
         const submission = (body.payload as { submission?: unknown } | null | undefined)?.submission;
         if (source === 'glass' && typeof submission === 'string' && (SUBMISSION_KINDS as readonly unknown[]).includes(body.kind)) {
           return submit(body.kind as SubmissionKind, submission, body.payload, reply);
         }
-        // One switch per kind: each kind validates and stores its own payload.
         switch (body?.kind) {
           case 'thread-seen':
           case 'thread-notice-dismiss':
@@ -1214,7 +1035,6 @@ export function serveGlass(
               return reply(error instanceof ThreadError || error instanceof DecisionError ? error.status : 400, { ok: false, reason: error instanceof Error ? error.message : 'The message could not be saved' });
             }
           }
-          // Glass settings are read-only, including requests with a valid page token.
           case 'helm-chat':
           case 'review-mode':
             return reply(403, { ok: false, reason: 'Settings are read-only in glass.' });
@@ -1230,7 +1050,6 @@ export function serveGlass(
             }
           }
           case 'todo-schedule': {
-            // Set or move a todo's time from its row. No helm gate, the same as answering a card.
             const { grounds, id, until } = (body.payload ?? {}) as { grounds?: unknown; id?: unknown; until?: unknown };
             if (typeof grounds !== 'string' || grounds.length > 200 || !Number.isInteger(id) || (id as number) < 1 || typeof until !== 'string' || until.length > 200) {
               return reply(400, { ok: false, reason: 'A todo and a time are required.' });
@@ -1266,7 +1085,6 @@ export function serveGlass(
           }
           case 'permissions-proposal-preview':
           case 'permissions-proposal-answer': {
-            // A dedicated browser action under the existing glass Origin/page-token trust model.
             const payload = body.payload as { key?: unknown; selected?: unknown; option?: unknown; diffHash?: unknown } | undefined;
             if (!payload || typeof payload.key !== 'string' || !/^decision:[a-f0-9]{8}$/.test(payload.key))
               return reply(400, { ok: false, reason: 'A permissions proposal key is required.' });
@@ -1280,7 +1098,6 @@ export function serveGlass(
             }
           }
           case 'decision-viewed': {
-            // The decision modal showed it: record the first view. No request, no wake.
             const key = (body.payload as { key?: unknown } | undefined)?.key;
             if (typeof key !== 'string' || key.length > 120) return reply(400, { ok: false, reason: 'A decision key is required.' });
             try {
@@ -1292,7 +1109,6 @@ export function serveGlass(
             }
           }
           case 'report-viewed': {
-            // The report page showed it: ack this filing. No request, no wake.
             const key = (body.payload as { key?: unknown } | undefined)?.key;
             if (typeof key !== 'string' || !key.startsWith('report:') || key.length > 200) return reply(400, { ok: false, reason: 'A report key is required.' });
             try {
@@ -1329,7 +1145,6 @@ export function serveGlass(
           case 'review-draft':
           case 'review-new':
           case 'review-redraft': {
-            // On-demand jobs follow the repo's current draft/publish setting.
             const key = (body.payload as { key?: unknown } | undefined)?.key;
             if (typeof key !== 'string' || !key.startsWith('review:') || key.length > 200) return reply(400, { ok: false, reason: 'A review key is required.' });
             if (body.kind === 'review-seen') { const ok = markReviewSeen(key); return reply(ok ? 200 : 404, { ok }); }
@@ -1337,7 +1152,6 @@ export function serveGlass(
             const current = readReview(key);
             if (body.kind === 'review-skip' && current && latestRound(current)?.state === 'posted') return reply(200, { ok: true });
             const event = body.kind === 'review-approve' ? 'APPROVE' : body.kind === 'review-request-changes' ? 'REQUEST_CHANGES' : body.kind === 'review-comment' ? 'COMMENT' : undefined;
-            // glass.log keeps why a post did not go out, with the network cause when GitHub gave no response.
             const posted = (out: PostResult): string | undefined => {
               if (out.posted) return undefined;
               console.error(`lobstah glass: ${body.kind} ${key} not posted: ${reviewFailureLogText(out)}`);
@@ -1364,7 +1178,6 @@ export function serveGlass(
             if (typeof key !== 'string' || !/^pr:[^\s]{1,300}$/.test(key)) return reply(400, { ok: false, reason: 'A PR key is required.' });
             if (payload?.cancel === true) return reply(200, { ok: true, key, cancelled: cancelPrMerge(key) });
             try {
-              // The decision cards it answered, so the page shows them answered without waiting for a poll.
               let answered: string[] = [];
               const request = requestPrMerge(key, req.headers['x-lobstah-relay'] === 'wharf' ? 'wharf' : 'glass', {
                 onAnswered: (answers) => { answered = answers.map((answer) => answer.key); },
@@ -1395,9 +1208,6 @@ export function serveGlass(
           }
           case 'pr-ack':
           case 'attention-ack': {
-            // Ack only the states this page showed, never a newer state. A PR group's
-            // ack (pr-ack) names PR and stack items only; a lob click (attention-ack)
-            // names the one item it walked, of any kind the pet walks.
             const prOnly = body.kind === 'pr-ack';
             const items = (body.payload as { items?: unknown } | undefined)?.items;
             if (!Array.isArray(items) || items.length > (prOnly ? 1000 : 1) || items.some((i) =>
@@ -1447,7 +1257,6 @@ export function serveGlass(
             return;
           }
           case 'helm-request': {
-            // Only the mirror relays a Slack message from its wharf; this glass's own page never makes one.
             if (source !== 'wharf') return reply(403, { ok: false, reason: 'Only the wharf relays helm requests.' });
             const taken = takeSlackRequest(loadConfig(), body.payload);
             return reply(taken.status, taken.body);
@@ -1467,7 +1276,6 @@ export function serveGlass(
       return;
     }
     if (req.url?.startsWith('/api/submissions/')) {
-      // A page asks how its answer, message or card view went. `?wait=<ms>` (up to 10 s) answers once it settles.
       res.setHeader('cache-control', 'no-store');
       req.resume();
       const reply = (status: number, result: unknown) => {
@@ -1485,9 +1293,6 @@ export function serveGlass(
       return;
     }
     if (req.url?.split('?')[0] === '/api/presence') {
-      // A glass page's poll or heartbeat, and its pagehide beacon. Same host
-      // and same origin only: another site can neither fake a page nor read
-      // what is queued for one.
       res.setHeader('cache-control', 'no-store');
       req.resume();
       const reply = (status: number, result: unknown) => {
@@ -1511,9 +1316,6 @@ export function serveGlass(
       return reply(200, { ok: true, show: presence.seen(page, vis === 'visible', req.headers['user-agent'] ?? '', q.get('app') === '1') });
     }
     if (req.url === '/api/show') {
-      // Local only: the pet and the CLI, never a web page. The secret lives in
-      // a user-only file; a browser always sends Origin on a POST, so any
-      // request that carries one is refused.
       res.setHeader('cache-control', 'no-store');
       const reply = (status: number, result: unknown) => {
         if (res.headersSent) return;
@@ -1524,13 +1326,12 @@ export function serveGlass(
         req.resume();
         return reply(405, { delivered: false, reason: 'POST required.' });
       }
-      if (
-        // Not a page's route: the pet and the CLI call 127.0.0.1, so localhost is refused here.
-        req.headers.host !== ownHost() ||
-        req.headers.origin !== undefined ||
-        !showSecretMatches(req.headers['x-lobstah-show-secret']) ||
-        !/^application\/json\b/.test(req.headers['content-type'] ?? '')
-      ) {
+      const fromLocalPetOrCli =
+        req.headers.host === ownHost() &&
+        req.headers.origin === undefined &&
+        showSecretMatches(req.headers['x-lobstah-show-secret']) &&
+        /^application\/json\b/.test(req.headers['content-type'] ?? '');
+      if (!fromLocalPetOrCli) {
         req.resume();
         return reply(403, { delivered: false, reason: 'Show request was not authorized.' });
       }
@@ -1574,7 +1375,6 @@ export function serveGlass(
       }
       return focusTrap(req.url.slice('/api/focus/'.length), reply);
     }
-    // The hosted glass, open in a browser on this machine, asks whether it runs here, and raises a trap's window from here.
     if (req.url === '/api/mirror/probe' || req.url?.startsWith('/api/mirror/focus/')) return mirrorFocus(req, res);
     if (req.method === 'GET' && req.url === '/thread-notices') {
       if (!isOwnHost(req.headers.host)) { res.writeHead(403); res.end(); return; }
@@ -1615,7 +1415,6 @@ export function serveGlass(
           const key = decodeURIComponent(req.url.slice('/data/decision/'.length));
           const meta = readDecision(key) ?? readArchivedDecision(key);
           if (!meta) throw new ChecklistError('Card not found.', 404);
-          // A finished run past its grace period has left the glass: its card opens read-only, as a withdrawn one does.
           value = { ...glassDecisions([meta])[0], readOnly: !readDecision(key) || !!readDecisionAnswer(key) || runCardSettled(meta) };
         }
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -1663,10 +1462,6 @@ export function serveGlass(
         res.end(fallbackIcon);
       }
     } else if (req.method === 'GET' && REPORT_PAGE_RE.test(req.url?.split('?')[0] ?? '')) {
-      // A report's own page, and its row as JSON. Only this machine's glass
-      // address gets them: a rebound name is refused. Fetching them acks
-      // nothing: the page acks through /requests (report-viewed) once it has
-      // shown the report, with the page token the row carries in a header.
       if (!isOwnHost(req.headers.host)) {
         res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
         res.end('Not this glass.');
@@ -1684,7 +1479,6 @@ export function serveGlass(
         res.writeHead(row ? 200 : 404, {
           'content-type': 'application/json',
           'cache-control': 'no-store',
-          // The page token, so the report page can record its view.
           ...(row ? { 'x-lobstah-token': focusToken } : {}),
         });
         res.end(JSON.stringify(row ?? { error: 'report not found' }));
@@ -1697,16 +1491,11 @@ export function serveGlass(
     } else if (req.url?.startsWith('/attachment/') && req.method === 'GET' && serveAttachment(req.url, res)) {
       return;
     } else if (req.url === '/data') {
-      // Start commands carry a ticket: only a same-host request (this
-      // machine's own page, not a rebound name) gets them.
       const local = isOwnHost(req.headers.host);
       const viewer: GlassViewer = { onMachine: local, windowFocus: local && process.platform === 'darwin', machine: machineName(), device: viewerDevice(req.headers['user-agent'], req.headers['sec-ch-ua-mobile']) };
       const page = `"viewer":${JSON.stringify(viewer)}${local ? `,"focusToken":${JSON.stringify(focusToken)}` : ''}`;
       const send = (p: PollBody) => {
-        // The ETag covers what a person reads, not the beats: a poll where
-        // only heartbeats and ages moved answers 304, and the beats header
-        // carries them either way.
-        const etag = `W/"${p.hash}.${instance}.${local ? 'l' : 'r'}.${viewer.device}"`;
+        const etag = `W/"${p.hash}.${serverInstanceTag}.${local ? 'l' : 'r'}.${viewer.device}"`;
         const headers = {
           'content-type': 'application/json',
           'cache-control': 'no-store',
@@ -1722,7 +1511,6 @@ export function serveGlass(
         res.end(p.body === '{}' ? `{${page}}` : `${p.body.slice(0, -1)},${page}}`);
       };
       const onThisThread = () => send(glassPoll(local, snapshot));
-      // The snapshot thread builds the body, so nothing else waits for it.
       if (!thread) return onThisThread();
       void thread.poll(local).then(send, () => {
         try {
@@ -1732,12 +1520,10 @@ export function serveGlass(
         }
       });
     } else if (req.url === '/data/stats') {
-      // The Stats tab: read from stats.json only, on this machine; nothing is sent anywhere.
       const ok = req.method === 'GET';
       res.writeHead(ok ? 200 : 405, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(ok ? readStatsPage() : { error: 'GET required' }));
     } else if (req.url === '/data/settings') {
-      // The Settings tab: read-only, with secrets masked before they leave this function.
       const ok = req.method === 'GET';
       res.writeHead(ok ? 200 : 405, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(ok ? glassSettings() : { error: 'GET required' }));
@@ -1757,8 +1543,6 @@ export function serveGlass(
         res.end(JSON.stringify(details ?? { error: 'PR description could not be read' }));
       }).catch(error => fail(req, res, error));
     } else if (req.url?.startsWith('/data/')) {
-      // History the poll leaves out, and one dispatch's detail: built on the
-      // snapshot thread when there is one. Nothing else lives under /data/.
       const reply = (json: string | null) => {
         res.writeHead(json === null ? 404 : 200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(json ?? JSON.stringify({ error: 'not found' }));
@@ -1796,7 +1580,6 @@ export function serveGlass(
       res.end(PAGE);
     }
   };
-  // One bad read answers that request with 500; the server keeps serving.
   const fail = (req: http.IncomingMessage, res: http.ServerResponse, e: unknown): void => {
     const message = e instanceof Error ? e.message : String(e);
     if (!logged.has(message)) {
@@ -1808,9 +1591,8 @@ export function serveGlass(
     res.end(JSON.stringify({ error: 'The glass could not answer this request.' }));
   };
   const server = http.createServer((req, res) => {
-    // A change made through this glass shows on the next poll, not after the reuse window.
-    // A page's presence heartbeat is a POST that changes nothing a poll shows.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && req.url?.split('?')[0] !== '/api/presence') res.once('finish', () => thread?.invalidate());
+    const changesWhatPollsShow = req.method !== 'GET' && req.method !== 'HEAD' && req.url?.split('?')[0] !== '/api/presence';
+    if (changesWhatPollsShow) res.once('finish', () => thread?.invalidate());
     try {
       handle(req, res);
     } catch (e) {

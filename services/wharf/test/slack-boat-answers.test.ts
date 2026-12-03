@@ -32,7 +32,6 @@ beforeEach(async () => {
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   posted = [];
@@ -70,11 +69,9 @@ it('Allow pressed in Slack becomes a receipt for the card’s boat; the message 
   const [receipt] = await (await call('cards/answers', undefined, fisher.token)).json<CardAnswerReceipt[]>();
   expect(receipt).toMatchObject({ family: 'permission', key: 'decision:grant1', stateHash: 'asked-1', revision: 1, action: { kind: 'allow-once' }, by: 'a', state: 'pending' });
   await deliver();
-  // Recorded is not granted: the message says so, and offers nothing more.
   expect(context()).toContain('Allow once recorded · awaiting its boat');
   expect(Object.keys(buttons())).toEqual(['Open in glass']);
   expect((await call(`cards/answers/${receipt!.id}`, { state: 'applied', outcome: 'grant g1' }, fisher.token)).status).toBe(200);
-  // The boat restates its glass without the answered card: it ends, still saying what was applied.
   expect((await call('cards', { cards: [] }, fisher.token)).status).toBe(200);
   await deliver();
   expect(context()).toMatch(/Resolved .* Allow once applied on its boat/);
@@ -107,7 +104,6 @@ it('a refused or expired answer says why, and the card can be answered again', a
   expect(context()).toContain('Allow once refused: This boat takes Allow only in its own glass');
   expect(Object.keys(buttons())).toEqual(['Allow once', 'Allow always', 'No', 'Open in glass']);
   await press(buttons().No!.value!);
-  // An answer no boat takes in fifteen minutes expires; it is never applied late.
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec("UPDATE card_answers SET data=json_set(data,'$.at','2000-01-01T00:00:00.000Z') WHERE json_extract(data,'$.state')='pending'"));
   expect(await (await call('cards/answers', undefined, fisher.token)).json()).toEqual([]);
   await deliver();
@@ -147,11 +143,9 @@ it('a request-changes draft offers no Approve, and only a boat’s review card p
   await deliver();
   expect(Object.keys(reviewButtons())).toEqual(['Submit review', 'Open in glass', 'Open PR']);
   expect(reviewButtons()['Submit review']!.confirm).toEqual(confirm('Request changes'));
-  // The same actions on a card of another family are not offered.
   expect((await call('cards', { cards: [review([{ kind: 'review-submit', event: 'APPROVE', pr: 42 }, { kind: 'review-approve', pr: 42 }], 'pr')] }, fisher.token)).status).toBe(200);
   await deliver();
   expect(Object.keys(reviewButtons('PR'))).toEqual(['Open in glass', 'Open PR']);
-  // A review action names a known verdict and its PR.
   expect((await call('cards', { cards: [review([{ kind: 'review-submit', event: 'MERGE', pr: 42 }])] }, fisher.token)).status).toBe(400);
   expect((await call('cards', { cards: [review([{ kind: 'review-approve' }])] }, fisher.token)).status).toBe(400);
 });

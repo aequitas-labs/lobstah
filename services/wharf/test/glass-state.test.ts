@@ -17,7 +17,6 @@ beforeEach(async () => {
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'assistance_results', 'assistance_stops', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   const objects = await env.FILES.list({ prefix: 'a/' }); if (objects.objects.length) await env.FILES.delete(objects.objects.map((o) => o.key));
@@ -247,12 +246,10 @@ it('a boat with read lists the standing documents its attention feed needs, a wo
   expect((await call('documents/card/answer', { option: 'One' }, reader)).status).toBe(403);
   expect(await sql('SELECT data FROM documents ORDER BY id')).toEqual(before);
 });
-/** A boat by name with exactly these permissions; its credential. */
 async function issue(name: string, permissions: string[]) {
   const result = JSON.parse(await env.ACCOUNTS.getByName('a').handle(JSON.stringify({ account: 'a', helm: true, personId: 'a', token: person, method: 'POST', path: 'boats', body: { name, permissions }, key: `issue-${++sequence}` })));
   expect(result.status).toBe(201); return (result.value as { token: string }).token;
 }
-/** The helm's job, claimed by a worker on that boat: the dispatch token that reports for it. */
 async function claimed(helm: { token: string }) {
   await dispatch(helm.token, 'boat-seat');
   expect((await call('workers/sign-on', { worker: 'worker', repo: 'repo', repoRemote: 'github.com/test/repo' }, helm.token)).status).toBe(200);
@@ -265,7 +262,6 @@ it('a document ack is one seen-mark by a read boat or the person: the first stan
   for (const id of ['card', 'gone']) expect((await call(`documents/${id}/publish`, {}, helm.token, 'boat-seat')).status).toBe(200);
   expect((await call('documents/gone/withdraw', {}, helm.token, 'boat-seat')).status).toBe(200);
   const before = await quiet();
-  // Refused: no read layer, a dispatch token, nothing standing to see, and a request without its key.
   expect((await call('documents/card/ack', {}, worker)).status).toBe(403);
   expect((await call('documents/card/ack', {}, agent)).status).toBe(403);
   expect((await call('documents/draft/ack', {}, reader)).status).toBe(409);
@@ -274,19 +270,14 @@ it('a document ack is one seen-mark by a read boat or the person: the first stan
   expect((await call('documents/card/ack/extra', {}, reader)).status).toBe(404);
   expect((await SELF.fetch('https://state.test/v1/accounts/a/documents/card/ack', { method: 'POST', headers: { Authorization: `Bearer ${reader}` }, body: '{}' })).status).toBe(400);
   expect((await (await call('documents/card', undefined, reader)).json<WharfDocument>()).ack).toBeUndefined();
-  // The pet's boat acks, with no helm lease and no seat header that means anything.
   const first = await call('documents/card/ack', {}, reader, 'no-such-seat'); expect(first.status).toBe(200);
   const ack = (await first.json<WharfDocument>()).ack!; expect(ack).toEqual({ at: expect.any(String), by: 'boat:pet-boat' });
-  // The first ack stands: the person's, the helm's and the same boat's later acks return it.
   for (const token of [person, helm.token, reader]) expect((await (await call('documents/card/ack', {}, token)).json<WharfDocument>()).ack).toEqual(ack);
-  // Every read of the document carries it; an answer does not disturb it.
   expect((await (await call('documents', undefined, reader)).json<WharfDocument[]>()).find((d) => d.id === 'card')!.ack).toEqual(ack);
   expect((await (await call('glass', undefined, reader)).json<{ documents: WharfDocument[] }>()).documents.find((d) => d.id === 'card')!.ack).toEqual(ack);
   expect((await call('documents/card/answer', { option: 'One' })).status).toBe(200);
   expect(await (await call('documents/card', undefined, reader)).json<WharfDocument>()).toMatchObject({ ack, answer: { option: 'One' } });
-  // No event (the answer made the only one), so no helm wakes for an ack; the helm seat is as it was.
   const after = await quiet(); expect(after.helm).toEqual(before.helm); expect(after.events[0]!.n).toBe(Number(before.events[0]!.n) + 1);
-  // The person acks first when they are first.
   expect((await call('documents/draft/publish', {}, helm.token, 'boat-seat')).status).toBe(200);
   expect((await (await call('documents/draft/ack', {})).json<WharfDocument>()).ack).toMatchObject({ by: 'person' });
 });
@@ -294,12 +285,10 @@ it('a job ack is keyed on the status it saw: a new report stands unacknowledged,
   type Job = { status?: { at: string; verb: string }; ack?: { status: string; at: string; by: string } };
   const helm = await helmBoat(), reader = await issue('pet-boat', ['work', 'read']), worker = await issue('work-boat', ['work']), agent = await claimed(helm);
   const job = async (token = reader) => (await call('dispatches/job', undefined, token)).json<Job>();
-  // Nothing reported yet: nothing to have seen.
   expect((await call('dispatches/job/ack', { at: new Date().toISOString() }, reader)).status).toBe(409);
   expect((await call('dispatches/job/report', { verb: 'needs-decision', note: 'which?' }, agent)).status).toBe(200);
   const asked = (await job()).status!.at; const before = await quiet();
   expect((await call('dispatches/job/ack', { at: asked }, worker)).status).toBe(403);
-  // A job's own dispatch token is in scope for the job and still may not ack it.
   expect((await call('dispatches/job/ack', { at: asked }, agent)).status).toBe(403);
   expect((await call('dispatches/job/ack', {}, reader)).status).toBe(409);
   const stale = await call('dispatches/job/ack', { at: '2020-01-01T00:00:00.000Z' }, reader);
@@ -310,12 +299,10 @@ it('a job ack is keyed on the status it saw: a new report stands unacknowledged,
   const first = await call('dispatches/job/ack', { at: asked }, reader); expect(first.status).toBe(200);
   const ack = await first.json<Job['ack']>(); expect(ack).toEqual({ status: asked, at: expect.any(String), by: 'boat:pet-boat' });
   expect(await (await call('dispatches/job/ack', { at: asked })).json()).toEqual(ack);
-  // The job's reads carry it: the one read, the list a boat polls, and the glass's detail.
   expect((await job()).ack).toEqual(ack);
   expect((await (await call('dispatches', undefined, reader)).json<Job[]>())[0]!.ack).toEqual(ack);
   expect((await (await call('dispatches/job/detail', undefined, reader)).json<Job>()).ack).toEqual(ack);
   expect(await quiet()).toEqual(before);
-  // The job reports again: that is new to see. The old ack no longer shows and cannot be repeated.
   expect((await call('dispatches/job/report', { verb: 'done', note: 'landed' }, agent)).status).toBe(200);
   const landed = (await job()).status!.at; expect(landed).not.toBe(asked); expect((await job()).ack).toBeUndefined();
   expect((await call('dispatches/job/ack', { at: asked }, reader)).status).toBe(409);
@@ -332,13 +319,11 @@ it('the boat’s client acks through both routes and reads the acks back in its 
   const seen = await boat.ackDocument('card', 'client-doc'); expect(seen).toEqual({ at: expect.any(String), by: 'boat:pet-boat' });
   const job = await boat.ackDispatch('job', asked, 'client-job'); expect(job).toEqual({ status: asked, at: expect.any(String), by: 'boat:pet-boat' });
   expect((await boat.documents())[0]).toMatchObject({ id: 'card', ack: seen }); expect((await boat.list())[0]!.ack).toEqual(job);
-  // The same key again is the same ack; an ack of a status the job has left is refused.
   expect(await boat.ackDocument('card', 'client-doc')).toEqual(seen);
   await expect(boat.ackDispatch('job', '2020-01-01T00:00:00.000Z', 'client-stale')).rejects.toMatchObject({ status: 409 });
   await expect(new WharfBackend(location, agent, { fetch: (input, init) => SELF.fetch(input as string, init) }).ackDispatch('job', asked, 'client-agent')).rejects.toMatchObject({ status: 403 });
 });
 
-/** A boat issued with these permissions: its token and id. */
 async function reviewBoat(name: string, permissions: string[]): Promise<{ token: string; id: string }> {
   const result = JSON.parse(await env.ACCOUNTS.getByName('a').handle(JSON.stringify({ account: 'a', helm: true, personId: 'a', token: person, method: 'POST', path: 'boats', body: { name, permissions }, key: `issue-${++sequence}` })));
   expect(result.status).toBe(201); return result.value as { token: string; id: string };
@@ -351,21 +336,19 @@ it('a boat with work publishes and republishes its own review with no helm; no o
   expect((await call('documents', { id: 'rv-1', kind: 'review', title: 'acme/web#7 Add the thing', review }, reader.token, '')).status).toBe(403);
   expect((await call('documents', { id: 'rv-1', kind: 'review', title: 'acme/web#7 Add the thing', review: { ...review, pr: 'https://evil.example/x' } }, finder.token, '')).status).toBe(400);
   expect((await call('documents', { id: 'rv-1', kind: 'review', title: 'acme/web#7 Add the thing', review }, finder.token, '')).status).toBe(200);
-  // A second boat that found the same round collapses onto the first document.
   expect((await call('documents', { id: 'rv-1', kind: 'review', title: 'acme/web#7 Add the thing', review }, other.token, '')).status).toBe(409);
   const md = await upload('rv-1', 'review.md', 'Looks right.', finder.token, '');
-  expect((await call('documents/rv-1/publish', {}, finder.token, '')).status).toBe(400); // a review needs its markdown
+  expect((await call('documents/rv-1/publish', {}, finder.token, '')).status).toBe(400);
   expect((await call('documents/rv-1/publish', { markdown: md }, other.token, '')).status).toBe(403);
   expect((await call('documents/rv-1/publish', { markdown: md }, finder.token, '')).status).toBe(200);
   const md2 = await upload('rv-1', 'review.md', 'Edited.', finder.token, '');
   const republished = await call('documents/rv-1/publish', { markdown: md2, review: { ...review, state: 'posted', stands: false } }, finder.token, '');
   expect(republished.status).toBe(200);
   expect(await republished.json()).toMatchObject({ markdown: { id: md2 }, review: { state: 'posted', stands: false }, author: `boat:${finder.id}` });
-  // Decisions and reports stay the helm's.
   expect((await call('documents', { id: 'rep-1', kind: 'report', title: 'x' }, finder.token, '')).status).toBe(403);
   expect(((await (await call('documents', undefined, reader.token)).json()) as WharfDocument[]).map((d) => d.id)).toEqual([]);
   expect(((await (await call('glass')).json()) as { documents: WharfDocument[] }).documents.map((d) => d.id)).toEqual(['rv-1']);
-  expect(await sql('SELECT count(*) AS n FROM events')).toEqual(before); // no event, not even for its uploads: a review wakes no helm
+  expect(await sql('SELECT count(*) AS n FROM events')).toEqual(before);
 });
 
 it("a person's Dismiss on a review goes straight to the boat that published it, and only that boat finishes it", async () => {
@@ -373,10 +356,10 @@ it("a person's Dismiss on a review goes straight to the boat that published it, 
   const review = { pr: 'https://github.com/acme/web/pull/7', round: 'RRE_7', state: 'drafted', open: 'https://app.graphite.com/github/pr/acme/web/7' };
   expect((await call('documents', { id: 'rv-2', kind: 'review', title: 'acme/web#7', review: { ...review, open: 'javascript:alert(1)' } }, finder.token, '')).status).toBe(400);
   expect((await call('documents', { id: 'rv-2', kind: 'review', title: 'acme/web#7', review }, finder.token, '')).status).toBe(200);
-  expect((await call('requests', { id: 'early', kind: 'review-dismiss', document: 'rv-2' })).status).toBe(409); // not published yet
+  expect((await call('requests', { id: 'early', kind: 'review-dismiss', document: 'rv-2' })).status).toBe(409);
   const md = await upload('rv-2', 'review.md', 'Waiting in the review tool.', finder.token, '');
   expect((await call('documents/rv-2/publish', { markdown: md }, finder.token, '')).status).toBe(200);
-  for (const kind of ['review-post', 'review-edit']) expect((await call('requests', { id: kind, kind, document: 'rv-2' })).status).toBe(400); // sending happens in the review tool
+  for (const kind of ['review-post', 'review-edit']) expect((await call('requests', { id: kind, kind, document: 'rv-2' })).status).toBe(400);
   expect((await call('requests', { id: 'by-boat', kind: 'review-dismiss', document: 'rv-2' }, finder.token, '')).status).toBe(403);
   const dismissed = await call('requests', { id: 'dismiss-1', kind: 'review-dismiss', document: 'rv-2' });
   expect(dismissed.status).toBe(200);
@@ -385,7 +368,7 @@ it("a person's Dismiss on a review goes straight to the boat that published it, 
   expect((await call('requests', { id: 'unmute-1', kind: 'review-unmute', document: 'rv-2' })).status).toBe(200);
   expect(((await (await call('requests/reviews', undefined, finder.token, '')).json()) as WharfHumanRequest[]).map((r) => r.id)).toEqual(['unmute-1', 'mute-1', 'dismiss-1']);
   expect(await (await call('requests/reviews', undefined, other.token, '')).json()).toEqual([]);
-  expect((await call('requests/reviews')).status).toBe(403); // boats only
+  expect((await call('requests/reviews')).status).toBe(403);
   expect((await call('requests/dismiss-1/start', {}, other.token, '')).status).toBe(403);
   expect(await (await call('requests/dismiss-1/start', {}, finder.token, '')).json()).toMatchObject({ state: 'fulfilled', outcome: 'done by the boat' });
   expect(await (await call('requests/mute-1/start', {}, finder.token, '')).json()).toMatchObject({ state: 'fulfilled' });

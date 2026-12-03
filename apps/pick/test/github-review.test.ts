@@ -48,7 +48,6 @@ interface PrFixture {
   threads?: Array<{ root: number; path: string; line: number | null; originalLine?: number; resolved?: boolean }>;
 }
 
-/** Stub the GitHub API with just the routes poll() walks. */
 function stubApi(prs: PrFixture[]): void {
   vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -172,7 +171,6 @@ describe('post-PR feedback pickup', () => {
     expect(claimNext('work')).toBe(round.uuid);
     appendStatus(round.uuid, 'work', 'done', 'addressed');
     complete(round.uuid, 'work');
-    // A later API response containing the same review's comments keeps rv91.
     pr.reviewComments!.push({ id: 42, login: 'reviewer', body: 'Third finding.', at: '2026-09-21T09:59:30Z', reviewId: 91 });
     await dispatchLoop(source(), new PickupState());
     expect(pendingIds('work')).toEqual([]);
@@ -460,7 +458,7 @@ describe('the active-round guard', () => {
 
   it("a held-only round drops the identity's comments made during it, never anyone else's", () => {
     const runs = [run('08:00', '08:30'), run('08:40', '09:00', true)];
-    expect(guardFeedback([ev('ic1', '08:10'), ev('ic2', '08:50')], runs)).toEqual({ tag: 'ic1', heldOnly: false }); // ic1 already opened the held-only round
+    expect(guardFeedback([ev('ic1', '08:10'), ev('ic2', '08:50')], runs)).toEqual({ tag: 'ic1', heldOnly: false });
     expect(guardFeedback([ev('ic1', '08:10'), ev('ic3', '08:55', false)], runs)).toEqual({ tag: 'ic3', heldOnly: false });
   });
 
@@ -485,7 +483,7 @@ describe('key ownership', () => {
     expect(s.owns('gh:o/r#12')).toBe(true);
     expect(s.owns('gh:o/r#pr12@rv5252340326')).toBe(true);
     expect(s.owns('linear:BAS-534')).toBe(false);
-    expect(s.owns('gh:o/r2#12')).toBe(false); // a second repo's source
+    expect(s.owns('gh:o/r2#12')).toBe(false);
   });
 });
 
@@ -530,7 +528,6 @@ it('ignores a bot question reply in feedback selection and leaves the person wai
   expect(unhandled(UUID, 'work')).toEqual([]);
 });
 
-/** A live question tied to one precise review thread, independent of feedback wake grouping. */
 function pendingThreadQuestion(threadId = 88): void {
   enqueue({ id: UUID, repo: 'demo', brief: 'Work on the PR', pr: { url: 'https://github.com/o/r/pull/9', reviewThreadId: threadId } });
   claimNext('work');

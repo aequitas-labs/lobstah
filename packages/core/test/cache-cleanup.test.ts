@@ -100,7 +100,7 @@ describe('cache deletion safety', () => {
   it('refuses primary checkouts, foreign repositories, and nested repository matches', () => {
     const reg = trap('identity');
     expect(clearTrapCaches({ ...reg, worktree: repo })).toBe(0);
-    const cfg = loadConfig(); cfg.repos.r!.path = reg.worktree; // a linked checkout of the same repo is still the same identity
+    const cfg = loadConfig(); cfg.repos.r!.path = reg.worktree;
     expect(planTrapCaches(cfg)).toHaveLength(1);
     const foreign = path.join(home, 'foreign'); fs.mkdirSync(foreign); git(foreign, 'init');
     cfg.repos.r!.path = foreign;

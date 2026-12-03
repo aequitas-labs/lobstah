@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as detector from '../../../packages/glass-ui/src/glass-diff.js';
 
-// The PR modal's pure data selection, imported exactly as the page's bundle imports it.
 type View = {
   pr: { key: string; number: number };
   stack: { numbers: number[]; position: number; size: number; floor: string; nextNumber?: number; nextMergeable: boolean; blockedBy?: number } | null;

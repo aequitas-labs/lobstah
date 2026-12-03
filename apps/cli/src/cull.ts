@@ -64,25 +64,15 @@ export interface CullItem {
   id: string;
   target: string;
   ageDays: number;
-  /** Bytes on disk. 0 when the plan was made without measuring. */
   bytes: number;
-  /** Milliseconds since epoch the age is counted from (oldest first ordering). */
   ageFrom?: number;
-  /** Pressure may discard this clean, published checkout while its PR waits for review. */
   reviewWait?: boolean;
 }
 
 export interface PlanOptions {
-  /** The daemon can archive records while worktree retention is disabled. */
   worktrees?: boolean;
-  /** Metadata has its own window; zero keeps it online. */
   recordRetentionDays?: number;
-  /**
-   * Measure each target. Only a dry run measures: an apply deletes without
-   * sizing, because walking 190 GB of worktrees takes minutes.
-   */
   measure?: boolean;
-  /** Keep every dispatch whose PR is still open (the daemon's retention cull). */
   keepOpenPrs?: boolean;
 }
 
@@ -94,19 +84,10 @@ function walkBytes(target: string): number {
   return stat.isFile() ? stat.size : 0;
 }
 
-/**
- * The sizing functions, on one object so tests can spy on them and prove an
- * apply makes no size calls.
- */
 export const sizing = {
-  /** Recursive lstat walk. Exact apparent size; slow on large trees. */
   walk(target: string): number {
     return walkBytes(target);
   },
-  /**
-   * A worktree's size from one `du -sk`. Falls back to the JS walk where
-   * `du` is missing (Windows) or fails.
-   */
   worktree(target: string, platform: NodeJS.Platform = process.platform): number {
     if (platform !== 'win32') {
       try {
@@ -114,7 +95,6 @@ export const sizing = {
         const kb = Number(out.trim().split(/\s+/)[0]);
         if (Number.isFinite(kb)) return kb * 1024;
       } catch {
-        // no du, or it failed: fall back to the walk
       }
     }
     return walkBytes(target);
@@ -129,7 +109,6 @@ function idsIn(dir: string): Set<string> {
   }
 }
 
-/** Explain why Git cannot prove that a checkout is clean and published. */
 function worktreeSafetyReason(dir: string, heads: readonly string[] = []): string | undefined {
   const git = (...args: string[]) => execFileSync('git', args, {
     cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000,
@@ -142,10 +121,8 @@ function worktreeSafetyReason(dir: string, heads: readonly string[] = []): strin
   } catch { return 'unknown Git state'; }
 }
 
-/** Lost gear has no dispatch proof: keep it unless Git proves it is published and clean. */
 function orphanWorktreeSafe(dir: string): boolean { return worktreeSafetyReason(dir) === undefined; }
 
-/** Review checkouts kept on finish must also survive later retention/pressure passes. */
 function reviewWorktreeUsers(): Map<string, Set<string>> {
   const users = new Map<string, Set<string>>();
   const reviews = reviewDispatchIds();
@@ -158,11 +135,6 @@ function reviewWorktreeUsers(): Map<string, Set<string>> {
   return users;
 }
 
-/**
- * Plan the sweep: aged catch (old done/ entries), lost gear (worktrees whose
- * dispatch is finished or gone), and stale state files for ids nothing knows.
- * Never touches queue/ or active/ — in-flight work is the daemon's.
- */
 export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOptions = {}): CullItem[] {
   const measure = opts.measure ?? true;
   const size = (target: string) => (measure ? sizing.walk(target) : 0);
@@ -204,16 +176,13 @@ export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOpti
   const fetched = new Map<string, boolean>();
   const keptUsers = new Set<string>();
   const keptPrs = new Set<string>();
-  // A batch may defer a worktree after planning. Keep its forge proof until
-  // the checkout is actually gone, not merely scheduled for removal.
   for (const [owner, proof] of proofs) if (fs.existsSync(path.join(wtRoot, owner))) for (const key of proof.keys) keptPrs.add(key);
   for (const id of idsIn(wtRoot)) {
     if (live.has(id) || trapped.has(id) || usage.live.has(id)) continue;
-    // A shared worktree ages from the newest dispatch that used it.
-    const doneAt = usage.newest.get(id) ?? doneMtimes.get(id);
+    const newestUserDoneAt = usage.newest.get(id) ?? doneMtimes.get(id);
     const p = path.join(wtRoot, id);
-    const from = doneAt ?? fs.statSync(p).mtimeMs;
-    if (from >= worktreeCutoff) continue; // recent catch or orphan — keep for attach/swap
+    const from = newestUserDoneAt ?? fs.statSync(p).mtimeMs;
+    if (from >= worktreeCutoff) continue;
     if (configuredFolderOverlaps(p)) continue;
     const reviewUsers = reviews.get(id);
     if (reviewUsers && !orphanWorktreeSafe(p)) {
@@ -228,7 +197,7 @@ export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOpti
     }
     if (readTrapAnchor(p)?.createdBy === 'soak') {
       if (inspectTrapWorktree(p).reason) continue;
-    } else if (doneAt === undefined && !orphanWorktreeSafe(p)) continue;
+    } else if (newestUserDoneAt === undefined && !orphanWorktreeSafe(p)) continue;
     items.push({ kind: 'worktree', id, target: p, ageDays: Math.floor((now - from) / DAY), bytes: measure ? sizing.worktree(p) : 0, ageFrom: from });
   }
   for (let i = items.length - 1; i >= 0; i--) if (items[i]!.kind === 'done' && keptUsers.has(items[i]!.id)) items.splice(i, 1);
@@ -256,16 +225,12 @@ export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOpti
     }
   }
 
-  // PR records for PRs merged or closed longer ago than the window (their
-  // last observation is when the terminal state was seen). Open PRs never.
   for (const r of readPrs()) {
     if (r.state === 'OPEN' || keptPrs.has(r.key)) continue;
     const seen = Date.parse(r.observedAt) || now;
     if (seen < cutoff) items.push({ kind: 'pr', id: r.key, target: r.key, ageDays: Math.floor((now - seen) / DAY), bytes: size(prRecordFile(r.key)), ageFrom: seen });
   }
 
-  // Helm reports age like a done dispatch: from when they were filed. A
-  // dispatch's report goes with its state above.
   for (const r of listReports()) {
     if (!r.key.startsWith('report:helm:')) continue;
     const filed = Date.parse(r.filedAt) || now;
@@ -273,9 +238,6 @@ export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOpti
     if (filed < cutoff) items.push({ kind: 'report', id: r.key, target: dir, ageDays: Math.floor((now - filed) / DAY), bytes: size(dir), ageFrom: filed });
   }
 
-  // A decision goes once it is answered and the answer is older than the
-  // window, with the request that carries the answer. A standing one never
-  // ages out.
   for (const d of listDecisions()) {
     if (readRunAttempt(d.key)?.state === 'running') continue;
     const answer = readDecisionAnswer(d.key);
@@ -288,15 +250,12 @@ export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOpti
   for (const entry of idsIn(withdrawn)) {
     const key = `decision:${entry}`;
     const meta = readArchivedDecision(key);
-    if (!meta || meta.run) continue; // Run history has its own archive pass.
+    if (!meta || meta.run) continue;
     const target = path.join(withdrawn, entry);
     const at = fs.statSync(target).mtimeMs;
     if (at < cutoff) items.push({ kind: 'withdrawn', id: key, target, ageDays: Math.floor((now - at) / DAY), bytes: size(target), ageFrom: at });
   }
 
-  // Orphaned acks: the item is gone (dispatch culled — including by this
-  // very sweep — PR merged or closed, watch removed). Keep orphaned acks
-  // for the record window too.
   const culling = new Set(items.filter((i) => i.kind === 'done' || i.kind === 'state' || i.kind === 'report').map((i) => i.id));
   for (const a of listAcks()) {
     if (ackItemExists(a.key, culling)) continue;
@@ -304,7 +263,6 @@ export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOpti
     if (at >= cutoff) continue;
     items.push({ kind: 'ack', id: a.key, target: a.key, ageDays: Math.floor((now - at) / DAY), bytes: size(ackFile(a.key)), ageFrom: at });
   }
-  // Question releases go the same way as acks: when their dispatch does.
   for (const r of listReleases()) {
     if (ackItemExists(r.key, culling)) continue;
     const at = Date.parse(r.releasedAt) || now;
@@ -314,11 +272,6 @@ export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOpti
   return items;
 }
 
-/**
- * Dispatch ids whose PR is still open: a PR record lists the dispatch and
- * says OPEN, or the dispatch's own evidence does (the record wins when both
- * exist). A PR never observed is not known to be open.
- */
 export function openPrDispatches(): Set<string> {
   const open = new Set<string>();
   for (const r of readPrs()) if (r.state === 'OPEN') for (const id of r.dispatches ?? []) open.add(id);
@@ -335,18 +288,6 @@ export function openPrDispatches(): Set<string> {
   return open;
 }
 
-/**
- * Who uses each worktree under `worktrees/`, keyed by the owner id (the
- * directory name). A follow-up that reused its origin's worktree counts as
- * a user of the origin's directory.
- *
- * live: owners some queued or active dispatch uses or may use. A queued or
- * active dispatch keeps its own worktree and the worktree of every dispatch
- * in the chain behind it, since a queued follow-up may still reuse one.
- * With `openPr`, an owner some user of which has an open PR is live too.
- *
- * newest: per owner, the newest done-entry mtime among its users.
- */
 export function worktreeUsage(openPr?: Set<string>): { live: Set<string>; newest: Map<string, number> } {
   const live = new Set<string>();
   const newest = new Map<string, number>();
@@ -372,39 +313,31 @@ export function worktreeUsage(openPr?: Set<string>): { live: Set<string>; newest
   return { live, newest };
 }
 
-/**
- * Worktree ids a soaking trap is anchored in. A live session works there, so
- * no cull removes them, whatever the dispatch's state.
- */
 export function trapWorktreeIds(wtRoot: string): Set<string> {
   const ids = new Set<string>();
-  // Native realpath expands Windows 8.3 names (RUNNER~1); registrations
-  // store that form, lowercased on Windows.
-  const real = (p: string) => {
-    let r: string;
+  const asRegistered = (p: string) => {
+    let expanded: string;
     try {
-      r = fs.realpathSync.native(p);
+      expanded = fs.realpathSync.native(p);
     } catch {
-      r = path.resolve(p);
+      expanded = path.resolve(p);
     }
-    return process.platform === 'win32' ? r.toLowerCase() : r;
+    return process.platform === 'win32' ? expanded.toLowerCase() : expanded;
   };
-  const root = real(wtRoot);
+  const root = asRegistered(wtRoot);
   for (const t of listTraps()) {
     if (typeof t.worktree !== 'string') continue;
-    const rel = path.relative(root, real(t.worktree));
+    const rel = path.relative(root, asRegistered(t.worktree));
     if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) ids.add(rel.split(path.sep)[0]!);
   }
   return ids;
 }
 
-/** The dispatch id an item belongs to, or its own key for PR records and non-dispatch acks. */
 function groupOf(item: CullItem): string {
   if (item.kind === 'ack') return /^(?:work|chore):(.+)$/.exec(item.id)?.[1] ?? item.id;
   return item.id;
 }
 
-/** Worktree groups first, oldest first within each tier; keep dispatch records together. */
 export function orderCull(items: CullItem[]): CullItem[] {
   const oldest = new Map<string, number>();
   const worktrees = new Set<string>();
@@ -420,13 +353,6 @@ export function orderCull(items: CullItem[]): CullItem[] {
   return [...items].sort((a, b) => ranks.get(groupOf(a))! - ranks.get(groupOf(b))!);
 }
 
-/**
- * Worktrees the free-space guard may remove, oldest first: the worktree of
- * every finished dispatch, and every worktree nothing owns. Never a queued
- * or active dispatch's, never one a soaking trap works in, and never one
- * whose PR needs work. Clean, published review-wait checkouts qualify after caches. No age cutoff
- * and no sizing: the guard reads free space after each removal instead.
- */
 export function planPressureCull(now = Date.now()): CullItem[] {
   const proofs = mergedCullProofs();
   const fetched = new Map<string, boolean>();
@@ -457,39 +383,32 @@ export function planPressureCull(now = Date.now()): CullItem[] {
     if (reviews.has(id) && !orphanWorktreeSafe(p)) continue;
     const proof = proofs.get(id);
     if (proof && mergedWorktreeUnsafe(p, proof.heads, proof.trunk, fetched)) continue;
-    const doneAt = usage.newest.get(id) ?? doneMtimes.get(id);
+    const newestUserDoneAt = usage.newest.get(id) ?? doneMtimes.get(id);
     if (readTrapAnchor(p)?.createdBy === 'soak') {
       if (inspectTrapWorktree(p).reason) continue;
-    } else if (doneAt === undefined && !orphanWorktreeSafe(p)) continue;
-    const from = doneAt ?? fs.statSync(p).mtimeMs;
+    } else if (newestUserDoneAt === undefined && !orphanWorktreeSafe(p)) continue;
+    const from = newestUserDoneAt ?? fs.statSync(p).mtimeMs;
     items.push({ kind: 'worktree', id, target: p, ageDays: Math.floor((now - from) / DAY), bytes: 0, ageFrom: from, ...(reviewWait ? { reviewWait: true } : {}) });
   }
   return items.sort((a, b) => a.ageFrom! - b.ageFrom! || a.id.localeCompare(b.id));
 }
 
-/**
- * Worktrees are removed through git when the owning repo is still known.
- * `git worktree remove` keeps the branch: a culled dispatch's commits stay.
- */
 export function removeWorktree(id: string, dir: string, reviewWait = false): void {
   if (configuredFolderOverlaps(dir)) throw new Error(`configured working folder is never culled: ${dir}`);
   const anchor = readTrapAnchor(dir);
   if (anchor?.createdBy === 'soak') {
-    // The trap's revision goes under its protected ref first; the roster records it.
     recordRosterRevision(anchor.trapId, removeGhostWorktree(dir).revision);
-    return; // Never fall through to force removal of a trap checkout.
+    return;
   }
   if (!archiveWorktree(dir, id).saved) return;
   if (reviewWait || reviewWorktreeUsers().has(id) || !worktreeUsage().newest.has(id)) {
-    // Recheck reviews and orphans at removal; only disposable changes may remain.
-    // Never fall through to recursive removal when verification fails.
     try {
       const waiting = reviewWait ? reviewWaitWorktrees().find((item) => item.owner === id) : undefined;
       if (reviewWait && !waiting) return;
       if (worktreeSafetyReason(dir, waiting?.heads)) return;
       const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       execFileSync('git', ['--git-dir', common, 'worktree', 'remove', '--force', dir], { stdio: 'ignore' });
-    } catch { /* leave it for the next cleanup attempt */ }
+    } catch { }
     return;
   }
   for (const lane of ['work', 'chore'] as Lane[]) {
@@ -502,11 +421,8 @@ export function removeWorktree(id: string, dir: string, reviewWait = false): voi
         return;
       }
     } catch {
-      // fall through
     }
   }
-  // The owner's done entry may be gone while a follow-up that reused its
-  // worktree kept it alive: ask the worktree itself for its repo.
   try {
     const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
       cwd: dir,
@@ -518,12 +434,10 @@ export function removeWorktree(id: string, dir: string, reviewWait = false): voi
       return;
     }
   } catch {
-    // fall through to the blunt path
   }
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-/** The dispatches whose state files these items remove, with their lane. */
 function culledState(items: CullItem[]): CatchRef[] {
   const lanes = new Map((['work', 'chore'] as Lane[]).map((lane) => [path.resolve(laneDirs(lane).state), lane]));
   return items.flatMap((item) => {
@@ -532,7 +446,6 @@ function culledState(items: CullItem[]): CatchRef[] {
   });
 }
 
-/** Expand exactly the paths each metadata removal below will consume. */
 function archiveCull(items: CullItem[]): void {
   const allTargets: string[] = [];
   const keys = new Set<string>();
@@ -560,8 +473,6 @@ function archiveCull(items: CullItem[]): void {
 }
 
 export function applyCull(items: CullItem[]): CullItem[] {
-  // A background pass may outlive its plan. A warm lock prevents a follow-up
-  // claiming the checkout while current liveness is checked and it is removed.
   const blocked = new Set<string>();
   for (const item of items.filter((i) => i.kind === 'worktree')) {
     if (!fs.existsSync(item.target)) continue;
@@ -582,7 +493,6 @@ export function applyCull(items: CullItem[]): CullItem[] {
     }
   }
   items = items.filter((i) => !blocked.has(groupOf(i)));
-  // Recheck records too: a detached plan may predate a new follow-up or reopened PR.
   const protectedIds = new Set(openPrDispatches());
   for (const lane of ['work', 'chore'] as Lane[]) {
     for (const id of [...idsIn(laneDirs(lane).queue), ...idsIn(laneDirs(lane).active)]) {
@@ -594,7 +504,6 @@ export function applyCull(items: CullItem[]): CullItem[] {
     !(item.kind === 'pr' && readPr(item.id)?.state === 'OPEN') &&
     !(item.kind === 'decision' && (!readDecisionAnswer(item.id) || readRunAttempt(item.id)?.state === 'running')));
   archiveCull(items);
-  // Catches outlive their state: fold them into stats.json before the state goes.
   foldCatches(culledState(items));
   for (const item of items.filter((i) => i.kind === 'done')) fs.rmSync(item.target, { recursive: true, force: true });
   for (const item of items.filter((i) => i.kind === 'ack')) removeAck(item.target);
@@ -612,7 +521,6 @@ export function applyCull(items: CullItem[]): CullItem[] {
   return items;
 }
 
-/** Explain retained disk space only in previews; deletion passes never size kept trees. */
 export function keptWorktreeSummary(removing: ReadonlySet<string> = new Set()): string[] {
   const inUse = worktreeUsage().live;
   const open = worktreeUsage(openPrDispatches()).live;
@@ -631,14 +539,8 @@ export function keptWorktreeSummary(removing: ReadonlySet<string> = new Set()): 
   return [...groups].map(([reason, group]) => `${group.count} ${reason}, ${formatGB(group.bytes)}`);
 }
 
-/**
- * `lobstah cull [--older-than <days>] [--apply]`. A dry run measures each
- * target and prints the sizes. An apply measures nothing: it deletes, then
- * reports the change in free space on the worktrees volume.
- */
 export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader = statfsFreeBytes, now = Date.now()): string {
   const lines: string[] = [];
-  // Under pressure, disposable caches come before removing whole worktrees, including a manual --apply.
   if (apply) recoverTrapCaches(loadConfig(), worktreesDir(), freeBytes, (message) => lines.push(message));
   const plan = planCull(days, now, { measure: !apply, keepOpenPrs: true, recordRetentionDays: loadConfig().limits.recordRetentionDays });
   if (!apply) {
@@ -670,7 +572,6 @@ export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader
   return lines.join('\n');
 }
 
-/** Manual cull stops idle worktree services before removing their checkout or state. */
 export async function runCullWithServers(days: number, apply: boolean, options: ServerCullOptions = {}, runtime?: ServerRuntime): Promise<string> {
   const servers = await runServerCull(apply, options, runtime);
   return `${servers}\n${runCull(days, apply)}`;

@@ -75,7 +75,7 @@ it.each(['done', 'failed'] as const)('keeps a card visible through paused, worki
     expect(buildGlassSnapshot().decisions.map(c => c.key)).toContain(framed.key);
   }
   answerDecision({ key: framed.key, text: 'Use version A', by: 'glass', maxBytes: 1000 });
-  expect(unhandled(id, 'work')).toEqual([]); // A finished dispatch is not resumed by its retained card.
+  expect(unhandled(id, 'work')).toEqual([]);
   expect(buildTendReport().openCards).toBeUndefined();
   expect(buildGlassSnapshot().decisions).toEqual([]);
 });
@@ -111,7 +111,6 @@ it('re-arms man wait quietly and shows the human wait at Stop without blocking',
     expect(JSON.parse(stopped.stdout)).toMatchObject({ systemMessage: expect.stringContaining(waiting) });
     expect(JSON.parse(stopped.stdout).decision).toBeUndefined();
   } finally { watcher.stop(); }
-  // The hook's own park also returns a nonblocking reminder on a quiet deadline.
   const parked = run('man', 'haul', '--park', '--timeout', '0.01');
   expect(parked.status, parked.stderr).toBe(0);
   expect(JSON.parse(parked.stdout)).toMatchObject({ systemMessage: expect.stringContaining(waiting) });

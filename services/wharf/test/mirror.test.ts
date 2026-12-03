@@ -10,24 +10,15 @@ import type { WharfMirrorCall } from '../../../packages/core/src/backend-model.j
 import { MINIMUM_SOCKET_CLIENT, decodeFrame, encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import type { AnswerFrame, ServerSocketMessage, SnapshotFrame } from '../../../packages/core/src/wharf-socket.js';
 
-/**
- * A mirror boat keeps its fleet on its own grounds and shows it on the
- * hosted glass: it puts its glass snapshot, and answers the reads and
- * writes the hosted glass relays to it. The wharf keeps each boat's latest
- * snapshot and calls in transit, addressed to one boat each.
- */
-
 type Boat = { id: string; token: string; name: string };
 let cookie: string, account: string, sequence = 0;
 const cookies = (r: Response) => r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-/** A signed-in person's request from the hosted glass. */
 const browser = (path: string, init: { body?: unknown; raw?: BodyInit; headers?: Record<string, string> } = {}) =>
   SELF.fetch(`https://glass.test/api/glass/${path}`, {
     method: init.body === undefined && init.raw === undefined ? 'GET' : 'POST',
     headers: { Cookie: cookie, Origin: 'https://glass.test', ...init.headers },
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : init.raw !== undefined ? { body: init.raw } : {}),
   });
-/** A boat's request with its own credential. */
 const boatCall = (boat: Pick<Boat, 'token'>, path: string, init: { method?: string; body?: BodyInit; headers?: Record<string, string> } = {}) =>
   SELF.fetch(`https://state.test/v1/accounts/${account}/${path}`, {
     method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
@@ -37,7 +28,6 @@ const boatCall = (boat: Pick<Boat, 'token'>, path: string, init: { method?: stri
 const sql = (statement: string, ...bindings: SqlStorageValue[]) =>
   runInDurableObject(env.ACCOUNTS.getByName(account), (_instance: Account, state) => state.storage.sql.exec(statement, ...bindings).toArray());
 
-/** Enrol a boat with exactly these permissions. */
 async function enrol(name: string, permissions: string[]): Promise<Boat> {
   const result = JSON.parse(await env.ACCOUNTS.getByName(account).handle(JSON.stringify({
     account, helm: true, personId: account, token: 'unused', method: 'POST', path: 'boats', body: { name, permissions }, key: `issue-${++sequence}`,
@@ -48,7 +38,6 @@ async function enrol(name: string, permissions: string[]): Promise<Boat> {
 async function gzip(text: string): Promise<Uint8Array> {
   return new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
 }
-/** A snapshot as a boat's local glass serves it, without its page token. */
 const snapshot = (fleet: string) => ({ generatedAt: '2026-11-09T12:00:00.000Z', traps: [{ trapId: `${fleet}-trap`, name: `${fleet} gull` }], attention: [], decisions: [] });
 async function put(boat: Boat, body: unknown): Promise<Response> {
   return boatCall(boat, 'mirror/snapshot', { method: 'PUT', body: await gzip(JSON.stringify(body)), headers: { 'Content-Type': 'application/gzip' } });
@@ -68,7 +57,6 @@ async function answer(boat: Boat, call: string, status: number, body: string, co
   return boatCall(boat, `mirror/calls/${call}/answer`, { body, headers: { 'X-Mirror-Status': String(status), 'Content-Type': contentType } });
 }
 
-/** A glass tab's socket, and every frame and message it has received. */
 type GlassTab = { socket: WebSocket; frames: Array<{ header: SnapshotFrame | AnswerFrame; payload: Uint8Array }>; messages: ServerSocketMessage[] };
 async function glassTab(): Promise<GlassTab> {
   const r = await browser('wake', { headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'lobstah.2' } });
@@ -77,7 +65,6 @@ async function glassTab(): Promise<GlassTab> {
   const tab: GlassTab = { socket, frames: [], messages: [] };
   socket.addEventListener('message', (e) => {
     if (typeof e.data === 'string') { if (e.data !== 'pong') tab.messages.push(JSON.parse(e.data)); return; }
-    // The test runtime hands binary messages over as a Blob.
     void (e.data instanceof Blob ? e.data.arrayBuffer() : Promise.resolve(e.data as ArrayBuffer)).then((data) => {
       const frame = decodeFrame(data);
       if (frame) tab.frames.push({ header: frame.header as SnapshotFrame | AnswerFrame, payload: frame.payload.slice() });
@@ -85,7 +72,6 @@ async function glassTab(): Promise<GlassTab> {
   });
   return tab;
 }
-/** Wait for a frame on a tab that matches. */
 async function frame<T extends 'snapshot' | 'answer'>(tab: GlassTab, t: T, match: (h: Extract<SnapshotFrame | AnswerFrame, { t: T }>) => boolean = () => true) {
   for (let i = 0; i < 300; i++) {
     const found = tab.frames.find((f) => f.header.t === t && match(f.header as Extract<SnapshotFrame | AnswerFrame, { t: T }>));
@@ -96,13 +82,11 @@ async function frame<T extends 'snapshot' | 'answer'>(tab: GlassTab, t: T, match
 }
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
-/** The calls waiting for one boat, as the wharf holds them. */
 async function queuedFor(boat: Pick<Boat, 'id'>): Promise<WharfMirrorCall[]> {
   const rows = await sql("SELECT data FROM mirror_calls WHERE boat=? AND json_extract(data,'$.state')='queued' ORDER BY rowid", boat.id);
   return rows.map((r) => JSON.parse(String(r.data)) as WharfMirrorCall);
 }
 
-/** A mirror boat's socket, and every message pushed to it. */
 type BoatSocket = { socket: WebSocket; received: ServerSocketMessage[] };
 async function boatSocket(boat: Pick<Boat, 'token'>): Promise<BoatSocket> {
   const r = await SELF.fetch(`https://state.test/v1/accounts/${account}/wake`, { headers: { Upgrade: 'websocket', Authorization: `Bearer ${boat.token}`, 'Sec-WebSocket-Protocol': 'lobstah.2' } });
@@ -144,7 +128,6 @@ beforeEach(async () => {
     for (const socket of state.getWebSockets()) socket.close();
     for (const table of ['boats', 'boat_permissions', 'workers', 'configured_workers', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'claims', 'messages', 'files', ...glassTables, ...mirrorTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   const stored = await env.FILES.list({ prefix: `${account}/` }); if (stored.objects.length) await env.FILES.delete(stored.objects.map((o) => o.key));
@@ -243,7 +226,6 @@ describe('relayed calls', () => {
     const north = await enrol('north', ['mirror', 'read']);
     const call = await relay(north, { read: '/data/stats' });
     await sql("UPDATE mirror_calls SET data=json_set(data,'$.expiresAt',?) WHERE id=?", new Date(Date.now() - 1000).toISOString(), call.id);
-    // No request comes: the account's alarm notices the call expired.
     await runDurableObjectAlarm(env.ACCOUNTS.getByName(account));
     expect((await queuedFor(north))).toEqual([]);
     expect((await sql('SELECT json_extract(data,\'$.state\') AS state FROM mirror_calls WHERE id=?', call.id))[0]).toEqual({ state: 'expired' });
@@ -313,7 +295,6 @@ describe('the glass socket', () => {
     const answered = await frame(tab, 'answer', (h) => h.id === 'socket-call-1');
     expect(answered.header).toMatchObject({ status: 200, contentType: 'application/json' });
     expect(JSON.parse(text(answered.payload))).toEqual({ catchesToday: 4 });
-    // A call the hosted glass may not relay is refused on the socket too, before any boat hears of it.
     tab.socket.send(JSON.stringify({ t: 'call', id: 'socket-call-2', boat: north.id, write: { kind: 'focus', payload: {} } }));
     for (let i = 0; i < 100 && !tab.messages.some((m) => m.t === 'result' && m.id === 'socket-call-2'); i++) await new Promise((r) => setTimeout(r, 20));
     expect(tab.messages.find((m) => m.t === 'result' && m.id === 'socket-call-2')).toMatchObject({ status: 403 });
@@ -371,7 +352,6 @@ describe('the boat socket', () => {
     const north = await boatSocket(boat);
     const path = '/decision/decision%3A13ff2951/files/units-page-light.png';
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
-    // The URL the hosted glass puts in the <img>: one GET, cookie only, no Origin.
     const read = browser(`mirror/read?boat=${boat.id}&path=${encodeURIComponent(path)}`);
     const call = await pushed(north, (m) => m.t === 'call' && 'read' in m.call && m.call.read === path);
     if (call.t !== 'call') throw new Error('expected a call');
@@ -420,7 +400,6 @@ describe('who may mirror', () => {
     const north = await enrol('north', ['mirror', 'read']);
     expect((await boatCall(north, 'workers/sign-on', { body: JSON.stringify({ worker: 'w', repo: 'repo', repoRemote: 'github.com/test/repo' }) })).status).toBe(403);
     expect((await boatCall(north, 'helm/take', { body: JSON.stringify({ session: 'seat' }) })).status).toBe(403);
-    // The call list boats polled is gone: calls are pushed to the boat's socket.
     const polled = await boatCall(north, 'mirror/calls');
     expect(polled.status).toBe(410);
     expect(await polled.json()).toMatchObject({ minimumClient: MINIMUM_SOCKET_CLIENT });
@@ -445,7 +424,6 @@ describe('the mirror permission', () => {
 });
 
 describe('the waiting relay', () => {
-  /** The boat's side: wait for one call, take it, answer it with what `body` gives. */
   async function boatAnswers(boat: Boat, status: number, body: (call: WharfMirrorCall) => string, contentType = 'application/json'): Promise<WharfMirrorCall> {
     for (let i = 0; i < 50; i++) {
       const calls = await queuedFor(boat);
@@ -526,7 +504,6 @@ describe('rows written', () => {
       spend('mirror', 2, minute, 'mirror rate limit');
       spend('mirror', 2, minute + 1, 'mirror rate limit');
       expect(() => spend('mirror', 2, minute + 2, 'mirror rate limit')).toThrow('mirror rate limit');
-      // The account's budget is its own, and the next minute starts again.
       spend('account', 2, minute + 3, 'account rate limit');
       spend('mirror', 2, minute + 60_000, 'mirror rate limit');
       const kept = state.storage.sql.exec<{ key: string }>("SELECT key FROM meta WHERE key IN ('budget','mirror-budget','mirror-watched')").toArray();

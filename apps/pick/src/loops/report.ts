@@ -22,16 +22,12 @@ export function dispatchLane(uuid: string): Lane | undefined {
   return undefined;
 }
 
-/**
- * Verb changes flow to the tracker; the state file is the durable record and
- * the tracker write is the retryable notification — lastReported advances
- * only after the report call succeeds, so a lost report replays next tick.
- * Human comments flow the other way, into the dispatch inbox.
- */
+const LIVE_COMMENT_MIN_INTERVAL_MS = 60_000;
+const VERBS_THAT_POST_A_NEW_COMMENT: readonly string[] = ['needs-decision', 'blocked', 'failed', 'done'];
+
 export interface ReportNotification {
   key: string;
   uuid: string;
-  /** A status verb, or 'watch' for a watched external source producing events. */
   verb: Verb | 'watch';
   note?: string;
   prUrl?: string;
@@ -45,15 +41,13 @@ export async function reportLoop(
   notify: (n: ReportNotification) => void = () => {},
   liveComment = true,
 ): Promise<void> {
-  // One unreachable item must not starve the rest of the ledger: visit every
-  // entry, then reject with what failed so the cycle still logs it.
   const failures: string[] = [];
   for (const [key, entry] of state.entries()) {
-    if (!source.owns(key)) continue; // the ledger is shared; its own source reports it
-    if (entry.released) continue; // retain retry history without replaying the old dispatch
+    if (!source.owns(key)) continue;
+    if (entry.released) continue;
     try {
       const lane = dispatchLane(entry.uuid);
-      if (!lane) continue; // reconcile owns missing dispatches
+      if (!lane) continue;
       const verb = reconcile({
         log: readStatusLog(entry.uuid, lane),
         lastEventAt: lastEventAt(entry.uuid, lane),
@@ -67,7 +61,7 @@ export async function reportLoop(
         if (editing) {
           const now = Date.now();
           const snapshot = liveStatus(entry.uuid, lane, verb as Verb, entry.createdAt, now);
-          const due = !entry.liveCommentId || changed || now - (Date.parse(entry.liveCommentAt ?? '') || 0) >= 60_000;
+          const due = !entry.liveCommentId || changed || now - (Date.parse(entry.liveCommentAt ?? '') || 0) >= LIVE_COMMENT_MIN_INTERVAL_MS;
           if (due && (changed || snapshot.fingerprint !== entry.liveCommentFingerprint)) {
             try {
               const id = entry.liveCommentId ?? await source.createLiveComment!(key, snapshot.body);
@@ -87,9 +81,7 @@ export async function reportLoop(
           }
         }
         if (changed || prsChanged) {
-          // Edits do not notify people. A question or terminal result still
-          // posts a new comment, and Linear applies its state transition there.
-          if (!editing || ['needs-decision', 'blocked', 'failed', 'done'].includes(verb)) {
+          if (!editing || VERBS_THAT_POST_A_NEW_COMMENT.includes(verb)) {
             await source.report(key, verb as Verb, { ...evidence, uuid: entry.uuid });
           }
           state.update(key, { lastReported: verb as Verb, reportedPrs: prFingerprint });
@@ -104,9 +96,8 @@ export async function reportLoop(
           });
         }
       }
-      // A terminal verb can precede process exit. Wait for the daemon to move
-      // the dispatch to done before allowing another attempt at the same issue.
-      if (entry.kind === 'issue' && verb === 'failed' && fs.existsSync(path.join(laneDirs(lane).done, entry.uuid))) {
+      const issueFailureMovedToDoneByDaemon = entry.kind === 'issue' && verb === 'failed' && fs.existsSync(path.join(laneDirs(lane).done, entry.uuid));
+      if (issueFailureMovedToDoneByDaemon) {
         state.releaseIssue(key);
         log(`${key}: finalized failure released for a bounded retry`);
         continue;

@@ -63,7 +63,6 @@ describe('worker metadata in the glass', () => {
         expect(g.$('#dispatches .worker-harness')?.textContent).toBe('codex');
         expect(g.$('#dispatches .worker-harness .harness-icon')).toBeNull();
       } else {
-        // A dispatch card names no harness; its modal does.
         expect(g.$('#dispatches .worker-harness')).toBeNull();
       }
       (g.$(`#dispatches ${view === 'cards' ? '.card' : '.rowhead'}`) as HTMLElement).click(); await g.settle();
@@ -112,7 +111,6 @@ it('opens New trap in a dialog, keeps full harness names in the chooser and subm
   (dialog.querySelector('button[type="submit"]') as HTMLElement).click();
   await g.settle();
   expect(g.posts().map(post => JSON.parse(post.body))).toContainEqual({ kind: 'trap-request', payload: { repo: 'web', harness: 'codex' } });
-  // A request sent closes the dialog.
   expect(g.$('.dialog')).toBeNull();
 });
 

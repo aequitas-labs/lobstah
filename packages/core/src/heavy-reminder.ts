@@ -5,13 +5,11 @@ import { atomicRenameSync, uniqueTempPath } from './paths.js';
 
 const KEEP_MS = 30 * 86_400_000;
 
-/** Commands that are heavy whatever their arguments. */
 const ALWAYS: readonly string[][] = [
   ['turbo', 'run'],
   ['pnpm', 'test'], ['pnpm', 'run', 'test'], ['npm', 'test'], ['npm', 'run', 'test'],
   ['pnpm', '-r', 'run', 'build'], ['pnpm', '-r', 'build'], ['pnpm', 'run', 'build'], ['pnpm', 'build'],
 ];
-/** Commands that are heavy unless they name a path: `vitest run foo.test.ts` is focused. */
 const WITHOUT_A_PATH: readonly string[][] = [['vitest', 'run'], ['playwright', 'test']];
 
 const startsWith = (tokens: string[], prefix: readonly string[]) => prefix.every((p, i) => tokens[i] === p);
@@ -20,7 +18,6 @@ function firstSimpleCommand(command: string): string {
   return command.trim().replace(/^cd\s+\S+\s*&&\s*/, '').split(/[;&|<>\n]/)[0] ?? '';
 }
 
-/** The command's own words: its first simple command, past `cd`, env settings and runners. */
 function commandWords(command: string): string[] {
   let tokens = firstSimpleCommand(command).trim().split(/\s+/).filter(Boolean);
   const dropWhile = (drop: (t: string, next?: string) => number) => {
@@ -44,11 +41,6 @@ function commandWords(command: string): string[] {
   return tokens;
 }
 
-/**
- * The known heavy command this runs, not under `lobstah heavy`, or undefined.
- * It can miss: a script that runs vitest inside, or a path that covers most of
- * the repo. A miss only leaves that run unqueued. `extra` is a repo's own names.
- */
 export function heavyCommandPattern(command: string, extra: readonly string[] = []): string | undefined {
   const tokens = commandWords(command);
   if (tokens[0] === 'lobstah') return undefined;
@@ -61,7 +53,6 @@ export function heavyCommandPattern(command: string, extra: readonly string[] = 
   return undefined;
 }
 
-/** True the first time this dispatch runs this pattern. Unwritable state stays silent. */
 export function firstHeavyReminder(dispatch: string, pattern: string, now = Date.now()): boolean {
   try {
     const dir = path.join(heavyDir(), 'reminded');
@@ -71,7 +62,6 @@ export function firstHeavyReminder(dispatch: string, pattern: string, now = Date
     try {
       seen = JSON.parse(fs.readFileSync(file, 'utf8')) as string[];
     } catch {
-      /* nothing reminded yet */
     }
     if (seen.includes(pattern)) return false;
     const tmp = uniqueTempPath(file);
@@ -88,7 +78,6 @@ export function firstHeavyReminder(dispatch: string, pattern: string, now = Date
 }
 
 export function heavyReminderText(command: string): string {
-  // Only the heavy part: `lobstah heavy -- a; b` would wrap `a` alone anyway.
   const shown = firstSimpleCommand(command).trim();
   return `lobstah: this looks like a full test run or build and it wasn't queued.\nNext time use: lobstah heavy -- ${shown}`;
 }

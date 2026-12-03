@@ -12,7 +12,6 @@ import { DEFAULT_HELM, recordHelmPass } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 import { armWatcher } from '../src/watchers.js';
 
-// End to end against the built CLI (`pnpm build` runs before `pnpm test`).
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const helmSession = 'reply-helm';
@@ -40,7 +39,6 @@ function lobstah(args: string[], input?: string) {
   return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env: env(), timeout: 15_000, input });
 }
 
-/** A dispatched, claimed dispatch with a live runner: sends go to its inbox. */
 function live(id: string) {
   const res = lobstah(['dispatch', '--repo', 'r', '--id', id, '--brief-text', 'work']);
   expect(res.status, res.stdout + res.stderr).toBe(0);
@@ -62,7 +60,6 @@ function report(id: string, verb: string, note: string) {
 const count = (s: string, needle: string) => s.split(needle).length - 1;
 
 describe('a send expects a reply', () => {
-  // Six CLI runs and two one-second waits: more than vitest's default 5s on a slow CI runner.
   it.each(['done', 'failed'] as const)('settles a stranded send when a descendant reports %s', (verb) => {
     live(A);
     const before = new Date(Date.now() - 3000).toISOString();
@@ -125,11 +122,9 @@ describe('a send expects a reply', () => {
     let out = '';
     child.stdout.on('data', (d: Buffer) => (out += d.toString()));
     const exited = new Promise<number | null>((resolve) => child.on('exit', resolve));
-    // The wait registers its watcher at startup; give it time to take its baseline.
     const watcher = path.join(home, 'watchers', 'waiter.json');
     for (let i = 0; i < 100 && !fs.existsSync(watcher); i++) await new Promise((r) => setTimeout(r, 100));
     await new Promise((r) => setTimeout(r, 1500));
-    // The worker reads its message first: done refuses while one is unread.
     expect(lobstah(['inbox', A]).status).toBe(0);
     report(A, 'done', 'shipped');
     const code = await exited;
@@ -162,13 +157,12 @@ describe('a send expects a reply', () => {
     expect(next, sent.stdout).toBeDefined();
     expect(readExpectation(A)).toBeUndefined();
     expect(readExpectation(next!)).toMatchObject({ dispatchId: next, line: 'one more thing' });
-    // The claim's own status entry is not the worker's note.
     expect(claimNext('work')).toBe(next);
     appendStatus(next!, 'work', 'working', 'fresh worktree');
     expect(awaitingReply(next!)).toBeDefined();
     report(next!, 'paused', 'waiting on CI');
     const wait = lobstah(['man', 'wait', '--timeout', '1']);
-    expect(wait.stdout).not.toContain('event: reply'); // paused has its own wake, not a duplicate reply
+    expect(wait.stdout).not.toContain('event: reply');
     expect(wait.stdout).toContain('verb: paused');
     expect(awaitingReply(next!)).toBeUndefined();
   });
@@ -191,7 +185,6 @@ describe('man haul and an unanswered send', () => {
     expect(JSON.parse(first.stdout)).toMatchObject({ decision: 'block' });
     expect(first.stdout).toMatch(new RegExp(`sent · ${A} · start the dev server · \\d+s`));
 
-    // Re-listed when the reminder interval has passed, like a question.
     markListed(A, new Date(Date.now() - 3600_000).toISOString());
     expect(haul().stdout).toContain(`sent · ${A}`);
     markListed(A, new Date(Date.now() - 3600_000).toISOString());
@@ -202,7 +195,6 @@ describe('man haul and an unanswered send', () => {
     expect(after.stdout).toContain(`reply ${A} (working)`);
     expect(after.stdout).toContain('http://localhost:5173');
 
-    // Once man wait delivers the reply, nothing about the send stands.
     expect(lobstah(['man', 'wait', '--session', helmSession, '--timeout', '1']).stdout).toContain('event: reply');
     const settled = haul();
     expect(settled.stdout).not.toContain('sent · ');
@@ -220,7 +212,6 @@ describe('man haul and an unanswered send', () => {
     } finally {
       watcher.stop();
     }
-    // The send still stands for tend and the next block.
     expect(readExpectation(A)).toBeDefined();
   });
 
