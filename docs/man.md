@@ -509,10 +509,20 @@ lobstah), then pickup's method, then squash. An explicit CLI authorization
 can name any open PR. The glass's Merge when green button accepts your own
 PRs and PRs opened by a dispatch.
 
-For a GitHub stack, Merge when green queues the merge through the selected
-PR, including PRs below it. It pins the head that passed checks and shows
-Merging until the PR watch confirms the merge. The recorded authorization,
-including a `decision:<key>`, stays on the PR.
+Each pass reads the PR's current head from GitHub, with its checks and which
+of them GitHub marks required, and acts only on that read. Results stored for
+an older head don't count, and a check that passed on a re-run counts as
+passed. A merge pins the head that passed. When GitHub only takes the merge
+asynchronously, the PR shows Merging until GitHub confirms it.
+
+When each PR's base is the branch of the PR below it, Merge when green on a PR
+covers it and the PRs below it, never the ones above. Once every one of them is
+green at its current head, lobstah merges them into the default branch one at
+a time, bottom first. Before merging the next PR it moves that PR's base to the
+default branch. If a merge or a base change fails, the stack merge stops at
+that PR and says which one and why. Set Merge when green again to restart it.
+The recorded authorization, including a `decision:<key>`, stays on the PR you
+asked about.
 
 `man tend`, PR cards, PR details, and matching Reviews rows show who gave
 permission, when, the note, any hold, and the current status. Cancel merge
