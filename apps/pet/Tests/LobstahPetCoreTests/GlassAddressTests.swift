@@ -2,13 +2,10 @@ import Foundation
 import XCTest
 @testable import LobstahPetCore
 
-/// An item of a grounds on a wharf opens the wharf's hosted glass; every
-/// other item opens the local glass. The item says which, not a setting.
 final class GlassAddressTests: XCTestCase {
   private let local = URL(string: "http://127.0.0.1:4949")!
   private let hostedJob = "https://glass.example/#job/remote-job"
 
-  /// What a click did, in order.
   private func click(_ item: AttentionItem, helmLive: Bool = false) -> [String] {
     var actions: [String] = []
     clickAttentionItem(item, glass: local, helmLive: helmLive,
@@ -29,7 +26,6 @@ final class GlassAddressTests: XCTestCase {
   }
 
   func testAWharfQuestionOpensItsHostedGlassAndALocalOneGoesToTheHelm() {
-    // This boat holds no helm registration for a wharf grounds: a live local helm is another grounds'.
     let hosted = AttentionItem(id: "srv-1", verb: "needs-decision", note: "which?", key: "work:srv-1", kind: "question", grounds: "away", glass: hostedJob)
     XCTAssertEqual(click(hosted), ["open \(hostedJob)", "attention ack work:srv-1 --by pet"])
     XCTAssertEqual(click(hosted, helmLive: true), ["open \(hostedJob)", "attention ack work:srv-1 --by pet"])
@@ -38,7 +34,6 @@ final class GlassAddressTests: XCTestCase {
   }
 
   func testAWharfItemWithoutAGlassYetKeepsTodaysClick() {
-    // The wharf has not named its glass (an older wharf, or no answer yet).
     let item = AttentionItem(id: "srv-1", verb: "done", note: "landed", key: "work:srv-1", kind: "landed", grounds: "away")
     XCTAssertEqual(item.glassAddress(local: local), GlassAddress(url: local, hosted: false))
     XCTAssertEqual(click(item), ["helm, else http://127.0.0.1:4949", "attention ack work:srv-1 --by pet"])
@@ -50,7 +45,6 @@ final class GlassAddressTests: XCTestCase {
     let decision = AttentionItem(id: "d", verb: "decision", note: "Cut it?", key: "decision:d1", kind: "decision", grounds: "away", glass: "https://glass.example/#decision/d1")
     XCTAssertEqual(click(decision), ["open https://glass.example/#decision/d1", "attention ack decision:d1 --by pet"])
     XCTAssertEqual(click(decision, helmLive: true), ["open https://glass.example/#decision/d1", "attention ack decision:d1 --by pet"])
-    // The local ones still ask an open local page first.
     let home = AttentionItem(id: "d", verb: "decision", note: "Cut it?", key: "decision:d1", kind: "decision")
     XCTAssertEqual(click(home), ["show #decision/decision%3Ad1", "attention ack decision:d1 --by pet"])
   }

@@ -25,7 +25,6 @@ beforeEach(() => {
   enqueue({ id: 'job', repo: 'r', brief: 'b' }); claimNext('work');
   fs.writeFileSync(path.join(laneDirs('work').active, 'job', 'claim.json'), JSON.stringify({ by: 'wt:seat', sessionId: trap.sessionId, at: new Date().toISOString() }));
   appendStatus('job', 'work', 'working', 'Holding both PRs until Chris says the design is settled', undefined, undefined, true);
-  // These guard/notice tests start after the claim's automatic recovery attempt.
   recordCodexIdleWake(trap, Date.now() - 60_000);
 });
 afterEach(() => { vi.useRealTimers(); delete process.env.LOBSTAH_HOME; removeTempDir(home); });
@@ -49,7 +48,7 @@ it('blocks once, passes the second Stop even without stop_hook_active, then noti
   advance(1); noticeDispatchProgress(); expect(unseenNotices(true)).toHaveLength(1);
   advance(900); noticeDispatchProgress(); expect(unseenNotices(false)).toHaveLength(0);
   advance(900); noticeDispatchProgress(); expect(unseenNotices(false)).toHaveLength(1);
-  expect(dispatchProgress().map((p) => p.state)).toEqual(['idle-while-working']); // Not also stalled.
+  expect(dispatchProgress().map((p) => p.state)).toEqual(['idle-while-working']);
 });
 
 it('honors a continued Claude Stop, a configured threshold, and disabling notices', () => {
@@ -114,7 +113,6 @@ it('a new user turn clears idleness and gets a fresh one-shot correction without
 });
 
 describe("a trap's heavy job counts as working", () => {
-  /** The trap ends its turn on `working`: the correction, then the idle Stop. */
   const goIdle = (): void => {
     trapWorkingStop(trap);
     trapWorkingStop(trap);
@@ -127,11 +125,11 @@ describe("a trap's heavy job counts as working", () => {
     expect(standing.kind).toBe('trap-idle-working');
     const waiting = joinHeavyLine({ pid: process.pid, command: 'pnpm test', trap: 'seat', dispatch: 'job', lane: 'work' });
     expect(dispatchProgress()).toHaveLength(0);
-    expect(noticeStands(standing)).toBe(false); // The helm's Stop hook stops blocking on it.
+    expect(noticeStands(standing)).toBe(false);
     expect(checkHeavyLine(waiting.seq).kind).toBe('run');
     advance(25 * 60); noticeDispatchProgress();
     expect(dispatchProgress()).toHaveLength(0);
-    expect(listNotices().filter((n) => n.kind === 'trap-idle-working')).toHaveLength(1); // Only the withdrawn one.
+    expect(listNotices().filter((n) => n.kind === 'trap-idle-working')).toHaveLength(1);
   });
 
   it('once the job ends, the notice returns only after the grace period', () => {

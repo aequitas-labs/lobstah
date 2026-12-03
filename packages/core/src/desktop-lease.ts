@@ -5,7 +5,6 @@ import { withDirLock } from './dir-lock.js';
 import { readTrap, hasOpenCatch, type TrapRegistration } from './soak.js';
 import { loadConfig } from './config.js';
 
-/** One host UI owner across every grounds on this Mac; it does not lock the person's keyboard. */
 interface DesktopLease { trapId: string; sessionId: string; expiresAt: number }
 function desktopLeaseFile(): string { return path.join(lobstahHome(), 'desktop-lease.json'); }
 function readDesktopLease(): DesktopLease | undefined { try { return JSON.parse(fs.readFileSync(desktopLeaseFile(), 'utf8')) as DesktopLease; } catch { return undefined; } }
@@ -18,7 +17,6 @@ function writeDesktopLease(registration: TrapRegistration, now: number): void {
   atomicRenameSync(temporary, file);
 }
 
-/** A live working owner keeps the UI lease through sleep; an abandoned lease expires with liveness. */
 export function acquireDesktopLease(registration: TrapRegistration, now = Date.now()): boolean {
   if (registration.configured?.surface !== 'claude-desktop') return true;
   return withDesktopLeaseLock(() => {
@@ -31,13 +29,11 @@ export function acquireDesktopLease(registration: TrapRegistration, now = Date.n
   });
 }
 
-/** Refresh only an already owned lease; a heartbeat never steals another desktop catch's turn. */
 export function renewDesktopLease(registration: TrapRegistration, now = Date.now()): void {
   if (registration.configured?.surface !== 'claude-desktop') return;
   withDesktopLeaseLock(() => { const lease = readDesktopLease(); if (lease?.trapId === registration.trapId && lease.sessionId === registration.sessionId) writeDesktopLease(registration, now); });
 }
 
-/** Release after a pause, result, stow or ghost so another configured desk can run. */
 export function releaseDesktopLease(trapId: string): void {
   withDesktopLeaseLock(() => { if (readDesktopLease()?.trapId === trapId) fs.rmSync(desktopLeaseFile(), { force: true }); });
 }

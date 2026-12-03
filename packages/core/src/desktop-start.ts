@@ -8,10 +8,8 @@ import { readRoster } from './roster.js';
 import { readTrap } from './soak.js';
 import type { Config } from './config.js';
 
-/** A desktop trap remains queued for an app session, with one deduplicated start card. */
 export interface DesktopStartResult { state: 'needs-app-start'; start: DesktopAppStart; card: DecisionMeta; slot: ConfiguredTrapSlot }
 
-/** File a concrete app-start action; clicking is not sign-on and does not start a second terminal writer. */
 export function requestDesktopStart(config: Config, name: string, askedBy: string, command = 'lobstah'): DesktopStartResult {
   const profile = config.traps?.[name];
   if (!profile || profile.surface !== 'claude-desktop') throw new Error(`trap:${name} is not a configured Claude desktop profile`);
@@ -28,7 +26,6 @@ export function requestDesktopStart(config: Config, name: string, askedBy: strin
   }, { staleMs: 30_000, waitMs: 1000, busy: () => new Error(`trap:${name} start card is being filed; retry`) });
 }
 
-/** A real first park withdraws its start card; merely opening the app never does. */
 export function closeDesktopStartCards(trapId: string): void {
   const registration = readTrap(trapId);
   if (!registration?.firstParkedAt || !registration.configured) return;

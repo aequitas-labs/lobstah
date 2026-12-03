@@ -6,12 +6,6 @@ import { randomUUID } from 'node:crypto';
 import { uniqueTempPath, atomicRenameSync, lobstahHome } from './paths.js';
 import { postNotice } from './notices.js';
 
-/**
- * Requests from the glass (or the CLI) to the helm: one file per request in
- * `requests/<id>.json`. Writing one runs nothing; it posts a notice of the
- * request's kind, which wakes the helm's `man wait`. The helm acts, then
- * closes the request with its outcome.
- */
 export type RequestKind = 'decision-answer' | 'trap-request';
 export const REQUEST_KINDS: readonly RequestKind[] = ['decision-answer', 'trap-request'];
 
@@ -25,10 +19,6 @@ export interface LobstahRequest {
   outcome?: string;
 }
 
-/**
- * A `decision-answer` payload: the human's answer to a decision (`man ask`).
- * Its files are stored in the request's own directory, `requests/<id>/`.
- */
 export interface DecisionAnswerPayload {
   thread?: string;
   key: string;
@@ -39,12 +29,10 @@ export interface DecisionAnswerPayload {
   grounds?: string;
   option?: string;
   text?: string;
-  /** The terminal outcome that answers a run card. */
   run?: RunDecisionOutcome;
   attachments: Array<{ name: string; path: string; bytes: number; type: string }>;
 }
 
-/** A `trap-request` payload: the repo and harness of the trap the person asks for. */
 export interface TrapRequestPayload {
   repo: string;
   harness: 'claude' | 'codex';
@@ -62,7 +50,6 @@ function requestPath(id: string): string {
   return path.join(requestsDir(), `${id}.json`);
 }
 
-/** Where a request's files live: `requests/<id>/`. */
 export function requestFilesDir(id: string): string {
   return path.join(requestsDir(), id);
 }
@@ -75,7 +62,6 @@ function write(r: LobstahRequest): void {
   atomicRenameSync(tmp, file);
 }
 
-/** Why a trap-request payload is refused, or undefined when it names a configured repo and a known harness. */
 export function trapRequestError(payload: unknown, repoKeys: readonly string[]): string | undefined {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return 'payload must be an object';
   const { repo, harness, ...rest } = payload as Record<string, unknown>;
@@ -101,14 +87,8 @@ function wakeText(r: LobstahRequest): string {
   return `${r.kind} from the ${r.from} (request ${r.id})`;
 }
 
-/** A new request id, for a caller that stores the request's files before writing it. */
 export const newRequestId = (): string => randomUUID();
 
-/**
- * Write a request and wake the helm. Validation is the caller's; this runs
- * nothing. `id` is a preset id from newRequestId, when the caller stored
- * the request's files first.
- */
 export function writeRequest(
   kind: RequestKind,
   payload: Record<string, unknown>,
@@ -137,7 +117,6 @@ export function readRequest(id: string): LobstahRequest | undefined {
   }
 }
 
-/** Requests oldest first; `open: true` keeps those not yet closed. */
 export function listRequests(filter: { kind?: RequestKind; open?: boolean } = {}): LobstahRequest[] {
   let files: string[];
   try {
@@ -152,7 +131,6 @@ export function listRequests(filter: { kind?: RequestKind; open?: boolean } = {}
     .sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/** Close a request with what became of it. Closing a closed request keeps its first outcome. */
 export function closeRequest(id: string, outcome: string): LobstahRequest | undefined {
   const r = readRequest(id);
   if (!r) return undefined;

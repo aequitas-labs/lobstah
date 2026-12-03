@@ -21,7 +21,7 @@ describe('startedBy — the processes a root started', () => {
       { pid: 1, ppid: 0, pgid: 1 },
       { pid: 10, ppid: 1, pgid: 10 },
       { pid: 11, ppid: 10, pgid: 10 },
-      { pid: 30, ppid: 1, pgid: 10 }, // orphaned background work
+      { pid: 30, ppid: 1, pgid: 10 },
       { pid: 40, ppid: 1, pgid: 40 },
     ];
     expect(startedBy(10, rows).sort((a, b) => a - b)).toEqual([11, 30]);
@@ -74,7 +74,6 @@ afterEach(() => {
     try {
       process.kill(pid, 'SIGKILL');
     } catch {
-      // gone
     }
   }
   for (const r of roots.splice(0)) r.kill('SIGKILL');
@@ -82,11 +81,6 @@ afterEach(() => {
 
 const IDLE = 'setInterval(() => {}, 1000)';
 
-/**
- * A root (the runner's stand-in) that starts a child, which starts a
- * grandchild. With `orphan`, the child exits after starting the grandchild,
- * so the grandchild's parent is gone. Resolves the three pids.
- */
 async function tree(orphan: boolean): Promise<{ root: number; child: number; grandchild: number }> {
   const child =
     `const { spawn } = require('child_process');` +
@@ -98,8 +92,6 @@ async function tree(orphan: boolean): Promise<{ root: number; child: number; gra
     `const c = spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: ['ignore', 'pipe', 'ignore'] });` +
     `c.stdout.once('data', (d) => console.log(JSON.stringify({ child: c.pid, grandchild: Number(String(d).trim()) })));` +
     IDLE;
-  // Detached: on POSIX the root leads its own process group, as the daemon
-  // spawns the runner.
   const r = spawn(process.execPath, ['-e', root], { stdio: ['ignore', 'pipe', 'ignore'], detached: true, windowsHide: true });
   roots.push(r);
   const line = await new Promise<string>((resolve) => r.stdout!.once('data', (d) => resolve(String(d))));
@@ -109,11 +101,6 @@ async function tree(orphan: boolean): Promise<{ root: number; child: number; gra
 }
 
 describe('reapStarted — stops what the runner started', () => {
-  // On Windows a snapshot is a PowerShell process. The first PowerShell a CI
-  // job starts loads .NET from a cold disk: 3 to 10 seconds on an idle
-  // runner, and past the snapshot's 30-second limit under the suite's load.
-  // A warm one takes about 0.3 seconds. That start is the machine's, not
-  // reaping's: take one snapshot here, untimed, so the cases time their own.
   beforeAll(() => {
     if (process.platform !== 'win32') return;
     try {
@@ -123,14 +110,11 @@ describe('reapStarted — stops what the runner started', () => {
         timeout: 120_000,
       });
     } catch {
-      // The cases below say so, if a snapshot really cannot be taken.
     }
   }, 130_000);
 
   it('stops the child and the grandchild, and leaves the root alive', async () => {
     const t = await tree(false);
-    // tree() has already received the child's grandchild PID. Its OS process
-    // exists before spawn returns: one snapshot, not repeated provider polls.
     expect(startedBy(t.root, listProcesses())).toContain(t.grandchild);
 
     const n = await reapStarted(t.root, 500);

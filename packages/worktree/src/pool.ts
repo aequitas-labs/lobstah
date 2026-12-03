@@ -33,60 +33,22 @@ import { fetchShared, gitShared, oneAtATime, onlyScratch, runSetup, tryGit } fro
 
 const run = promisify(execFile);
 
-/**
- * What a pool reset keeps of the untracked files in a worktree: the
- * dependency installs and build caches that make the worktree warm, and the
- * local env files a repo's setup provisions. Gitignore-style patterns, as
- * `git clean -e` reads them; one without a slash matches at any depth.
- * `[repos.<key>].poolKeep` adds to it.
- *
- * Decided from how repos are set up today: `setup` is a dependency install
- * (`pnpm install` for every configured repo), whose output lives in
- * `node_modules/` at every package; builds cache in `.turbo/`, `.next/cache/`
- * and `*.tsbuildinfo`; and local env files are `.env*` (homebase keeps
- * `.env.local`, `.env.*.local` and `apps/web/.env*`). The other entries are
- * the same kinds of directory for the lockfiles lobstah already knows
- * (LOCKFILES): Python, Rust, Ruby, CocoaPods, Gradle, SwiftPM.
- */
+const DEPENDENCY_INSTALLS = ['node_modules/', '.pnpm-store/', '.venv/', 'vendor/bundle/', 'Pods/'];
+const BUILD_CACHES = ['.turbo/', '.next/cache/', '.nx/cache/', '.cache/', '*.tsbuildinfo', 'target/', '.gradle/', '.build/'];
+const LOCAL_ENV_FILES_SETUP_PROVISIONS = ['.env*', '.dev.vars'];
+
 export const DEFAULT_POOL_KEEP: readonly string[] = [
-  // dependencies
-  'node_modules/',
-  '.pnpm-store/',
-  '.venv/',
-  'vendor/bundle/',
-  'Pods/',
-  // build caches
-  '.turbo/',
-  '.next/cache/',
-  '.nx/cache/',
-  '.cache/',
-  '*.tsbuildinfo',
-  'target/',
-  '.gradle/',
-  '.build/',
-  // local env files
-  '.env*',
-  '.dev.vars',
+  ...DEPENDENCY_INSTALLS,
+  ...BUILD_CACHES,
+  ...LOCAL_ENV_FILES_SETUP_PROVISIONS,
 ];
 
-/**
- * Env files a reset always removes, even when a keep pattern matches: a
- * production env file is never left behind in a worktree a new dispatch
- * gets. A git pathspec: any `.env*` file whose name contains `prod`.
- */
 export const PRODUCTION_ENV_PATHSPEC = ':(glob,icase)**/.env*prod*';
 
-/** The keep list for a repo: the defaults, then the repo's own `poolKeep`. */
 export function poolKeep(repo: Pick<RepoConfig, 'poolKeep'>): string[] {
   return [...new Set([...DEFAULT_POOL_KEEP, ...(repo.poolKeep ?? [])])];
 }
 
-/**
- * Why a pool worktree must not be reset, or undefined when it is safe: it
- * has uncommitted changes (tracked edits, or untracked files git does not
- * ignore, outside the repo's `scratch` paths), or commits on no remote
- * branch.
- */
 export async function poolUnsafe(repo: Pick<RepoConfig, 'scratch'>, dir: string): Promise<string | undefined> {
   const status = await tryGit(dir, 'status', '--porcelain');
   if (!status.ok) return `cannot read git status: ${status.err.split('\n')[0]}`;
@@ -103,7 +65,6 @@ export async function poolUnsafe(repo: Pick<RepoConfig, 'scratch'>, dir: string)
   return undefined;
 }
 
-/** Take a slot out of rotation and tell the helm, naming the worktree. */
 function takeOut(name: string, pool: PoolConfig, slot: number, reason: string, dispatch: string | undefined, notice = true): void {
   const label = poolSlotLabel(name, slot);
   writeSlotOut(name, slot, { reason, at: new Date().toISOString(), ...(dispatch ? { dispatch } : {}) });
@@ -118,8 +79,9 @@ function takeOut(name: string, pool: PoolConfig, slot: number, reason: string, d
   });
 }
 
-/** Whether a trap is anchored in `dir` (or below it). */
-function trapIn(dir: string): boolean {
+const DEFAULT_WARM_WAIT_MS = 60_000;
+
+function trapAnchoredIn(dir: string): boolean {
   const real = (p: string) => {
     try {
       return fs.realpathSync.native(p);
@@ -145,18 +107,9 @@ export interface ClaimPoolInput {
   repo: RepoConfig;
   id: string;
   lane: Lane;
-  /** How long to wait for a slot the warm-up holds for a moment. Default 60s. */
   warmWaitMs?: number;
 }
 
-/**
- * Claim a free worktree of the pool for dispatch `id`: take its lock, then
- * check it is safe to reset. One with uncommitted or unpushed work is taken
- * out of rotation (a helm notice names it) and the next slot is tried. A
- * slot this dispatch already holds (a restarted runner) is its own again.
- * Two dispatches racing for the last free slot: the lock lets one win; the
- * other gets `claimed: false`. The reset itself is `resetPoolWorktree`.
- */
 export async function claimPoolSlot(input: ClaimPoolInput): Promise<PoolClaim> {
   const { name, pool, repo, id, lane } = input;
   const refused: string[] = [];
@@ -167,14 +120,13 @@ export async function claimPoolSlot(input: ClaimPoolInput): Promise<PoolClaim> {
       return { claimed: true, dir, slot, label: poolSlotLabel(name, slot) };
     }
   }
-  const deadline = Date.now() + (input.warmWaitMs ?? 60_000);
+  const deadline = Date.now() + (input.warmWaitMs ?? DEFAULT_WARM_WAIT_MS);
   for (;;) {
     let warmHeld = false;
     for (let slot = 1; slot <= pool.size; slot++) {
       if (poolSlotView(name, slot).state !== 'free') continue;
       const dir = poolSlotPath(name, slot);
-      // A session that signed on as a trap here works in it: never reset it.
-      if (trapIn(dir)) continue;
+      if (trapAnchoredIn(dir)) continue;
       const held = acquireWorktreeLock(dir, id, lane);
       if (held) {
         if (held.kind === 'warm') warmHeld = true;
@@ -195,29 +147,17 @@ export async function claimPoolSlot(input: ClaimPoolInput): Promise<PoolClaim> {
   }
 }
 
-/**
- * Reset a claimed pool worktree for dispatch `id`: fetch the branch to
- * start from (trunk, or a repair's PR head), check out `lobstah/<id>` there,
- * remove untracked files except the keep list (and always remove production
- * env files), then run the repo's `setup` commands. The caller holds the
- * worktree's lock and has checked it is safe (`claimPoolSlot`).
- */
 export async function resetPoolWorktree(repo: RepoConfig, dir: string, id: string, fromRemoteBranch = repo.trunk): Promise<void> {
   await fetchShared(repo.path, 'origin', fromRemoteBranch);
-  // The branch ref lives in the shared repo: take turns with allocations.
   await oneAtATime(repo.path, async () => {
     await gitShared(dir, 'checkout', '--quiet', '--force', '--no-track', '-B', `lobstah/${id}`, `origin/${fromRemoteBranch}`);
   });
   const keep = poolKeep(repo);
   await run('git', ['clean', '-ffdxq', ...keep.flatMap((p) => ['-e', p])], { cwd: dir, env: process.env });
-  // Kept directories are skipped while looking for production env files.
-  const dirs = keep.filter((p) => p.endsWith('/'));
-  await run('git', ['clean', '-ffdxq', ...dirs.flatMap((p) => ['-e', p]), '--', PRODUCTION_ENV_PATHSPEC], { cwd: dir, env: process.env });
+  const keptDirsSkippedWhileFindingProductionEnv = keep.filter((p) => p.endsWith('/'));
+  await run('git', ['clean', '-ffdxq', ...keptDirsSkippedWhileFindingProductionEnv.flatMap((p) => ['-e', p]), '--', PRODUCTION_ENV_PATHSPEC], { cwd: dir, env: process.env });
   await runSetup(repo, dir);
 }
-
-// ---------------------------------------------------------------------------
-// Warm-up: make missing slots, check released ones, fetch.
 
 export interface WarmOptions {
   log?: (m: string) => void;
@@ -230,23 +170,12 @@ const WARM_ID = 'pool-warm';
 async function createSlot(repo: RepoConfig, dir: string): Promise<void> {
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   await oneAtATime(repo.path, async () => {
-    // A slot whose directory was deleted by hand leaves git's record behind.
     await tryGit(repo.path, 'worktree', 'prune');
     await gitShared(repo.path, 'worktree', 'add', '--detach', dir, `origin/${repo.trunk}`);
   });
   await runSetup(repo, dir);
 }
 
-/**
- * One warm-up pass over a pool. Fetches trunk for its repo; creates each
- * missing slot (a detached checkout of trunk, then setup) while the volume
- * has `[limits].minFreeGB` free; finishes a slot whose setup never
- * completed; and checks each slot whose dispatch has finished: one with
- * uncommitted or unpushed work leaves rotation (a helm notice), and one out
- * of rotation that is clean and pushed again comes back. A claimed slot is
- * never touched: the warm-up takes a slot's lock before it looks at it.
- * Returns false when another warm-up of the pool is running.
- */
 export async function warmPool(name: string, opts: WarmOptions = {}): Promise<boolean> {
   const log = opts.log ?? (() => {});
   const now = () => new Date(opts.now?.() ?? Date.now()).toISOString();
@@ -279,7 +208,6 @@ export async function warmPool(name: string, opts: WarmOptions = {}): Promise<bo
         try {
           free = need > 0 ? read(poolsRoot()) : Infinity;
         } catch {
-          // a failed read never blocks, as with the claim guard
         }
         if (free < need) {
           const error = `not created: ${formatGB(free)} free, needs ${formatGB(need)} ([limits].minFreeGB)`;
@@ -298,13 +226,12 @@ export async function warmPool(name: string, opts: WarmOptions = {}): Promise<bo
         }
         continue;
       }
-      // Claimed, or a trap works there: never disturbed.
-      if (trapIn(dir)) continue;
-      const held = acquireWorktreeLock(dir, WARM_ID, 'work', 'warm');
-      if (held) continue;
+      if (trapAnchoredIn(dir)) continue;
+      const claimedOrWarming = acquireWorktreeLock(dir, WARM_ID, 'work', 'warm');
+      if (claimedOrWarming) continue;
       try {
-        if (!meta.readyAt) {
-          // Created by an earlier warm-up that stopped before setup finished.
+        const earlierWarmUpStoppedBeforeSetupFinished = !meta.readyAt;
+        if (earlierWarmUpStoppedBeforeSetupFinished) {
           try {
             await runSetup(repo, dir);
             writeSlotMeta(name, slot, { readyAt: now() });

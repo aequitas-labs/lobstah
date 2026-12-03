@@ -15,7 +15,6 @@ export function GrantChip({ session, grants = [] }: { session?: string; grants?:
   const covered = activeSessionGrants(grants, now).filter((g) => g.session === session);
   if (!session || !covered.length) return null;
   const remaining = Math.ceil((Math.max(...covered.map((g) => Date.parse(g.expiresAt!))) - now) / 60_000);
-  // From a trap's modal, the chip leads to Grants and closes the modal on its way.
   const follow = (e: Event) => {
     e.stopPropagation();
     closeModal();
@@ -23,7 +22,6 @@ export function GrantChip({ session, grants = [] }: { session?: string; grants?:
   return html`<a class="badge grant-chip" href="#grants" onClick=${follow}>grant · ${remaining}m left</a>`;
 }
 
-/** How long a grant has left, in words. */
 export function grantExpiryText(expiresAt: string | undefined, now = Date.now()): string {
   if (!expiresAt) return 'Until revoked';
   const minutes = Math.ceil((Date.parse(expiresAt) - now) / 60_000);
@@ -31,19 +29,16 @@ export function grantExpiryText(expiresAt: string | undefined, now = Date.now())
   return minutes < 120 ? `Expires in ${minutes} min` : `Expires in ${Math.round(minutes / 60)} h`;
 }
 
-/** Who a grant covers, in words. */
 function grantScopeText(grant: Grant): string {
   if (grant.trap) return `${TRAP_MARK} ${grant.trap}`;
   if (grant.mode === 'intent') return `Every trap in ${grant.repo}`;
   return 'Every trap';
 }
 
-/** Who a grant covers, as its card shows it: the repo with its icon. */
 function grantScope(grant: Grant): Children {
   return grant.mode === 'intent' && !grant.trap ? ['Every trap in ', RepoName(grant.repo ?? '')] : grantScopeText(grant);
 }
 
-/** What a grant covers, as its card leads with it. */
 function grantLead(grant: Grant): string {
   if (grant.intent) return grant.intent.text;
   if (grant.tools) return grant.tools;
@@ -51,10 +46,8 @@ function grantLead(grant: Grant): string {
   return grant.match === 'prefix' ? `${grant.command} …` : (grant.command ?? '');
 }
 
-/** A sentence's text with its first letter lowercased, to sit mid-line: "Expires in 9 min" as "expires in 9 min". */
 const midLine = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
 
-/** Revoke, at the right of a grant card's line 2: it never expands the card. */
 const revokeButton = (revoke: () => Promise<string | undefined>) =>
   html`<${Button} action=${(e: Event) => {
     e.stopPropagation();
@@ -63,11 +56,6 @@ const revokeButton = (revoke: () => Promise<string | undefined>) =>
 
 const usesText = (uses: number) => `${uses} ${uses === 1 ? 'use' : 'uses'}`;
 
-/**
- * One grant that isn't tied to a session: what it allows and `active` on a
- * green edge, then who it covers and how long it has left, with Revoke. A tap
- * shows its uses, harness, patterns, last use and id.
- */
 function StandingGrant({ grant, revoke }: { grant: Grant; revoke: () => Promise<string | undefined> }) {
   const patterns = grant.intent?.patterns ?? [];
   const context = `${grantScopeText(grant)} · ${midLine(grantExpiryText(grant.expiresAt))}`;
@@ -89,7 +77,6 @@ function StandingGrant({ grant, revoke }: { grant: Grant; revoke: () => Promise<
   />`;
 }
 
-/** A session's grant: its tools and `active` on a green edge, then its session and time left, with Revoke. A tap shows its uses, command, hosts and id. */
 function SessionGrant({ grant: g, revoke }: { grant: Grant; revoke: () => Promise<string | undefined> }) {
   const context = `Session ${g.session} · ${midLine(grantExpiryText(g.expiresAt))}`;
   return html`<${ExpandingCard}

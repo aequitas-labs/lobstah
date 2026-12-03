@@ -48,7 +48,6 @@ describe('stack detection and readiness', () => {
     upsertPr(row(3)); sync(); sync();
     expect(readyNotices()).toHaveLength(1);
     expect(unseenNotices(true)).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Stack updated · #3 added — stack ready to merge: acme\/web #1 → #2 → #3/) })]);
-    // A member that turns unready and back names the stack's range instead.
     upsertPr(row(2, { mergeStateStatus: 'DIRTY' })); sync(); upsertPr(row(2)); sync();
     expect(readyNotices()).toHaveLength(1);
     expect(unseenNotices(true)).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Stack updated · #1–#3 — stack ready/) })]);
@@ -79,7 +78,6 @@ describe('stack detection and readiness', () => {
   it('recognises a stack on any base branch, such as v12', () => {
     const numbers = (stacks: ReturnType<typeof derivePrStacks>) => stacks.map((s) => s.members.map((p) => p.number));
     expect(numbers(derivePrStacks([row(1, { baseRefName: 'v12' }), row(2), row(3)]))).toEqual([[1, 2, 3]]);
-    // v12's own open PR to main has several stacks on it: each roots its own chain.
     const v12 = row(10, { headRefName: 'v12', baseRefName: 'main' });
     const other = [row(20, { headRefName: 'c20', baseRefName: 'v12' }), row(21, { headRefName: 'c21', baseRefName: 'c20' })];
     expect(numbers(derivePrStacks([v12, row(1, { baseRefName: 'v12' }), row(2), ...other]))).toEqual([[1, 2], [20, 21]]);
@@ -90,7 +88,6 @@ describe('stack detection and readiness', () => {
     const stacks = derivePrStacks([v12, merged, row(1, { baseRefName: 'v12' }), row(2)]);
     expect(stacks.map((s) => s.members.map((p) => p.number))).toEqual([[1, 2]]);
     expect(stacks[0]!.text).toContain('acme/web #1 → #2');
-    // A closed attempt on a stack member's branch does not make it long-lived.
     const closed = row(7, { headRefName: 'b7', baseRefName: 'b1', state: 'CLOSED' });
     expect(derivePrStacks([row(1), closed, row(2), row(3)]).map((s) => s.members.map((p) => p.number))).toEqual([[1, 2, 3]]);
   });
@@ -157,14 +154,13 @@ describe('stack detection and readiness', () => {
       quiet: true, text: 'stack waiting: 0 of 2 ready: acme/web #1 → #2 — #1 ready, confirming for 10 more min; #2 conflicts',
     })]);
     expect(unseenNotices(true)).toEqual([]);
-    // #1 settles; the conflict still holds the stack: quiet, no wake.
     syncStackReadiness(cfg, time + 600_000);
     expect(readyNotices()).toEqual([expect.objectContaining({ quiet: true, text: 'stack waiting: 1 of 2 ready: acme/web #1 → #2 — #2 conflicts' })]);
     expect(unseenNotices(true)).toEqual([]);
   });
   it('bottom merges and retargets do not wake again for unchanged remaining heads', () => {
     [1, 2, 3].forEach((n) => upsertPr(row(n))); sync();
-    upsertPr(row(1, { state: 'MERGED' })); sync(); // before GitHub retarget
+    upsertPr(row(1, { state: 'MERGED' })); sync();
     upsertPr(row(2, { baseRefName: 'main' })); sync(); sync();
     expect(readyNotices()).toHaveLength(1);
     expect(derivePrStacks([row(1, { state: 'MERGED' }), row(2, { baseRefName: 'main' }), row(3)])[0]?.members.map((p) => p.number)).toEqual([2, 3]);
@@ -209,13 +205,11 @@ describe('stack detection and readiness', () => {
 });
 
 describe('PR and stack titles', () => {
-  /** A stored work dispatch, so a stack can take its name from the brief. */
   const dispatch = (id: string, brief: string, followUp?: string) => {
     const dir = path.join(laneDirs('work').done, id);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'descriptor.json'), JSON.stringify({ id, repo: 'web', brief, ...(followUp ? { followUp } : {}) }));
   };
-  /** An observation from a PR record, naming the dispatches behind it. */
   const owned = (n: number, title: string | undefined, ...dispatches: string[]) =>
     ({ ...row(n), ...(title ? { title } : {}), dispatches });
 

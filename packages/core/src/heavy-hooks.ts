@@ -4,14 +4,6 @@ import * as path from 'node:path';
 import { heavyDir } from './heavy.js';
 import { atomicRenameSync, uniqueTempPath } from './paths.js';
 
-/**
- * Pushes queue with no change to how they're run: a lobstah worktree's
- * `core.hooksPath` points at a small shim that takes a slot, then runs the
- * repo's real hook unchanged. Other hooks go straight through.
- *
- * Hooks that run on the receiving side are left out. `push-to-checkout` and
- * `proc-receive` change what git does just by existing.
- */
 const HOOK_NAMES = [
   'applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit', 'prepare-commit-msg', 'commit-msg',
   'post-commit', 'pre-rebase', 'post-checkout', 'post-merge', 'pre-push', 'pre-auto-gc', 'post-rewrite', 'sendemail-validate',
@@ -45,7 +37,6 @@ exec "$real" "$@"
 
 export const heavyHooksDir = (): string => path.join(heavyDir(), 'hooks');
 
-/** Write the shim and its one link per hook name. Rewrites only what changed. */
 export function ensureHeavyHooks(): string {
   const dir = heavyHooksDir();
   fs.mkdirSync(dir, { recursive: true });
@@ -54,7 +45,6 @@ export function ensureHeavyHooks(): string {
   try {
     current = fs.readFileSync(shim, 'utf8');
   } catch {
-    /* not written yet */
   }
   if (current !== SHIM) {
     const tmp = uniqueTempPath(shim);
@@ -72,37 +62,33 @@ export function ensureHeavyHooks(): string {
     try {
       fs.symlinkSync(SHIM_FILE, link);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err; // another worktree linked it first
+      const anotherWorktreeLinkedItFirst = (err as NodeJS.ErrnoException).code === 'EEXIST';
+      if (!anotherWorktreeLinkedItFirst) throw err;
     }
   }
   return dir;
 }
 
-/**
- * Point a linked worktree's hooks at the shim. The main checkout and a hooks
- * path someone set for this worktree are left alone. Never throws: a worktree
- * that can't be set up still works, its pushes just aren't queued.
- */
 export function applyHeavyHooks(worktree: string): boolean {
   if (process.platform === 'win32') return false;
   const git = (...args: string[]) =>
     execFileSync('git', ['-C', worktree, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).trim();
-  const read = (...args: string[]): string | undefined => {
+  const readUnlessUnset = (...args: string[]): string | undefined => {
     try {
       return git(...args) || undefined;
     } catch {
-      return undefined; // `git config` exits 1 for a key that isn't set
+      return undefined;
     }
   };
   try {
     if (git('rev-parse', '--absolute-git-dir') === path.resolve(worktree, git('rev-parse', '--git-common-dir'))) return false;
-    if (read('config', '--local', '--bool', 'extensions.worktreeConfig') !== 'true') {
-      // Git requires these to move before per-worktree config is turned on.
-      if (read('config', '--local', '--bool', 'core.bare') === 'true' || read('config', '--local', 'core.worktree')) return false;
+    if (readUnlessUnset('config', '--local', '--bool', 'extensions.worktreeConfig') !== 'true') {
+      const settingsGitMovesBeforeWorktreeConfig = readUnlessUnset('config', '--local', '--bool', 'core.bare') === 'true' || readUnlessUnset('config', '--local', 'core.worktree');
+      if (settingsGitMovesBeforeWorktreeConfig) return false;
       git('config', '--local', 'extensions.worktreeConfig', 'true');
     }
     const hooks = ensureHeavyHooks();
-    const current = read('config', '--worktree', 'core.hooksPath');
+    const current = readUnlessUnset('config', '--worktree', 'core.hooksPath');
     if (current === hooks) return true;
     if (current) return false;
     git('config', '--worktree', 'core.hooksPath', hooks);

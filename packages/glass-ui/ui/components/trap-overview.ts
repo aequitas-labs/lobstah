@@ -70,7 +70,6 @@ function trapBuoy(trap: GlassTrapView): Children {
   </div>`;
 }
 
-/** One linked buoy per active trap, with its current work and model available on hover, focus and touch. */
 export function TrapOverview({ traps }: { traps: GlassTrapView[] }): Children {
   return traps.length
     ? html`<div class="trap-overview" aria-label="Active traps">${traps.map(trapBuoy)}</div>`

@@ -10,35 +10,25 @@ import { readSessionWatcher } from './session-watcher.js';
 import { listTraps } from './soak.js';
 import type { TrapRegistration } from './soak.js';
 
-/** A process or trap that still has a harness session open. */
 export interface SessionHolder {
-  /** The process, when known. */
   pid?: number;
-  /** The tmux pane it runs in, when Claude recorded one. */
   pane?: string;
-  /** The trap registered or recorded on the session. */
   trap?: string;
-  /** Only a listener was found: the session's `soak --wait`, whose own session is still running. */
   listener?: boolean;
-  /** It holds the Codex thread's writer lock: any other Codex process on the thread shows "open in another app". */
   codexWriter?: boolean;
 }
 
-/** One running Claude process, from the file Claude keeps for it. */
 export interface ClaudeProcess {
   pid: number;
   sessionId: string;
   pane?: string;
-  /** Its Remote Control session, while connected. Claude clears it on disconnect. */
   bridgeSessionId?: string;
 }
 
 const claudeHomeDir = (): string => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 
-/** One `ps` for a whole scan (withProcessTable): a glass build asks once per trap, and each `ps` is a process spawn. */
 let processTable: { times?: Map<number, string> | undefined; read: boolean } | undefined;
 
-/** Run fn with one process table: every session lookup inside it shares a single `ps`. */
 export function withProcessTable<T>(fn: () => T): T {
   const outer = processTable;
   processTable = outer ?? { read: false };
@@ -49,7 +39,6 @@ export function withProcessTable<T>(fn: () => T): T {
   }
 }
 
-/** Every process's start time as Claude records it: `ps lstart`, in UTC, whatever the machine's zone. */
 function utcStartTimes(): Map<number, string> | undefined {
   if (!processTable) return readStartTimes();
   if (!processTable.read) {
@@ -81,12 +70,6 @@ function pidRunning(pid: number): boolean {
   }
 }
 
-/**
- * The running Claude processes on this machine, from the `sessions/<pid>.json`
- * file Claude keeps for each one, in any terminal or pane. A file can outlive
- * its process and a pid can be reused, so the start time must match.
- * Undefined when this Claude keeps no such files.
- */
 export function readClaudeProcesses(home = claudeHomeDir()): ClaudeProcess[] | undefined {
   const dir = path.join(home, 'sessions');
   let names: string[];
@@ -95,7 +78,6 @@ export function readClaudeProcesses(home = claudeHomeDir()): ClaudeProcess[] | u
   } catch {
     return undefined;
   }
-  // Windows records its start time in another form, so there the pid is all there is to go on.
   const times = process.platform === 'win32' ? undefined : utcStartTimes();
   const found: ClaudeProcess[] = [];
   for (const name of names) {
@@ -121,22 +103,15 @@ export function readClaudeProcesses(home = claudeHomeDir()): ClaudeProcess[] | u
   return found;
 }
 
-/** The live Claude processes with this session open. */
 export function claudeSessionProcesses(sessionId: string, home = claudeHomeDir()): ClaudeProcess[] {
   return (readClaudeProcesses(home) ?? []).filter((p) => p.sessionId === sessionId);
 }
 
-/** A process's live URL, as Claude builds it from its Remote Control session id. Not from a local id: those differ. */
 export function processRemoteLink(proc: Pick<ClaudeProcess, 'bridgeSessionId'>): string | undefined {
   const link = proc.bridgeSessionId ? `https://claude.ai/code/${proc.bridgeSessionId}` : undefined;
   return validRemoteLink(link) ? link : undefined;
 }
 
-/**
- * Everything that still has this session open: a Claude process in any
- * terminal, a process recorded at sign-on by any trap, a trap registered on
- * it, or its listener. A second process on the session would be a second writer.
- */
 export function sessionHolders(sessionId: string, opts: { claudeHome?: string; codexThread?: boolean } = {}): SessionHolder[] {
   const holders: SessionHolder[] = claudeSessionProcesses(sessionId, opts.claudeHome).map(({ pid, pane }) => ({ pid, ...(pane ? { pane } : {}) }));
   const addProcess = (pid: number, trap?: string) => {
@@ -152,41 +127,33 @@ export function sessionHolders(sessionId: string, opts: { claudeHome?: string; c
     const trap = reg.name ?? `wt:${reg.trapId}`;
     if (reg.harnessProcess && harnessProcessAlive(reg.harnessProcess)) addProcess(reg.harnessProcess.pid, trap);
     else if (!holders.some((h) => h.trap === trap)) {
-      // A trap with no process on record: the one process on its session is its own.
-      const unnamed = holders.filter((h) => h.pid !== undefined && !h.trap);
-      if (unnamed.length === 1) unnamed[0]!.trap = trap;
+      const processesWithoutTrap = holders.filter((h) => h.pid !== undefined && !h.trap);
+      const theSessionsOnlyProcessIsTheTraps = processesWithoutTrap.length === 1;
+      if (theSessionsOnlyProcessIsTheTraps) processesWithoutTrap[0]!.trap = trap;
       else holders.push({ trap });
     }
   }
   for (const entry of listRoster()) {
     if (entry.sessionId === sessionId && entry.harnessProcess && harnessProcessAlive(entry.harnessProcess)) addProcess(entry.harnessProcess.pid, entry.name);
   }
-  // A Codex process still writing the thread, from an earlier start lobstah lost track of.
   if (opts.codexThread) {
-    for (const pid of codexThreadHolders(sessionId)) {
-      addProcess(pid);
-      holders.find((h) => h.pid === pid)!.codexWriter = true;
+    for (const untrackedThreadWriter of codexThreadHolders(sessionId)) {
+      addProcess(untrackedThreadWriter);
+      holders.find((h) => h.pid === untrackedThreadWriter)!.codexWriter = true;
     }
   }
-  // A process found another way explains its own listener.
-  if (!holders.some((h) => h.pid !== undefined)) {
+  const listenerExplainedByItsProcess = holders.some((h) => h.pid !== undefined);
+  if (!listenerExplainedByItsProcess) {
     const watcher = readSessionWatcher(sessionId);
     if (watcher) holders.push({ pid: watcher.pid, listener: true, ...(watcher.trapId ? { trap: `wt:${watcher.trapId}` } : {}) });
   }
   return holders;
 }
 
-/** Codex's lock on one thread: the process holding it is the thread's one writer. */
 export function codexThreadLockFile(threadId: string, env: NodeJS.ProcessEnv = process.env): string {
   return path.join(env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'thread-writer-locks', `${threadId}.lock`);
 }
 
-/**
- * The processes holding a Codex thread's writer lock. Codex lets one process
- * write a thread; another that opens it shows "This conversation is open in
- * another app" and never takes a turn. Empty when no process holds it, or
- * when the lock can't be read (no lsof, or not macOS or Linux).
- */
 export function codexThreadHolders(threadId: string, env: NodeJS.ProcessEnv = process.env): number[] {
   const lock = codexThreadLockFile(threadId, env);
   if (process.platform === 'win32' || !fs.existsSync(lock)) return [];
@@ -194,23 +161,16 @@ export function codexThreadHolders(threadId: string, env: NodeJS.ProcessEnv = pr
     const out = execFileSync('lsof', ['-t', lock], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
     return out.split('\n').map((line) => Number(line.trim())).filter((pid) => Number.isInteger(pid) && pid > 0 && pidRunning(pid));
   } catch {
-    // lsof exits 1 when no process has the file open.
-    return [];
+    const noProcessHasTheLockOpen: number[] = [];
+    return noProcessHasTheLockOpen;
   }
 }
 
-/** The traps and roster records a session check reads; a caller looping over many traps reads them once. */
 export interface SessionClaimSources {
   traps?: readonly Pick<TrapRegistration, 'trapId' | 'name' | 'sessionId'>[];
   roster?: readonly Pick<RosterEntry, 'trapId' | 'name' | 'sessionId'>[];
 }
 
-/**
- * Why `trapId` must not resume this session: another trap is signed on with it,
- * or another roster record also claims it. Resuming would make a second writer,
- * or leave two traps sharing one history. Undefined when the session is this
- * trap's alone.
- */
 export function sessionClaimedElsewhere(sessionId: string, trapId: string, sources: SessionClaimSources = {}): string | undefined {
   const session = sessionId.slice(0, 8);
   const live = (sources.traps ?? listTraps()).find((reg) => reg.sessionId === sessionId && reg.trapId !== trapId);
@@ -220,7 +180,6 @@ export function sessionClaimedElsewhere(sessionId: string, trapId: string, sourc
   return undefined;
 }
 
-/** Which holders have the session open, and how to stop each. */
 export function sessionHolderText(sessionId: string, holders: SessionHolder[]): string {
   const held = holders.map((h) => {
     if (h.listener) return `listener pid ${h.pid}${h.trap ? ` (trap ${h.trap})` : ''}: stop it with \`lobstah soak stop-listener --session ${sessionId}\``;
@@ -234,10 +193,6 @@ export function sessionHolderText(sessionId: string, holders: SessionHolder[]): 
   return `session ${sessionId.slice(0, 8)} is still open, and a second process would be a second writer. Held by ${held.join('; ')}`;
 }
 
-/**
- * The trap a session belongs to in a repo: the one that last signed on with
- * it. Its re-soak restores that trap instead of minting another.
- */
 export function rosterTrapForSession(sessionId: string, repo?: string) {
   return listRoster()
     .filter((e) => e.sessionId === sessionId && (repo === undefined || e.repo === repo))

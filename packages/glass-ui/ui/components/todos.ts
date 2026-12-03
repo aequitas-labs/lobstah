@@ -10,15 +10,12 @@ import { RecheckAll } from './recheck-all.js';
 import { ITEM_ICON } from './icons.js';
 import { TodoSnooze, todoDueText } from './todo-snooze.js';
 import { SectionHead } from './section-head.js';
-/** A goal day starts at this local hour, as it does for goals and the done-today list. */
 const GOAL_DAY_START_HOUR = 4;
-/** Whether an instant falls in the current goal day, in the browser's zone. */
 function inGoalDay(at: string): boolean {
   const goalDay = (ms: number) => new Date(ms - GOAL_DAY_START_HOUR * 3600_000).toDateString();
   return goalDay(Date.parse(at)) === goalDay(Date.now());
 }
 
-/** What an open todo is waiting for, or what woke it. */
 function TodoChips({ todo }: { todo: TodoView }) {
   const overdue =
     todo.overdue &&
@@ -28,7 +25,6 @@ function TodoChips({ todo }: { todo: TodoView }) {
   return html`${overdue}${!todo.overdue && todo.dueAt && html` <span class="badge dim">due ${todoDueText(todo.dueAt)}</span>`}${todo.every && html` <span class="badge dim">every ${todo.every}</span>`}${todo.lastDoneAt && inGoalDay(todo.lastDoneAt) && html` <span class="badge ok">done today</span>`}${!todo.firedBy && todo.waitingOn && html` <span class="badge dim">waiting on ${todo.waitingOn}</span>`}${todo.snoozes && html` <span class="badge dim">snoozed ${todo.snoozes}×</span>`}${todo.stale && html` <span class="badge warn">stale</span>`}`;
 }
 
-/** Read-only work with Snooze available by its clock or a sideways phone swipe. */
 function TodoRow({ todo, preview, grounds }: { todo: TodoView; preview: boolean; grounds: boolean }): Children {
   const [snoozing, setSnoozing] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -104,12 +100,6 @@ function TodoRow({ todo, preview, grounds }: { todo: TodoView; preview: boolean;
   </li>`;
 }
 
-/**
- * Keep the server's order and read-only checklist. Every count is of open
- * todos: the Deck shows the first five open with More for the rest, and the
- * ones done today (listed until 04:00) stay out of it, as a quiet line on the
- * Deck and a closed Done today section on the page.
- */
 export function Todos({
   todos,
   note,

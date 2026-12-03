@@ -4,12 +4,6 @@ import { html, value } from './common.js';
 import logo from '../../../../docs/assets/favicon.png';
 import { Button } from '../../../../packages/glass-ui/ui/components/button.js';
 
-/**
- * Boat approval on /device: its own consent page, not the glass. It names the
- * boat and its code, says what the boat can and cannot do, and asks Approve or
- * Deny. The terminal that asked finishes on its own once approved.
- */
-
 type Device = { boatName?: string; previousBoatName?: string; requestedPermissions?: string[]; status?: string };
 type Step =
   | { kind: 'enter' }
@@ -19,11 +13,6 @@ type Step =
   | { kind: 'denied'; name: string }
   | { kind: 'unusable' };
 
-/**
- * The access a person can choose for a boat: what it asked for, or less. A
- * mirror boat is approved as it asked, or without its pet's view of every
- * boat, or denied.
- */
 export const ACCESS: Record<string, { label: string; permissions: string[] }> = {
   attention: { label: "Mirror, and see every boat's items", permissions: ['mirror', 'attention', 'read'] },
   mirror: { label: 'Mirror', permissions: ['mirror', 'read'] },
@@ -32,7 +21,6 @@ export const ACCESS: Record<string, { label: string; permissions: string[] }> = 
   none: { label: 'Work only', permissions: ['work'] },
 };
 
-/** A boat's access as the approval page names it ("Mirror", "Work and see"); the raw permissions when none matches. */
 export function accessLabel(permissions: readonly string[]): string {
   const same = (p: readonly string[]) => p.length === permissions.length && p.every((x) => permissions.includes(x));
   return Object.values(ACCESS).find((a) => same(a.permissions))?.label ?? permissions.join(' + ');
@@ -43,7 +31,6 @@ function choices(requested: string[]): string[] {
   return ['helm', 'read', 'none'].filter((c) => c === 'none' || requested.includes(c) || (c === 'read' && requested.includes('helm')));
 }
 
-/** What the chosen access lets the boat do, and what it doesn't. */
 function abilities(choice: string): { can: string[]; cannot: string[] } {
   if (choice === 'mirror' || choice === 'attention')
     return {
@@ -81,8 +68,6 @@ export function DeviceConsent({ signedOut }: { signedOut: (status: 401 | 403) =>
   const [error, setError] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
 
-  // Only a lost session signs out. The wharf refuses a code it won't take (used, expired, another
-  // account's) with a 4xx, 403 included: that code doesn't work, and the person is still signed in.
   const fail = (e: unknown, fallback: Step | undefined) => {
     if (e instanceof HttpError && e.status === 401) return signedOut(401);
     if (fallback) setStep(fallback);

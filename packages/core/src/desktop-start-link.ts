@@ -1,7 +1,5 @@
-/** A launch card points to a prefilled composer or a saved Claude Code session, never a terminal fallback. */
 export interface DesktopAppStart { profile: string; url: string }
 
-/** Keep custom app navigation limited to the documented Claude Code start and session links. */
 export function validDesktopStartLink(value: string): boolean {
   if (/^claude:\/\/claude\.ai\/[A-Za-z0-9_/-]+$/.test(value)) return true;
   try {
@@ -11,7 +9,6 @@ export function validDesktopStartLink(value: string): boolean {
   } catch { return false; }
 }
 
-/** Prefill only the sign-on instruction; the actual catch stays queued until the app session parks. */
 export function desktopStartLink(folder: string, prompt: string): string {
   const url = `claude://code/new?${new URLSearchParams({ q: prompt, folder })}`;
   if (!validDesktopStartLink(url)) throw new Error('invalid Claude Code start link');

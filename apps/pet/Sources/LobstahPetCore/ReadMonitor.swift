@@ -1,28 +1,18 @@
 import Foundation
 
-/// One line to the pet's standard output, which the LaunchAgent sends to
-/// `~/.lobstah/logs/pet.log`. Unbuffered: a log file is not a terminal, and
-/// a buffered line may never reach the disk.
 public func petLog(_ message: String) {
   let stamp = ISO8601DateFormatter().string(from: Date())
   FileHandle.standardOutput.write(Data("\(stamp) lobstah pet: \(message)\n".utf8))
 }
 
-/// What `lobstah doctor` reads: `~/.lobstah/pet/state.json`.
 public struct PetState: Codable, Equatable {
   public let pid: Int32
-  /// When the last read finished (ISO 8601).
   public let at: String
-  /// Whether the last read produced an attention list.
   public let ok: Bool
-  /// The command that worked, as typed after `lobstah`.
   public let command: String?
-  /// Why the last read failed.
   public let reason: String?
   public let consecutiveFailures: Int
-  /// Items walking after the last good read.
   public let items: Int?
-  /// When a read last worked (ISO 8601).
   public let lastOkAt: String?
 }
 
@@ -30,9 +20,6 @@ public func petStateFile(home: URL = lobstahHome()) -> URL {
   home.appendingPathComponent("pet").appendingPathComponent("state.json")
 }
 
-/// Tracks reads in a row. It logs one line when failures reach the
-/// threshold, one line when reads work again, and one line when the
-/// working command changes. It writes the state file after every read.
 public final class ReadMonitor {
   public let threshold: Int
   public private(set) var consecutiveFailures = 0

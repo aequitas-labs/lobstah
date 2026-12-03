@@ -9,7 +9,6 @@ import { heartbeatTrap, hasOpenCatch, readSessionClaim, readTrap, restoreTrapCat
 import { ageLabel } from './activity.js';
 import type { Lane, StatusEntry } from './types.js';
 
-/** A resumable question park retains the question verb and its attention card. */
 export interface QuestionPark {
   questionAt: string;
   parkedAt: string;
@@ -18,7 +17,6 @@ export interface QuestionPark {
 
 const parkFile = (id: string, lane: Lane): string => path.join(laneDirs(lane).state, `${id}.question-park.json`);
 
-/** Only the exact question that was parked owns this record; a newer report supersedes it. */
 export function questionPark(id: string, lane: Lane, entry = readStatusLog(id, lane).at(-1)): QuestionPark | undefined {
   if (!entry || (entry.verb !== 'needs-decision' && entry.verb !== 'blocked')) return undefined;
   try {
@@ -27,13 +25,11 @@ export function questionPark(id: string, lane: Lane, entry = readStatusLog(id, l
   } catch { return undefined; }
 }
 
-/** Whether the current unanswered question has reached its independent person-wait limit. */
 export function questionWaitExpired(id: string, lane: Lane, waitSecs: number, now = Date.now()): boolean {
   const entry = readStatusLog(id, lane).at(-1);
   return !!entry && personWaiting(id, lane, entry) && now - Date.parse(entry.at) >= waitSecs * 1000;
 }
 
-/** Park without replacing the question, failing the dispatch, or changing its resumable session. */
 export function parkQuestion(id: string, lane: Lane, waitSecs: number, now = Date.now()): QuestionPark | undefined {
   const entry = readStatusLog(id, lane).at(-1);
   if (!entry || !questionWaitExpired(id, lane, waitSecs, now)) return undefined;
@@ -48,7 +44,6 @@ export function parkQuestion(id: string, lane: Lane, waitSecs: number, now = Dat
   return parked;
 }
 
-/** Free a trap's claim after a person wait expires; a late answer reacquires it when the trap is free. */
 export function reconcileTrapQuestions(now = Date.now(), waitSecs = loadConfig().limits.questionWaitSecs ?? 86400): void {
   for (const lane of ['work', 'chore'] as Lane[]) for (const id of activeIds(lane)) {
     const claim = readSessionClaim(id, lane);
@@ -69,7 +64,6 @@ export function reconcileTrapQuestions(now = Date.now(), waitSecs = loadConfig()
   }
 }
 
-/** A parked question's visible note; the original question text remains available to the worker. */
 export function questionParkNote(id: string, lane: Lane, entry?: StatusEntry): string | undefined {
   const parked = questionPark(id, lane, entry);
   return parked ? [parked.note, entry?.note].filter(Boolean).join(' · ') : undefined;

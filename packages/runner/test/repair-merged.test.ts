@@ -6,8 +6,6 @@ import { claimNext, enqueue, ensureLayout, laneDirs, readStatusLog } from '@lobs
 import { main } from '../src/run.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
-// A repair re-checks its PR before it starts: a PR that merged or closed
-// while the repair waited has nothing to repair, and its branch may be gone.
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-repair-merged-'));

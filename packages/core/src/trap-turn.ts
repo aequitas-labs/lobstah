@@ -27,11 +27,11 @@ function working(reg: TrapRegistration): { dispatchId: string; report: string; n
   if (claim?.by !== `wt:${reg.trapId}`) return undefined;
   const log = readStatusLog(dispatchId, lane);
   const last = log.at(-1);
-  // The initial "claimed by" receipt is not a worker's progress report.
-  if (last?.verb !== 'working' || !last.reported) return undefined;
+  const workerReportedWorking = last?.verb === 'working' && last.reported;
+  if (!workerReportedWorking) return undefined;
   return { dispatchId, report: `${log.length}:${last.at}`, note: last.note ?? '(none)' };
 }
-const same = (state: TrapTurn | undefined, reg: TrapRegistration, w: { dispatchId: string; report: string }) =>
+const sameWorkingReport = (state: TrapTurn | undefined, reg: TrapRegistration, w: { dispatchId: string; report: string }) =>
   state?.sessionId === reg.sessionId && state.dispatchId === w.dispatchId && state.report === w.report;
 
 export function trapHasBackgroundWait(reg: TrapRegistration, now = Date.now()): boolean {
@@ -39,34 +39,32 @@ export function trapHasBackgroundWait(reg: TrapRegistration, now = Date.now()): 
   return watcher?.kind === 'trap' && watcher.trapId === reg.trapId;
 }
 
-/** One correction per progress report, not an infinite Stop/park renewal loop. */
 export function trapWorkingStop(reg: TrapRegistration, stopHookActive = false, now = Date.now()): { reason?: string } | undefined {
   const w = working(reg);
   if (!w) return undefined;
   const old = read(reg);
   const state: TrapTurn = { sessionId: reg.sessionId, dispatchId: w.dispatchId, report: w.report };
-  if (trapHasBackgroundWait(reg, now)) {
-    // A deliberately armed await, unlike the automatic Stop-hook park.
+  const deliberatelyArmedAwait = trapHasBackgroundWait(reg, now);
+  if (deliberatelyArmedAwait) {
     if (old?.idleSince) write(reg, state);
     return {};
   }
-  // Codex sets stop_hook_active after any park wake, before this guard has
-  // necessarily corrected the worker. Only our own marker proves a nudge.
-  if ((stopHookActive && reg.harness !== 'codex') || same(old, reg, w)) {
-    write(reg, { ...state, idleSince: same(old, reg, w) ? old?.idleSince ?? new Date(now).toISOString() : new Date(now).toISOString() });
+  const stopHookProvesNudge = stopHookActive && reg.harness !== 'codex';
+  const alreadyNudgedForThisReport = sameWorkingReport(old, reg, w);
+  if (stopHookProvesNudge || alreadyNudgedForThisReport) {
+    write(reg, { ...state, idleSince: alreadyNudgedForThisReport ?old?.idleSince ?? new Date(now).toISOString() : new Date(now).toISOString() });
     return {};
   }
   write(reg, state);
   return { reason: `You are about to go idle while dispatch ${w.dispatchId} still reports working. Report done, needs-decision (state the question and who must answer), blocked or paused first, or keep working. If you are waiting on an external await, report paused and name it. working means you are still executing and will report again. Never end a turn on working.` };
 }
 
-/** Tool activity clears idleness even when the normal activity beat is throttled. */
 export function resumeTrapTurn(reg: TrapRegistration, newUserTurn = false): void {
   if (reg.idleSince) heartbeatTrap(reg.trapId, { active: true });
   const state = read(reg);
   if (state?.sessionId === reg.sessionId && (state.idleSince || newUserTurn)) {
     delete state.idleSince;
-    if (newUserTurn) state.report = ''; // A new turn gets its own one-shot correction.
+    if (newUserTurn) state.report = '';
     write(reg, state);
   }
 }
@@ -75,6 +73,6 @@ export function idleWorkingTrap(reg: TrapRegistration, now = Date.now()): { sinc
   if (trapUsageLimit(reg)) return undefined;
   const w = working(reg);
   const state = read(reg);
-  if (!w || !same(state, reg, w) || !state?.idleSince || !Number.isFinite(Date.parse(state.idleSince)) || trapHasBackgroundWait(reg, now)) return undefined;
+  if (!w || !sameWorkingReport(state, reg, w) || !state?.idleSince || !Number.isFinite(Date.parse(state.idleSince)) || trapHasBackgroundWait(reg, now)) return undefined;
   return { since: state.idleSince, note: w.note };
 }

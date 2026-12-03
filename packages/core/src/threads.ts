@@ -68,6 +68,11 @@ function update(id: string, change: (item: HelmThread) => HelmThread): HelmThrea
 function open(item: HelmThread): void {
   if (item.state === 'resolved') throw new ThreadError('Reopen this conversation before adding to it', 409);
 }
+const DEFAULT_UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+const UNANSWERED_REMINDER_MS = 15 * 60_000;
+const refuseFullRoundBeforeWritingFiles = (item: HelmThread, text: string, at: string): void => {
+  sayInThread(item, text, [], at);
+};
 const nextAt = (item: HelmThread, now: Date) => new Date(Math.max(now.getTime(), Date.parse(item.updatedAt) + 1)).toISOString();
 function message(text: unknown, files: readonly DecisionUpload[]): string {
   if ((text === undefined || text === '') && files.length) return '';
@@ -98,30 +103,21 @@ function aboutTitle(about: string | undefined): string | undefined {
   try { return lane ? dispatchThreadTitle(storedDescriptor(id, lane)?.brief) : undefined; }
   catch { return undefined; }
 }
-/**
- * Start a conversation. `id` is the glass's submission id: the page opens the
- * conversation under it before the helm's files are written. A second start
- * under an id that exists is refused.
- */
 export function startThread(input: { grounds: string; text: unknown; uploads?: DecisionUpload[]; maxBytes?: number; about?: string; via?: ThreadVia; title?: string; relay?: ThreadRelay; now?: Date; id?: string }): HelmThread {
   const text = message(input.text, input.uploads ?? []), id = input.id ?? randomUUID(), at = (input.now ?? new Date()).toISOString();
   groundDir(input.grounds);
   if (input.id !== undefined && (!THREAD_ID.test(input.id) || readThread(input.id))) throw new ThreadError('This conversation already exists', 409);
   if (input.about !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(input.about)) throw new ThreadError('Choose a valid dispatch');
   const title = input.title ? threadWords(input.title, 'a title', 200) : (aboutTitle(input.about) ?? (text.split('\n')[0] || input.uploads?.[0]?.name || 'Attachment').slice(0, 200));
-  const attachments = uploads(id, input.grounds, input.uploads ?? [], input.maxBytes ?? 10 * 1024 * 1024);
+  const attachments = uploads(id, input.grounds, input.uploads ?? [], input.maxBytes ?? DEFAULT_UPLOAD_MAX_BYTES);
   const item: HelmThread = { id, grounds: input.grounds, title, text, attachments,
     kind: input.via === 'chat' ? 'thread' : 'untriaged', state: 'open', notes: { decided: [], open: [] },
     rounds: [{ at, entries: [{ by: 'person', via: input.via ?? 'glass', text, attachments, at, ...(input.id ? { submission: input.id } : {}) }] }],
     createdAt: at, updatedAt: at, lastPersonAt: at, ...(input.about ? { about: input.about } : {}), ...(input.relay ? { relay: input.relay } : {}) };
   save(item);
-  if (input.via !== 'chat') remindThreads(input.grounds, 900_000, Date.parse(at));
+  if (input.via !== 'chat') remindThreads(input.grounds, UNANSWERED_REMINDER_MS, Date.parse(at));
   return item;
 }
-/**
- * Add the person's message. With `submission` (the glass's submission id), a
- * message that conversation already holds is not added again.
- */
 export function postThread(id: string, input: { text: unknown; uploads?: DecisionUpload[]; maxBytes?: number; via?: ThreadVia; source?: string; now?: Date; submission?: string }): HelmThread {
   const text = message(input.text, input.uploads ?? []);
   const item = update(id, (item) => {
@@ -129,40 +125,28 @@ export function postThread(id: string, input: { text: unknown; uploads?: Decisio
     open(item);
     const at = nextAt(item, input.now ?? new Date());
     if (item.rounds.length >= THREAD_MESSAGES_MAX) throw new ThreadError('This conversation needs a report or plan before more messages', 409);
-    const attachments = uploads(id, item.grounds, input.uploads ?? [], input.maxBytes ?? 10 * 1024 * 1024);
+    const attachments = uploads(id, item.grounds, input.uploads ?? [], input.maxBytes ?? DEFAULT_UPLOAD_MAX_BYTES);
     const relay = item.relay && input.source ? { relay: { ...item.relay, sources: [...item.relay.sources, input.source].slice(-THREAD_MESSAGES_MAX) } } : {};
     const entry: ThreadEntry = { by: 'person', via: input.via ?? 'glass', text, attachments, at, ...(input.submission ? { submission: input.submission } : {}) };
     return { ...item, ...relay, state: 'open', rounds: [...item.rounds, { at, entries: [entry] }], updatedAt: at, lastPersonAt: at, notifiedAt: undefined };
   });
-  if (input.via !== 'chat') remindThreads(item.grounds, 900_000, Date.parse(item.lastPersonAt));
+  if (input.via !== 'chat') remindThreads(item.grounds, UNANSWERED_REMINDER_MS, Date.parse(item.lastPersonAt));
   return item;
 }
-/** Whether a message from this glass submission is already in the conversation. */
 export function threadHoldsSubmission(item: HelmThread, submission: string): boolean {
   return item.rounds.some((round) => round.entries.some((entry) => 'by' in entry && entry.by === 'person' && entry.submission === submission));
 }
-/** The helm's own words in the conversation, after whatever the person said last. */
 export function sayThread(id: string, input: { text: unknown; uploads?: DecisionUpload[]; maxBytes?: number; now?: Date }): HelmThread {
   const text = message(input.text, input.uploads ?? []);
   return update(id, (item) => {
     open(item);
     const at = nextAt(item, input.now ?? new Date());
-    sayInThread(item, text, [], at); // refuse a full round before writing any file
-    return sayInThread(item, text, uploads(id, item.grounds, input.uploads ?? [], input.maxBytes ?? 10 * 1024 * 1024), at);
+    refuseFullRoundBeforeWritingFiles(item, text, at);
+    return sayInThread(item, text, uploads(id, item.grounds, input.uploads ?? [], input.maxBytes ?? DEFAULT_UPLOAD_MAX_BYTES), at);
   });
 }
-/**
- * Triage, notes and resolving update a glass thread quietly. A thread relayed
- * from Slack still records them as responses: the mirror sends each new
- * response back to the Slack thread, and the person there sees nothing else.
- */
 const relayResponse = (item: HelmThread, at: string, text: string): HelmThread => item.relay ? recordThreadResponse(item, at, text) : item;
 export const triageThread = (id: string, kind: unknown, now = new Date()) => update(id, (item) => { const at = nextAt(item, now); return relayResponse(classifyThread(item, kind, at), at, kind === 'thread' ? 'Discussion started' : 'Bait received'); });
-/**
- * A `kind:ref` link as the entry it adds: `dispatched:`, `report:`, `planned:`
- * or `pr:` adds a link entry; `decision:<key>` adds an existing card. The card
- * must exist and belong to no other conversation.
- */
 function threadLinkEntry(link: string, text: string | undefined, at: string, thread: string): ThreadEntry {
   const split = link.indexOf(':'), kind = link.slice(0, split), ref = link.slice(split + 1);
   if (kind === 'decision') {
@@ -176,11 +160,9 @@ function threadLinkEntry(link: string, text: string | undefined, at: string, thr
   return { link: kind as ThreadLinkKind, ref, text: threadWords(text ?? ref, 'a link note', 1000), at };
 }
 const hasCard = (item: HelmThread, key: string) => item.rounds.some((round) => round.entries.some((entry) => 'card' in entry && entry.card === key));
-/** Add link entries; a card already in the conversation is not added twice. */
 function addLinks(item: HelmThread, entries: readonly ThreadEntry[]): HelmThread {
   return entries.reduce((next, entry) => ('card' in entry && hasCard(next, entry.card) ? next : appendThreadEntry(next, entry)), item);
 }
-/** Record the conversation on each card a link added, so its modal shows the notes and a replacement stays here. */
 function claimCards(id: string, entries: readonly ThreadEntry[]): void {
   for (const entry of entries) if ('card' in entry) setDecisionThread(entry.card, id);
 }
@@ -200,18 +182,11 @@ export function noteThread(id: string, notes: { decided?: string[]; open?: strin
     const { rounds } = addLinks(item, added);
     const said = newCard ? THREAD_CARD_READY : entry && 'text' in entry ? entry.text : THREAD_NOTES_UPDATED;
     const next: HelmThread = { ...item, rounds, ...(noted ? { notesAt: at } : {}), notes: { decided: notes.decided === undefined ? item.notes.decided : lines(notes.decided), open: notes.open === undefined ? item.notes.open : lines(notes.open) }, updatedAt: at, lastHelmAt: at };
-    // A new card is a reply the person reads, as man ask --thread records it; other links update the thread quietly.
     return newCard ? recordThreadResponse(next, at, said) : relayResponse(next, at, said);
   });
   claimCards(id, added);
   return item;
 }
-/**
- * A conversation the helm opens to collect a discussion that spans cards,
- * dispatches or chat sessions. Its `detail` is the helm's first message, such
- * as a summary of the chat so far; without one, the title is the response.
- * It is unread for the person until shown, and nothing waits on the helm.
- */
 export function startHelmThread(input: { grounds: string; title: unknown; detail?: unknown; links?: readonly string[]; now?: Date }): HelmThread {
   groundDir(input.grounds);
   const id = randomUUID(), at = (input.now ?? new Date()).toISOString();
@@ -226,11 +201,9 @@ export function startHelmThread(input: { grounds: string; title: unknown; detail
   claimCards(id, links);
   return item;
 }
-/** Link a dispatch to a conversation, named for its brief. Quiet: the person reads the dispatch's own state. */
 export function linkThreadDispatch(id: string, dispatch: string, brief: string | undefined, now = new Date()): HelmThread {
   return noteThread(id, { link: `dispatched:${dispatch}`, text: dispatchThreadTitle(brief) ?? dispatch }, now);
 }
-/** Refuse a link before the work it names starts: the conversation must be open or tracking, on these grounds. */
 export function checkThreadForLink(id: string, grounds: string): HelmThread {
   const item = readThread(id);
   if (!item) throw new ThreadError('Conversation not found', 404);
@@ -247,7 +220,6 @@ export function linkThreadCard(id: string, key: string, now = new Date()): HelmT
     return recordThreadResponse({ ...item, rounds, updatedAt: at, lastHelmAt: at }, at, THREAD_CARD_READY);
   });
 }
-/** Replace every currently failed dispatch, retaining its history and linking the replacement. */
 function supersedeFailedDispatches(item: HelmThread, replacement: string, at: string): { thread: HelmThread; entry: ThreadEntry } {
   const failed = threadTrackedItems(item).filter((tracked) => tracked.kind === 'dispatch' && tracked.status === 'failed');
   if (!failed.length) throw new ThreadError('This conversation has no failed dispatch to replace');
@@ -259,14 +231,12 @@ function supersedeFailedDispatches(item: HelmThread, replacement: string, at: st
     if (!laneOf(dispatch)) throw new ThreadError('Replacement dispatch not found', 404);
   }
   const links: ThreadEntry[] = [entry];
-  // An earlier dispatched outcome is still history when the new outcome replaces it.
   if (item.outcome?.kind === 'dispatched' && item.outcome.ref && !item.rounds.some((round) => round.entries.some((linked) => 'link' in linked && linked.link === 'dispatched' && linked.ref.replace(/^(work|chore):/, '') === item.outcome!.ref))) {
     links.unshift({ link: 'dispatched', ref: item.outcome.ref, text: item.outcome.note, at });
   }
   return { thread: { ...addLinks(item, links), supersessions: [...(item.supersessions ?? []), ...failed.map((tracked) => ({ dispatch: tracked.ref, replacement, at }))] }, entry };
 }
 
-/** Resolving tracks unfinished work; an explicit replacement supersedes failed dispatches and is tracked itself. */
 export function resolveThread(id: string, outcome: unknown, note: unknown, now = new Date(), supersededBy?: string): HelmThread {
   let replacement: ThreadEntry | undefined;
   const resolved = update(id, (item) => {
@@ -279,7 +249,6 @@ export function resolveThread(id: string, outcome: unknown, note: unknown, now =
   if (replacement) claimCards(id, [replacement]);
   return resolved;
 }
-/** Tracking threads close when their work finishes and return to the person when it stalls. Only the helm wait runs this. */
 export function trackThreads(grounds?: string, now = Date.now()): HelmThread[] {
   const changed: HelmThread[] = [];
   for (const item of listThreads(grounds)) {
@@ -294,7 +263,7 @@ export function reopenThread(id: string, now = new Date()): HelmThread {
     const at = nextAt(item, now);
     return { ...item, state: 'open', outcome: undefined, updatedAt: at, lastPersonAt: at, lastHelmAt: undefined, notifiedAt: undefined };
   });
-  remindThreads(item.grounds, 900_000, now.getTime());
+  remindThreads(item.grounds, UNANSWERED_REMINDER_MS, now.getTime());
   return item;
 }
 export function threadView(item: HelmThread, person = THREAD_PERSON): ThreadView {
@@ -320,7 +289,7 @@ export function threadSummaries(grounds?: string, now = Date.now()): ThreadSumma
     cards: threadCards(item).filter((card) => card.standing).map((card) => card.key),
     waitingForHelm: item.state === 'open' && (!item.lastHelmAt || newestPersonAt(item) > item.lastHelmAt), ...(item.outcome ? { outcome: item.outcome } : {}), ...(item.startedBy ? { startedBy: item.startedBy } : {}) }));
 }
-export function remindThreads(grounds?: string, remindMs = 900_000, now = Date.now()): void {
+export function remindThreads(grounds?: string, remindMs = UNANSWERED_REMINDER_MS, now = Date.now()): void {
   for (const item of listThreads(grounds)) {
     const personAt = newestPersonAt(item);
     if (item.state !== 'open' || (item.lastHelmAt && personAt <= item.lastHelmAt)) continue;
@@ -347,16 +316,13 @@ export function resolveThreadFile(id: string, name: string): string | undefined 
   catch { return undefined; }
 }
 
-/** The conversation a wharf's Slack request opened on this boat, if any. */
 export function relayedThread(wharf: string, request: string): HelmThread | undefined {
   return listThreads().find((item) => item.relay?.wharf === wharf && item.relay.request === request);
 }
-/** Record what the wharf has heard of a relayed conversation. It changes nothing a person or the helm sees. */
 export function markThreadRelay(id: string, change: Pick<ThreadRelay, 'told' | 'sentSeq'>): HelmThread {
   return update(id, (item) => (item.relay ? { ...item, relay: { ...item.relay, ...change } } : item));
 }
 
-/** A through cursor never acknowledges a response newer than the one displayed. */
 export function markThreadResponsesSeen(id: string, through: unknown, person = THREAD_PERSON): HelmThread {
   return update(id, item => acknowledgeThreadResponse(item, person, through));
 }

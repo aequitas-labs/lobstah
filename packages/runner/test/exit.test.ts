@@ -48,24 +48,14 @@ function config(limits: string): void {
 }
 
 interface FakeOpts {
-  /** What the worker does in its one turn, before the turn ends. */
   turn?: (id: string) => void;
-  /** Close the stream when the session is ended (a harness that exits normally). */
   closeOnEnd?: boolean;
-  /** Close the stream when killed. A real harness may not. */
   closeOnKill?: boolean;
-  /** Resolve `done` with this error when the stream closes. */
   error?: string;
-  /** Never emit turn-end: the turn runs until something stops it. */
   endlessTurn?: boolean;
-  /** Report before `start` returns, so no clock tick can come first. */
   reportAtStart?: (id: string) => void;
 }
 
-/**
- * A harness stand-in with one turn. Its stream closes only as configured:
- * the default never closes after `end()`, like the harness on 2026-09-29.
- */
 function fakeHarness(o: FakeOpts = {}) {
   const calls = { end: 0, kill: 0 };
   let run: AdapterRun | undefined;
@@ -109,7 +99,6 @@ function deps(adapter: Adapter, reaps: { n: number }): Partial<RunnerDeps> {
   return {
     loadAdapter: () => adapter,
     allocate: async (_repo, id) => {
-      // A git dir, so the runner takes a real worktree lock.
       fs.mkdirSync(path.join(worktreePath(id), '.git'), { recursive: true });
       return worktreePath(id);
     },
@@ -146,7 +135,6 @@ describe('a runner exits after done', () => {
     expect(verbs('e1').filter((v) => v === 'failed')).toEqual([]);
     const stopped = readEvidence('e1', 'work').harnessStopped;
     expect(stopped?.reason).toBe('exit-grace');
-    // The active record is completed and the worktree lock released on the kill path.
     expect(fs.existsSync(path.join(laneDirs('work').active, 'e1'))).toBe(false);
     expect(fs.existsSync(path.join(laneDirs('work').done, 'e1'))).toBe(true);
     expect(readWorktreeLock(worktreePath('e1'))).toBeUndefined();
@@ -162,13 +150,11 @@ describe('a runner exits after done', () => {
     expect(h.calls.kill).toBe(0);
     expect(verbs('e2').at(-1)).toBe('done');
     expect(readEvidence('e2', 'work').harnessStopped).toBeUndefined();
-    // Leftover work is still stopped on the way out.
     expect(reaps.n).toBe(1);
     expect(readWorktreeLock(worktreePath('e2'))).toBeUndefined();
   });
 
   it('the wall clock does not turn done into failed', async () => {
-    // The clock would expire long before the grace ends; done stops it.
     config('wallClockSecs = 0.1\nmaxWallClockSecs = 0.1\nexitGraceSecs = 1');
     const h = fakeHarness({ reportAtStart: reportDone });
     await runDispatch('e3', deps(h.adapter, { n: 0 }));
@@ -195,7 +181,6 @@ describe('a runner exits after done', () => {
     expect(last?.verb).toBe('failed');
     expect(last?.note).toMatch(/^budget: out of time/);
     expect(h.calls.kill).toBe(1);
-    // Nothing is reaped for a run that did not finish.
     expect(reaps.n).toBe(0);
     expect(readWorktreeLock(worktreePath('e5'))).toBeUndefined();
   });

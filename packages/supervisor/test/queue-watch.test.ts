@@ -21,9 +21,6 @@ describe('watchQueues', () => {
   it('fires on a queue write so an enqueue triggers a tick without waiting the interval', async () => {
     let fired = 0;
     const close = watchQueues(() => fired++);
-    // fs.watch backends (fsevents especially) can miss writes that land
-    // before the watcher fully arms — production covers that with the
-    // interval tick; here, keep writing until an event registers.
     const deadline = Date.now() + 4000;
     let n = 0;
     while (fired === 0 && Date.now() < deadline) {

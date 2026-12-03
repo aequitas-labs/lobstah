@@ -51,7 +51,6 @@ describe('watchLoop', () => {
     const pr = '22222222-2222-4222-8222-222222222222';
     makeOwnerDispatch(pr);
     appendStatus(pr, 'work', 'done', 'PR sent');
-    // The daemon's PR poller writes a PR watch's events; the watch loop delivers them.
     addWatch('pr:acme/web#9', 'echo {}', { owner: `dispatch:${pr}`, brief: 'Fix {key}: {summaries}' });
     appendWatchEvents('pr:acme/web#9', [{ seq: 1, summary: 'review: CHANGES_REQUESTED', at: new Date().toISOString() }]);
     const other = '33333333-3333-4333-8333-333333333333';
@@ -88,24 +87,21 @@ describe('watchLoop', () => {
     const first = queuedDescriptors();
     expect(first).toHaveLength(1);
 
-    // More events arrive while the continuation is queued (non-terminal).
     fs.appendFileSync(
       path.join(dir, 'watches', 'ume-def.events'),
       `${JSON.stringify({ seq: 2, summary: 'round 2', at: new Date().toISOString() })}\n`,
     );
-    // Force the watch due again with a quiet check.
     addWatch(w.key, 'echo {}', { owner: `dispatch:${owner}` });
     await watchLoop(45, () => {});
-    expect(queuedDescriptors()).toHaveLength(1); // still just the first
+    expect(queuedDescriptors()).toHaveLength(1);
 
-    // Continuation finishes → next sweep forks the buffered round from it.
     const contId = first[0]!.id;
     appendStatus(contId, 'work', 'done', 'round 1 handled');
     await watchLoop(45, () => {});
     const after = queuedDescriptors();
     expect(after).toHaveLength(2);
     const second = after.find((d) => d.id !== contId && d.followUp !== undefined && d.brief.includes('round 2'));
-    expect(second?.followUp).toBe(contId); // forks the LATEST session in the chain
+    expect(second?.followUp).toBe(contId);
   });
 
   it('man-owned events fire the notify hook and never enqueue anything', async () => {
@@ -116,7 +112,7 @@ describe('watchLoop', () => {
     expect(pings).toHaveLength(1);
     expect(pings[0]!.verb).toBe('watch');
     expect(pings[0]!.note).toBe('verdict: approved');
-    expect(listWatches()).toHaveLength(1); // stays standing for man wait to consume
+    expect(listWatches()).toHaveLength(1);
   });
 
   it('addresses the continuation to the live trap claiming the chain', async () => {
@@ -185,12 +181,10 @@ describe('watchLoop', () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]!.text).toContain(held[0]!);
 
-    // Held watches stay held across cycles: nothing more forks, no second notice.
     await watchLoop(45, () => {});
     expect(queuedDescriptors()).toHaveLength(3);
     expect(listNotices(50).filter((n) => n.kind === 'watch-held')).toHaveLength(1);
 
-    // Release lets them fork on the next cycle.
     expect(releaseHeldWatches().sort()).toEqual(held);
     await watchLoop(45, () => {});
     expect(queuedDescriptors()).toHaveLength(5);
@@ -210,7 +204,6 @@ describe('watchLoop', () => {
   });
 });
 
-// A `#!/bin/sh` gh stub: POSIX only.
 describe.skipIf(process.platform === 'win32')('watchLoop failure logging', () => {
   it("logs the check's own reason with the watch key and exit code, then backs off", async () => {
     const bin = path.join(dir, 'bin');
@@ -226,7 +219,6 @@ describe.skipIf(process.platform === 'win32')('watchLoop failure logging', () =>
     expect(lines).toEqual([
       'pr:owner/repo#12 check failed: Resource not accessible by integration (repository.pullRequest.statusCheckRollup) (exit 1) — grant the GitHub App `Checks: read` (or use a token with the `repo` scope); see docs/github.md',
     ]);
-    // Backed off: the next cycle, one cadence later, does not re-run the check.
     const w = readWatch('pr:owner/repo#12')!;
     w.lastCheckedAt = new Date(Date.now() - 50_000).toISOString();
     fs.writeFileSync(path.join(dir, 'watches', 'pr-owner-repo-12.json'), JSON.stringify(w));

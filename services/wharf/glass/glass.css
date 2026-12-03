@@ -1,5 +1,3 @@
-/* Native buttons keep the existing glass card typography, not UA defaults. */
-/* Auth always uses the glass dark palette, including on light system themes. */
 body:has(.auth-shell) {
   color-scheme: dark;
   --bg: #0e1116;
@@ -181,7 +179,6 @@ body:has(.auth-shell) {
 #auth-title:focus {
   outline: none;
 }
-/* Boat approval: one card, centered, in the sign-in palette. */
 .auth-consent-main {
   grid-template-columns: minmax(0, 520px);
   justify-content: center;
@@ -193,7 +190,6 @@ body:has(.auth-shell) {
   line-height: 1.8;
   margin: 0 0 20px;
 }
-/* The code is the one thing to compare with the terminal: centered, large and spaced, in its own box. */
 .auth-consent-code {
   text-align: center;
 }
@@ -214,7 +210,6 @@ body:has(.auth-shell) {
   border: 1px solid currentColor;
   border-radius: 10px;
 }
-/* On the way to approve a boat, the sign-in card stands alone. */
 .auth-main.auth-device {
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
@@ -260,7 +255,6 @@ body:has(.auth-shell) {
   display: grid;
   gap: 12px;
 }
-/* The consent and pairing buttons are the glass's Button atom (lg), as wide as their card. */
 .auth-consent-primary,
 .auth-consent-secondary {
   width: 100%;

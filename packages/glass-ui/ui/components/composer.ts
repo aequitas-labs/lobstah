@@ -9,11 +9,10 @@ import { Button, buttonClass } from './button.js';
 
 const grow = (el: HTMLTextAreaElement) => {
   el.style.height = 'auto';
-  // scrollHeight leaves out the border, which a border-box height includes.
-  el.style.height = el.value ? el.scrollHeight + el.offsetHeight - el.clientHeight + 'px' : '';
+  const borderLeftOutOfScrollHeight = el.offsetHeight - el.clientHeight;
+  el.style.height = el.value ? el.scrollHeight + borderLeftOutOfScrollHeight + 'px' : '';
 };
 
-/** The same text, attachment and Send controls in cards, messages and thread rounds. */
 export function Composer({
   draftKey: key,
   draft,
@@ -37,7 +36,6 @@ export function Composer({
   hideError?: boolean;
   done?: string;
   allowFiles?: boolean;
-  /** Put the cursor in the text box once it shows, after any dialog takes focus for itself. */
   autoFocus?: boolean;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);

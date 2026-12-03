@@ -63,7 +63,6 @@ describe('the grounds todo/goals pass', () => {
     const old = addTodo('fleet', 'Old commitment', NOW - 4 * DAY);
     const aging = addTodo('fleet', 'Becomes stale later', NOW - 3 * DAY + 1000);
     recordHelmPass('fleet', CONFIG, undefined, NOW - 1000);
-    // A newly filed stale item was not reviewed in that pass.
     const newlyFiled = addTodo('fleet', 'Imported old commitment', NOW - 5 * DAY);
     expect(helmPassStatus('fleet', CONFIG, NOW).reasons).toEqual(['stale-todos']);
     expect(helmPassStatus('fleet', CONFIG, NOW).staleTodos.map((todo) => todo.id)).toEqual([old.id, newlyFiled.id]);

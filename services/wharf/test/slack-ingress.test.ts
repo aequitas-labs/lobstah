@@ -13,7 +13,6 @@ const call = (path: string, body?: unknown, token = person, session = 'helm') =>
 });
 const encode = (s: string) => new TextEncoder().encode(s);
 const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, '0')).join('');
-/** A request as Slack signs it: v0 HMAC of `v0:<ts>:<body>` under the signing secret. */
 async function slack(path: string, body: string, opts: { ts?: number; secret?: string; headers?: Record<string, string> } = {}) {
   const ts = String(opts.ts ?? Math.floor(Date.now() / 1000));
   const key = await crypto.subtle.importKey('raw', encode(opts.secret ?? 'stub-signing-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -27,11 +26,9 @@ const deliver = () => env.ACCOUNTS.getByName('a').deliverSlack();
 type Button = { action_id: string; text: { text: string }; url?: string };
 type Posted = { method: string; body: { channel: string; ts?: string; thread_ts?: string; timestamp?: string; name?: string; text?: string; blocks?: Array<{ text?: { text: string }; elements?: Button[] }> } };
 let posted: Posted[] = [];
-/** What Slack answers `reactions.add` with; an install without the scope is refused. */
 let reaction: () => Response = () => Response.json({ ok: true });
 const receipts = () => posted.filter((p) => p.body.text?.startsWith('Request:'));
 const section = (p: Posted) => (p.body.blocks ?? []).map((b) => b.text?.text ?? '').join('\n');
-/** The new messages a request's thread got after its receipt. */
 const reposts = () => posted.filter((p) => p.method === 'chat.postMessage' && p.body.thread_ts && !p.body.text?.startsWith('Request:'));
 const said = (p: Posted) => p.body.blocks?.[0]?.text?.text;
 const glassLink = (p: Posted) => (p.body.blocks ?? []).flatMap((b) => b.elements ?? []).find((e) => e.text.text === 'Open in glass')?.url;
@@ -45,7 +42,6 @@ beforeEach(async () => {
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'files', ...glassTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
-    // Request counts live in the instance's memory, not in meta.
     (_instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
   });
   posted = [];
@@ -80,7 +76,6 @@ it('checks Slack’s signature over the exact bytes and its time before reading 
   expect((await slack('/slack/events', challenge, { secret: 'another-secret' })).status).toBe(401);
   expect((await slack('/slack/events', challenge, { ts: Math.floor(Date.now() / 1000) - 301 })).status).toBe(401);
   expect((await SELF.fetch('https://state.test/slack/events', { method: 'POST', body: challenge })).status).toBe(401);
-  // A body changed after signing is a different body.
   const ts = String(Math.floor(Date.now() / 1000));
   const signed = await slack('/slack/events', challenge, { ts: Number(ts) });
   expect(signed.status).toBe(200);
@@ -97,7 +92,6 @@ it('a DM asks for work once: recorded, then a canned receipt in its thread; a re
   await deliver();
   expect(receipts()).toHaveLength(1);
   expect(receipts()[0]).toMatchObject({ method: 'chat.postMessage', body: { channel: 'D1', thread_ts: '1700000000.000100' } });
-  // Received is not running: no helm is live, so it says it waits.
   expect(section(receipts()[0]!)).toContain('Queued — the helm will pick this up when it’s back');
 });
 
@@ -107,7 +101,6 @@ it('stars each message from the linked person within 5 seconds, a new DM and a t
   await until(() => stars().length === 1);
   expect(stars()[0]!.body).toEqual({ channel: 'D1', timestamp: '1700000000.000100', name: 'star' });
   await slack('/slack/events', message({ ts: '1700000000.000200', thread_ts: '1700000000.000100', text: 'It fails on Safari only' }));
-  // A reply under a card's message is no request, but it is still the person's message.
   await slack('/slack/events', message({ ts: '1700000000.000300', thread_ts: '1799999999.000001', text: 'about that card' }));
   await until(() => stars().length === 3);
   expect(Date.now() - started).toBeLessThan(5000);
@@ -160,7 +153,6 @@ it('the helm answers or dispatches it: the receipt never shows the helm’s word
   expect((await call(`requests/${id}/execute`, {}, b.token, 'seat')).status).toBe(409);
   expect((await call(`requests/${id}/respond`, { text: 'Which repo?' })).status).toBe(409);
   expect((await call(`requests/${id}/respond`, { text: 'Which repo?' }, b.token, 'seat')).status).toBe(200);
-  // The glass still shows what the helm said.
   expect((await requests())[0]).toMatchObject({ response: 'Which repo?' });
   await deliver();
   expect(reposts()).toHaveLength(1);
@@ -179,6 +171,5 @@ it('the helm answers or dispatches it: the receipt never shows the helm’s word
   expect(glassLink(reposts()[1]!)).toBe('https://glass.test/#job/job');
   await deliver();
   expect(reposts()).toHaveLength(2);
-  // Not one Slack message carries the helm's words.
   expect(JSON.stringify(posted)).not.toContain('Which repo?');
 });

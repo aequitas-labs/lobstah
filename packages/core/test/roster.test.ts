@@ -51,13 +51,12 @@ function signOn(name: string, extra: Partial<Parameters<typeof signOnTrap>[0]> =
 describe('roster records', () => {
   it('persists the model and config a registration carries, by the same names', () => {
     const reg = signOn('amber-gull');
-    // The registration's shape: model string|null, config { effort, permissionMode } with nulls.
     recordRosterSignOn({ ...reg, model: null, config: { effort: null, permissionMode: null } } as TrapRegistration);
     expect(readRoster(reg.trapId)!.model).toBeUndefined();
     expect(readRoster(reg.trapId)!.config).toBeUndefined();
     const observed = { ...reg, model: 'claude-opus-5-5', config: { effort: null, permissionMode: 'acceptEdits' } } as TrapRegistration;
     fs.writeFileSync(path.join(home, 'soaking', `${reg.trapId}.json`), JSON.stringify(observed));
-    stowTrap(reg.trapId); // observed after sign-on: the departure records it
+    stowTrap(reg.trapId);
     expect(readRoster(reg.trapId)).toMatchObject({ model: 'claude-opus-5-5', config: { permissionMode: 'acceptEdits' } });
   });
 
@@ -117,7 +116,6 @@ describe('planThrow', () => {
   it('an app session starts cold, and says which app', () => {
     const reg = signOn('amber-gull', { link: 'vscode://anthropic.claude-code/open?session=abc' });
     stowTrap(reg.trapId);
-    // Not a git checkout: no protected ref, but the checkout is kept.
     const [row] = planThrow(loadConfig(), { names: ['amber-gull'] }, { claudeHome: path.join(home, 'claude') });
     expect(row).toMatchObject({ action: 'cold', checkout: 'kept' });
     expect(row!.why).toContain('ran in the VS Code extension');
@@ -191,13 +189,11 @@ describe('planThrow', () => {
 
   describe('a session another trap holds or claims', () => {
     const THREAD = '01aaaaaa-8888-7777-8666-444444444444';
-    /** A saved Claude transcript for a session, so only the claim can stop its resume. */
     const claudeTranscript = (claudeHome: string, worktree: string, sessionId: string): void => {
       const project = path.join(claudeHome, 'projects', worktree.replace(/[^A-Za-z0-9-]/g, '-'));
       fs.mkdirSync(project, { recursive: true });
       fs.writeFileSync(path.join(project, `${sessionId}.jsonl`), '{}\n');
     };
-    /** Rewrite a roster record's session, as an older lobstah left it. Signing on would release the claim. */
     const claimSession = (trapId: string, sessionId: string): void => {
       const file = path.join(home, 'roster', `${trapId}.json`);
       fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), sessionId }));
@@ -304,7 +300,7 @@ describe('planThrow', () => {
     const rows = planThrow(loadConfig(), { all: true });
     expect(rows.find((r) => r.name === 'misty-cove')).toMatchObject({ action: 'unresolved' });
     expect(rows.find((r) => r.name === 'misty-cove')!.why).toContain('no roster record');
-    expect(listRoster().map((e) => e.name)).toEqual(['amber-gull']); // the plan wrote nothing
+    expect(listRoster().map((e) => e.name)).toEqual(['amber-gull']);
   });
 
   it('--all stays inside the grounds; --repo narrows', () => {

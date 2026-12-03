@@ -5,7 +5,6 @@ import type { D1Database, D1PreparedStatement, D1Result, Env, RateLimit } from '
 import worker from '../src/worker.js';
 import { FIELDS, MAX_BODY_BYTES, MAX_TRAPS, RETENTION_DAYS, handle, utcDate, validate } from '../src/index.js';
 
-// The client's allowed keys and the Worker's must be the same list.
 import { TELEMETRY_FIELDS, TELEMETRY_MAX_TRAPS, TELEMETRY_MAX_WORKERS } from '../../../packages/core/src/telemetry.js';
 import { workerProfile } from '../../../packages/core/src/worker-profile.js';
 import { TRAP_FIRST_WORDS, TRAP_LAST_WORDS } from '../../../packages/core/src/trap-names.js';
@@ -53,7 +52,7 @@ describe('telemetry Worker validation', () => {
       expect(validate(payload({ traps: [{ ...bad, name: 'kind-crab', today: 1 }] }), NOW).ok).toBe(false);
       expect(validate(payload({ byWorker: [{ ...bad, today: 1 }] }), NOW).ok).toBe(false);
     }
-    expect(validate(payload({ byWorker: [{ ...safe, today: 2 }] }), NOW).ok).toBe(false); // trap + headless > today
+    expect(validate(payload({ byWorker: [{ ...safe, today: 2 }] }), NOW).ok).toBe(false);
     expect(validate(payload({ traps: [], byWorker: [{ ...safe, today: 1 }, { ...safe, today: 1 }] }), NOW).ok).toBe(false);
     expect(validate(payload({ traps: [], byWorker: Array.from({ length: 101 }, () => ({ ...safe, today: 1 })) }), NOW).ok).toBe(false);
   });
@@ -128,8 +127,6 @@ describe('telemetry Worker validation', () => {
   });
 });
 
-// D1 is SQLite: node:sqlite (Node 22.5+) stands in for it. On older Node the
-// database tests skip; validation above runs everywhere.
 type Sqlite = { exec(sql: string): void; prepare(sql: string): { all(...p: unknown[]): unknown[]; run(...p: unknown[]): { changes: number | bigint } } };
 let DatabaseSync: (new (path: string) => Sqlite) | undefined;
 try {
@@ -224,7 +221,7 @@ describe.skipIf(!DatabaseSync)('telemetry Worker storage', () => {
     expect((await post(e, huge)).status).toBe(204);
     expect((await badge(e)).message).toBe('3');
     await post(e, payload({ catches: { today: 5, total: 10_000_000 } }));
-    await post(e, huge); // an older snapshot cannot decrease or recount the day
+    await post(e, huge);
     expect((await badge(e)).message).toBe('5');
     expect((await post(e, payload({ catches: { today: 10_000, total: 10_000_000 } }))).status).toBe(204);
     expect((await post(e, payload({ catches: { today: 10_001, total: 10_000_000 } }))).status).toBe(400);
@@ -237,13 +234,13 @@ describe.skipIf(!DatabaseSync)('telemetry Worker storage', () => {
       const time = NOW - daysAgo * DAY;
       expect((await post(e, payload({ date: utcDate(time), ...over }), time)).status).toBe(204);
     };
-    await submitAt(30, { installId: '1b0c8f9e-6a1d-4c2e-9f3a-1b2c3d4e5f60' }); // outside
-    await submitAt(29); // first included UTC date
+    await submitAt(30, { installId: '1b0c8f9e-6a1d-4c2e-9f3a-1b2c3d4e5f60' });
+    await submitAt(29);
     await submitAt(5);
     await submitAt(0);
-    await submitAt(0, { installId: OTHER }); // same name, different install
+    await submitAt(0, { installId: OTHER });
     await submitAt(1, { traps: [{ name: 'amber-gull', today: 2, ...workerProfile() }] });
-    await submitAt(-1, { installId: '2b0c8f9e-6a1d-4c2e-9f3a-1b2c3d4e5f60' }); // skew: not yet active
+    await submitAt(-1, { installId: '2b0c8f9e-6a1d-4c2e-9f3a-1b2c3d4e5f60' });
     const s = await stats(e, 1);
     expect(s).toMatchObject({ activeBoats: 2, activeTraps: 3, activeDays: 30 });
     for (const [kind, label, n] of [['boats', 'boats (30d)', 2], ['traps', 'traps (30d)', 3], ['catches', '🦞', 21]] as const) {
@@ -303,7 +300,6 @@ describe.skipIf(!DatabaseSync)('telemetry Worker storage', () => {
       { harness: 'claude', model: 'sonnet', catches_today: 1 }, { harness: 'codex', model: 'gpt-5', catches_today: 2 },
     ]);
     expect((await e.DB.prepare('SELECT effort, permission_mode FROM worker_submissions').all()).results).toEqual([{ effort: 'max', permission_mode: 'bypassPermissions' }]);
-    // A corrected model snapshot subtracts the old bucket: no second catch.
     const revised = payload({ helm: null, traps: [{ name: 'kind-crab', today: 2, ...trap }], byWorker: [{ ...headless, model: 'opus', today: 1 }] });
     await post(e, revised);
     await post(e, revised);
@@ -344,9 +340,7 @@ describe.skipIf(!DatabaseSync)('telemetry Worker storage', () => {
     await post(e, payload({ date: utcDate(NOW - DAY), catches: { today: 1, total: 37 }, traps: [] }), NOW - DAY);
     await post(e, payload());
     await post(e, payload({ installId: OTHER, catches: { today: 2, total: 5 } }));
-    // A later same-day submission with higher counts adds only the difference.
     await post(e, payload({ installId: OTHER, catches: { today: 4, total: 7 } }));
-    // A lower lifetime total has no effect on daily accounting.
     await post(e, payload({ date: utcDate(NOW + DAY), catches: { today: 0, total: 10 }, traps: [] }), NOW + DAY);
     expect((await badge(e)).message).toBe('8');
     const s = await stats(e, 30, NOW + DAY);
@@ -393,10 +387,8 @@ describe.skipIf(!DatabaseSync)('telemetry Worker storage', () => {
     expect(s.days.map((d) => d.date)).toEqual([utcDate(old), TODAY]);
     expect(s.totalCatches).toBe(4);
     expect(s).toMatchObject({ activeBoats: 1, activeTraps: 1 });
-    // The same install returning after expiry adds only this new day's catches.
     await post(e, payload({ date: utcDate(NOW + 100 * DAY), catches: { today: 2, total: 10_000_000 } }), NOW + 100 * DAY);
     expect((await badge(e)).message).toBe('6');
-    // The table keeps no IP or request metadata column.
     const cols = await e.DB.prepare("SELECT name FROM pragma_table_info('submissions')").all<{ name: string }>();
     expect(cols.results.map((c) => c.name)).toEqual(['install_id', 'date', 'version', 'os', 'arch', 'catches_today', 'total_catches', 'helm']);
   });

@@ -1,6 +1,5 @@
 import { html, type Children } from '../html.js';
 
-/** The compact decision card, shared by decisions and conversation summaries. */
 export function DecisionRow({
   title,
   label,

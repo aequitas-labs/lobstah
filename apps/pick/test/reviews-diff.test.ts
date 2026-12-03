@@ -54,7 +54,6 @@ function history() {
   const changed = original.replace('line 25', 'real PR change');
   const head = commit('code.txt', changed);
   git('checkout', 'main');
-  // Shift the PR's hunk without changing its contents or context.
   const nextBase = commit('code.txt', 'new base line\n' + original.replace('line 22', 'base context changed'));
   git('checkout', 'topic');
   git('merge', '--no-ff', 'main', '-m', 'Merge main');
@@ -99,7 +98,7 @@ describe('review diffs', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(fetch.mock.calls[0]![0]).toContain(`${h.base}...${h.head}`);
     await poll(h.merged, h.nextBase);
-    expect(fetch).toHaveBeenCalledTimes(2); // repeated polls reuse the fingerprints
+    expect(fetch).toHaveBeenCalledTimes(2);
     await poll(h.rebased, h.nextBase);
     expect(readReview(KEY)!.rounds).toHaveLength(1);
     expect(latestRound(readReview(KEY)!)).toMatchObject(state === 'stale'

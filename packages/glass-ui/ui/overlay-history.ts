@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 
 let nextOverlay = 0;
-/** A phone's Back gesture closes the top overlay before leaving its underlying tab. */
 export function usePhoneBack(onClose: () => void, open = true): void {
   const close = useRef(onClose);
   close.current = onClose;
@@ -18,7 +17,6 @@ export function usePhoneBack(onClose: () => void, open = true): void {
     window.addEventListener('popstate', back);
     return () => {
       window.removeEventListener('popstate', back);
-      // Another sheet opened in the same render keeps this entry. Otherwise remove it.
       queueMicrotask(() => {
         if (history.state?.glassOverlay === token.current) history.back();
       });

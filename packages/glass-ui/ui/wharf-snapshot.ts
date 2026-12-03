@@ -17,45 +17,24 @@ import { briefFirstLine } from '../../core/src/brief-title.js';
 import { attachCommand } from './wharf-model.js';
 import type { DispatchView, WharfDetail, WharfDocument, WharfFile, WharfGlass, Worker } from './wharf-model.js';
 
-/**
- * The wharf's account, as the shared glass reads it: one GlassSnapshot, the
- * type the local glass renders. Everything here is a projection of what the
- * wharf records. A field the wharf does not record stays absent (no PRs,
- * stacks, notices, TODOs, grants or stats), and the wharf backend's
- * capabilities hide the tabs that would read them; nothing is faked as empty
- * or zero.
- *
- * A job's attention key is `work:<id>`, as the local glass's. A document's
- * key is its wharf id, so the links boats already hand out
- * (`#decision/<id>`, `#report/<id>`) open it in the shared glass.
- */
-
-/** The wharf has one lane; its jobs show in the local glass's work lane. */
 const LANE = 'work';
 
-/** The attention kinds the deck shows for a wharf: decisions, raw questions, landings, reports. */
 export const WHARF_ATTENTION_KINDS = ['decision', 'question', 'landed', 'report'];
 
-/** A file the wharf holds, as the glass names an attachment: `url` is where the browser fetches it. */
 export interface WharfAttachment extends Attachment {
   url: string;
 }
 
-/** Where the browser reads a wharf file: cookie-only, same origin. */
 export const wharfFileUrl = (kind: 'documents' | 'dispatches', id: string, file: string): string =>
   `/api/glass/${kind}/${encodeURIComponent(id)}/files/${encodeURIComponent(file)}`;
 
-/** A wharf document's glass key: its wharf id, which is unique across kinds. */
 export const documentKey = (doc: Pick<WharfDocument, 'id'>): string => doc.id;
 
-/** The job's one-line title: the first line of its brief. */
 const titleOf = (job: Pick<DispatchView, 'brief' | 'id'>): string => briefFirstLine(job.brief) || job.id;
 
-/** Wharf states to the glass's buckets. A cancelled job is over, so it is done. */
 const bucketOf = (state: DispatchView['state']): GlassDispatchSummary['bucket'] =>
   state === 'queued' ? 'queued' : state === 'active' ? 'active' : 'done';
 
-/** The verb a job shows: its last report's, else queued while it waits, else unknown (never a guess). */
 function verbOf(job: DispatchView): GlassDispatchSummary['verb'] {
   if (job.status?.verb) return job.status.verb as GlassDispatchSummary['verb'];
   return job.state === 'queued' ? 'queued' : 'unknown';
@@ -64,7 +43,6 @@ function verbOf(job: DispatchView): GlassDispatchSummary['verb'] {
 const attachments = (kind: 'documents' | 'dispatches', id: string, files: readonly WharfFile[]): WharfAttachment[] =>
   files.map((f) => ({ name: f.name, path: '', bytes: f.size, type: '', url: wharfFileUrl(kind, id, f.id) }));
 
-/** One wharf job as a dispatch row. */
 export function dispatchSummary(job: DispatchView): GlassDispatchSummary {
   const at = job.status?.at;
   const prUrls = job.status?.evidence?.prUrls ?? [];
@@ -84,7 +62,6 @@ export function dispatchSummary(job: DispatchView): GlassDispatchSummary {
   };
 }
 
-/** A job's PRs as the glass shows them: one as its evidence link, several in stack order. */
 function prEvidence(urls: readonly string[]): Pick<GlassDispatchSummary, 'evidence' | 'prList'> {
   if (!urls.length) return {};
   return {
@@ -93,10 +70,8 @@ function prEvidence(urls: readonly string[]): Pick<GlassDispatchSummary, 'eviden
   };
 }
 
-/** A PR's number from its URL, or 0 when the URL names none. */
 const prNumber = (url: string): number => Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0);
 
-/** A job's detail as the dispatch modal reads it: the brief, its reports as the log, its messages as the inbox. */
 export function dispatchDetail(detail: WharfDetail): GlassDispatch {
   const log: StatusEntry[] = detail.reports.map((r) => ({
     at: r.at,
@@ -105,7 +80,6 @@ export function dispatchDetail(detail: WharfDetail): GlassDispatch {
     ...(r.waitingOn ? { waitingOn: r.waitingOn as StatusEntry['waitingOn'] } : {}),
     ...(r.until ? { until: r.until } : {}),
   }));
-  // Every PR the job's reports named, oldest first, once each.
   const prUrls = [...new Set(detail.reports.flatMap((r) => r.evidence?.prUrls ?? []))];
   const { evidence: _summary, ...summary } = dispatchSummary(detail);
   const prs = prEvidence(prUrls);
@@ -128,7 +102,6 @@ export function dispatchDetail(detail: WharfDetail): GlassDispatch {
   };
 }
 
-/** A worker as a trap row: its boat, harness, session and the command that joins its pane. */
 export function trapOf(worker: Worker): GlassTrap {
   const command = attachCommand(worker);
   return {
@@ -146,7 +119,6 @@ export function trapOf(worker: Worker): GlassTrap {
   };
 }
 
-/** A decision document as the deck's card. Its detail is the Markdown the wharf holds, read once (files never change). */
 export function decisionOf(doc: WharfDocument, detail: string | undefined): GlassDecision {
   return {
     key: documentKey(doc),
@@ -164,13 +136,11 @@ export function decisionOf(doc: WharfDocument, detail: string | undefined): Glas
     ...(doc.dispatch ? { dispatch: doc.dispatch, lane: LANE } : {}),
     askedBy: doc.author,
     askedAt: doc.at,
-    // Opening a decision acks it on the wharf, so its ack is when it was first seen.
     ...(doc.ack ? { viewedAt: doc.ack.at } : {}),
     stateHash: `${doc.id}:${doc.answer?.at ?? ''}:${doc.withdrawn ? 'withdrawn' : ''}`,
   };
 }
 
-/** A report document as a report row. */
 export function reportOf(doc: WharfDocument): GlassReport {
   return {
     key: documentKey(doc),
@@ -185,7 +155,6 @@ export function reportOf(doc: WharfDocument): GlassReport {
   };
 }
 
-/** A review document as a review row: the round, who asked, and the link that opens it in the review tool. */
 export function reviewOf(doc: WharfDocument): GlassReview | undefined {
   const r = doc.review;
   if (!r) return undefined;
@@ -207,7 +176,6 @@ export function reviewOf(doc: WharfDocument): GlassReview | undefined {
   };
 }
 
-/** The deck's attention: standing decisions, jobs waiting on a person, and recent landings. */
 function attentionOf(glass: WharfGlass, jobs: readonly DispatchView[], now: number): TendAttention[] {
   const age = (at: string | undefined) => (at ? Math.max(0, Math.round((now - Date.parse(at)) / 1000)) : 0);
   const decisions = glass.documents
@@ -222,7 +190,6 @@ function attentionOf(glass: WharfGlass, jobs: readonly DispatchView[], now: numb
       ageSecs: age(d.at),
       at: d.at,
       note: d.title,
-      // Seen on the wharf (opened, or its lob clicked): it stops walking, as on every boat.
       ...(d.ack ? { acked: d.ack } : {}),
     }));
   const questions = jobs
@@ -243,7 +210,6 @@ function attentionOf(glass: WharfGlass, jobs: readonly DispatchView[], now: numb
   return [...decisions, ...questions];
 }
 
-/** Jobs that finished within the landed window, newest first. */
 function landedOf(jobs: readonly DispatchView[], now: number): LandedCatch[] {
   return jobs
     .filter((j) => j.state === 'done' && j.status && (j.status.verb === 'done' || j.status.verb === 'failed'))
@@ -262,11 +228,6 @@ function landedOf(jobs: readonly DispatchView[], now: number): LandedCatch[] {
     }));
 }
 
-/**
- * The account as one snapshot. `details` holds the decision Markdown read so
- * far, by file id. `token` marks the page as able to write: the wharf
- * authorizes each write by its cookie and same-origin rules, not by it.
- */
 export function wharfSnapshot(
   glass: WharfGlass,
   jobs: readonly DispatchView[],
@@ -281,7 +242,6 @@ export function wharfSnapshot(
     version: '',
     repoUrl: 'https://github.com/aequitas-labs/lobstah',
     focusToken: token,
-    // Never on a trap's machine: traps run on boats. The device decides which commands can work here.
     viewer: { onMachine: false, windowFocus: false, machine: '', device },
     helms: [],
     threads: glass.threads ?? [],

@@ -44,7 +44,6 @@ afterEach(() => {
   delete process.env.LOBSTAH_HOME;
 });
 
-/** A fleet with the things telemetry must never send: repos, traps, briefs, PRs, sessions. */
 function fleet(): { secrets: string[] } {
   const repo = path.join(home, 'src', 'secret-repo-name');
   fs.writeFileSync(configPath(), `[repos.secret-repo-key]\npath = "${repo.replaceAll('\\', '\\\\')}"\n`);
@@ -55,12 +54,10 @@ function fleet(): { secrets: string[] } {
   }
   fs.mkdirSync(path.join(home, 'trap-names'), { recursive: true });
   fs.writeFileSync(path.join(home, 'trap-names', 'kind-crab.json'), JSON.stringify({ trapId: 'trapid99' }));
-  // Host and user are only secrets when they are distinctive enough to find.
   for (const s of [os.hostname(), os.userInfo().username]) if (s.length >= 4) secrets.push(s);
   return { secrets };
 }
 
-/** A fetch that records each request. */
 function recorder(status = 204) {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const fn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -80,7 +77,6 @@ describe('telemetry payload', () => {
     observeSessionWorker({ session_id: 's', model: 'custom-local-model', permission_mode: 'plan' }, 'codex');
     signOnTrap({ trapId: 'a', worktree: wt, cwd: wt, sessionId: 's', harness: 'codex', ttlMs: 60000, now: NOON });
     takeHelm({ sessionId: 's', grounds: { name: 'fleet', repos: [] }, ttlMs: 60000, now: NOON, identity: { harness: 'codex' } });
-    // A stale/unassociated session cache is not an independent telemetry detector.
     fs.writeFileSync(path.join(home, 'session-workers', 's.json'), JSON.stringify({ harness: 'claude', model: 'sonnet', config: { effort: 'high', permissionMode: 'default' } }));
     const name = reserveTrapName('a');
     fs.writeFileSync(statsPath(), JSON.stringify({ version: 1, totalCatches: 1, perTrap: { 'wt:a': 1 }, day: '2026-10-06', catchesToday: 1, counted: [], utc: { date: '2026-10-06', catches: 1, perTrap: { 'wt:a': 1 } } }));
@@ -121,7 +117,6 @@ describe('telemetry payload', () => {
     const { secrets } = fleet();
     const state = ensureTelemetryState();
     const payload = buildTelemetryPayload(state.installId);
-    // Even an object carrying extra keys serialises to the allowed ones only.
     const json = serializeTelemetryPayload({ ...payload, repo: 'secret-repo-name', hostname: os.hostname(), catches: { ...payload.catches, path: home } } as never);
     const parsed = JSON.parse(json) as Record<string, unknown>;
     const allowed = new Set<string>(TELEMETRY_FIELDS);
@@ -268,12 +263,10 @@ describe('telemetry sending', () => {
 
   it('a CLI run that sees an env switch turns the daemon off until an interactive run without one', async () => {
     consented();
-    // A hook or an agent's shell carries the user's DO_NOT_TRACK; the daemon (a service) does not.
     telemetryCliRun({ interactive: false, write: () => {}, env: { DO_NOT_TRACK: '1' }, endpoint: ENDPOINT });
     const r = recorder();
     expect(await sendTelemetry({ env: CLEAN, endpoint: ENDPOINT, fetch: r.fetch, now: NOON })).toBe('off');
     expect(telemetryStatus(CLEAN, ENDPOINT).offBy.join()).toContain('DO_NOT_TRACK');
-    // A non-interactive run without it does not clear it; an interactive one does.
     telemetryCliRun({ interactive: false, write: () => {}, env: CLEAN, endpoint: ENDPOINT });
     expect(await sendTelemetry({ env: CLEAN, endpoint: ENDPOINT, fetch: r.fetch, now: NOON })).toBe('off');
     telemetryCliRun({ interactive: true, write: () => {}, env: CLEAN, endpoint: ENDPOINT });
@@ -288,7 +281,6 @@ describe('telemetry sending', () => {
     expect(await sendTelemetry({ env: CLEAN, endpoint: ENDPOINT, fetch: failing, now: NOON })).toBe('error');
     expect(await sendTelemetry({ env: CLEAN, endpoint: ENDPOINT, fetch: failing, now: NOON })).toBe('already-sent');
 
-    // A server that never answers: the timeout ends the attempt.
     const hanging = ((_u: unknown, init?: RequestInit) =>
       new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)))) as typeof fetch;
     const started = Date.now();

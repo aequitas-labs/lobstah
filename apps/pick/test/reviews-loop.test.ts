@@ -23,7 +23,6 @@ afterEach(() => {
 });
 
 const ME = 'chris';
-// work = "off": these tests are about the search; drafting has its own (reviews-draft.test.ts).
 const CONFIG = ['[reviews]', 'enabled = true', 'work = "off"', '[repos.web]', 'path = "/w"', 'origin = "git@github.com:acme/web.git"'];
 
 interface Pr {
@@ -37,7 +36,6 @@ interface Pr {
   state?: 'OPEN' | 'MERGED' | 'CLOSED';
   reviews?: Array<{ id: number; state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED'; head: string; at: string }>;
   requests?: Array<{ id: string; at: string; to: string; team?: boolean; actor?: { login: string; __typename?: string; name?: string; avatarUrl?: string } }>;
-  /** The PR's current review requests: a person's login, or a team's member logins. */
   reviewers?: Array<{ user: string } | { team: string[] }>;
 }
 
@@ -64,7 +62,6 @@ function node(pr: Pr) {
   };
 }
 
-/** A fake `gh api graphql --include` that answers with these PRs and records each call. */
 function gh(prs: Pr[], calls: Array<{ query: string; q: string }>, issueCount?: number, missing: Pr[] = []): GhGraphql {
   return (body) => {
     calls.push({ query: body.query, q: String(body.variables.q) });
@@ -218,7 +215,6 @@ describe('the reviews loop', () => {
     expect(readReview('review:acme/web#1')!.rounds).toHaveLength(1);
     expect(pendingIds('chore')).toEqual([]);
     pr.head = 'bbbbbbb2';
-    // The same request event still stands after this push.
     await reviewsLoop(ME, tok, () => {}, { run: gh([pr], []) });
     await reviewsLoop(ME, tok, () => {}, { run: gh([pr], []), now: Date.now() + 30_000 });
     expect(latestRound(readReview('review:acme/web#1')!)).toMatchObject({ state: 'drafting', headSha: 'bbbbbbb2' });
@@ -295,7 +291,6 @@ describe('the reviews loop', () => {
     let item = readReview('review:acme/web#1')!;
     expect(latestRound(item)).toMatchObject({ id: 'bot', requestedAutomatically: true, humanRequester: { login: 'maya' } });
     expect(reviewAsker(item, latestRound(item)!)).toEqual({ login: 'maya', name: 'Maya Maintainer', avatarUrl: 'https://avatars.githubusercontent.com/u/9?v=4' });
-    // Older human events can fall outside the timeline window on subsequent polls.
     await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1, requests: [requests[3]!] }], []) });
     await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1, requests: [{ ...requests[3]!, id: 'bot-again', at: '2026-10-15T10:00:00Z' }] }], []) });
     item = readReview('review:acme/web#1')!;
@@ -339,7 +334,6 @@ describe('the reviews loop', () => {
     config();
     fs.appendFileSync(path.join(home, 'config.toml'), '\n[pickup.github]\nidentity = "chris"\ntokenEnv = "LOBSTAH_TEST_REVIEW_TOKEN"\n');
     process.env.LOBSTAH_TEST_REVIEW_TOKEN = 'fixture';
-    // If PR-feedback pickup runs, this identity-owned PR would yield fresh feedback.
     const fetcher = vi.fn(async (url: string) => url.includes('/compare/')
       ? new Response('diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n')
       : new Response(JSON.stringify([{

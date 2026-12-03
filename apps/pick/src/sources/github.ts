@@ -8,16 +8,12 @@ import { prEvidenceIndex, prUrlKey } from '../pr-evidence.js';
 import { reviewDiffId } from '../reviews-diff.js';
 
 export interface GithubConfig {
-  /** "owner/name" of the forge repo. */
   repo: string;
-  /** Lobstah repo key dispatches and rebase chores resolve against. */
   key: string;
-  /** GitHub login work is assigned to / authored by. */
   identity: string;
   token: () => string;
   startLabel: string;
   claimedLabel: string;
-  /** Defaults preserve existing pickup behavior. */
   issues?: boolean;
   prFeedback?: boolean;
 }
@@ -51,7 +47,6 @@ interface GhComment {
   in_reply_to_id?: number;
 }
 
-/** REST keeps every reply; GraphQL supplies the thread's resolution state. */
 interface GhReviewComment extends GhComment {
   node_id: string;
   pull_request_review_id: number | null;
@@ -71,7 +66,6 @@ interface GhThreadPage {
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
 }
 
-/** A submitted review and its initial inline comments share one event. */
 interface FeedbackEvent {
   at: string;
   tag: string;
@@ -83,12 +77,14 @@ interface PrFeedback {
   tag: string;
   heldOnly: boolean;
   context: string;
-  /** Root inline thread that opened the selected feedback event, when unambiguous. */
   reviewThreadId?: number;
 }
 
-/** Wait for a quiet interval before claiming a burst of review feedback. */
 const REVIEW_FEEDBACK_SETTLE_MS = 30_000;
+
+const SUBMITTED_REVIEW_TAG = 'rv';
+const INLINE_THREAD_COMMENT_TAG = 'rc';
+const CONVERSATION_COMMENT_TAG = 'ic';
 
 interface GhPull {
   number: number;
@@ -107,9 +103,7 @@ interface GhPull {
 
 export class GithubSource implements Source, MergeSource {
   name: string;
-  /** Share a missing-default lookup within a tick, and refresh it next tick. */
   private defaultBranchRead?: Promise<string>;
-  /** Immutable SHA pairs share comparisons across polls; failures remain retryable. */
   private reviewDiffs = new Map<string, string>();
   constructor(private cfg: GithubConfig) {
     this.name = `gh:${cfg.repo}`;
@@ -166,14 +160,6 @@ export class GithubSource implements Source, MergeSource {
         brief: `${issue.title}\n\n${issue.body ?? ''}\n\nWhen the change is complete, commit it, push the branch, and open a PR against ${this.cfg.repo} referencing #${issue.number}.`,
       });
     }
-    // Post-PR feedback pickup: a dispatch is done when its PR opens, so the
-    // reviewer's side of the conversation has to re-enter the queue here.
-    // Any open PR that maps back to a dispatch — by its lobstah/<uuid>
-    // branch, or by the PR URL its worker reported as evidence — produces a
-    // review round whenever a human leaves feedback. The round's key carries
-    // the newest feedback event, so every new event re-keys and the brief
-    // reads the live thread rather than a snapshot; the dispatch loop
-    // serializes rounds per subject.
     if (this.cfg.prFeedback === false) return items;
     const evidence = prEvidenceIndex();
     const pulls = await this.api<GhPull[]>('GET', `/repos/${this.cfg.repo}/pulls?state=open&per_page=50`);
@@ -204,24 +190,6 @@ export class GithubSource implements Source, MergeSource {
     return items;
   }
 
-  /**
-   * The newest actionable feedback event on a PR, as an opaque round tag —
-   * `rv<id>` for a submitted review, `rc<id>` for an inline review-thread
-   * comment, `ic<id>` for a conversation comment. Feedback means: a
-   * CHANGES_REQUESTED review on any sha (a review of a slightly stale head
-   * still asks for changes), a COMMENTED review with a body or inline
-   * comments, or a standalone inline comment. Reviews and inline comments
-   * from the PR author or configured identity never count. Initial comments
-   * on APPROVED, DISMISSED, pending or marked reviews never count either.
-   *
-   * The configured identity's own unmarked conversation comments count too:
-   * workers post as that account, so the owner's own "also handle X" on a
-   * trap PR looks like theirs except for the marker. The active-round guard covers
-   * a worker that forgets it: an identity comment made while a lobstah run
-   * on the PR works is held (rounds on a subject serialize, so it waits) and
-   * counts once the run ends, unless that run was itself opened only by
-   * held comments, in which case it is dropped.
-   */
   private async latestFeedback(pullNumber: number, workerLogin: string, runs: readonly PrRun[]): Promise<PrFeedback | undefined> {
     const pr = parsePrRef(`https://github.com/${this.cfg.repo}/pull/${pullNumber}`)!;
     const events: FeedbackEvent[] = [];
@@ -236,7 +204,6 @@ export class GithubSource implements Source, MergeSource {
     for (const { reply, kind } of replies) {
       if (routePrQuestionReply(pr, reply, this.cfg.identity, kind)) answers.add(`${kind}:${reply.id}`);
     }
-    // Answers must leave the candidate set before an inline-only review can wake a round.
     const comments = discussion.filter((comment) => !answers.has(`review:${comment.id}`));
     const byReview = new Map(reviews.map((review) => [review.id, review]));
     const isExternalComment = (comment: GhReviewComment): boolean => !isWorker(comment.user.login) && !lobstahWrote(comment.body);
@@ -245,32 +212,29 @@ export class GithubSource implements Source, MergeSource {
       const inline = comments.some((comment) => comment.pull_request_review_id === review.id &&
         ms(comment.created_at) <= ms(review.submitted_at) && isExternalComment(comment));
       const actionable = review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && ((review.body ?? '').trim() !== '' || inline));
-      if (actionable) events.push({ at: review.submitted_at, tag: `rv${review.id}`, own: false, review });
+      if (actionable) events.push({ at: review.submitted_at, tag: `${SUBMITTED_REVIEW_TAG}${review.id}`, own: false, review });
     }
     for (const c of comments) {
       if (!isExternalComment(c)) continue;
       const review = c.pull_request_review_id == null ? undefined : byReview.get(c.pull_request_review_id);
-      // A submitted review owns its initial comments, including non-actionable
-      // reviews. A later reply is new feedback even when GitHub reuses its id.
       if (review && (!review.submitted_at || ms(c.created_at) <= ms(review.submitted_at))) continue;
-      events.push({ at: c.created_at, tag: `rc${c.id}`, own: false,
+      events.push({ at: c.created_at, tag: `${INLINE_THREAD_COMMENT_TAG}${c.id}`, own: false,
         ...(review && !isWorker(review.user.login) && !lobstahWrote(review.body) &&
           ['CHANGES_REQUESTED', 'COMMENTED'].includes(review.state) ? { review } : {}),
       });
     }
     for (const c of conversation) {
       if (answers.has(`conversation:${c.id}`)) continue;
-      if (!lobstahWrote(c.body)) events.push({ at: c.created_at, tag: `ic${c.id}`, own: isOwnIdentity(c.user.login) });
+      if (!lobstahWrote(c.body)) events.push({ at: c.created_at, tag: `${CONVERSATION_COMMENT_TAG}${c.id}`, own: isOwnIdentity(c.user.login) });
     }
     const feedback = guardFeedback(events, runs);
     if (!feedback) return undefined;
     const trigger = events.find((event) => event.tag === feedback.tag)!;
-    // Conversation comments retain their existing immediate pickup behavior.
-    if (trigger.tag.startsWith('ic')) return { ...feedback, context: '' };
+    if (trigger.tag.startsWith(CONVERSATION_COMMENT_TAG)) return { ...feedback, context: '' };
     if (Date.now() - ms(trigger.at) < REVIEW_FEEDBACK_SETTLE_MS) return undefined;
     const threads = await this.unresolvedFeedbackThreads(pullNumber, discussion);
     const review = trigger.review;
-    const origin = comments.find((comment) => trigger.tag === `rc${comment.id}`);
+    const origin = comments.find((comment) => trigger.tag === `${INLINE_THREAD_COMMENT_TAG}${comment.id}`);
     const initialThreads = review ? [...new Set(comments.filter((comment) => comment.pull_request_review_id === review.id &&
       ms(comment.created_at) <= ms(review.submitted_at) && isExternalComment(comment)).map((comment) => comment.in_reply_to_id ?? comment.id))] : [];
     const reviewThreadId = origin ? origin.in_reply_to_id ?? origin.id : initialThreads.length === 1 ? initialThreads[0] : undefined;
@@ -278,7 +242,6 @@ export class GithubSource implements Source, MergeSource {
     return { ...feedback, context: `${body}${threads}`, ...(reviewThreadId !== undefined ? { reviewThreadId } : {}) };
   }
 
-  /** Read all thread pages; never dispatch a brief that silently lost a page. */
   private async unresolvedFeedbackThreads(pullNumber: number, comments: readonly GhReviewComment[]): Promise<string> {
     const [owner, repo] = this.cfg.repo.split('/');
     const threads: string[] = [];
@@ -327,7 +290,7 @@ export class GithubSource implements Source, MergeSource {
   }
 
   async claim(item: WorkItem): Promise<boolean> {
-    if (item.kind === 'review') return true; // the event-keyed round is the dedupe; no label dance
+    if (item.kind === 'review') return true;
     const n = this.numberOf(item.key);
     const issue = await this.api<GhIssue>('GET', `/repos/${this.cfg.repo}/issues/${n}`);
     if (issue.labels.some((l) => l.name === this.cfg.claimedLabel)) return false;
@@ -349,7 +312,6 @@ export class GithubSource implements Source, MergeSource {
     await this.api('POST', `/repos/${this.cfg.repo}/issues/${n}/comments`, { body: lines.join('\n') });
   }
 
-  /** Reuse pickup's authenticated API while keeping question writes separate from tracker comments. */
   private questionTransport(): PrQuestionTransport {
     const repo = (pr: PrRef) => `/repos/${pr.owner}/${pr.repo}`;
     return {
@@ -372,7 +334,7 @@ export class GithubSource implements Source, MergeSource {
   }
 
   async inbound(key: string, since?: string): Promise<string[]> {
-    if (key.includes('#pr')) return []; // review dispatches read the PR thread themselves
+    if (key.includes('#pr')) return [];
     const n = this.numberOf(key);
     const url = `/repos/${this.cfg.repo}/issues/${n}/comments${since ? `?since=${encodeURIComponent(since)}` : ''}`;
     const comments = await this.api<Array<{ body: string; user: { login: string } }>>('GET', url);
@@ -405,8 +367,6 @@ export class GithubSource implements Source, MergeSource {
     await this.api('DELETE', `/repos/${this.cfg.repo}/issues/${n}/labels/${encodeURIComponent(this.cfg.claimedLabel)}`).catch(() => {});
   }
 
-  // ── MergeSource ──────────────────────────────────────────────────────────
-
   private async latestReviews(n: number): Promise<GhReview[]> {
     const all = await this.api<GhReview[]>('GET', `/repos/${this.cfg.repo}/pulls/${n}/reviews?per_page=100`);
     const latest = new Map<string, GhReview>();
@@ -417,7 +377,6 @@ export class GithubSource implements Source, MergeSource {
     return [...latest.values()];
   }
 
-  /** Reuse successful comparisons only; a changed base gets a fresh comparison. */
   private async reviewedChanges(base: string, head: string): Promise<string | undefined> {
     const key = `${base}...${head}`;
     const cached = this.reviewDiffs.get(key);
@@ -502,7 +461,6 @@ export class GithubSource implements Source, MergeSource {
     await this.api('POST', `/repos/${this.cfg.repo}/pulls/${n}/requested_reviewers`, { reviewers: requested });
   }
 
-  /** Fall back when GitHub discovers stack membership after pickup's last observation. */
   async merge(n: number, method: string, expectedHeadSha?: string): Promise<void | AsyncMergeResult> {
     let result: { merged?: boolean; message?: string };
     try {
@@ -520,12 +478,10 @@ export class GithubSource implements Source, MergeSource {
     if (result.merged !== true) throw new Error(result.message ?? 'GitHub did not merge the PR.');
   }
 
-  /** Retarget before update-branch so GitHub merges the default branch into the head. */
   async retarget(number: number, branch: string): Promise<void> {
     await this.api('PATCH', `/repos/${this.cfg.repo}/pulls/${number}`, { base: branch });
   }
 
-  /** Compare branch ancestry instead of assuming a clean rollup means up to date. */
   async includesBase(number: number): Promise<boolean> {
     const pr = await this.api<GhPull>('GET', `/repos/${this.cfg.repo}/pulls/${number}`);
     if (!pr.base?.sha) throw new Error('GitHub did not return the base commit.');
@@ -533,7 +489,6 @@ export class GithubSource implements Source, MergeSource {
     return comparison.behind_by === 0;
   }
 
-  /** Check the same head the gate approved, including optional failing checks. */
   async checks(number: number, head: string): Promise<'green' | 'pending' | 'red'> {
     const [owner, repo] = this.cfg.repo.split('/');
     const result = await this.api<{ data?: { repository?: { pullRequest?: { headRefOid: string; commits: { nodes: Array<{ commit: { statusCheckRollup?: { state: string } | null } }> } } } }; errors?: unknown[] }>('POST', '/graphql', {
@@ -546,18 +501,15 @@ export class GithubSource implements Source, MergeSource {
     return status === 'SUCCESS' ? 'green' : status === 'FAILURE' || status === 'ERROR' ? 'red' : 'pending';
   }
 
-  /** GitHub's actual linked membership, not a branch-name inference. */
   async linkedMembers(stack: number): Promise<number[]> {
     const result = await this.api<{ pull_requests: Array<{ number: number; state: string }> }>('GET', `/repos/${this.cfg.repo}/stacks/${stack}`);
     return result.pull_requests.filter((pr) => pr.state === 'open').map((pr) => pr.number);
   }
 
-  /** Native stacks must use the asynchronous endpoint; it includes open downstack members. */
   async mergeLinked(number: number, method: string, head: string): Promise<AsyncMergeResult> {
     return this.api('PUT', `/repos/${this.cfg.repo}/pulls/${number}/merge-async`, { merge_method: method, sha: head, merge_action: 'default' });
   }
 
-  /** Poll at the existing pickup cadence, without a second watcher. */
   async linkedResult(number: number, uuid: string): Promise<AsyncMergeResult> {
     return this.api('GET', `/repos/${this.cfg.repo}/pulls/${number}/merge-async/${encodeURIComponent(uuid)}`);
   }
@@ -577,11 +529,6 @@ export class GithubSource implements Source, MergeSource {
 
 const ms = (iso: string): number => Date.parse(iso) || 0;
 
-/**
- * The active-round guard over a PR's feedback events (see latestFeedback):
- * the newest event that counts, and whether every event since the latest
- * run started is a held identity comment.
- */
 export function guardFeedback(
   events: ReadonlyArray<{ at: string; tag: string; own: boolean }>,
   runs: readonly PrRun[],

@@ -42,6 +42,9 @@ const DEFAULT_BRIEF = `You are resuming earlier work. The watched source {key} p
 
 Read them, act on what they ask, and report the outcome.`;
 
+const TRAP_ADDRESS_PREFIX = 'wt:';
+const DEFAULT_MAX_FORKS_PER_CYCLE = 3;
+
 function laneOf(id: string): Lane | undefined {
   for (const lane of ['work', 'chore'] as Lane[]) {
     const d = laneDirs(lane);
@@ -70,16 +73,11 @@ function descriptorOf(id: string, lane: Lane): Descriptor | undefined {
 
 function isTerminal(id: string): boolean {
   const lane = laneOf(id);
-  if (!lane) return true; // culled or never spawned — nothing to collide with
+  if (!lane) return true;
   const state = reconcile({ log: readStatusLog(id, lane), lastEventAt: lastEventAt(id, lane) });
   return state === 'done' || state === 'failed';
 }
 
-/**
- * Fork a continuation of a dispatch-owned watch: a fresh dispatch that resumes
- * the latest session in the chain with the buffered events as its brief. One
- * continuation in flight per watch — further events buffer until it finishes.
- */
 function spawnContinuation(
   w: Watch,
   pending: WatchEvent[],
@@ -106,16 +104,11 @@ function spawnContinuation(
     .replaceAll('{key}', w.key)
     .replaceAll('{summaries}', pending.map((e) => `- ${e.summary ?? `event ${String(e.seq)}`}`).join('\n'))
     .replaceAll('{events}', JSON.stringify(pending, null, 2));
-  // A PR watch's continuation is a CI fix: the repo's hooks for it apply.
   const brief = w.key.startsWith('pr:') ? withBriefHooks(filled, loadConfig(), descriptor.repo, 'ciFix') : filled;
-  // A chain worked by a live trap gets its continuation addressed there —
-  // the trap picks it up at its next park instead of a headless fork
-  // running beside it. Addressed bait is sticky: if the trap ghosts, the
-  // orphan surfaces as a helm notice rather than falling to the daemon.
   const claim = readSessionClaim(target, targetLane);
   const deliveredTo = readEvidence(target, targetLane).deliveredTo;
-  const trapAddress = claim?.by.startsWith('wt:') ? claim.by : deliveredTo?.startsWith('wt:') ? deliveredTo : undefined;
-  const claimant = trapAddress?.slice('wt:'.length);
+  const trapAddress = claim?.by.startsWith(TRAP_ADDRESS_PREFIX) ? claim.by : deliveredTo?.startsWith(TRAP_ADDRESS_PREFIX) ? deliveredTo : undefined;
+  const claimant = trapAddress?.slice(TRAP_ADDRESS_PREFIX.length);
   const live = claimant !== undefined && readTrap(claimant) !== undefined;
   enqueue({ id, repo: descriptor.repo, brief, followUp: target, ...(live ? { for: trapAddress } : {}) }, 'work');
   markFollowUp(w.key, id, readWatchEvents(w.key).length);
@@ -126,13 +119,6 @@ function spawnContinuation(
   return id;
 }
 
-/**
- * The events of a PR watch that may start a CI-fix continuation. A failed
- * check that is a human gate (the repo's `humanGateChecks`, the PR record's
- * gates, or a gate the chain's workers named) starts nothing. Neither does a
- * check that already had its one round at this head. Returns the events to
- * deliver and the rounds they take.
- */
 export function ciFixWork(w: Watch, events: WatchEvent[]): { work: WatchEvent[]; rounds: string[]; skipped: string[] } {
   if (!w.key.startsWith('pr:') || !w.owner.startsWith('dispatch:')) return { work: events, rounds: [], skipped: [] };
   const owner = w.owner.slice('dispatch:'.length);
@@ -160,13 +146,12 @@ export function ciFixWork(w: Watch, events: WatchEvent[]): { work: WatchEvent[];
   return { work, rounds, skipped };
 }
 
-/** [watch].maxForksPerCycle; a bad value falls back to the default of 3. */
 function maxForksPerCycle(): number {
   try {
     const n = Number(loadConfig().watch.maxForksPerCycle);
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 3;
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_MAX_FORKS_PER_CYCLE;
   } catch {
-    return 3;
+    return DEFAULT_MAX_FORKS_PER_CYCLE;
   }
 }
 
@@ -180,25 +165,19 @@ function notifyMan(watch: Watch, fresh: WatchEvent[], notify: (n: ReportNotifica
   });
 }
 
-/**
- * Fork continuations for buffered dispatch-owned events, retire spent
- * watches. One call is one cycle, and it forks at most
- * [watch].maxForksPerCycle continuations. Each watch over the cap is held:
- * its events stay buffered, tend lists it as held, one notice names it, and
- * it forks nothing until `lobstah watch release`. A held watch is skipped.
- */
 export function deliverDispatchOwned(log: (m: string) => void, cap = maxForksPerCycle()): void {
-  // The daemon owns PR repair delivery. Pickup only delivers generic watches.
   let forks = 0;
   const autoRepair = loadConfig().watch.autoRepair;
   const held: string[] = [];
   for (const { watch, events } of pendingWatchEvents(false, 'dispatch')) {
-    if (autoRepair && watch.key.startsWith('pr:') && readPr(watch.key)) {
+    const daemonDeliversPrRepair = autoRepair && watch.key.startsWith('pr:') && readPr(watch.key);
+    if (daemonDeliversPrRepair) {
       markWatchSeen(watch.key);
       continue;
     }
-    if (watch.heldAt) continue; // waits for `lobstah watch release`
-    if (watch.lastFollowUpId && !isTerminal(watch.lastFollowUpId)) continue; // one continuation in flight
+    if (watch.heldAt) continue;
+    const continuationInFlight = watch.lastFollowUpId && !isTerminal(watch.lastFollowUpId);
+    if (continuationInFlight) continue;
     const { work, rounds, skipped } = ciFixWork(watch, events);
     if (work.length === 0) {
       markWatchSeen(watch.key);
@@ -223,17 +202,12 @@ export function deliverDispatchOwned(log: (m: string) => void, cap = maxForksPer
       refId: held[0],
     });
   }
-  // A retired source with nothing left to deliver has spent its purpose.
   for (const w of listWatches()) {
-    if (w.done && w.owner !== 'man' && readWatchEvents(w.key).length <= w.seen) removeWatch(w.key);
+    const retiredWithNothingLeftToDeliver = w.done && w.owner !== 'man' && readWatchEvents(w.key).length <= w.seen;
+    if (retiredWithNothingLeftToDeliver) removeWatch(w.key);
   }
 }
 
-/**
- * The watch loop: run due checks, then deliver. Man-owned events just land in
- * the events file — `man wait`/`man haul` surface them — plus one notify ping
- * per batch. Dispatch-owned events fork a continuation of the owning chain.
- */
 export async function watchLoop(
   defaultEverySecs: number,
   log: (m: string) => void,
@@ -242,8 +216,8 @@ export async function watchLoop(
   const autoRepair = loadConfig().watch.autoRepair;
   preparePrWatchBatch(defaultEverySecs);
   for (const w of listWatches()) {
-    // The daemon observes and repairs dispatch-owned PRs when auto-repair is on.
-    if (autoRepair && w.key.startsWith('pr:') && w.owner.startsWith('dispatch:')) continue;
+    const daemonRepairsThisPr = autoRepair && w.key.startsWith('pr:') && w.owner.startsWith('dispatch:');
+    if (daemonRepairsThisPr) continue;
     if (watchDue(w, defaultEverySecs)) {
       const { watch, fresh } = runWatchCheck(w);
       if (watch.lastError) log(watchFailureLogLine(watch));
@@ -253,15 +227,9 @@ export async function watchLoop(
   deliverDispatchOwned(log);
 }
 
-/**
- * One NDJSON line from a watch's held stream: either a bare cursor
- * checkpoint or an event object. Events append seq-deduped (the cadence
- * check remains the guarantee and may see the same event) and deliver
- * immediately — this is the whole point of the stream.
- */
 export function handleStreamLine(key: string, line: string, log: (m: string) => void, notify: (n: ReportNotification) => void): void {
   const watch = readWatch(key);
-  if (!watch) return; // removed while streaming — the manager reaps the child
+  if (!watch) return;
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(line) as Record<string, unknown>;

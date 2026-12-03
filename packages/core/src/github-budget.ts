@@ -40,7 +40,6 @@ function withBudgetLock<T>(action: () => T): T {
   });
 }
 
-/** gh api --include: headers come with the request, never a separate rate_limit poll. */
 export function splitGitHubResponse(stdout: string): { headers: Record<string, string>; body: string } {
   const headers: Record<string, string> = {};
   const start = stdout.search(/^[{[]/m);
@@ -52,7 +51,6 @@ export function splitGitHubResponse(stdout: string): { headers: Record<string, s
   return { headers, body: start < 0 ? '' : stdout.slice(start) };
 }
 
-/** Fixed 15% low-water mark; spend at most half the remaining budget before reset. */
 export function githubPollIntervalSecs(floor: number, now = Date.now(), cycleRequests = 1): number {
   const s = read();
   let interval = floor;
@@ -73,15 +71,12 @@ export function githubBlockedUntil(now = Date.now()): number | undefined {
   return until > now ? until : undefined;
 }
 
-/** One shared incident: exhausted resources wait for reset; secondary limits back off exponentially. */
 export function recordGitHubRateLimit(now = Date.now(), retryAt?: number): void {
   withBudgetLock(() => {
     const s = read();
     const exhausted = Object.entries(s.resources).filter(([, budget]) => budget.remaining === 0 && budget.reset > now);
     const primaryReset = Math.max(0, ...exhausted.map(([, budget]) => budget.reset));
     const directedRetry = retryAt !== undefined && Number.isFinite(retryAt) && retryAt > now ? retryAt : 0;
-    // Several watches can report the same failed batch. They share its wait;
-    // only a failed retry after the wait has elapsed doubles the delay.
     const waiting = (s.retryAt ?? 0) > now;
     let reset = Math.max(primaryReset, directedRetry, waiting ? s.retryAt! : 0);
     if (!reset) {

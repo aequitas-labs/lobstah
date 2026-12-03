@@ -15,7 +15,6 @@ final class ClickedItemsTests: XCTestCase {
     XCTAssertEqual(item.stateHash, "h1")
   }
 
-  /// The ack timed out, so every read still lists the item unacked: the click alone keeps it hidden.
   func testAClickedItemStaysHiddenWhileItsStateIsUnchanged() {
     var clicked = ClickedItems()
     clicked.hide(ready("h1"))
@@ -27,15 +26,14 @@ final class ClickedItemsTests: XCTestCase {
     var clicked = ClickedItems()
     clicked.hide(ready("h1"))
     XCTAssertEqual(clicked.walking([ready("h2")]), [ready("h2")])
-    // The hide is forgotten: the old hash coming back does not hide it again.
     XCTAssertEqual(clicked.walking([ready("h1")]), [ready("h1")])
   }
 
   func testOnceTheAckLandsTheHideIsForgotten() {
     var clicked = ClickedItems()
     clicked.hide(ready("h1"))
-    XCTAssertEqual(clicked.walking([]), []) // the read drops the acked item
-    XCTAssertEqual(clicked.walking([ready("h1")]), [ready("h1")]) // `attention unack` walks it again
+    XCTAssertEqual(clicked.walking([]), [])
+    XCTAssertEqual(clicked.walking([ready("h1")]), [ready("h1")])
   }
 
   func testAnItemWithoutAStateHashWaitsForTheCliAck() {

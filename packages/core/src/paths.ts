@@ -4,12 +4,10 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { Lane } from './types.js';
 
-/** A sibling temporary file owned by one write, even within the same process. */
 export function uniqueTempPath(file: string): string {
   return `${file}.tmp-${process.pid}-${randomUUID()}`;
 }
 
-/** Publish one write's temp file; Windows readers can briefly deny replacement. */
 export function atomicRenameSync(source: fs.PathLike, target: fs.PathLike, deadline = Date.now() + 10_000): void {
   for (;;) {
     try {
@@ -22,7 +20,6 @@ export function atomicRenameSync(source: fs.PathLike, target: fs.PathLike, deadl
   }
 }
 
-/** Entries of a lobstah folder. A folder that does not exist yet is empty. */
 export function readDirIfPresent(dir: string): string[] {
   try {
     return fs.readdirSync(dir);
@@ -36,7 +33,6 @@ export function readDirIfPresent(dir: string): string[] {
 export function lobstahHome(): string {
   const home = process.env.LOBSTAH_HOME;
   if (home !== undefined) return home;
-  // The test suite sets this: a test that falls through to the real home fails instead of writing there.
   if (process.env.LOBSTAH_TEST_NO_REAL_HOME === '1') throw new Error('a test reached the real lobstah home: set LOBSTAH_HOME to a temporary directory');
   return path.join(os.homedir(), '.lobstah');
 }
@@ -85,7 +81,6 @@ export function statusPath(id: string, lane: Lane): string {
 export function eventsPath(id: string, lane: Lane): string {
   return path.join(laneDirs(lane).state, `${id}.events`);
 }
-/** The dispatch's current activity record (activity.ts). */
 export function activityPath(id: string, lane: Lane): string {
   return path.join(laneDirs(lane).state, `${id}.activity`);
 }

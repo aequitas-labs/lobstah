@@ -8,7 +8,6 @@ import crawl from '../../../../docs/assets/lob-crawl.svg';
 
 export type AuthState = 'signin' | 'signed-out' | 'denied' | 'error' | 'expired' | 'cancelled' | 'connecting';
 
-/** Provider messages are untrusted; display only our own, actionable copy. */
 export function authEntry(location: Pick<Location, 'pathname' | 'search'>): AuthState | null {
   if (location.pathname === '/api/auth/sign-in/social') return 'signin';
   if (location.pathname !== '/api/auth/error') return null;
@@ -19,10 +18,8 @@ export function authEntry(location: Pick<Location, 'pathname' | 'search'>): Auth
   return 'error';
 }
 
-/** A report's own page on the glass host. */
 const REPORT_PAGE = /^\/report\/[A-Za-z0-9_-]{1,128}$/;
 
-/** Retry returns only to a glass page, preserving deep links and boat approval codes. */
 export function authDestination(location: Pick<Location, 'href' | 'origin' | 'pathname' | 'search'>): URL {
   if (!location.pathname.startsWith('/api/auth/')) return new URL(location.href);
   const candidate = new URLSearchParams(location.search).get('returnTo') ?? '/';
@@ -30,7 +27,6 @@ export function authDestination(location: Pick<Location, 'href' | 'origin' | 'pa
     const target = new URL(candidate, location.origin);
     if (target.origin === location.origin && (['/', '/device', '/passkey'].includes(target.pathname) || REPORT_PAGE.test(target.pathname))) return target;
   } catch {
-    /* A malformed retry target returns to the glass. */
   }
   return new URL('/', location.origin);
 }
@@ -45,8 +41,6 @@ const COPY: Record<AuthState, { title: string; detail?: string }> = {
   connecting: { title: 'Opening GitHub…' },
 };
 
-// Reuse the banner's original pixels and frame animation in a compact icon viewport.
-// Only its travel across the 1200px banner is removed; the art is unchanged.
 const crawlIcon = crawl
   .replace('width="1200"', 'width="80"')
   .replace('viewBox="0 0 1200 80"', 'viewBox="0 0 80 80"')
@@ -70,16 +64,9 @@ function CrawlingLobster() {
   return html`<span class="auth-crawl" ref=${ref} aria-hidden="true" dangerouslySetInnerHTML=${{ __html: crawlIcon }} />`;
 }
 
-/** Official, unmodified Primer Octicons mark-github-16, white on black.
- * Copyright (c) 2026 GitHub Inc. (MIT).
- * https://github.com/primer/octicons/blob/main/LICENSE
- * https://github.com/primer/octicons/blob/main/icons/mark-github-16.svg
- * https://brand.github.com/foundations/logo
- */
 const GitHubMark = () =>
   html`<svg class="github-mark" width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656" /></svg>`;
 
-/** Signing in to approve a boat (/device): the card alone, with its own heading; trouble keeps the screen's own titles. */
 const DEVICE_TITLE: Partial<Record<AuthState, string>> = { signin: 'Sign in to approve a boat', 'signed-out': 'Sign in to approve a boat' };
 
 export function AuthScreen({ state, authenticate, device = false }: { state: AuthState; authenticate: () => void; notice?: string; device?: boolean }) {

@@ -1,4 +1,3 @@
-// Build first with `pnpm build`, then run `node scripts/repro-question-card.mjs`.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,7 +31,6 @@ try {
   const key = /^key: (decision:[a-f0-9]{8})$/m.exec(ask.stdout)?.[1];
   assert.ok(key);
   assert.equal(run('man', 'wait', '--timeout', '0.01').status, 0);
-  // Cross the reminder interval as well as re-arming immediately.
   await new Promise(resolve => setTimeout(resolve, 1100));
   for (let i = 0; i < 3; i++) assert.equal(run('man', 'wait', '--timeout', '0.01').status, 3);
   appendStatus(id, 'work', 'needs-decision', 'New information: version B is unavailable');

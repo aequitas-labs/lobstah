@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { formatTodoRecurrence, formatTodoTime, latestOccurrenceBy, nextOccurrenceAfter, parseTodoDuration, parseTodoRecurrence, parseTodoTime, parseTodoUntil, shortTodoTime, wallClockInstant } from '../src/todo-time.js';
 
 const NY = 'America/New_York';
-/** Thursday 2026-11-05 10:00 in New York. */
 const THU_10AM = Date.parse('2026-11-05T15:00:00Z');
 const at = (input: string, now = THU_10AM, tz = NY) => parseTodoTime(input, now, tz);
 
@@ -21,7 +20,6 @@ describe('todo times: the forms --at reads', () => {
     expect(at('fri 09:00')).toBe('2026-11-06T14:00:00.000Z');
     expect(at('friday 09:00')).toBe('2026-11-06T14:00:00.000Z');
     expect(at('FRI 09:00')).toBe('2026-11-06T14:00:00.000Z');
-    // Thursday at 10:00: 11:00 today is ahead, 09:00 today is next week.
     expect(at('thu 11:00')).toBe('2026-11-05T16:00:00.000Z');
     expect(at('thu 09:00')).toBe('2026-11-12T14:00:00.000Z');
   });
@@ -55,7 +53,6 @@ describe('todo times: the forms --at reads', () => {
 });
 
 describe('todo times: the 04:00 boundary', () => {
-  /** Saturday 2026-11-07 01:00 in New York: still Friday's goal day. */
   const SAT_1AM = Date.parse('2026-11-07T06:00:00Z');
 
   it('tomorrow at 01:00 Saturday is Saturday, because it is still Friday’s goal day', () => {

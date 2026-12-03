@@ -1,4 +1,3 @@
-/** Review destinations only; the canonical GitHub URL remains the watch identity. */
 export const REVIEW_PRESETS = {
   github: 'https://github.com/{owner}/{repo}/pull/{number}',
   graphite: 'https://app.graphite.com/github/pr/{owner}/{repo}/{number}',
@@ -17,7 +16,6 @@ export function validReviewTool(value: unknown): value is string {
   } catch { return false; }
 }
 
-/** Pure, browser-safe transformation; never changes a non-GitHub URL. */
 export function prReviewUrl(url: string, tools: Readonly<Record<string, string>> = {}): string {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)(?:[/?#].*)?$/.exec(url);
   if (!match) return url;

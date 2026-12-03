@@ -7,35 +7,27 @@ export interface MapEntry {
   uuid: string;
   kind: 'issue' | 'review';
   createdAt: string;
-  /** A review round opened only by held identity comments (the active-round guard). */
   heldOnly?: boolean;
   lastReported?: Verb;
-  /** PR changes still report when the dispatch verb has not changed. */
   reportedPrs?: string;
   lastInboundAt?: string;
   recovered?: boolean;
-  /** Issue dispatches started for this key; legacy entries count as one. */
   attempts?: number;
-  /** A finalized failure was reported; the tracker may offer this issue again. */
   released?: boolean;
-  /** One editable status comment, with the last successful update for throttling. */
   liveCommentId?: string;
   liveCommentAt?: string;
   liveCommentBody?: string;
   liveCommentFingerprint?: string;
   liveCommentVerb?: Verb;
-  /** This source refused an edit; use transition comments for this item. */
   liveCommentUnavailable?: boolean;
 }
 
-/** A successor cannot advance until its predecessor has merged into the default branch. */
 export interface StackAdvance {
   parent: number;
   from: string;
   updateHead?: string;
 }
 
-/** An accepted native merge remains observable across daemon restarts. */
 export interface PendingStackMerge {
   number: number;
   uuid?: string;
@@ -43,7 +35,6 @@ export interface PendingStackMerge {
   members: number[];
 }
 
-/** Failed stack attempts survive pickup restarts without sleeping in the merge loop. */
 export interface StackRetry {
   failures: number;
   retryAt: number;
@@ -61,12 +52,6 @@ interface StateFile {
   rebases: Record<string, { uuid: string; failed?: boolean }>;
 }
 
-/**
- * Pickup's own state: the item-to-UUID mapping the loops correlate through,
- * the merge loop's PR-to-chore table, and consumed approvals. Load-bearing,
- * so written atomically — and reconstructible from the tracker trail, so a
- * missing entry is `unknown` and triggers a rebuild, never a reset.
- */
 export class PickupState {
   private file: string;
   private data: StateFile;
@@ -128,36 +113,25 @@ export class PickupState {
     this.save();
   }
 
-  /** Read the retry budget for one stack operation and head. */
   stackRetry(key: string): StackRetry | undefined { return this.data.stackRetries?.[key]; }
-  /** Persist a retry deadline or terminal failure before the next poll. */
   setStackRetry(key: string, retry: StackRetry): void { (this.data.stackRetries ??= {})[key] = retry; this.save(); }
-  /** A completed operation no longer needs its retry budget. */
   clearStackRetry(key: string): void { delete this.data.stackRetries?.[key]; this.save(); }
 
-  /** Announce a held stack once per reason and head. */
   newStackHold(key: string, reason: string): boolean {
     if (this.data.stackHolds?.[key] === reason) return false;
     (this.data.stackHolds ??= {})[key] = reason; this.save(); return true;
   }
-  /** Pending native requests must remain visible even when their PRs leave the open list. */
   stackMergeEntries(source: string): Array<[string, PendingStackMerge]> {
     return Object.entries(this.data.stackMerges ?? {}).filter(([key]) => key.startsWith(source + ':stack:'));
   }
 
-  /** Read a persisted bottom-up transition. */
   stackAdvance(key: string): StackAdvance | undefined { return this.data.stackAdvances?.[key]; }
-  /** Save before merging a predecessor so a restart cannot lose the successor. */
   setStackAdvance(key: string, step: StackAdvance): void {
     (this.data.stackAdvances ??= {})[key] = step; this.save();
   }
-  /** Retire a transition only after its successor is ready on the default branch. */
   clearStackAdvance(key: string): void { delete this.data.stackAdvances?.[key]; this.save(); }
-  /** Native merge requests still need a result or eventual merge observation. */
   stackMerge(key: string): PendingStackMerge | undefined { return this.data.stackMerges?.[key]; }
-  /** Retain GitHub's asynchronous request id. */
   setStackMerge(key: string, pending: PendingStackMerge): void { (this.data.stackMerges ??= {})[key] = pending; this.save(); }
-  /** Remove a completed native request. */
   clearStackMerge(key: string): void { delete this.data.stackMerges?.[key]; this.save(); }
 
   rebase(prKey: string): { uuid: string; failed?: boolean } | undefined {

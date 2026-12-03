@@ -1,4 +1,3 @@
-/** Wire choices shared with the receiver. No I/O, identifiers or credentials. */
 export const USAGE_BUCKETS = ['0', '1', '2', '3-5', '6-10', '11+'] as const;
 export const GROUNDS_BUCKETS = ['0', '1', '2', '3-5', '6+'] as const;
 export const HELM_COUNTS = ['none', 'one', 'several'] as const;
@@ -22,7 +21,6 @@ export function accessFlags(permissions: readonly unknown[]): BoatAccess {
   return { work: admin || permissions.includes('work'), read: admin || permissions.includes('read') || permissions.includes('helm'), helm: admin || permissions.includes('helm') };
 }
 export const CATCH_USAGE_KEYS = ['withHelm', 'withoutHelm', 'helmUnknown', 'onLocal', 'onWharf', 'locationUnknown'] as const;
-/** Copy known choices only; nested free text never crosses the wire. */
 export function safeCatchUsage(v: CatchUsage): CatchUsage {
   const bucket = (k: keyof CatchUsage): UsageBucket => USAGE_BUCKETS.includes(v?.[k]) ? v[k] : '0';
   return { withHelm: bucket('withHelm'), withoutHelm: bucket('withoutHelm'), helmUnknown: bucket('helmUnknown'),
