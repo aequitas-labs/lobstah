@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { lobstahHome } from './paths.js';
 import { withDirLock } from './dir-lock.js';
 import { REPO_PLACEHOLDER_OPEN, alwaysScope, checkoutRoots, locateInRepo, normaliseCommand } from './grant-scope.js';
@@ -241,7 +242,7 @@ export function grantCovers(g: Grant, req: GrantRequest, roots: readonly Checkou
   const widen = g.mode === 'always';
   if (g.command !== undefined) {
     let cmd = req.command?.trim();
-    if (!cmd) return false;
+    if (!cmd) return grantedToolCallCovers(g.command, req, widen ? roots : []);
     let want = g.command.trim();
     if (widen) {
       const spellsOutGrantNotation = cmd.includes(REPO_PLACEHOLDER_OPEN);
@@ -276,6 +277,47 @@ export function grantCovers(g: Grant, req: GrantRequest, roots: readonly Checkou
     return pathCovers(normalisePath(g.path), normalisePath(req.path), path.sep);
   }
   return false;
+}
+
+interface GrantedToolCall {
+  tool: string;
+  input: unknown;
+}
+
+interface ConnectorToolName {
+  server: string;
+  tool: string;
+}
+
+const GRANTED_TOOL_CALL = /^(mcp__[A-Za-z0-9_.-]+)\(([\s\S]*)\)$/;
+
+function parseGrantedToolCall(command: string): GrantedToolCall | undefined {
+  const match = GRANTED_TOOL_CALL.exec(command.trim());
+  if (!match) return undefined;
+  try {
+    return { tool: match[1]!, input: JSON.parse(match[2]!) };
+  } catch {
+    return undefined;
+  }
+}
+
+function connectorToolName(tool: string): ConnectorToolName | undefined {
+  const [prefix, server, ...toolWords] = tool.split('__');
+  if (prefix !== 'mcp' || !server || toolWords.length === 0) return undefined;
+  return { server, tool: toolWords.join('_') };
+}
+
+function sameConnectorTool(granted: string, called: string): boolean {
+  const grantedName = connectorToolName(granted);
+  const calledName = connectorToolName(called);
+  return !!grantedName && !!calledName && grantedName.server === calledName.server && grantedName.tool === calledName.tool;
+}
+
+function grantedToolCallCovers(grantedCommand: string, req: GrantRequest, roots: readonly CheckoutRoot[]): boolean {
+  const granted = parseGrantedToolCall(grantedCommand);
+  if (!granted || req.input === undefined || !sameConnectorTool(granted.tool, req.tool)) return false;
+  const calledInput: unknown = roots.length ? JSON.parse(normaliseCommand(JSON.stringify(req.input), roots)) : req.input;
+  return isDeepStrictEqual(granted.input, calledInput);
 }
 
 const RUNS_ANYTHING = new Set([
