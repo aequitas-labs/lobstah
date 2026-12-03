@@ -6,7 +6,7 @@ import { readRoster, rosterByAddress } from './roster.js';
 import { readTrap, trapByAddress } from './soak.js';
 import { readStatusLog } from './status.js';
 import { trapAvailability } from './trap-availability.js';
-import type { Lane } from './types.js';
+import { TERMINAL_VERBS, type Lane } from './types.js';
 import { TodoError, type TodoTrigger, type TodoTriggerSet, type TodoTriggerTarget } from './todos.js';
 import { latestFollowUp, laneOf } from './worktrees.js';
 
@@ -74,11 +74,9 @@ export function resolveTodoTrigger(target: TodoTriggerTarget): TodoTriggerTarget
   return target;
 }
 
-const FINISHED_VERBS: ReadonlySet<string> = new Set(['done', 'failed']);
-
 function refuseFinishedDispatch(id: string, lane: Lane): void {
   const finished = readStatusLog(id, lane).at(-1)?.verb;
-  if (!finished || !FINISHED_VERBS.has(finished)) return;
+  if (!finished || !TERMINAL_VERBS.includes(finished)) return;
   const followUp = latestFollowUp(id, lane);
   throw new TodoError(
     followUp
@@ -94,14 +92,13 @@ export function todoTriggerLabel(target: TodoTriggerTarget): string {
   return `trap:${target.name} free`;
 }
 
-function dispatchReached(id: string, verb: string, createdAt: string): TriggerReading {
-  const lane = laneOf(id);
-  if (!lane) return { state: 'lost' };
+function dispatchReached(id: string, verb: Extract<TodoTriggerTarget, { kind: 'dispatch' }>['verb'], createdAt: string): TriggerReading {
   const since = Date.parse(createdAt);
-  const entries = readStatusLog(id, lane);
+  const entries = (['work', 'chore'] as const).flatMap((lane) => readStatusLog(id, lane));
   const latestAtAdd = entries.filter((entry) => Date.parse(entry.at) <= since).at(-1);
-  const reported = latestAtAdd?.verb === verb || entries.some((entry) => entry.verb === verb && Date.parse(entry.at) > since);
-  return reported ? { state: 'met', as: verb } : { state: 'waiting' };
+  const relevantEntries = [...(latestAtAdd ? [latestAtAdd] : []), ...entries.filter((entry) => Date.parse(entry.at) > since)];
+  const reached = relevantEntries.find((entry) => entry.verb === verb || TERMINAL_VERBS.includes(entry.verb));
+  return reached ? { state: 'met', as: reached.verb } : { state: 'waiting' };
 }
 
 function prReached(key: string, on: 'merged' | 'closed' | 'green'): TriggerReading {

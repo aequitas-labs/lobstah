@@ -50,6 +50,7 @@ function latchTriggers(todo: Todo, now: number): { latched: boolean; cause?: Tod
 
 function triggerHappened(item: TodoTrigger, as: string): string {
   if (item.kind === 'pr') return `${item.key} ${as}`;
+  if (item.kind === 'dispatch') return `dispatch:${item.id} ${as}`;
   return item.kind === 'card' ? `${todoTriggerLabel(item)} ${as}` : todoTriggerLabel(item);
 }
 

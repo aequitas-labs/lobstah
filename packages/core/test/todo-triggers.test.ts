@@ -6,11 +6,12 @@ import { answerDecision, askDecision, decisionDir, withdrawDecision } from '../s
 import { prEvidence, type GhPrView } from '../src/pr.js';
 import { parsePrRef } from '../src/pr.js';
 import { prRecordFile, upsertPr } from '../src/prs.js';
-import { enqueue, claimNext } from '../src/queue.js';
+import { cancelQueued, complete, enqueue, claimNext, pendingIds, requestCancel } from '../src/queue.js';
 import { ensureLayout, laneDirs } from '../src/paths.js';
-import { appendStatus } from '../src/status.js';
+import { appendStatus, displayState, readStatusLog } from '../src/status.js';
 import { forgetRoster } from '../src/roster.js';
-import { signOnTrap, stowTrap } from '../src/soak.js';
+import { claimBait, readTrap, releaseCatch, signOnTrap, stowTrap } from '../src/soak.js';
+import { reserveTrap } from '../src/trap-start.js';
 import { claimTodoFirings, fireDueTodos } from '../src/todo-fire.js';
 import { parseTodoTrigger, readTodoTrigger, resolveTodoTrigger, todoTriggerLabel, todoWaitingOn } from '../src/todo-triggers.js';
 import { addTodo, listTodos, snoozeTodo, staleTodos, TodoError, type TodoTriggerTarget } from '../src/todos.js';
@@ -136,7 +137,9 @@ describe('dispatch triggers', () => {
     appendStatus(id, 'work', 'working', 'resumed');
     addTodo(G, 'old verb', Date.now() + 1000, { triggers: any({ kind: 'dispatch', id, verb: 'blocked' }) });
     expect(fireDueTodos().fired).toBe(0);
-    addTodo(G, 'latest verb', Date.now() + 1000, { triggers: any({ kind: 'dispatch', id, verb: 'working' as 'done' }) });
+    const latest = dispatch('d-latest');
+    appendStatus(latest, 'work', 'blocked', 'current');
+    addTodo(G, 'latest verb', Date.now() + 1000, { triggers: any({ kind: 'dispatch', id: latest, verb: 'blocked' }) });
     expect(fireDueTodos().fired).toBe(1);
     expect(listTodos(G).find((t) => t.text === 'latest verb')!.firing).toBeDefined();
   });
@@ -155,13 +158,100 @@ describe('dispatch triggers', () => {
     expect(resolveTodoTrigger(parseTodoTrigger('dispatch:d-second done'))).toMatchObject({ id: 'd-second' });
   });
 
-  it('fires lost when the dispatch is culled', () => {
+  it.each(['done', 'blocked', 'needs-decision', 'failed'] as const)('keeps waiting for %s when the dispatch record disappears', (verb) => {
     const id = dispatch('d1');
-    addTodo(G, 'x', Date.now(), { triggers: any({ kind: 'dispatch', id, verb: 'done' }) });
+    addTodo(G, 'x', Date.now(), { triggers: any({ kind: 'dispatch', id, verb }) });
     fs.rmSync(path.join(laneDirs('work').active, id), { recursive: true, force: true });
+    expect(fireDueTodos().fired).toBe(0);
+    expect(only().triggers!.items[0]!.metAt).toBeUndefined();
+    expect(claimTodoFirings(G)).toEqual([]);
+    appendStatus(id, 'work', verb, 'reported');
     expect(fireDueTodos().fired).toBe(1);
-    expect(only().firing!.cause).toEqual({ kind: 'lost', trigger: `dispatch:${id} done` });
-    expect(claimTodoFirings(G)[0]!.firedBy).toBe(`gone: dispatch:${id} done`);
+    expect(claimTodoFirings(G)[0]!.firedBy).toBe(`dispatch:${id} ${verb}`);
+  });
+
+  it.each(['any', 'all'] as const)('%s stays quiet through a claim, starting trap and queued dispatch, then delivers done once', (mode) => {
+    const worktree = path.join(home, 'wt');
+    fs.mkdirSync(worktree);
+    const signedOn = signOnTrap({ sessionId: 's1', harness: 'codex', repo: 'r', worktree, cwd: worktree, ttlMs: HOUR });
+    if ('held' in signedOn) throw new Error('trap held');
+    const reg = signedOn.ok;
+    const id = 'd-requeued';
+    enqueue({ id, repo: 'r', brief: 'b', for: `wt:${reg.trapId}` });
+    addTodo(G, 'review output', Date.now() - 1000, { triggers: { mode, items: [resolveTodoTrigger(parseTodoTrigger(`dispatch:${id} done`))] } });
+    expect(fireDueTodos().fired).toBe(0);
+    expect(claimBait(reg)?.id).toBe(id);
+    expect(fireDueTodos().fired).toBe(0);
+    expect(releaseCatch(readTrap(reg.trapId)!)).toEqual({ requeued: id });
+    stowTrap(reg.trapId);
+    const { reservation } = reserveTrap({ repo: 'r', returning: { trapId: reg.trapId, worktree } });
+    expect(reservation.trapId).toBe(reg.trapId);
+    expect(readTrap(reg.trapId)).toBeUndefined();
+    expect(pendingIds('work')).toEqual([id]);
+    expect(displayState({ queued: true, log: readStatusLog(id, 'work') })).toBe('queued');
+    expect(fireDueTodos().fired).toBe(0);
+
+    const queued = path.join(laneDirs('work').queue, `${id}.json`);
+    const moving = `${queued}.moving`;
+    fs.renameSync(queued, moving);
+    expect(fireDueTodos().fired).toBe(0);
+    expect(only().triggers!.items[0]!.metAt).toBeUndefined();
+    fs.renameSync(moving, queued);
+    expect(claimNext('work')).toBe(id);
+    for (const verb of ['working', 'paused', 'needs-decision', 'blocked'] as const) {
+      appendStatus(id, 'work', verb, 'not finished');
+      expect(fireDueTodos().fired).toBe(0);
+    }
+    appendStatus(id, 'work', 'done', 'output ready');
+    complete(id, 'work');
+    expect(fireDueTodos().fired).toBe(1);
+    expect(claimTodoFirings(G).map((event) => event.firedBy)).toEqual([`dispatch:${id} done`]);
+    expect(fireDueTodos().fired).toBe(0);
+    expect(claimTodoFirings(G)).toEqual([]);
+  });
+
+  it.each(['done', 'blocked', 'needs-decision', 'failed'] as const)('a %s wait names failure when the dispatch is cancelled before claim', (verb) => {
+    const id = 'd-cancelled';
+    enqueue({ id, repo: 'r', brief: 'b' });
+    addTodo(G, 'review outcome', Date.now() - 1000, { triggers: any({ kind: 'dispatch', id, verb }) });
+    expect(cancelQueued(id, 'work')).toBe(true);
+    expect(fireDueTodos().fired).toBe(1);
+    expect(claimTodoFirings(G)[0]!.firedBy).toBe(`dispatch:${id} failed`);
+    expect(only().triggers!.items[0]!.metAs).toBe('failed');
+    expect(fireDueTodos().fired).toBe(0);
+  });
+
+  it('names failure when an active cancellation is finalized', () => {
+    const id = dispatch('d-active-cancel');
+    addTodo(G, 'review outcome', Date.now() - 1000, { triggers: any({ kind: 'dispatch', id, verb: 'done' }) });
+    requestCancel(id, 'work');
+    expect(fireDueTodos().fired).toBe(0);
+    expect(releaseCatch({ claimed: id })).toEqual({ finalized: id });
+    expect(fireDueTodos().fired).toBe(1);
+    expect(claimTodoFirings(G)[0]!.firedBy).toBe(`dispatch:${id} failed`);
+  });
+
+  it.each(['blocked', 'needs-decision', 'failed'] as const)('a %s wait names done if the dispatch finishes first', (verb) => {
+    const id = dispatch('d-done');
+    addTodo(G, 'review outcome', Date.now() - 1000, { triggers: any({ kind: 'dispatch', id, verb }) });
+    appendStatus(id, 'work', 'done', 'finished');
+    expect(fireDueTodos().fired).toBe(1);
+    expect(claimTodoFirings(G)[0]!.firedBy).toBe(`dispatch:${id} done`);
+  });
+
+  it.each(['work', 'chore'] as const)('all latches the actual terminal outcome in the %s lane and waits for the other trigger', (lane) => {
+    const id = 'd-terminal';
+    enqueue({ id, repo: 'r', brief: 'b' }, lane);
+    claimNext(lane);
+    const key = pr(1, { state: 'OPEN' });
+    addTodo(G, 'review both', Date.now() - 1000, { triggers: all({ kind: 'dispatch', id, verb: 'done' }, { kind: 'pr', key, on: 'merged' }) });
+    appendStatus(id, lane, 'failed', 'no output');
+    complete(id, lane);
+    expect(fireDueTodos().fired).toBe(0);
+    expect(only().triggers!.items[0]!.metAs).toBe('failed');
+    pr(1, { state: 'MERGED' });
+    expect(fireDueTodos().fired).toBe(1);
+    expect(claimTodoFirings(G)[0]!.firedBy).toBe(`dispatch:${id} failed · ${key} merged`);
   });
 });
 

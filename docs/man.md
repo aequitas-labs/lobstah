@@ -728,13 +728,17 @@ the helm files to keep.
   wait also fires if the PR closes without merging, and the event names that
   outcome. A `dispatch:` trigger on a dispatch that is already done or failed
   is refused, since a follow-up runs under its own id; the refusal names the
-  newest follow-up to wait on. A trigger
+  newest follow-up to wait on. A dispatch trigger fires when its requested verb
+  is reported, or when the dispatch ends in `done` or `failed`; the event names
+  the actual verb. Cancellation reports `failed`. Queuing, claiming, requeuing,
+  and a missing dispatch record do not fire a dispatch trigger. A trigger
   lobstah can't observe is refused and not stored. A PR trigger with no watch
   registers one owned by the helm and says so; that watch also wakes the helm on
   failing checks and requested changes. Each daemon tick reads only the local
-  record a trigger names, so it fires at most one interval late. A trigger whose
-  record is gone fires with what was lost. A todo waiting only on a trigger keeps
-  the age rule; a snooze quiets it and its unmet triggers keep listening. They are stored per grounds in `todos/<grounds>.json` with
+  record a trigger names, so it fires at most one interval late. A PR or trap
+  trigger whose record is gone fires with what was lost. A todo waiting only on
+  a trigger keeps the age rule; a snooze quiets it and its unmet triggers keep
+  listening. They are stored per grounds in `todos/<grounds>.json` with
   created and updated times. `man tend`, `man report`, and the glass deck
   show the open ones, and `man brief` re-injects them beside the charter at
   every session start and after compaction. A todo marked done stays in
