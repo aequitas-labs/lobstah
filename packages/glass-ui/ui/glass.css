@@ -2565,6 +2565,41 @@ a.lob {
 .mdcodewrap {
   position: relative;
 }
+.mddiagram {
+  max-width: 100%;
+  min-width: 0;
+  margin: 8px 0;
+}
+.mddiagram.drawn {
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.mddiagram-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px;
+}
+.mddiagram.drawn .mddiagram-bar + .mdcodewrap,
+.mddiagram.drawn .mddiagram-bar + pre.mdcode {
+  margin: 0 8px 8px;
+}
+.mddiagram-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0 12px 12px;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.mddiagram-scroll svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+.mddiagram-error {
+  color: var(--bad);
+  margin: 4px 0 0;
+}
 .copybtn {
   position: absolute;
   top: 4px;

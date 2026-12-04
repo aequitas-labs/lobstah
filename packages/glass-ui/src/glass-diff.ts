@@ -396,6 +396,7 @@ export function reportFromPath(pathname: string): string | null {
   }
 }
 
+export const GLASS_DIAGRAM_SCRIPT_PATH = '/glass/mermaid.js';
 export const reportMarkdownUrl = (key: string): string => `/report/${encodeURIComponent(key)}/md`;
 export const reportFileUrl = (key: string, name: string): string => `/report/${encodeURIComponent(key)}/files/${encodeURIComponent(name)}`;
 

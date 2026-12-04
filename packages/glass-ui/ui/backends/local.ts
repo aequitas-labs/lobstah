@@ -1,6 +1,14 @@
 import type { GlassBeats, GlassSnapshot } from '@lobstah/core';
-import { decisionFileUrl, dispatchFileUrl, reportFileUrl, reportMarkdownUrl, trapFileUrl } from '../../src/glass-diff.js';
+import {
+  GLASS_DIAGRAM_SCRIPT_PATH,
+  decisionFileUrl,
+  dispatchFileUrl,
+  reportFileUrl,
+  reportMarkdownUrl,
+  trapFileUrl,
+} from '../../src/glass-diff.js';
 import { ALL_CAPABILITIES } from '../backend.js';
+import { drawerFromScript } from '../diagrams.js';
 import type { GlassBackend, GlassPoll, GlassRead, GlassVerdict, GlassWrite } from '../backend.js';
 
 export const localBackend: GlassBackend = {
@@ -59,6 +67,7 @@ export const localBackend: GlassBackend = {
     load: (key) => read(`/api/checklist?key=${encodeURIComponent(key)}`, { cache: 'no-store' }),
     tick: (key, item, checked, token) => localBackend.request('checklist-tick', { key, item, checked }, token),
   },
+  drawDiagram: drawerFromScript(GLASS_DIAGRAM_SCRIPT_PATH),
 };
 
 async function read<T>(url: string, init?: RequestInit): Promise<GlassRead<T>> {

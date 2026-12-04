@@ -15,6 +15,8 @@ import { GLASS_TABS } from '../src/glass-diff.js';
 import type { GlassTab } from '../src/glass-diff.js';
 import { setChecklistSource } from './checklists.js';
 import type { ChecklistSource } from './checklists.js';
+import { setDiagramDrawer } from './diagrams.js';
+import type { DrawDiagram } from './diagrams.js';
 
 export type { GlassRead, GlassVerdict, GlassWrite } from './answers.js';
 
@@ -37,6 +39,7 @@ export interface GlassBackend {
   report(key: string): Promise<GlassRead<GlassReport> & { token?: string }>;
   reportText(key: string): Promise<GlassRead<string>>;
   checklists?: ChecklistSource;
+  drawDiagram?: DrawDiagram;
   fileUrl(owner: GlassFileOwner, name: string): string;
 }
 
@@ -94,6 +97,7 @@ let current: GlassBackend | undefined;
 export function setBackend(backend: GlassBackend): void {
   current = backend;
   setChecklistSource(backend.checklists);
+  setDiagramDrawer(backend.drawDiagram);
 }
 
 export function backend(): GlassBackend {
