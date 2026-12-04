@@ -2578,23 +2578,75 @@ a.lob {
 .mddiagram-bar {
   display: flex;
   justify-content: flex-end;
+  gap: 4px;
   padding: 4px;
 }
 .mddiagram.drawn .mddiagram-bar + .mdcodewrap,
 .mddiagram.drawn .mddiagram-bar + pre.mdcode {
   margin: 0 8px 8px;
 }
-.mddiagram-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-  padding: 0 12px 12px;
+.mddiagram-fit,
+.dviewer-canvas {
   overflow-wrap: normal;
   word-break: normal;
 }
-.mddiagram-scroll svg {
+.mddiagram-fit {
+  overflow: hidden;
+  padding: 0 12px 12px;
+}
+.mddiagram-fit svg {
   display: block;
-  max-width: none;
   height: auto;
+  margin: 0 auto;
+}
+.dviewer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+}
+.dviewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 12px;
+  padding-top: max(8px, env(safe-area-inset-top));
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.dviewer-zoom {
+  min-width: 4ch;
+  text-align: center;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.dviewer-close {
+  margin-left: 8px;
+}
+.dviewer-stage {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  background: var(--inset);
+}
+.dviewer-stage:active {
+  cursor: grabbing;
+}
+.dviewer-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.dviewer-canvas svg {
+  display: block;
 }
 .mddiagram-error {
   color: var(--bad);
