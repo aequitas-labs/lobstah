@@ -174,6 +174,19 @@ it('clears a backlog several hours deep over successive hourly runs, each under 
   });
 }, 120_000);
 
+it('skips a run when nothing prunable was written since a run that caught up', async () => {
+  const hour = RETENTION.pruneEveryMs, now = Date.now();
+  await inAccount((sql) => { for (let i = 0; i < 300; i++) addDispatch(sql, `kept-${i}`, 'done', now); });
+  const first = await inAccount((_sql, retention) => retention.pruneWhenDue(now + hour));
+  expect(first?.caughtUp).toBe(true);
+  let skipped: PruneRun | undefined;
+  const idle = await rowCounts(stub, () => inAccount((_sql, retention) => { skipped = retention.pruneWhenDue(now + 2 * hour); }));
+  expect(skipped).toBeUndefined();
+  expect(idle).toEqual({ read: 0, written: 0, heaviest: [] });
+  const resumed = await inAccount((_sql, retention) => { retention.noteWrite(); return retention.pruneWhenDue(now + 3 * hour); });
+  expect(resumed?.passes).toBe(1);
+});
+
 it('costs a few rows when there is nothing to prune, and a bounded batch when there is', async () => {
   const now = Date.now();
   await inAccount((sql) => {

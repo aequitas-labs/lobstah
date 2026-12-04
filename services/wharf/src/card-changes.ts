@@ -1,6 +1,8 @@
 export const DISPATCH_WINDOW = 100;
 const WINDOW_KEY = 'card-dispatch-window';
 const HELM_LIVE_KEY = 'card-helm-live';
+const FULL_AT_KEY = 'card-projected-at';
+const FULL_PROJECTION_EVERY_MS = 24 * 60 * 60_000;
 
 export type CardChanges = { full: boolean; window: number; dispatches: Set<string>; documents: boolean; requests: boolean };
 type DispatchWindow = { oldest: number; newest: number };
@@ -18,13 +20,19 @@ export class CardChangeLog {
   document(dispatch: string | undefined): void { this.documents = true; if (dispatch) this.dispatches.add(dispatch); }
   request(): void { this.requests = true; }
   projectEverything(): void { this.everything = true; }
+  projectEverythingOnceADay(now: number): void {
+    if (now - Number(this.meta(FULL_AT_KEY) ?? 0) >= FULL_PROJECTION_EVERY_MS) this.everything = true;
+  }
 
-  take(helmLive: boolean): CardChanges {
+  take(helmLive: boolean, now: number): CardChanges {
     const recorded = JSON.parse(this.meta(WINDOW_KEY) ?? 'null') as DispatchWindow | null;
     const newest = this.sql.exec<{ n: number | null }>('SELECT max(rowid) AS n FROM dispatches').toArray()[0]?.n ?? 0;
     const accounted = !!recorded && recorded.newest + this.inserted === newest;
     const changes: CardChanges = { full: this.everything || !accounted, window: recorded?.oldest ?? 0, dispatches: this.dispatches, documents: this.documents, requests: this.requests };
-    if (changes.full) changes.window = this.measureWindow(newest);
+    if (changes.full) {
+      changes.window = this.measureWindow(newest);
+      this.setMeta(FULL_AT_KEY, String(now));
+    }
     else if (this.inserted) this.shiftWindow(changes, newest);
     if (this.meta(HELM_LIVE_KEY) !== String(helmLive)) {
       changes.requests = true;

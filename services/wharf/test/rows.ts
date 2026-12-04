@@ -31,6 +31,26 @@ export async function rowCounts(stub: DurableObjectStub, fn: () => Promise<unkno
   };
 }
 
+export async function statementsRun(stub: DurableObjectStub, fn: () => Promise<unknown>): Promise<string[]> {
+  const queries: string[] = [];
+  let restore = () => {};
+  await runInDurableObject(stub, (_instance: unknown, state) => {
+    const sql = state.storage.sql;
+    const exec = sql.exec;
+    sql.exec = function (this: SqlStorage, ...args: Parameters<SqlStorage['exec']>) {
+      queries.push(args[0].replace(/\s+/g, ' ').trim());
+      return exec.apply(this, args);
+    } as SqlStorage['exec'];
+    restore = () => { sql.exec = exec; };
+  });
+  try {
+    await fn();
+  } finally {
+    await runInDurableObject(stub, () => restore());
+  }
+  return queries;
+}
+
 export async function rowsWritten(stub: DurableObjectStub, fn: () => Promise<unknown>): Promise<number> {
   return (await rowCounts(stub, fn)).written;
 }

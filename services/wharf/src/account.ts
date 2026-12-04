@@ -441,14 +441,14 @@ export class Account extends DurableObject<Env> {
       helmLive: (now) => this.helmLive(now), slackUpdate: (request, update, now) => this.outbox.repost(request, update, now),
       stored: (table, id, value) => {
         if (table === 'documents') this.cardChanges.document((value as { dispatch?: string }).dispatch);
-        else if (table === 'human_requests') this.cardChanges.request();
+        else if (table === 'human_requests') { this.cardChanges.request(); this.retention.noteWrite(); }
         else if (table === 'dispatch_acks') this.cardChanges.dispatch(id);
       } });
     this.cards = new Cards(ctx.storage.sql, {
       dispatches: () => ctx.storage.sql.exec<DispatchRow>('SELECT * FROM dispatches ORDER BY rowid DESC LIMIT ?', DISPATCH_WINDOW).toArray().map((d) => this.view(d) as DispatchView),
       documents: () => this.glass.publishedDocuments(), requests: (now) => this.glass.requestViews(now),
       workers: () => this.glass.workers(), boats: () => this.glass.boats(),
-      changes: (now) => this.cardChanges.take(this.storedHelmSeats().some(seatLive(now))),
+      changes: (now) => this.cardChanges.take(this.storedHelmSeats().some(seatLive(now)), now),
       dispatch: (id, window) => {
         const d = ctx.storage.sql.exec<DispatchRow>('SELECT * FROM dispatches WHERE id=? AND rowid>=?', id, window).toArray()[0];
         return d ? this.view(d) as DispatchView : undefined;
@@ -461,6 +461,7 @@ export class Account extends DurableObject<Env> {
       publish: (a) => requireThat(a.kind === 'boat' && (permits(a.permissions, 'read') || permits(a.permissions, 'work')), 403, 'boat credential required'),
       changed: (cards, now) => this.outbox.mark(cards, now),
       answered: (source) => {
+        this.retention.noteWrite();
         if (!source.startsWith('boat:')) return;
         this.ctx.waitUntil(Promise.resolve().then(() => this.nudgeBoat(source.slice(5), 'cards/answers')));
       },
@@ -555,6 +556,7 @@ export class Account extends DurableObject<Env> {
   private event(kind: string, dispatch?: string, note?: string) {
     this.ctx.storage.sql.exec('INSERT INTO events(kind,dispatch,at) VALUES (?,?,?)', kind, dispatch ?? null, new Date().toISOString());
     if (dispatch) this.cardChanges.dispatch(dispatch);
+    this.retention.noteWrite();
     if (note) this.ctx.storage.sql.exec('INSERT INTO event_details VALUES (last_insert_rowid(),?)', note);
     if (!this.pushPending && this.ctx.getWebSockets().length) {
       this.pushPending = true;
@@ -689,6 +691,7 @@ export class Account extends DurableObject<Env> {
       if (changesCards(c, result) || this.newestSeq() !== evented) this.cards.project(now);
       if (recorded) {
         this.ctx.storage.sql.exec('INSERT INTO idem(actor,key,fingerprint,result,at) VALUES (?,?,?,?,?)', `${actor.kind}:${actor.id}`, c.key!, fingerprint, JSON.stringify(result), now);
+        this.retention.noteWrite();
         this.trimIdem(now);
       }
       this.pruneWhenDue(now);
@@ -696,7 +699,10 @@ export class Account extends DurableObject<Env> {
     });
   }
   private pruneWhenDue(now: number) {
-    if (this.retention.pruneWhenDue(now)) this.cardChanges.projectEverything();
+    const run = this.retention.pruneWhenDue(now);
+    if (!run) return;
+    if (run.requests) this.cardChanges.request();
+    this.cardChanges.projectEverythingOnceADay(now);
   }
   private execute(c: Command, actor: Actor, now: number): StoredResult {
     const ok = (value: unknown = {}): StoredResult => ({ status: 200, value });

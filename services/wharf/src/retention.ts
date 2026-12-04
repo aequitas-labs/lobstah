@@ -36,14 +36,22 @@ type RetentionHooks = { dropFiles: (files: StoredFile[]) => void; idempotencyWin
 export class Retention {
   private prunedAt: number | undefined;
   private read = 0;
+  private caughtUp = false;
+  private writtenSinceRun = true;
   constructor(private sql: SqlStorage, private hooks: RetentionHooks) {}
 
+  noteWrite(): void { this.writtenSinceRun = true; }
+
   pruneWhenDue(now: number): PruneRun | undefined {
+    if (this.caughtUp && !this.writtenSinceRun) return undefined;
     this.prunedAt ??= Number(this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='pruned-at'").toArray()[0]?.value ?? 0);
     if (now - this.prunedAt < RETENTION.pruneEveryMs) return undefined;
     this.prunedAt = now;
     this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('pruned-at',?)", String(now));
-    return this.prune(now);
+    this.writtenSinceRun = false;
+    const run = this.prune(now);
+    this.caughtUp = run.caughtUp;
+    return run;
   }
 
   prune(now: number): PruneRun {

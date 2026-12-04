@@ -3,7 +3,7 @@ import { beforeAll, expect, it } from 'vitest';
 import type { Account } from '../src/account.js';
 import { WHARF_SOCKET_PROTOCOL, encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import { authFixtures } from './auth-fixture.js';
-import { rowCounts } from './rows.js';
+import { rowCounts, statementsRun } from './rows.js';
 
 const ACCOUNT = 'b';
 const HELM = 'test-helm-b';
@@ -172,6 +172,25 @@ it('keeps every hot call, card projection and page read to a fixed number of row
     }
   });
 }, 240_000);
+
+it('prunes after a write, then starts no pruning run while only keepalives arrive', async () => {
+  type Pruning = { prunedAt: number; noteWrite(): void; pruneWhenDue(now: number): { caughtUp: boolean } | undefined };
+  const retention = (instance: Account) => (instance as unknown as { retention: Pruning }).retention;
+  const pruneDue = () => runInDurableObject(stub(), (instance: Account) => { retention(instance).prunedAt = 0; });
+  const pruned = (queries: string[]) => queries.some((q) => q.startsWith('SELECT at FROM idem ORDER BY rowid'));
+  await runInDurableObject(stub(), (instance: Account) => {
+    for (let caughtUp = false; !caughtUp;) {
+      retention(instance).prunedAt = 0; retention(instance).noteWrite();
+      caughtUp = retention(instance).pruneWhenDue(Date.now())!.caughtUp;
+    }
+  });
+  await pruneDue();
+  expect(pruned(await statementsRun(stub(), () => api('dispatches', { id: `prune-${++sequence}`, repo: 'repo', repoRemote: 'github.com/test/elsewhere', brief: 'wait', grounds: 'harbor' })))).toBe(true);
+  await pruneDue();
+  const keepalive = await statementsRun(stub(), () => api('workers/renew', { worker: 'w1' }, boat.token));
+  expect(pruned(keepalive)).toBe(false);
+  expect(keepalive.some((q) => q.includes('ORDER BY rowid DESC LIMIT 1 OFFSET'))).toBe(false);
+});
 
 it('checks the storage cap without reading a row', async () => {
   const checked = await rowCounts(stub(), () => runInDurableObject(stub(), (instance: Account) => (instance as unknown as { capacity(): void }).capacity()));
