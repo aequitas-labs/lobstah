@@ -3,7 +3,7 @@ import { beforeEach, expect, it } from 'vitest';
 import type { Account } from '../src/account.js';
 import { IDEM_WINDOW_MS } from '../src/account.js';
 import { RETENTION } from '../src/retention.js';
-import type { PrunedRows, Retention } from '../src/retention.js';
+import type { PruneRun, Retention } from '../src/retention.js';
 import { glassTables } from '../src/glass-state.js';
 import { mirrorTables } from '../src/mirror-state.js';
 import { rowCounts } from './rows.js';
@@ -24,12 +24,12 @@ const rows = (sql: SqlStorage, query: string, ...bindings: SqlStorageValue[]) =>
 const ids = (sql: SqlStorage, query: string, ...bindings: SqlStorageValue[]) => sql.exec<{ id: string }>(query, ...bindings).toArray().map((r) => r.id);
 const total = (sql: SqlStorage) => ACCOUNT_TABLES.reduce((n, table) => n + sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).one().n, 0);
 
-function pruneUntilSettled(retention: Retention, now: number): PrunedRows[] {
-  const passes: PrunedRows[] = [];
+function pruneUntilSettled(retention: Retention, now: number): PruneRun[] {
+  const runs: PruneRun[] = [];
   for (;;) {
-    const pass = retention.prune(now);
-    passes.push(pass);
-    if (Object.values(pass).every((n) => n === 0)) return passes;
+    const run = retention.prune(now);
+    runs.push(run);
+    if (run.caughtUp) return runs;
   }
 }
 
@@ -119,7 +119,7 @@ it('keeps the newest reports of a long-running dispatch', async () => {
   });
 });
 
-it('holds a busy account steady through a month of pruning every 15 minutes', async () => {
+it('holds a busy account steady through a month of hourly pruning', async () => {
   const start = Date.now() - 30 * DAY_MS;
   const dayStart = (day: number) => start + day * DAY_MS;
   const busyDay = (sql: SqlStorage, day: number) => {
@@ -146,6 +146,32 @@ it('holds a busy account steady through a month of pruning every 15 minutes', as
   expect(Math.max(peak, settled)).toBeLessThan(STEADY_ROWS);
   expect(lastDay.read).toBeLessThan(25_000);
   console.log(JSON.stringify({ peak: Math.max(peak, settled), prunedDay: { read: lastDay.read, written: lastDay.written } }));
+}, 120_000);
+
+it('clears a backlog several hours deep over successive hourly runs, each under its read cap', async () => {
+  const now = Date.now();
+  await inAccount((sql) => {
+    for (let i = 0; i < 400; i++) addDispatch(sql, `stale-${i}`, 'done', now - 10 * DAY_MS, { events: 10 });
+    for (let i = 0; i < 2000; i++) addAnswer(sql, `stale-${i}`, 'applied', now - 10 * DAY_MS);
+    for (let i = 0; i < 20_000; i++) sql.exec('INSERT INTO idem(actor,key,fingerprint,result,at) VALUES (?,?,?,?,?)', 'boat:x', `stale-${i}`, 'f', '{}', now - IDEM_WINDOW_MS - 1);
+  });
+  const runs: Array<PruneRun & { measured: number }> = [];
+  for (let hour = 0; hour < 24 && !runs.at(-1)?.caughtUp; hour++) {
+    let run: PruneRun | undefined;
+    const counted = await rowCounts(stub, () => inAccount((_sql, retention) => { run = retention.pruneWhenDue(now + hour * RETENTION.pruneEveryMs); }));
+    runs.push({ ...run!, measured: counted.read });
+  }
+  console.log(JSON.stringify(runs.map(({ passes, read, measured, caughtUp }) => ({ passes, read, measured, caughtUp }))));
+  expect(runs.length).toBeGreaterThanOrEqual(3);
+  expect(runs.at(-1)!.caughtUp).toBe(true);
+  for (const run of runs.slice(0, -1)) expect(run.read).toBeGreaterThanOrEqual(RETENTION.readsPerRun);
+  for (const run of runs) expect(run.measured).toBeLessThanOrEqual(RETENTION.readsPerRun * 1.5);
+  await inAccount((sql) => {
+    expect(rows(sql, 'SELECT 1 FROM idem')).toEqual([]);
+    expect(rows(sql, 'SELECT 1 FROM card_answers')).toEqual([]);
+    expect(ids(sql, 'SELECT id FROM dispatches')).toHaveLength(RETENTION.dispatchesKept);
+    expect(rows(sql, 'SELECT 1 FROM events')).toEqual([]);
+  });
 }, 120_000);
 
 it('costs a few rows when there is nothing to prune, and a bounded batch when there is', async () => {
