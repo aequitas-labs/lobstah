@@ -20,6 +20,7 @@ import { INDEXED_LOOKUPS_SCHEMA, migrateToIndexedLookups } from './schema.js';
 import { RowMeter, callLabel } from './row-meter.js';
 import { Retention } from './retention.js';
 import type { StoredFile } from './retention.js';
+import { CardChangeLog, DISPATCH_WINDOW } from './card-changes.js';
 import { MIRROR_SNAPSHOT_MAX_JSON_BYTES } from '../../../packages/core/src/backend-model.js';
 import { ANSWER_INLINE_MAX_BYTES, MINIMUM_SOCKET_CLIENT, PING_TEXT, PONG_TEXT, SOCKET_EVENTS_PER_MESSAGE, WHARF_SOCKET_PROTOCOL, decodeFrame, encodeFrame, offersSocketProtocol, parseClientMessage } from '../../../packages/core/src/wharf-socket.js';
 import type { CallMessage, CommandMessage, NudgeMessage, ServerSocketMessage, SocketFrame } from '../../../packages/core/src/wharf-socket.js';
@@ -58,6 +59,7 @@ export class Account extends DurableObject<Env> {
   private mirrorState: MirrorState;
   private meter: RowMeter;
   private retention: Retention;
+  private cardChanges: CardChangeLog;
   private pushedSeq = 0;
   private pushPending = false;
   private readonly answerWaiters = new Map<string, Array<() => void>>();
@@ -266,7 +268,7 @@ export class Account extends DurableObject<Env> {
       this.expire(now); this.threads.maintain(now); this.availability(now);
       const keys = this.mirrorState.expire(account ?? '', now);
       this.cards.project(now);
-      this.retention.pruneWhenDue(now);
+      this.pruneWhenDue(now);
       return keys;
     });
     if (account) this.dropMirrorFiles(cleanup);
@@ -427,6 +429,7 @@ export class Account extends DurableObject<Env> {
       (line) => console.log(JSON.stringify(line)));
     this.meter.watch(ctx.storage.sql);
     this.retention = new Retention(ctx.storage.sql, { idempotencyWindowMs: IDEM_WINDOW_MS, dropFiles: (files) => this.dropDispatchFiles(files) });
+    this.cardChanges = new CardChangeLog(ctx.storage.sql);
     if (!ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(idem)').toArray().some((c) => c.name === 'at')) ctx.storage.sql.exec('ALTER TABLE idem ADD COLUMN at INTEGER');
     ctx.storage.sql.exec("DELETE FROM meta WHERE key IN ('budget','mirror-budget','mirror-watched','row-count')");
     if (this.get('schema') !== INDEXED_LOOKUPS_SCHEMA) {
@@ -435,16 +438,30 @@ export class Account extends DurableObject<Env> {
     }
     this.threads = new Threads(ctx.storage.sql, { person: () => threadReader(ctx), remindMs: () => (JSON.parse(this.get('helm') ?? 'null')?.remindSecs ?? DEFAULT_HELM_REMIND_SECS) * 1000, helm: (c, a, n) => this.helm(c, a, n), event: (k, d, note) => this.event(k, d, note) });
     this.glass = new GlassState(ctx.storage.sql, { threadGrounds: (threads) => [...new Set([...this.helmSeats().filter((seat) => seat.until > Date.now() && !seat.mirror && seat.grounds).map((seat) => seat.grounds!), ...threads.map(t => t.grounds)])], messageLimits: () => ({ maxBytes: Math.min(10 * 1024 * 1024, Number(this.env.MAX_FILE_BYTES)), maxFiles: 8, textMax: 20000, extensions: Object.keys(MESSAGE_FILE_TYPES) }), threads: (n) => this.threads.summaries(n), threadCheck: (id, g) => this.threads.checkCard(id, g), threadLink: (id, key, n) => this.threads.linkCard(id, key, n), helm: (c, a, n) => this.helm(c, a, n), read: (a) => this.requirePermission(a, 'read'), work: (a) => this.requirePermission(a, 'work'), event: (k, d, note) => this.event(k, d, note),
-      helmLive: (now) => this.helmLive(now), slackUpdate: (request, update, now) => this.outbox.repost(request, update, now) });
+      helmLive: (now) => this.helmLive(now), slackUpdate: (request, update, now) => this.outbox.repost(request, update, now),
+      stored: (table, id, value) => {
+        if (table === 'documents') this.cardChanges.document((value as { dispatch?: string }).dispatch);
+        else if (table === 'human_requests') { this.cardChanges.request(); this.retention.noteWrite(); }
+        else if (table === 'dispatch_acks') this.cardChanges.dispatch(id);
+      } });
     this.cards = new Cards(ctx.storage.sql, {
-      dispatches: () => ctx.storage.sql.exec<DispatchRow>('SELECT * FROM dispatches ORDER BY rowid DESC LIMIT 100').toArray().map((d) => this.view(d) as DispatchView),
+      dispatches: () => ctx.storage.sql.exec<DispatchRow>('SELECT * FROM dispatches ORDER BY rowid DESC LIMIT ?', DISPATCH_WINDOW).toArray().map((d) => this.view(d) as DispatchView),
       documents: () => this.glass.publishedDocuments(), requests: (now) => this.glass.requestViews(now),
       workers: () => this.glass.workers(), boats: () => this.glass.boats(),
+      changes: (now) => this.cardChanges.take(this.storedHelmSeats().some(seatLive(now)), now),
+      dispatch: (id, window) => {
+        const d = ctx.storage.sql.exec<DispatchRow>('SELECT * FROM dispatches WHERE id=? AND rowid>=?', id, window).toArray()[0];
+        return d ? this.view(d) as DispatchView : undefined;
+      },
+      dispatchGrounds: (id, window) => ctx.storage.sql.exec<{ grounds: string | null }>("SELECT json_extract(data,'$.grounds') AS grounds FROM dispatches WHERE id=? AND rowid>=?", id, window).toArray()[0]?.grounds ?? undefined,
+      waitingOnAnswer: () => ctx.storage.sql.exec<{ id: string }>("SELECT id FROM dispatches WHERE state='active'").toArray().map((d) => d.id)
+        .filter((id) => ['needs-decision', 'blocked'].includes(this.lastReport(id)?.verb ?? '')),
     }, {
       read: (a) => this.requirePermission(a, 'read'),
       publish: (a) => requireThat(a.kind === 'boat' && (permits(a.permissions, 'read') || permits(a.permissions, 'work')), 403, 'boat credential required'),
       changed: (cards, now) => this.outbox.mark(cards, now),
       answered: (source) => {
+        this.retention.noteWrite();
         if (!source.startsWith('boat:')) return;
         this.ctx.waitUntil(Promise.resolve().then(() => this.nudgeBoat(source.slice(5), 'cards/answers')));
       },
@@ -498,6 +515,9 @@ export class Account extends DurableObject<Env> {
   private helmKey(grounds?: string): string { return `helm:${grounds ?? ''}`; }
   private helmSeats(): HelmSeat[] {
     this.migrateHelmSeats();
+    return this.storedHelmSeats();
+  }
+  private storedHelmSeats(): HelmSeat[] {
     return this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key>='helm:' AND key<'helm;' ORDER BY rowid DESC").toArray().map((row) => JSON.parse(row.value) as HelmSeat);
   }
   private commandSeat(c: Command, actor: Actor): HelmSeat | undefined {
@@ -514,7 +534,7 @@ export class Account extends DurableObject<Env> {
     const h = JSON.parse(this.get('helm') ?? 'null') as HelmSeat | null;
     return h && h.until > now ? h : undefined;
   }
-  private helmLive(now: number): boolean { return this.helmSeats().some((seat) => seat.until > now && !seat.mirror); }
+  private helmLive(now: number): boolean { return this.helmSeats().some(seatLive(now)); }
   private macHelm(now: number): { boat: string; name: string; grounds: string } | undefined {
     const h = this.seat(now);
     if (!h?.mirror || !h.grounds) return undefined;
@@ -535,6 +555,8 @@ export class Account extends DurableObject<Env> {
   }
   private event(kind: string, dispatch?: string, note?: string) {
     this.ctx.storage.sql.exec('INSERT INTO events(kind,dispatch,at) VALUES (?,?,?)', kind, dispatch ?? null, new Date().toISOString());
+    if (dispatch) this.cardChanges.dispatch(dispatch);
+    this.retention.noteWrite();
     if (note) this.ctx.storage.sql.exec('INSERT INTO event_details VALUES (last_insert_rowid(),?)', note);
     if (!this.pushPending && this.ctx.getWebSockets().length) {
       this.pushPending = true;
@@ -669,11 +691,18 @@ export class Account extends DurableObject<Env> {
       if (changesCards(c, result) || this.newestSeq() !== evented) this.cards.project(now);
       if (recorded) {
         this.ctx.storage.sql.exec('INSERT INTO idem(actor,key,fingerprint,result,at) VALUES (?,?,?,?,?)', `${actor.kind}:${actor.id}`, c.key!, fingerprint, JSON.stringify(result), now);
+        this.retention.noteWrite();
         this.trimIdem(now);
       }
-      this.retention.pruneWhenDue(now);
+      this.pruneWhenDue(now);
       return result;
     });
+  }
+  private pruneWhenDue(now: number) {
+    const run = this.retention.pruneWhenDue(now);
+    if (!run) return;
+    if (run.requests) this.cardChanges.request();
+    this.cardChanges.projectEverythingOnceADay(now);
   }
   private execute(c: Command, actor: Actor, now: number): StoredResult {
     const ok = (value: unknown = {}): StoredResult => ({ status: 200, value });
@@ -807,7 +836,8 @@ export class Account extends DurableObject<Env> {
         requireThat(['queued', 'active'].includes(parent.state), 409, 'assistance parent has ended');
         requireThat(!origin.grounds || origin.grounds === d.target.grounds, 400, 'assistance parent belongs to another grounds');
       }
-      this.ctx.storage.sql.exec("INSERT INTO dispatches(id,data,state,parent) VALUES (?,?,'queued',?)", d.id, JSON.stringify(d), d.target?.parentDispatch ?? null); this.event('queued', d.id); return ok(d);
+      this.ctx.storage.sql.exec("INSERT INTO dispatches(id,data,state,parent) VALUES (?,?,'queued',?)", d.id, JSON.stringify(d), d.target?.parentDispatch ?? null);
+      this.cardChanges.dispatchInserted(d.id); this.event('queued', d.id); return ok(d);
     }
     if (c.path === 'dispatches' && c.method === 'GET') {
       this.requirePermission(actor, 'read');
@@ -1234,6 +1264,8 @@ function closeUnavailableSocket(socket: WebSocket) {
 function isGlass(c: Command): boolean { return c.token.startsWith('browser:'); }
 
 function threadReader(ctx: DurableObjectState): string { return ctx.id.name ?? 'owner'; }
+
+function seatLive(now: number) { return (seat: HelmSeat) => seat.until > now && !seat.mirror; }
 
 function socketLabel(data: string | ArrayBuffer): string {
   if (typeof data !== 'string') return 'socket frame';

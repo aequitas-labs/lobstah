@@ -3,12 +3,12 @@ import { beforeAll, expect, it } from 'vitest';
 import type { Account } from '../src/account.js';
 import { WHARF_SOCKET_PROTOCOL, encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import { authFixtures } from './auth-fixture.js';
-import { rowCounts } from './rows.js';
+import { rowCounts, statementsRun } from './rows.js';
 
 const ACCOUNT = 'b';
 const HELM = 'test-helm-b';
 const HOT_CALL_READS = 100;
-const CARD_PROJECTION_READS = 1000;
+const CARD_PROJECTION_READS = 150;
 const PAGE_READS = 1500;
 const GROWTH_READS = 25;
 const BASELINE = { dispatches: 250, answers: 300, requests: 250, threads: 60, events: 400, idem: 300, documents: 150, cards: 250 };
@@ -58,9 +58,11 @@ async function grow(to: typeof LARGE) {
     }
   });
   await runInDurableObject(stub(), (instance: Account, state) => {
-    const cards = (instance as unknown as { cards: { project(now: number): unknown } }).cards;
+    const { cards, cardChanges } = instance as unknown as { cards: { project(now: number): unknown }; cardChanges: { projectEverything(): void } };
+    cardChanges.projectEverything();
     cards.project(Date.now());
     state.storage.sql.exec("UPDATE cards SET data=json_set(data,'$.terminal.at',?) WHERE source='wharf' AND json_extract(data,'$.terminal.state')='resolved'", new Date(Date.now() - 30 * 86400_000).toISOString());
+    cardChanges.projectEverything();
     cards.project(Date.now());
   });
   await runInDurableObject(stub(), (instance: Account) => (instance as unknown as { budgets: Map<string, unknown> }).budgets.clear());
@@ -170,6 +172,25 @@ it('keeps every hot call, card projection and page read to a fixed number of row
     }
   });
 }, 240_000);
+
+it('prunes after a write, then starts no pruning run while only keepalives arrive', async () => {
+  type Pruning = { prunedAt: number; noteWrite(): void; pruneWhenDue(now: number): { caughtUp: boolean } | undefined };
+  const retention = (instance: Account) => (instance as unknown as { retention: Pruning }).retention;
+  const pruneDue = () => runInDurableObject(stub(), (instance: Account) => { retention(instance).prunedAt = 0; });
+  const pruned = (queries: string[]) => queries.some((q) => q.startsWith('SELECT at FROM idem ORDER BY rowid'));
+  await runInDurableObject(stub(), (instance: Account) => {
+    for (let caughtUp = false; !caughtUp;) {
+      retention(instance).prunedAt = 0; retention(instance).noteWrite();
+      caughtUp = retention(instance).pruneWhenDue(Date.now())!.caughtUp;
+    }
+  });
+  await pruneDue();
+  expect(pruned(await statementsRun(stub(), () => api('dispatches', { id: `prune-${++sequence}`, repo: 'repo', repoRemote: 'github.com/test/elsewhere', brief: 'wait', grounds: 'harbor' })))).toBe(true);
+  await pruneDue();
+  const keepalive = await statementsRun(stub(), () => api('workers/renew', { worker: 'w1' }, boat.token));
+  expect(pruned(keepalive)).toBe(false);
+  expect(keepalive.some((q) => q.includes('ORDER BY rowid DESC LIMIT 1 OFFSET'))).toBe(false);
+});
 
 it('checks the storage cap without reading a row', async () => {
   const checked = await rowCounts(stub(), () => runInDurableObject(stub(), (instance: Account) => (instance as unknown as { capacity(): void }).capacity()));

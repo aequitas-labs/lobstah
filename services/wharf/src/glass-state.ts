@@ -16,7 +16,9 @@ const HUMAN_REQUEST_OPEN_MS = 10 * 60_000;
 export const glassSchema = `
   ${threadSchema}
   CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS document_dispatch ON documents(json_extract(data,'$.dispatch'));
   CREATE TABLE IF NOT EXISTS human_requests (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS human_request_dispatch ON human_requests(json_extract(data,'$.dispatch'));
   CREATE INDEX IF NOT EXISTS human_request_open ON human_requests(json_extract(data,'$.state'), json_extract(data,'$.expiresAt'));
   CREATE TABLE IF NOT EXISTS worker_details (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS dispatch_acks (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -27,7 +29,9 @@ export const glassSchema = `
 export const glassTables = ['helm_threads', 'documents', 'human_requests', 'worker_details', 'dispatch_acks', ...cardTables, ...slackTables];
 type Result = { status: number; value: unknown };
 type Hooks = { threadGrounds: (threads: ThreadSummary[]) => string[]; messageLimits: () => unknown; threads: (now: number) => ThreadSummary[]; threadCheck: (id: unknown, grounds?: string) => import('../../../packages/core/src/thread-model.js').HelmThread; threadLink: (id: string, key: string, now: number) => void; helm: (c: Command, actor: Actor, now: number) => void; read: (actor: Actor) => void; work: (actor: Actor) => void; helmLive: (now: number) => boolean; event: (kind: string, dispatch?: string, note?: string) => void;
-  slackUpdate: (request: string, update: { seq?: number; dispatches?: string[] }, now: number) => void };
+  slackUpdate: (request: string, update: { seq?: number; dispatches?: string[] }, now: number) => void;
+  stored: (table: GlassTable, id: string, value: unknown) => void };
+type GlassTable = 'documents' | 'human_requests' | 'dispatch_acks' | 'worker_details';
 const UPDATE_DISPATCHES_MAX = 20;
 const DISPATCH_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export class GlassState {
@@ -36,7 +40,10 @@ export class GlassState {
     const row = this.sql.exec<{ data: string }>(`SELECT data FROM ${table} WHERE id=?`, id).toArray()[0];
     return row ? JSON.parse(row.data) : undefined;
   }
-  private put(table: string, id: string, value: unknown) { this.sql.exec(`INSERT OR REPLACE INTO ${table} VALUES (?,?)`, id, JSON.stringify(value)); }
+  private put(table: GlassTable, id: string, value: unknown) {
+    this.sql.exec(`INSERT OR REPLACE INTO ${table} VALUES (?,?)`, id, JSON.stringify(value));
+    this.hooks.stored(table, id, value);
+  }
   private storeWithoutWakingAHelm(id: string, request: WharfHumanRequest): Result {
     this.put('human_requests', id, request);
     return { status: 200, value: request };

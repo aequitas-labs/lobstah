@@ -5,6 +5,7 @@ import type {
 } from '../../../packages/core/src/backend-model.js';
 import { LEASE_MS, identifier, object, requireThat, text } from './protocol.js';
 import type { Actor, Command } from './account.js';
+import type { CardChanges } from './card-changes.js';
 
 export const cardSchema = `
   CREATE TABLE IF NOT EXISTS cards (seq INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, family TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(source,family,key));
@@ -44,7 +45,14 @@ export interface CardRecords {
   requests(now: number): WharfHumanRequest[];
   workers(): Worker[];
   boats(): Boat[];
+  changes(now: number): CardChanges;
+  dispatch(id: string, window: number): DispatchView | undefined;
+  dispatchGrounds(id: string, window: number): string | undefined;
+  waitingOnAnswer(): string[];
 }
+const DOCUMENT_FAMILIES: GlassCardFamily[] = ['decision', 'report', 'review'];
+const REQUEST_FAMILIES: GlassCardFamily[] = ['request'];
+const FLEET_FAMILIES: GlassCardFamily[] = ['trap', 'boat'];
 export type ProjectedCard = GlassCardInput & { item?: GlassCardItem };
 
 const firstLine = (s: string, max = 150) => {
@@ -173,16 +181,24 @@ export function boatCard(b: Boat, now: number): ProjectedCard {
     title: b.name, summary: [state, b.permissions.join(', '), ...b.repos.slice(0, 4)].join(' · '), quiet: true,
   };
 }
+type GroundsOf = (dispatch: string | undefined) => string | undefined;
+const withGrounds = <T extends { grounds?: string; dispatch?: string }>(items: T[], groundsOf: GroundsOf): T[] =>
+  items.map((item) => ({ ...item, grounds: item.grounds ?? groundsOf(item.dispatch) }));
+const framedBy = (documents: WharfDocument[]) => new Set(documents.filter((d) => d.kind === 'decision' && !d.answer && !d.withdrawn && d.dispatch).map((d) => d.dispatch!));
+const documentCard = (d: WharfDocument) => (d.kind === 'decision' ? decisionCard(d) : d.kind === 'report' ? reportCard(d) : reviewCard(d));
+const cardsOfDispatch = (v: DispatchView, framed: Set<string>) => [dispatchCard(v), questionCard(v, framed.has(v.id)), landedCard(v)].filter((c): c is ProjectedCard => !!c);
+const fleetCards = (records: CardRecords, now: number) => [...records.workers().map((w) => trapCard(w, now)), ...records.boats().map((b) => boatCard(b, now))];
+
 export function wharfCards(records: CardRecords, now: number): ProjectedCard[] {
   const dispatches = records.dispatches();
-  const documents = records.documents().map((document) => ({ ...document, grounds: document.grounds ?? dispatches.find((dispatch) => dispatch.id === document.dispatch)?.grounds }));
-  const framed = new Set(documents.filter((d) => d.kind === 'decision' && !d.answer && !d.withdrawn && d.dispatch).map((d) => d.dispatch!));
+  const groundsOf: GroundsOf = (id) => dispatches.find((dispatch) => dispatch.id === id)?.grounds;
+  const documents = withGrounds(records.documents(), groundsOf);
+  const framed = framedBy(documents);
   return [
-    ...documents.map((d) => (d.kind === 'decision' ? decisionCard(d) : d.kind === 'report' ? reportCard(d) : reviewCard(d))),
-    ...dispatches.flatMap((v) => [dispatchCard(v), questionCard(v, framed.has(v.id)), landedCard(v)].filter((c): c is ProjectedCard => !!c)),
-    ...records.requests(now).map((request) => requestCard({ ...request, grounds: request.grounds ?? dispatches.find((dispatch) => dispatch.id === request.dispatch)?.grounds })),
-    ...records.workers().map((w) => trapCard(w, now)),
-    ...records.boats().map((b) => boatCard(b, now)),
+    ...documents.map(documentCard),
+    ...dispatches.flatMap((v) => cardsOfDispatch(v, framed)),
+    ...withGrounds(records.requests(now), groundsOf).map(requestCard),
+    ...fleetCards(records, now),
   ];
 }
 
@@ -237,6 +253,7 @@ export function boatCardInput(value: unknown): GlassCardInput {
 }
 
 type CardRow = { seq: number; data: string };
+type StoredCardRow = CardRow & { family: string; key: string };
 export class CardStore {
   constructor(private sql: SqlStorage) {}
   private row(source: GlassCardSource, family: string, key: string): CardRow | undefined {
@@ -270,10 +287,23 @@ export class CardStore {
     return card;
   }
   replace(source: GlassCardSource, cards: ProjectedCard[], now: number): GlassCard[] {
+    return this.reconcile(source, cards, this.sql.exec<StoredCardRow>('SELECT seq,family,key,data FROM cards WHERE source=?', source).toArray(), now);
+  }
+  replaceFamilies(source: GlassCardSource, families: GlassCardFamily[], cards: ProjectedCard[], now: number): GlassCard[] {
+    const stored = families.flatMap((family) => this.sql.exec<StoredCardRow>('SELECT seq,family,key,data FROM cards WHERE source=? AND family=?', source, family).toArray());
+    return this.reconcile(source, cards, stored, now);
+  }
+  replaceDispatch(id: string, cards: ProjectedCard[], now: number): GlassCard[] {
+    const stored = [
+      ...this.sql.exec<StoredCardRow>("SELECT seq,family,key,data FROM cards WHERE source='wharf' AND family IN ('dispatch','landed') AND key=?", id).toArray(),
+      ...this.sql.exec<StoredCardRow>("SELECT seq,family,key,data FROM cards WHERE source='wharf' AND family='question' AND key>=? AND key<?", `${id}@`, `${id}A`).toArray(),
+    ];
+    return this.reconcile('wharf', cards, stored, now);
+  }
+  private reconcile(source: GlassCardSource, cards: ProjectedCard[], rows: StoredCardRow[], now: number): GlassCard[] {
     const changed: GlassCard[] = [];
     const stated = new Set(cards.map((c) => `${c.family}\n${c.key}`));
-    const stored = new Map(this.sql.exec<CardRow & { family: string; key: string }>('SELECT seq,family,key,data FROM cards WHERE source=?', source).toArray()
-      .map((row) => [`${row.family}\n${row.key}`, row]));
+    const stored = new Map(rows.map((row) => [`${row.family}\n${row.key}`, row]));
     for (const card of cards) { const c = this.write(source, card, now, stored.get(`${card.family}\n${card.key}`)); if (c) changed.push(c); }
     for (const [key, row] of stored) {
       if (stated.has(key)) continue;
@@ -316,11 +346,27 @@ export class Cards {
   readonly store: CardStore;
   constructor(private sql: SqlStorage, private records: CardRecords, private hooks: Hooks) { this.store = new CardStore(sql); }
   project(now: number): GlassCard[] {
-    const changed = this.store.replace('wharf', wharfCards(this.records, now), now);
+    const changes = this.records.changes(now);
+    const changed = changes.full ? this.store.replace('wharf', wharfCards(this.records, now), now) : this.projectChanges(changes, now);
     this.expireAnswers(now, changed);
     this.lapse(now, changed);
     if (changed.length) this.hooks.changed(changed, now);
     return changed;
+  }
+  private projectChanges(changes: CardChanges, now: number): GlassCard[] {
+    const groundsOf: GroundsOf = (id) => (id ? this.records.dispatchGrounds(id, changes.window) : undefined);
+    const dispatches = new Set(changes.dispatches);
+    if (changes.documents) for (const id of this.records.waitingOnAnswer()) dispatches.add(id);
+    const views = [...dispatches].map((id) => ({ id, view: this.records.dispatch(id, changes.window) }));
+    const asks = views.some(({ view }) => view && questionCard(view, false));
+    const documents = changes.documents || asks ? withGrounds(this.records.documents(), groundsOf) : [];
+    const framed = framedBy(documents);
+    return [
+      ...(changes.documents ? this.store.replaceFamilies('wharf', DOCUMENT_FAMILIES, documents.map(documentCard), now) : []),
+      ...views.flatMap(({ id, view }) => this.store.replaceDispatch(id, view ? cardsOfDispatch(view, framed) : [], now)),
+      ...(changes.requests ? this.store.replaceFamilies('wharf', REQUEST_FAMILIES, withGrounds(this.records.requests(now), groundsOf).map(requestCard), now) : []),
+      ...this.store.replaceFamilies('wharf', FLEET_FAMILIES, fleetCards(this.records, now), now),
+    ];
   }
   nextExpiry(now: number): number | undefined {
     const row = this.sql.exec<{ at: string | null }>("SELECT min(at) AS at FROM card_answers WHERE state='pending'").toArray()[0];
