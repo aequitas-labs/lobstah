@@ -7,6 +7,7 @@ import { rowCounts, statementsRun } from './rows.js';
 
 const ACCOUNT = 'b';
 const HELM = 'test-helm-b';
+const RENEWAL_READS = 35;
 const HOT_CALL_READS = 100;
 const CARD_PROJECTION_READS = 150;
 const PAGE_READS = 1500;
@@ -102,15 +103,17 @@ const newestCursor = () => runInDurableObject(stub(), (_instance: Account, state
   return `${sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='generation'").one().value}.${sql.exec<{ seq: number }>('SELECT max(seq) AS seq FROM events').one().seq}`;
 });
 type Calls = Array<[string, () => Promise<unknown>]>;
+const renewals: Calls = [
+  ['POST workers/renew', () => api('workers/renew', { worker: 'w1' }, boat.token)],
+  ['POST dispatches/live/heartbeat', () => api('dispatches/live/heartbeat', {}, dispatchToken)],
+  ['POST helm/renew', () => api('helm/renew', { grounds: 'harbor' })],
+];
 const hotCalls: Calls = [
   ['GET _boat', () => api('_boat', undefined, boat.token)],
   ['GET cards/answers', () => api('cards/answers', undefined, boat.token)],
-  ['POST workers/renew', () => api('workers/renew', { worker: 'w1' }, boat.token)],
-  ['POST dispatches/live/heartbeat', () => api('dispatches/live/heartbeat', {}, dispatchToken)],
   ['GET dispatches/live/messages', () => api('dispatches/live/messages', undefined, dispatchToken)],
   ['POST claims with nothing queued', () => api('claims', { worker: 'w1' }, boat.token)],
   ['POST cards from the boat', () => api('cards', { cards: [] }, boat.token)],
-  ['POST helm/renew', () => api('helm/renew', { grounds: 'harbor' })],
   ['POST helm/take from the Mac mirror', () => api('helm/take', { session: 'mac', grounds: 'dock', mirror: true }, boat.token)],
   ['GET events from the newest cursor', async () => SELF.fetch(`https://state.test/v1/accounts/${ACCOUNT}/events?after=${await newestCursor()}`, { headers: { Authorization: `Bearer ${HELM}`, 'X-Lobstah-Helm': 'helm' } })],
   ['socket resume', () => socket.round({ t: 'resume' }, 'hello')],
@@ -137,7 +140,7 @@ const pageReads: Calls = [
   ['GET dispatches/live/detail', () => api('dispatches/live/detail')],
   ['GET documents', () => api('documents')],
 ];
-const BUDGETS: Array<[Calls, number]> = [[hotCalls, HOT_CALL_READS], [cardProjections, CARD_PROJECTION_READS], [pageReads, PAGE_READS]];
+const BUDGETS: Array<[Calls, number]> = [[renewals, RENEWAL_READS], [hotCalls, HOT_CALL_READS], [cardProjections, CARD_PROJECTION_READS], [pageReads, PAGE_READS]];
 
 async function readsPerCall(calls: Calls): Promise<Map<string, { read: number; heaviest: string }>> {
   const reads = new Map<string, { read: number; heaviest: string }>();

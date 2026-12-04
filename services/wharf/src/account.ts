@@ -111,7 +111,7 @@ export class Account extends DurableObject<Env> {
     if (message.t === 'grounds') return void this.boatGrounds(socket, a, message.grounds);
     if (message.t === 'call') return void send(socket, { t: 'result', id: message.id, ...await this.socketCall(a, message) });
     send(socket, { t: 'result', id: message.id, ...await this.socketCommand(a, message) });
-    await this.afterChange();
+    await this.afterChange(isRenewal(message));
   }
   webSocketClose(socket: WebSocket, code: number, reason: string) {
     socket.close(code === 1005 || code === 1006 ? 1000 : code, reason);
@@ -255,8 +255,8 @@ export class Account extends DurableObject<Env> {
     if (next === undefined) { if (current !== null) await this.ctx.storage.deleteAlarm(); }
     else if (current !== next) await this.ctx.storage.setAlarm(next);
   }
-  private async afterChange() {
-    if (!this.get('deleted') && this.outbox.due(Date.now())) this.ctx.waitUntil(this.outbox.drain().catch(() => {}).then(() => this.scheduleAlarm()));
+  private async afterChange(renewal = false) {
+    if (!renewal && !this.get('deleted') && this.outbox.due(Date.now())) this.ctx.waitUntil(this.outbox.drain().catch(() => {}).then(() => this.scheduleAlarm()));
     await this.scheduleAlarm();
   }
   async alarm() {
@@ -298,7 +298,7 @@ export class Account extends DurableObject<Env> {
       throw e;
     } finally {
       if (c.method === 'POST' && /^threads\/[^/]+\/(seen|dismiss-notice)$/.test(c.path)) this.ctx.waitUntil(this.refreshThreadReaders());
-      if (!(c.method === 'GET' && (c.path === 'glass' || c.path === 'threads' || c.path.startsWith('threads/')))) await this.afterChange();
+      if (!(c.method === 'GET' && (c.path === 'glass' || c.path === 'threads' || c.path.startsWith('threads/')))) await this.afterChange(isRenewal(c));
     }
   }
   private async refreshThreadReaders(): Promise<void> {
@@ -620,6 +620,9 @@ export class Account extends DurableObject<Env> {
   }
   private expire(now: number) {
     this.glass.expire(now);
+    this.expireLeases(now);
+  }
+  private expireLeases(now: number) {
     for (const d of this.ctx.storage.sql.exec<DispatchRow>("SELECT * FROM dispatches WHERE state='active' AND lease<=?", now).toArray()) {
       const last = this.lastReport(d.id);
       if (last?.verb === 'paused' && Date.parse(last.until ?? '') > now) continue;
@@ -677,7 +680,8 @@ export class Account extends DurableObject<Env> {
       this.authorize(c, actor);
       if (c.method === 'GET' && (c.path === 'glass' || c.path === 'threads' || c.path.startsWith('threads/'))) return this.execute(c, actor, now);
       const evented = this.newestSeq();
-      this.expire(now);
+      const renewal = isRenewal(c);
+      if (renewal) this.expireLeases(now); else this.expire(now);
       if (c.method !== 'GET') requireThat(c.key && /^[A-Za-z0-9_-]{1,128}$/.test(c.key), 400, 'Idempotency-Key required');
       const recorded = c.method !== 'GET' && recordsIdempotency(c);
       if (recorded) {
@@ -685,9 +689,9 @@ export class Account extends DurableObject<Env> {
         if (previous) { requireThat(previous.fingerprint === fingerprint, 409, 'idempotency key reused with different request'); return JSON.parse(previous.result); }
         this.capacity();
       }
-      this.availability(now);
+      if (!renewal) this.availability(now);
       const result = this.execute(c, actor, now);
-      this.availability(now);
+      if (!renewal) this.availability(now);
       if (changesCards(c, result) || this.newestSeq() !== evented) this.cards.project(now);
       if (recorded) {
         this.ctx.storage.sql.exec('INSERT INTO idem(actor,key,fingerprint,result,at) VALUES (?,?,?,?,?)', `${actor.kind}:${actor.id}`, c.key!, fingerprint, JSON.stringify(result), now);
@@ -822,7 +826,7 @@ export class Account extends DurableObject<Env> {
       requireThat(b.boat === undefined, 400, 'boat credentials cannot select another boat');
       this.ctx.storage.sql.exec(w.target ? 'UPDATE configured_workers SET seen=? WHERE id=?' : 'UPDATE workers SET seen=? WHERE id=?', now, w.id);
       this.ctx.storage.sql.exec("UPDATE dispatches SET lease=? WHERE worker=? AND boat=? AND state='active'", now + LEASE_MS, w.id, actor.id);
-      if (w.seen + LEASE_MS <= now) this.cards.project(now);
+      if (w.seen + LEASE_MS <= now) { this.availability(now); this.cards.project(now); }
       return ok();
     }
     if (c.path === 'dispatches' && c.method === 'POST') {
@@ -1279,6 +1283,8 @@ const KEEPALIVE = /^(workers\/renew|helm\/renew|helm\/take|dispatches\/[^/]+\/he
 const BOAT_CARDS = /^cards(\/answers\/[^/]+)?$/;
 
 const RENEWALS = /^(workers\/renew|helm\/renew|dispatches\/[^/]+\/heartbeat)$/;
+
+function isRenewal(c: { method: string; path: string }): boolean { return c.method === 'POST' && RENEWALS.test(c.path); }
 
 function recordsIdempotency(c: Command): boolean {
   if (RENEWALS.test(c.path)) return false;
