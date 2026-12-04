@@ -124,6 +124,14 @@ it('a paused deadline holds the catch through missing signal; expiry is unknown,
   expect((await call('workers/renew', { worker: 'worker' }, m.token)).status).toBe(200);
   expect((await call('dispatches/dispatch/report', { verb: 'working' }, r.token)).status).toBe(200);
 });
+it('a renewal requeues a lapsed lease that is not paused instead of reviving it', async () => {
+  const m = await boat(); await enqueue(); const r = await claim(m.token);
+  await call('dispatches/dispatch/report', { verb: 'working' }, r.token);
+  await runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => { state.storage.sql.exec('UPDATE dispatches SET lease=0'); });
+  expect((await call('workers/renew', { worker: 'worker' }, m.token)).status).toBe(200);
+  expect(await (await call('dispatches/dispatch')).json()).toMatchObject({ state: 'queued' });
+  expect((await call('dispatches/dispatch/heartbeat', {}, r.token)).status).toBe(409);
+});
 it('a worker that renews after going offline makes waiting work servable again', async () => {
   const m = await boat(); await enqueue();
   const unservable = () => runInDurableObject(env.ACCOUNTS.getByName('a'), (_instance: Account, state) => state.storage.sql.exec('SELECT dispatch FROM unservable').toArray());
