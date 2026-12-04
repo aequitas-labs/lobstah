@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { atomicRenameSync, displayGrounds, lobstahHome, storageGrounds, uniqueTempPath } from '@lobstah/core';
 import type { Config, HelmRegistration } from '@lobstah/core';
-import { answeredCardRows, openCardRows, renderAnsweredCards, renderOpenCards, renderWaitingCards } from './tend.js';
+import { answeredCardRows, openCardRows, renderAnsweredCards, renderOpenCards } from './tend.js';
 import type { TendAnsweredCard, TendOpenCard } from './tend.js';
 
 interface CardListing {
@@ -34,7 +34,7 @@ function isDue(card: TendOpenCard, listed: CardListing | undefined, remindMs: nu
 }
 
 function groundsOpenCards(grounds: string, config: Config, now: number): TendOpenCard[] {
-  return openCardRows(config, now).filter((card) => card.grounds === displayGrounds(grounds, config) && !card.waitingDispatches?.length);
+  return openCardRows(config, now).filter((card) => card.grounds === displayGrounds(grounds, config));
 }
 
 function groundsAnsweredCards(grounds: string, config: Config, now: number): TendAnsweredCard[] {
@@ -46,7 +46,7 @@ export function cardsDueAtStop(helm: HelmRegistration, config: Config, now: numb
   if (groundsAnsweredCards(grounds, config, now).length > 0) return true;
   const listings = readListings(listingsFile(grounds));
   const remindMs = (config.remindSecs ?? 900) * 1000;
-  return groundsOpenCards(grounds, config, now).some((card) => isDue(card, listings[card.key], remindMs, now));
+  return groundsOpenCards(grounds, config, now).some((card) => !card.waitingDispatches?.length && isDue(card, listings[card.key], remindMs, now));
 }
 
 export function openCardsAtStop(helm: HelmRegistration, config: Config, record: boolean, now: number = Date.now()): string {
@@ -63,8 +63,4 @@ function recordListings(grounds: string, cards: readonly TendOpenCard[], now: nu
   const temporary = uniqueTempPath(file);
   fs.writeFileSync(temporary, JSON.stringify(next));
   atomicRenameSync(temporary, file);
-}
-
-export function waitingCardsAtStop(helm: HelmRegistration, config: Config): string {
-  return renderWaitingCards(openCardRows(config).filter(card => card.grounds === displayGrounds(helm.grounds, config)));
 }

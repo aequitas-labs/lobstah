@@ -691,7 +691,6 @@ export function renderWaitingCards(cards: readonly TendOpenCard[]): string {
 
 export function renderOpenCards(cards: readonly TendOpenCard[]): string {
   const waiting = renderWaitingCards(cards);
-  cards = cards.filter(card => !card.waitingDispatches?.length);
   if (!cards.length) return waiting;
   const withGrounds = new Set(cards.map((card) => card.grounds)).size > 1;
   return [waiting, toonTable(

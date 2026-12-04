@@ -6,13 +6,14 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   answerDecision, answeredAt, appendStatus, askDecision, claimNext, complete, enqueue, ensureLayout,
-  loadConfig, recordHelmPass, takeHelm, unhandled, withdrawDecision,
+  loadConfig, readRequest, recordHelmPass, startHelmThread, takeHelm, unhandled, withdrawDecision,
 } from '@lobstah/core';
 import { attentionNow, captureWaitBaseline, freshWakeEvents } from '@lobstah/supervisor';
 import { armWatcher } from '../src/watchers.js';
-import { cardsDueAtStop } from '../src/open-cards.js';
+import { cardsDueAtStop, openCardsAtStop } from '../src/open-cards.js';
 import { buildTendReport, renderTend } from '../src/tend.js';
 import { buildGlassSnapshot } from '../src/glass.js';
+import { decisionLine } from '../src/decisions.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -144,4 +145,60 @@ it('answering a retained card never answers a newer worker question', () => {
   expect(unhandled(id, 'work')).toEqual([]);
   expect(answeredAt(id, 'work', newer.at)).toBeUndefined();
   expect(attentionNow()).toMatchObject([{ id, entry: { note: newer.note } }]);
+});
+
+it.each([false, true])('keeps both helm cards through newer notes when the earlier question is answered: %s', (answered) => {
+  appendStatus(id, 'work', 'needs-decision', 'Choose the Slack settings');
+  if (answered) answerDecision({ key: card().key, text: 'Use personal DMs', by: 'glass', maxBytes: 1000 });
+  const thread = startHelmThread({ title: 'Slack settings', grounds: 'home' });
+  const keys = ['Connect your Slack in ume, then send a test DM', 'Make ume Slack DM-only: keep link previews?'].map((title) => {
+    const asked = run('man', 'ask', id, '--thread', thread.id, '--title', title);
+    expect(asked.status, asked.stderr).toBe(0);
+    const key = /^key: (decision:[a-f0-9]{8})$/m.exec(asked.stdout)?.[1];
+    expect(key).toBeDefined();
+    return key!;
+  });
+  const helm = takeHelm({ sessionId: session, grounds: { name: 'home', repos: ['r'] }, ttlMs: 60_000 });
+  if (!('ok' in helm)) throw new Error('Expected a fresh helm');
+  const visible = () => {
+    expect(buildGlassSnapshot().decisions.filter(c => !c.handoff).map(c => c.key).sort()).toEqual([...keys].sort());
+    const report = buildTendReport();
+    expect(report.openCards?.map(c => c.key).sort()).toEqual([...keys].sort());
+    const delta = run('man', 'report', '--session', session, '--peek', '--json');
+    expect(delta.status, delta.stderr).toBe(0);
+    expect(JSON.parse(delta.stdout).openCards.map((c: { key: string }) => c.key).sort()).toEqual([...keys].sort());
+    const deltaText = run('man', 'report', '--session', session, '--peek');
+    expect(deltaText.status, deltaText.stderr).toBe(0);
+    const stopped = run('man', 'haul');
+    expect(stopped.status, stopped.stderr).toBe(0);
+    for (const key of keys) {
+      expect(renderTend(report)).toContain(key);
+      expect(openCardsAtStop(helm.ok, loadConfig(), false)).toContain(key);
+      expect(deltaText.stdout).toContain(key);
+      expect(stopped.stdout).toContain(key);
+    }
+  };
+  visible();
+  appendStatus(id, 'work', 'needs-decision', `Still waiting on ${keys.join(' and ')}`);
+  visible();
+  answerDecision({ key: keys[0]!, text: 'Connected', by: 'glass', maxBytes: 1000 });
+  expect(buildTendReport().openCards?.map(c => c.key)).toEqual([keys[1]]);
+  expect(buildGlassSnapshot().decisions.filter(c => !c.handoff).map(c => c.key)).toEqual([keys[1]]);
+  answerDecision({ key: keys[1]!, text: 'Keep previews', by: 'glass', maxBytes: 1000 });
+  expect(buildTendReport().openCards).toBeUndefined();
+});
+
+it('answering one helm card leaves its sibling visible and answerable on the same worker question', () => {
+  takeHelm({ sessionId: session, grounds: { name: 'home', repos: ['r'] }, ttlMs: 60_000 });
+  appendStatus(id, 'work', 'needs-decision', 'Choose the settings');
+  const first = card();
+  const second = card();
+  answerDecision({ key: first.key, text: 'Connect Slack', by: 'glass', maxBytes: 1000 });
+  expect(buildTendReport().openCards?.map(c => c.key)).toEqual([second.key]);
+  expect(buildGlassSnapshot().decisions.map(c => c.key)).toEqual([second.key]);
+  const answer = answerDecision({ key: second.key, text: 'Keep previews', by: 'glass', maxBytes: 1000 });
+  expect(answer.awaitsAck).toBe(true);
+  expect(decisionLine(readRequest(answer.request)!)).toContain(`--for-decision ${second.key}`);
+  expect(buildTendReport().openCards).toBeUndefined();
+  expect(unhandled(id, 'work')).toHaveLength(1);
 });

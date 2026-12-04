@@ -140,7 +140,8 @@ const ackNext = (key: string) => `act on it, then \`lobstah man ack ${key} "<wha
 export function decisionLine(r: LobstahRequest): string {
   const p = r.payload as unknown as DecisionAnswerPayload;
   const decision = readDecision(p.key);
-  const delivered = decision?.dispatch && decision.questionAt && answeredAt(decision.dispatch, decision.lane ?? 'work', decision.questionAt);
+  const handoff = decisionHandoff(p.key);
+  const delivered = !handoff && decision?.dispatch && decision.questionAt && answeredAt(decision.dispatch, decision.lane ?? 'work', decision.questionAt);
   const what = [
     p.option && `option "${p.option}"`,
     p.text && `text: ${p.text}`,
@@ -152,7 +153,7 @@ export function decisionLine(r: LobstahRequest): string {
     `- decision-answer ${p.key}${p.dispatch ? ` (${p.dispatch})` : ''} — ${p.title} · ${what} (request ${r.id}). ` +
     (delivered
       ? 'The answer was delivered to the worker’s inbox.'
-      : decisionHandoff(p.key)?.state === 'answered'
+      : handoff?.state === 'answered'
         ? `Act on it (for a dispatch, usually \`lobstah send <dispatch> --for-decision ${p.key} "<instruction>"\`), then \`lobstah man ack ${p.key} "<what you did>"\` unless the send acked it.`
         : 'Act on it; for a dispatch, usually `lobstah send <dispatch> "<instruction>"`.')
   );
