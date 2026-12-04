@@ -26,7 +26,7 @@ export const glassSchema = `
 `;
 export const glassTables = ['helm_threads', 'documents', 'human_requests', 'worker_details', 'dispatch_acks', ...cardTables, ...slackTables];
 type Result = { status: number; value: unknown };
-type Hooks = { threadGrounds: () => string[]; messageLimits: () => unknown; threads: (now: number) => ThreadSummary[]; threadCheck: (id: unknown, grounds?: string) => import('../../../packages/core/src/thread-model.js').HelmThread; threadLink: (id: string, key: string, now: number) => void; helm: (c: Command, actor: Actor, now: number) => void; read: (actor: Actor) => void; work: (actor: Actor) => void; helmLive: (now: number) => boolean; event: (kind: string, dispatch?: string, note?: string) => void;
+type Hooks = { threadGrounds: (threads: ThreadSummary[]) => string[]; messageLimits: () => unknown; threads: (now: number) => ThreadSummary[]; threadCheck: (id: unknown, grounds?: string) => import('../../../packages/core/src/thread-model.js').HelmThread; threadLink: (id: string, key: string, now: number) => void; helm: (c: Command, actor: Actor, now: number) => void; read: (actor: Actor) => void; work: (actor: Actor) => void; helmLive: (now: number) => boolean; event: (kind: string, dispatch?: string, note?: string) => void;
   slackUpdate: (request: string, update: { seq?: number; dispatches?: string[] }, now: number) => void };
 const UPDATE_DISPATCHES_MAX = 20;
 const DISPATCH_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -248,8 +248,11 @@ export class GlassState {
     const parts = c.path.split('/'), b = c.method === 'GET' ? {} : object(c.body);
     const ok = (value: unknown = {}) => ({ status: 200, value });
     if (c.path === 'workers' && c.method === 'GET') return ok(this.workers());
-    if (c.path === 'glass' && c.method === 'GET') return ok({ threadGrounds: this.hooks.threadGrounds(), messageLimits: this.hooks.messageLimits(), threads: this.hooks.threads(now), boats: this.boats(), workers: this.workers(), documents: this.list<WharfDocument>('documents').filter((d) => d.published && !d.withdrawn),
-      requests: this.list<WharfHumanRequest>('human_requests').map((r) => ({ ...r, waitingForHelm: r.state === 'queued' && !r.mirror && !this.hooks.helmLive(now) })), helmLive: this.hooks.helmLive(now) });
+    if (c.path === 'glass' && c.method === 'GET') {
+      const threads = this.hooks.threads(now);
+      return ok({ threadGrounds: this.hooks.threadGrounds(threads), messageLimits: this.hooks.messageLimits(), threads, boats: this.boats(), workers: this.workers(), documents: this.list<WharfDocument>('documents').filter((d) => d.published && !d.withdrawn),
+        requests: this.list<WharfHumanRequest>('human_requests').map((r) => ({ ...r, waitingForHelm: r.state === 'queued' && !r.mirror && !this.hooks.helmLive(now) })), helmLive: this.hooks.helmLive(now) });
+    }
     if (parts[0] === 'dispatches' && parts.length === 3 && parts[2] === 'ack' && c.method === 'POST') {
       return ok(this.ackDispatch(identifier(parts[1]), b.at, this.acker(actor), now));
     }

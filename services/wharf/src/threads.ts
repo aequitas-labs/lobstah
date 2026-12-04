@@ -5,6 +5,7 @@ import type { ThreadAttachment as Attachment } from '../../../packages/core/src/
 import type { WharfDocument } from '../../../packages/core/src/backend-model.js';
 import type { Actor, Command } from './account.js';
 import { ApiError, identifier, object, requireThat } from './protocol.js';
+import { unseenThreadResponse } from './schema.js';
 export const threadSchema = `CREATE TABLE IF NOT EXISTS helm_threads (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS helm_thread_state ON helm_threads(json_extract(data,'$.state'));`;
 type Hooks = { person: () => string; remindMs: () => number; helm: (c: Command, a: Actor, now: number) => void; event: (kind: string, dispatch?: string, note?: string) => void };
@@ -14,7 +15,11 @@ export class Threads {
     const row = this.sql.exec<{data: string}>('SELECT data FROM helm_threads WHERE id=?', id).toArray()[0];
     return row ? JSON.parse(row.data) : undefined;
   }
-  private list(): HelmThread[] { return this.sql.exec<{data: string}>("SELECT data FROM helm_threads WHERE json_extract(data,'$.state')='open' OR json_extract(data,'$.updatedAt')>? OR coalesce(json_extract(data,'$.responseSeq'),0)>coalesce(json_extract(data,?),0) ORDER BY json_extract(data,'$.updatedAt') DESC,rowid DESC", new Date(Date.now() - 86400_000).toISOString(), `$.readers.${JSON.stringify(this.hooks.person())}.seenThrough`).toArray().map(r => JSON.parse(r.data)); }
+  private list(): HelmThread[] {
+    return this.sql.exec<{n: number; data: string}>(`SELECT rowid AS n,data FROM helm_threads WHERE json_extract(data,'$.state')='open' OR json_extract(data,'$.updatedAt')>? OR ${unseenThreadResponse(this.hooks.person())}=1`, new Date(Date.now() - 86400_000).toISOString()).toArray()
+      .map(r => ({ n: r.n, item: JSON.parse(r.data) as HelmThread }))
+      .sort((a, b) => (a.item.updatedAt < b.item.updatedAt ? 1 : a.item.updatedAt > b.item.updatedAt ? -1 : b.n - a.n)).map(r => r.item);
+  }
   private put(item: HelmThread): HelmThread { this.sql.exec('INSERT OR REPLACE INTO helm_threads VALUES (?,?)', item.id, JSON.stringify(item)); return item; }
   private need(id: unknown): HelmThread { requireThat(typeof id === 'string' && THREAD_ID.test(id), 404, 'Conversation not found'); const item = this.read(id); requireThat(item, 404, 'Conversation not found'); return item; }
   private open(item: HelmThread) { requireThat(item.state === 'open', 409, 'Reopen this conversation before adding to it'); }

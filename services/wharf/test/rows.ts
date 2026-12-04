@@ -27,7 +27,7 @@ export async function rowCounts(stub: DurableObjectStub, fn: () => Promise<unkno
   return {
     read: statements.reduce((n, s) => n + s.cursor.rowsRead, 0),
     written: statements.reduce((n, s) => n + s.cursor.rowsWritten, 0),
-    heaviest: [...byQuery].map(([query, read]) => ({ query, read })).sort((a, b) => b.read - a.read).slice(0, 3),
+    heaviest: [...byQuery].map(([query, read]) => ({ query, read })).sort((a, b) => b.read - a.read).slice(0, 8),
   };
 }
 

@@ -299,7 +299,7 @@ fall back to stored boats. The glass UI/approval page follows next; these APIs
 are currently exercised by local tests.
 
 Limits are configurable non-secret vars: 120 authenticated requests/minute/account,
-10,000 stored rows (idempotency records aside: the 24-hour window bounds them), 100 MiB account storage, and 25 MiB/file. Limits are abuse caps,
+100 MiB account storage (the account's SQLite database and its stored files), and 25 MiB/file. Limits are abuse caps,
 not paid tiers. JSON bodies are bounded at 64 KiB. Rate limits are per-account
 minute windows, not IP identities, counted in the account object's memory: a
 counter written to SQLite on every request spent the Durable Objects free tier
