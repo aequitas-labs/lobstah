@@ -8,7 +8,7 @@ import { rowCounts } from './rows.js';
 const ACCOUNT = 'b';
 const HELM = 'test-helm-b';
 const HOT_CALL_READS = 100;
-const CARD_PROJECTION_READS = 1000;
+const CARD_PROJECTION_READS = 150;
 const PAGE_READS = 1500;
 const GROWTH_READS = 25;
 const BASELINE = { dispatches: 250, answers: 300, requests: 250, threads: 60, events: 400, idem: 300, documents: 150, cards: 250 };
@@ -58,9 +58,11 @@ async function grow(to: typeof LARGE) {
     }
   });
   await runInDurableObject(stub(), (instance: Account, state) => {
-    const cards = (instance as unknown as { cards: { project(now: number): unknown } }).cards;
+    const { cards, cardChanges } = instance as unknown as { cards: { project(now: number): unknown }; cardChanges: { projectEverything(): void } };
+    cardChanges.projectEverything();
     cards.project(Date.now());
     state.storage.sql.exec("UPDATE cards SET data=json_set(data,'$.terminal.at',?) WHERE source='wharf' AND json_extract(data,'$.terminal.state')='resolved'", new Date(Date.now() - 30 * 86400_000).toISOString());
+    cardChanges.projectEverything();
     cards.project(Date.now());
   });
   await runInDurableObject(stub(), (instance: Account) => (instance as unknown as { budgets: Map<string, unknown> }).budgets.clear());
