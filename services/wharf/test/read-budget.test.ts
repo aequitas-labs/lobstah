@@ -8,9 +8,11 @@ import { rowCounts } from './rows.js';
 const ACCOUNT = 'b';
 const HELM = 'test-helm-b';
 const HOT_CALL_READS = 100;
+const CARD_PROJECTION_READS = 1000;
+const PAGE_READS = 1500;
 const GROWTH_READS = 25;
-const SMALL = { dispatches: 50, answers: 50, requests: 20, threads: 10 };
-const LARGE = { dispatches: 1500, answers: 10_000, requests: 1000, threads: 500 };
+const BASELINE = { dispatches: 250, answers: 300, requests: 250, threads: 60, events: 400, idem: 300, documents: 150, cards: 250 };
+const LARGE = { dispatches: 1500, answers: 10_000, requests: 1000, threads: 500, events: 6000, idem: 3000, documents: 500, cards: 1500 };
 
 let sequence = 0;
 const stub = () => env.ACCOUNTS.getByName(ACCOUNT);
@@ -25,7 +27,7 @@ async function grow(to: typeof LARGE) {
     const sql = state.storage.sql;
     const count = (table: string) => sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).one().n;
     const long = new Date(Date.now() - 30 * 86400_000).toISOString();
-    for (let i = count('dispatches'); i < to.dispatches; i++) {
+    for (let i = count("dispatches WHERE id LIKE 'old-%'"); i < to.dispatches; i++) {
       const id = `old-${i}`;
       sql.exec("INSERT INTO dispatches(id,data,state) VALUES (?,?,'done')", id, JSON.stringify({ id, brief: `landed ${i}`, repo: 'repo', repoRemote: 'github.com/test/repo', grounds: 'harbor' }));
       sql.exec('INSERT INTO reports(dispatch,data) VALUES (?,?)', id, JSON.stringify({ verb: 'working', note: 'on it', at: long }));
@@ -38,8 +40,28 @@ async function grow(to: typeof LARGE) {
       sql.exec('INSERT INTO human_requests VALUES (?,?)', `request-${i}`, JSON.stringify({ id: `request-${i}`, kind: 'message', state: 'expired', at: long, expiresAt: long, text: 'old' }));
     }
     for (let i = count('helm_threads'); i < to.threads; i++) {
-      sql.exec('INSERT INTO helm_threads VALUES (?,?)', `thread-${i}`, JSON.stringify({ id: `thread-${i}`, state: 'resolved', updatedAt: long, rounds: [], notes: { decided: [], open: [] } }));
+      sql.exec('INSERT INTO helm_threads VALUES (?,?)', `thread-${i}`, JSON.stringify({ id: `thread-${i}`, grounds: 'harbor', kind: 'thread', title: 'old', state: 'resolved', updatedAt: long, rounds: [], notes: { decided: [], open: [] } }));
     }
+    for (let i = count("events WHERE kind='old'"); i < to.events; i++) {
+      sql.exec("INSERT INTO events(kind,dispatch,at) VALUES ('old',NULL,?)", long);
+      sql.exec('INSERT INTO event_details VALUES (last_insert_rowid(),?)', 'old note');
+    }
+    for (let i = count("idem WHERE actor='boat:gone'"); i < to.idem; i++) {
+      sql.exec("INSERT INTO idem(actor,key,fingerprint,result,at) VALUES ('boat:gone',?,'f','{}',?)", `old-${i}`, Date.now());
+    }
+    for (let i = count('documents'); i < to.documents; i++) {
+      sql.exec('INSERT INTO documents VALUES (?,?)', `doc-${i}`, JSON.stringify({ id: `doc-${i}`, title: 'old', kind: 'report', options: [], attachments: [], published: true, withdrawn: true, at: long, author: 'person:b' }));
+    }
+    for (let i = count("cards WHERE source='boat:gone'"); i < to.cards; i++) {
+      sql.exec("INSERT INTO cards(source,family,key,data) VALUES ('boat:gone','review',?,?)", `card-${i}`,
+        JSON.stringify({ id: `c${i}`, family: 'review', key: `card-${i}`, source: 'boat:gone', title: 'old', stateHash: 'h', sourceAt: long, observedAt: long, revision: 1, links: [], actions: [], terminal: { state: 'resolved', at: long } }));
+    }
+  });
+  await runInDurableObject(stub(), (instance: Account, state) => {
+    const cards = (instance as unknown as { cards: { project(now: number): unknown } }).cards;
+    cards.project(Date.now());
+    state.storage.sql.exec("UPDATE cards SET data=json_set(data,'$.terminal.at',?) WHERE source='wharf' AND json_extract(data,'$.terminal.state')='resolved'", new Date(Date.now() - 30 * 86400_000).toISOString());
+    cards.project(Date.now());
   });
   await runInDurableObject(stub(), (instance: Account) => (instance as unknown as { budgets: Map<string, unknown> }).budgets.clear());
 }
@@ -73,7 +95,12 @@ beforeAll(async () => {
 });
 
 const ownBoat = () => socket.round({ t: 'command', id: `own-${++sequence}`, method: 'GET', path: '_boat' }, 'result');
-const hotCalls: Array<[string, () => Promise<unknown>]> = [
+const newestCursor = () => runInDurableObject(stub(), (_instance: Account, state) => {
+  const sql = state.storage.sql;
+  return `${sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='generation'").one().value}.${sql.exec<{ seq: number }>('SELECT max(seq) AS seq FROM events').one().seq}`;
+});
+type Calls = Array<[string, () => Promise<unknown>]>;
+const hotCalls: Calls = [
   ['GET _boat', () => api('_boat', undefined, boat.token)],
   ['GET cards/answers', () => api('cards/answers', undefined, boat.token)],
   ['POST workers/renew', () => api('workers/renew', { worker: 'w1' }, boat.token)],
@@ -83,6 +110,7 @@ const hotCalls: Array<[string, () => Promise<unknown>]> = [
   ['POST cards from the boat', () => api('cards', { cards: [] }, boat.token)],
   ['POST helm/renew', () => api('helm/renew', { grounds: 'harbor' })],
   ['POST helm/take from the Mac mirror', () => api('helm/take', { session: 'mac', grounds: 'dock', mirror: true }, boat.token)],
+  ['GET events from the newest cursor', async () => SELF.fetch(`https://state.test/v1/accounts/${ACCOUNT}/events?after=${await newestCursor()}`, { headers: { Authorization: `Bearer ${HELM}`, 'X-Lobstah-Helm': 'helm' } })],
   ['socket resume', () => socket.round({ t: 'resume' }, 'hello')],
   ['socket command', ownBoat],
   ['socket snapshot frame', async () => {
@@ -94,24 +122,89 @@ const hotCalls: Array<[string, () => Promise<unknown>]> = [
     await ownBoat();
   }],
 ];
+const cardProjections: Calls = [
+  ['POST dispatches/live/report', () => api('dispatches/live/report', { verb: 'working', note: 'still going' }, dispatchToken)],
+  ['POST dispatches', () => api('dispatches', { id: `queued-${++sequence}`, repo: 'repo', repoRemote: 'github.com/test/elsewhere', brief: 'wait', grounds: 'harbor' })],
+  ['alarm', () => runInDurableObject(stub(), (instance: Account) => instance.alarm())],
+];
+const pageReads: Calls = [
+  ['GET glass', () => api('glass')],
+  ['GET cards', () => api('cards')],
+  ['GET threads', () => api('threads')],
+  ['GET dispatches', () => api('dispatches')],
+  ['GET dispatches/live/detail', () => api('dispatches/live/detail')],
+  ['GET documents', () => api('documents')],
+];
+const BUDGETS: Array<[Calls, number]> = [[hotCalls, HOT_CALL_READS], [cardProjections, CARD_PROJECTION_READS], [pageReads, PAGE_READS]];
 
-async function readsPerCall(): Promise<Map<string, { read: number; heaviest: string }>> {
+async function readsPerCall(calls: Calls): Promise<Map<string, { read: number; heaviest: string }>> {
   const reads = new Map<string, { read: number; heaviest: string }>();
-  for (const [name, call] of hotCalls) {
+  for (const [name, call] of calls) {
     await call();
     const counted = await rowCounts(stub(), call);
-    reads.set(name, { read: counted.read, heaviest: counted.heaviest.map((h) => `${h.read} rows: ${h.query}`).join('\n') });
+    reads.set(name, { read: counted.read, heaviest: counted.heaviest.map((h) => `${h.read} rows: ${h.query.slice(0, 160)}`).join('\n') });
   }
   return reads;
 }
 
-it('keeps every hot call to a small, fixed number of rows read as the account grows', async () => {
-  await grow(SMALL);
-  const small = await readsPerCall();
+async function readsOfEveryCall() {
+  const groups = [];
+  for (const [calls] of BUDGETS) groups.push(await readsPerCall(calls));
+  return groups;
+}
+
+it('keeps every hot call, card projection and page read to a fixed number of rows as the account grows well past 10k rows', async () => {
+  await grow(BASELINE);
+  const baseline = await readsOfEveryCall();
   await grow(LARGE);
-  const large = await readsPerCall();
-  for (const [name, { read, heaviest }] of large) {
-    expect(read, `${name} read ${read} rows with ${LARGE.answers} card answers:\n${heaviest}`).toBeLessThanOrEqual(HOT_CALL_READS);
-    expect(read - small.get(name)!.read, `${name} grew from ${small.get(name)!.read} to ${read} rows:\n${heaviest}`).toBeLessThanOrEqual(GROWTH_READS);
+  const large = await readsOfEveryCall();
+  const rows = await runInDurableObject(stub(), (_instance: Account, state) => state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").toArray()
+    .reduce((n, { name }) => n + state.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM "${name}"`).one().n, 0));
+  expect(rows).toBeGreaterThan(30_000);
+  console.log(JSON.stringify({ rows, reads: Object.fromEntries(large.flatMap((group, g) => [...group].map(([name, { read }]) => [name, { baseline: baseline[g]!.get(name)!.read, large: read }]))) }));
+  BUDGETS.forEach(([, budget], g) => {
+    for (const [name, { read, heaviest }] of large[g]!) {
+      const before = baseline[g]!.get(name)!.read;
+      expect(read, `${name} read ${read} rows on an account of ${rows} rows:\n${heaviest}`).toBeLessThanOrEqual(budget);
+      expect(read - before, `${name} grew from ${before} to ${read} rows:\n${heaviest}`).toBeLessThanOrEqual(GROWTH_READS);
+    }
+  });
+}, 240_000);
+
+it('checks the storage cap without reading a row', async () => {
+  const checked = await rowCounts(stub(), () => runInDurableObject(stub(), (instance: Account) => (instance as unknown as { capacity(): void }).capacity()));
+  expect(checked).toEqual({ read: 0, written: 0, heaviest: [] });
+});
+
+it('keeps a running total of stored file bytes instead of summing every file on each upload', async () => {
+  const fileBytes = () => runInDurableObject(stub(), (_instance: Account, state) => state.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='file-bytes'").toArray()[0]?.value);
+  await runInDurableObject(stub(), (_instance: Account, state) => {
+    state.storage.sql.exec("DELETE FROM meta WHERE key='file-bytes'");
+    for (let i = 0; i < 2000; i++) state.storage.sql.exec("INSERT INTO files(id,dispatch,name,size,hash,ready) VALUES (?,'thread:old','old.txt',10,'h',1)", `old-file-${i}`);
+  });
+  const before = await runInDurableObject(stub(), (_instance: Account, state) => state.storage.sql.exec<{ n: number }>('SELECT sum(size) AS n FROM files').one().n);
+  const upload = (body: string) => SELF.fetch(`https://state.test/v1/accounts/${ACCOUNT}/dispatches/live/files`, {
+    method: 'POST', headers: { Authorization: `Bearer ${dispatchToken}`, 'Idempotency-Key': `file-${++sequence}`, 'X-File-Name': 'notes.txt' }, body,
+  });
+  expect((await upload('first')).status).toBe(200);
+  expect(await fileBytes()).toBe(String(before + 5));
+  const second = await rowCounts(stub(), () => upload('second'));
+  expect(await fileBytes()).toBe(String(before + 11));
+  expect(second.read, second.heaviest.map((h) => `${h.read} rows: ${h.query}`).join('\n')).toBeLessThanOrEqual(CARD_PROJECTION_READS);
+});
+
+it('refuses writes once the account database reaches its byte cap', async () => {
+  const full = (bytes: number | undefined) => runInDurableObject(stub(), (_instance: Account, state) => {
+    if (bytes === undefined) delete (state.storage.sql as { databaseSize?: number }).databaseSize;
+    else Object.defineProperty(state.storage.sql, 'databaseSize', { value: bytes, configurable: true });
+  });
+  await full(Number(env.MAX_ACCOUNT_BYTES));
+  try {
+    const refused = await api('dispatches', { id: 'over-cap', repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'too much', grounds: 'harbor' });
+    expect(refused.status).toBe(507);
+    expect(await refused.json()).toEqual({ error: 'account storage limit' });
+  } finally {
+    await full(undefined);
   }
-}, 120_000);
+  expect((await api('dispatches', { id: 'under-cap', repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'fits', grounds: 'harbor' })).status).toBe(200);
+});

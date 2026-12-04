@@ -11,7 +11,7 @@ import { rowCounts } from './rows.js';
 const DAY_MS = 86400_000;
 const ACCOUNT_TABLES = ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details',
   'idem', 'recoveries', 'claims', 'catch_context', 'messages', 'assistance_results', 'assistance_stops', 'files', ...glassTables, ...mirrorTables];
-const CAPACITY = Number(env.MAX_ROWS);
+const STEADY_ROWS = 6000;
 
 let account = 0;
 let stub: DurableObjectStub<Account>;
@@ -97,6 +97,17 @@ it('keeps what the boat and glass still read and drops the rest', async () => {
   });
 });
 
+it('takes a pruned dispatch’s files off the stored file bytes', async () => {
+  await inAccount((sql, retention) => {
+    for (let i = 0; i <= RETENTION.dispatchesKept; i++) addDispatch(sql, `finished-${i}`, 'done', Date.now());
+    sql.exec("INSERT INTO files(id,dispatch,name,size,hash,ready) VALUES ('evidence','finished-0','log.txt',30,'h',1)");
+    sql.exec("INSERT INTO meta VALUES ('file-bytes','100')");
+    retention.prune(Date.now());
+    expect(ids(sql, "SELECT id FROM dispatches WHERE id='finished-0'")).toEqual([]);
+    expect(rows(sql, "SELECT value FROM meta WHERE key='file-bytes'")).toEqual([{ value: '70' }]);
+  });
+});
+
 it('keeps the newest reports of a long-running dispatch', async () => {
   await inAccount((sql, retention) => {
     addDispatch(sql, 'long', 'active', Date.now(), { reports: RETENTION.reportsPerDispatch + 12 });
@@ -108,7 +119,7 @@ it('keeps the newest reports of a long-running dispatch', async () => {
   });
 });
 
-it('holds a busy account well under the row cap through a month of pruning every 15 minutes', async () => {
+it('holds a busy account steady through a month of pruning every 15 minutes', async () => {
   const start = Date.now() - 30 * DAY_MS;
   const dayStart = (day: number) => start + day * DAY_MS;
   const busyDay = (sql: SqlStorage, day: number) => {
@@ -132,7 +143,7 @@ it('holds a busy account well under the row cap through a month of pruning every
   });
   const lastDay = await rowCounts(stub, () => inAccount((_sql, retention) => pruneDay(retention, 29)));
   const settled = await inAccount(total);
-  expect(Math.max(peak, settled)).toBeLessThan(CAPACITY * 0.6);
+  expect(Math.max(peak, settled)).toBeLessThan(STEADY_ROWS);
   expect(lastDay.read).toBeLessThan(25_000);
   console.log(JSON.stringify({ peak: Math.max(peak, settled), prunedDay: { read: lastDay.read, written: lastDay.written } }));
 }, 120_000);

@@ -19,12 +19,14 @@ import type { MirrorCleanup } from './mirror-state.js';
 import { INDEXED_LOOKUPS_SCHEMA, migrateToIndexedLookups } from './schema.js';
 import { RowMeter, callLabel } from './row-meter.js';
 import { Retention } from './retention.js';
+import type { StoredFile } from './retention.js';
 import { MIRROR_SNAPSHOT_MAX_JSON_BYTES } from '../../../packages/core/src/backend-model.js';
 import { ANSWER_INLINE_MAX_BYTES, MINIMUM_SOCKET_CLIENT, PING_TEXT, PONG_TEXT, SOCKET_EVENTS_PER_MESSAGE, WHARF_SOCKET_PROTOCOL, decodeFrame, encodeFrame, offersSocketProtocol, parseClientMessage } from '../../../packages/core/src/wharf-socket.js';
 import type { CallMessage, CommandMessage, NudgeMessage, ServerSocketMessage, SocketFrame } from '../../../packages/core/src/wharf-socket.js';
 
 const SNAPSHOT_STORE_MS = 60_000;
-const ROW_RECOUNT_MS = 60 * 60_000;
+const BOAT_NAME_SUFFIXES_MAX = 100;
+const FILE_BYTES_KEY = 'file-bytes';
 
 export type Actor = { kind: 'person' | 'boat'; id: string; permissions: Permission[] } | { kind: 'dispatch'; id: string; epoch: number };
 export type SlackActionResult = { done: true } | { form: { title: string; prompt: string } } | { refused: string };
@@ -277,7 +279,7 @@ export class Account extends DurableObject<Env> {
     const base = boatName(requested);
     const taken = (name: string) => this.ctx.storage.sql.exec<{ id: string }>('SELECT id FROM boats WHERE name=? COLLATE NOCASE', name).toArray().some((b) => b.id !== own);
     if (!taken(base)) return base;
-    for (let n = 2; n <= Number(this.env.MAX_ROWS) + 2; n++) {
+    for (let n = 2; n <= BOAT_NAME_SUFFIXES_MAX + 1; n++) {
       const suffix = `-${n}`, candidate = `${base.slice(0, 64 - suffix.length).replace(/-+$/, '')}${suffix}`;
       if (!taken(candidate)) return candidate;
     }
@@ -336,7 +338,7 @@ export class Account extends DurableObject<Env> {
     let call: string | undefined;
     const result = this.ctx.storage.transactionSync(() => {
       requireThat(!this.get('deleted'), 410, 'account deleted');
-      const now = Date.now(); this.expire(now); this.capacity(now);
+      const now = Date.now(); this.expire(now); this.capacity();
       const mac = this.macHelm(now);
       const preferred = this.seat(now);
       const { relay, ...recorded } = this.glass.slackMessage(message, person, now, mac?.grounds ?? (preferred && !preferred.mirror ? preferred.grounds : undefined), mac);
@@ -424,15 +426,15 @@ export class Account extends DurableObject<Env> {
     this.meter = new RowMeter({ load: () => JSON.parse(this.get('rows-today') ?? 'null') ?? undefined, save: (day) => this.set('rows-today', JSON.stringify(day)) },
       (line) => console.log(JSON.stringify(line)));
     this.meter.watch(ctx.storage.sql);
-    this.retention = new Retention(ctx.storage.sql, { idempotencyWindowMs: IDEM_WINDOW_MS, dropFiles: (fileIds) => this.dropDispatchFiles(fileIds) });
+    this.retention = new Retention(ctx.storage.sql, { idempotencyWindowMs: IDEM_WINDOW_MS, dropFiles: (files) => this.dropDispatchFiles(files) });
     if (!ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(idem)').toArray().some((c) => c.name === 'at')) ctx.storage.sql.exec('ALTER TABLE idem ADD COLUMN at INTEGER');
-    ctx.storage.sql.exec("DELETE FROM meta WHERE key IN ('budget','mirror-budget','mirror-watched')");
+    ctx.storage.sql.exec("DELETE FROM meta WHERE key IN ('budget','mirror-budget','mirror-watched','row-count')");
     if (this.get('schema') !== INDEXED_LOOKUPS_SCHEMA) {
-      migrateToIndexedLookups(ctx.storage.sql);
+      migrateToIndexedLookups(ctx.storage.sql, threadReader(ctx));
       this.set('schema', INDEXED_LOOKUPS_SCHEMA);
     }
-    this.threads = new Threads(ctx.storage.sql, { person: () => ctx.id.name ?? 'owner', remindMs: () => (JSON.parse(this.get('helm') ?? 'null')?.remindSecs ?? DEFAULT_HELM_REMIND_SECS) * 1000, helm: (c, a, n) => this.helm(c, a, n), event: (k, d, note) => this.event(k, d, note) });
-    this.glass = new GlassState(ctx.storage.sql, { threadGrounds: () => [...new Set([...this.helmSeats().filter((seat) => seat.until > Date.now() && !seat.mirror && seat.grounds).map((seat) => seat.grounds!), ...this.threads.summaries(Date.now()).map(t => t.grounds)])], messageLimits: () => ({ maxBytes: Math.min(10 * 1024 * 1024, Number(this.env.MAX_FILE_BYTES)), maxFiles: 8, textMax: 20000, extensions: Object.keys(MESSAGE_FILE_TYPES) }), threads: (n) => this.threads.summaries(n), threadCheck: (id, g) => this.threads.checkCard(id, g), threadLink: (id, key, n) => this.threads.linkCard(id, key, n), helm: (c, a, n) => this.helm(c, a, n), read: (a) => this.requirePermission(a, 'read'), work: (a) => this.requirePermission(a, 'work'), event: (k, d, note) => this.event(k, d, note),
+    this.threads = new Threads(ctx.storage.sql, { person: () => threadReader(ctx), remindMs: () => (JSON.parse(this.get('helm') ?? 'null')?.remindSecs ?? DEFAULT_HELM_REMIND_SECS) * 1000, helm: (c, a, n) => this.helm(c, a, n), event: (k, d, note) => this.event(k, d, note) });
+    this.glass = new GlassState(ctx.storage.sql, { threadGrounds: (threads) => [...new Set([...this.helmSeats().filter((seat) => seat.until > Date.now() && !seat.mirror && seat.grounds).map((seat) => seat.grounds!), ...threads.map(t => t.grounds)])], messageLimits: () => ({ maxBytes: Math.min(10 * 1024 * 1024, Number(this.env.MAX_FILE_BYTES)), maxFiles: 8, textMax: 20000, extensions: Object.keys(MESSAGE_FILE_TYPES) }), threads: (n) => this.threads.summaries(n), threadCheck: (id, g) => this.threads.checkCard(id, g), threadLink: (id, key, n) => this.threads.linkCard(id, key, n), helm: (c, a, n) => this.helm(c, a, n), read: (a) => this.requirePermission(a, 'read'), work: (a) => this.requirePermission(a, 'work'), event: (k, d, note) => this.event(k, d, note),
       helmLive: (now) => this.helmLive(now), slackUpdate: (request, update, now) => this.outbox.repost(request, update, now) });
     this.cards = new Cards(ctx.storage.sql, {
       dispatches: () => ctx.storage.sql.exec<DispatchRow>('SELECT * FROM dispatches ORDER BY rowid DESC LIMIT 100').toArray().map((d) => this.view(d) as DispatchView),
@@ -496,7 +498,7 @@ export class Account extends DurableObject<Env> {
   private helmKey(grounds?: string): string { return `helm:${grounds ?? ''}`; }
   private helmSeats(): HelmSeat[] {
     this.migrateHelmSeats();
-    return this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key LIKE 'helm:%' ORDER BY rowid DESC").toArray().map((row) => JSON.parse(row.value) as HelmSeat);
+    return this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key>='helm:' AND key<'helm;' ORDER BY rowid DESC").toArray().map((row) => JSON.parse(row.value) as HelmSeat);
   }
   private commandSeat(c: Command, actor: Actor): HelmSeat | undefined {
     const grounds = typeof c.body === 'object' && c.body !== null ? (c.body as { grounds?: unknown }).grounds : undefined;
@@ -633,17 +635,15 @@ export class Account extends DurableObject<Env> {
     if (oldest && (oldest.at ?? UNTIMED_IDEM_RECORD_AT) <= now - IDEM_WINDOW_MS) this.ctx.storage.sql.exec('DELETE FROM idem WHERE rowid=?', oldest.id);
   }
   private budget(now: number) { this.spend('account', Number(this.env.REQUESTS_PER_MINUTE), now, 'account rate limit'); }
-  private capacity(now: number) {
+  private capacity() {
     requireThat(this.ctx.storage.sql.databaseSize < Number(this.env.MAX_ACCOUNT_BYTES), 507, 'account storage limit');
-    const counted = JSON.parse(this.get('row-count') ?? 'null') as { rows: number; at: number } | null;
-    const rows = counted && now - counted.at < ROW_RECOUNT_MS ? counted.rows : this.countRows(now);
-    requireThat(rows < Number(this.env.MAX_ROWS), 507, 'account storage limit');
   }
-  private countRows(now: number): number {
-    const tables = ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'recoveries', 'claims', 'catch_context', 'messages', 'assistance_results', 'assistance_stops', 'files', ...glassTables, ...mirrorTables];
-    const rows = tables.reduce((n, t) => n + this.ctx.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${t}`).one().n, 0);
-    this.set('row-count', JSON.stringify({ rows, at: now }));
-    return rows;
+  private storedFileBytes(): number {
+    const kept = this.get(FILE_BYTES_KEY);
+    if (kept !== undefined) return Number(kept);
+    const total = this.ctx.storage.sql.exec<{ n: number }>('SELECT coalesce(sum(size),0) AS n FROM files').one().n;
+    this.set(FILE_BYTES_KEY, String(total));
+    return total;
   }
   async command(c: Command, credentialHash?: string): Promise<StoredResult> {
     const hash = credentialHash ?? await digest(c.token.startsWith('d.') || c.token.startsWith('b.') ? c.token.split('.').at(-1)! : c.token);
@@ -661,7 +661,7 @@ export class Account extends DurableObject<Env> {
       if (recorded) {
         const previous = this.ctx.storage.sql.exec<{ fingerprint: string; result: string }>('SELECT * FROM idem WHERE actor=? AND key=?', `${actor.kind}:${actor.id}`, c.key).toArray()[0];
         if (previous) { requireThat(previous.fingerprint === fingerprint, 409, 'idempotency key reused with different request'); return JSON.parse(previous.result); }
-        this.capacity(now);
+        this.capacity();
       }
       this.availability(now);
       const result = this.execute(c, actor, now);
@@ -909,9 +909,10 @@ export class Account extends DurableObject<Env> {
     requireThat(c.prepared?.id, 403, 'prepared upload required');
     const name = text(b.name, 128); requireThat(!/[\x00-\x1f/\\]/.test(name), 400, 'invalid file name');
     requireThat(typeof b.size === 'number' && Number.isInteger(b.size) && b.size >= 0 && b.size <= Number(this.env.MAX_FILE_BYTES), 413, 'file too large');
-    const sum = this.ctx.storage.sql.exec<{ n: number }>('SELECT coalesce(sum(size),0) AS n FROM files').one().n;
-    requireThat(sum + b.size + this.ctx.storage.sql.databaseSize <= Number(this.env.MAX_ACCOUNT_BYTES), 507, 'account storage limit');
+    const stored = this.storedFileBytes();
+    requireThat(stored + b.size + this.ctx.storage.sql.databaseSize <= Number(this.env.MAX_ACCOUNT_BYTES), 507, 'account storage limit');
     this.ctx.storage.sql.exec('INSERT INTO files(id,dispatch,name,size,hash) VALUES (?,?,?,?,?)', c.prepared.id, scope, name, b.size, c.prepared.hash);
+    this.set(FILE_BYTES_KEY, String(stored + b.size));
     return { status: 200, value: { id: c.prepared.id } };
   }
   private relayAssistanceResult(child: DispatchRow, report: ReportInput): void {
@@ -961,9 +962,11 @@ export class Account extends DurableObject<Env> {
     const r = object(result.value); const token = `d.${c.account}.${r.id}.${r.epoch}.${secret}`;
     return { ...result, value: { dispatch: r.dispatch, epoch: r.epoch, token, leaseUntil: r.leaseUntil } };
   }
-  private dropDispatchFiles(fileIds: string[]) {
+  private dropDispatchFiles(files: StoredFile[]) {
+    const kept = this.get(FILE_BYTES_KEY);
+    if (kept !== undefined) this.set(FILE_BYTES_KEY, String(Math.max(0, Number(kept) - files.reduce((n, f) => n + f.size, 0))));
     const account = this.ctx.id.name;
-    if (account) this.ctx.waitUntil(this.serialFile(() => this.env.FILES.delete(fileIds.map((id) => `${account}/${id}`))).catch(() => {}));
+    if (account) this.ctx.waitUntil(this.serialFile(() => this.env.FILES.delete(files.map((f) => `${account}/${f.id}`))).catch(() => {}));
   }
   private dropMirrorFiles(cleanup: MirrorCleanup) {
     if (cleanup.keys.length) this.ctx.waitUntil(this.serialFile(() => this.env.FILES.delete(cleanup.keys)).catch(() => {}));
@@ -1229,6 +1232,8 @@ function closeUnavailableSocket(socket: WebSocket) {
 }
 
 function isGlass(c: Command): boolean { return c.token.startsWith('browser:'); }
+
+function threadReader(ctx: DurableObjectState): string { return ctx.id.name ?? 'owner'; }
 
 function socketLabel(data: string | ArrayBuffer): string {
   if (typeof data !== 'string') return 'socket frame';

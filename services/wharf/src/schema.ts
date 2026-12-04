@@ -1,10 +1,19 @@
-export const INDEXED_LOOKUPS_SCHEMA = 'indexed-lookups-1';
+export const INDEXED_LOOKUPS_SCHEMA = 'indexed-lookups-2';
+
+export function unseenThreadResponse(reader: string): string {
+  const seenThrough = `$.readers.${JSON.stringify(reader)}.seenThrough`.replaceAll("'", "''");
+  return `(coalesce(json_extract(data,'$.responseSeq'),0)>coalesce(json_extract(data,'${seenThrough}'),0))`;
+}
 
 export function hasColumn(sql: SqlStorage, table: string, column: string): boolean {
   return sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray().some((c) => c.name === column);
 }
 
-export function migrateToIndexedLookups(sql: SqlStorage): void {
+export function migrateToIndexedLookups(sql: SqlStorage, threadReader: string): void {
+  sql.exec(`
+    CREATE INDEX IF NOT EXISTS helm_thread_updated ON helm_threads(json_extract(data,'$.updatedAt'));
+    CREATE INDEX IF NOT EXISTS helm_thread_unseen ON helm_threads(${unseenThreadResponse(threadReader)});
+  `);
   if (!hasColumn(sql, 'dispatches', 'parent')) {
     sql.exec('ALTER TABLE dispatches ADD COLUMN parent TEXT');
     sql.exec("UPDATE dispatches SET parent=json_extract(data,'$.target.parentDispatch') WHERE json_extract(data,'$.target.parentDispatch') IS NOT NULL");

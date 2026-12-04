@@ -28,7 +28,8 @@ const RECORDS_OF_A_DISPATCH: ReadonlyArray<string> = [
   'DELETE FROM dispatches WHERE id=?',
 ];
 
-type RetentionHooks = { dropFiles: (fileIds: string[]) => void; idempotencyWindowMs: number };
+export type StoredFile = { id: string; size: number };
+type RetentionHooks = { dropFiles: (files: StoredFile[]) => void; idempotencyWindowMs: number };
 
 export class Retention {
   private prunedAt: number | undefined;
@@ -77,7 +78,7 @@ export class Retention {
       AND NOT EXISTS (SELECT 1 FROM dispatches c WHERE c.parent=d.id AND c.state IN ('queued','active')) ORDER BY d.rowid LIMIT ?`,
     newest - RETENTION.dispatchesKept, RETENTION.dispatchesPerPass).toArray();
     for (const { id } of prunable) {
-      const files = this.sql.exec<{ id: string }>('SELECT id FROM files WHERE dispatch=?', id).toArray().map((f) => f.id);
+      const files = this.sql.exec<StoredFile>('SELECT id,size FROM files WHERE dispatch=?', id).toArray();
       for (const statement of RECORDS_OF_A_DISPATCH) this.sql.exec(statement, id);
       if (files.length) this.hooks.dropFiles(files);
     }

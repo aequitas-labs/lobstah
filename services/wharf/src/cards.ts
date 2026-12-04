@@ -10,6 +10,7 @@ export const cardSchema = `
   CREATE TABLE IF NOT EXISTS cards (seq INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, family TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(source,family,key));
   CREATE TABLE IF NOT EXISTS card_answers (id TEXT PRIMARY KEY, card INTEGER NOT NULL, source TEXT NOT NULL, data TEXT NOT NULL, state TEXT, at TEXT);
   CREATE TABLE IF NOT EXISTS card_sources (source TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS card_end ON cards(json_extract(data,'$.terminal.at'));
 `;
 export const cardTables = ['cards', 'card_answers', 'card_sources'];
 export const ANSWER_RECEIPT_MS = 15 * 60_000;
@@ -300,7 +301,7 @@ export class CardStore {
   }
   list(now: number): GlassCard[] {
     const since = new Date(now - 86400_000).toISOString();
-    return this.sql.exec<CardRow>(`SELECT seq,data FROM cards WHERE json_extract(data,'$.terminal') IS NULL OR json_extract(data,'$.terminal.at')>=?
+    return this.sql.exec<CardRow>(`SELECT seq,data FROM cards WHERE json_extract(data,'$.terminal.at') IS NULL OR json_extract(data,'$.terminal.at')>=?
       ORDER BY json_extract(data,'$.observedAt') DESC LIMIT 200`, since).toArray().map((r) => JSON.parse(r.data));
   }
 }
