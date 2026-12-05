@@ -7,7 +7,8 @@ import { pollBody } from '../src/glass-poll.js';
 import { mergeMirror, MIRROR_STALE_MS } from '../../../packages/glass-ui/ui/mirror-merge.js';
 import { mirrorReadAllowed } from '../../../packages/core/src/backend-model.js';
 import { acceptanceFleet, NOW } from './fixtures/glass-snapshots.js';
-import { snapshot as wharfAccount } from './fixtures/wharf-glass.js';
+import { jobs as wharfJobs, snapshot as wharfAccount } from './fixtures/wharf-glass.js';
+import { RUN_KEY, glassRun, runCardFleet } from './fixtures/run-card.js';
 
 const DESKTOP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15';
 const NORTH = { boat: 'boat-north', name: 'north', port: 4949, id: 'mirror-north' };
@@ -56,7 +57,19 @@ afterEach(async () => {
   windows.length = 0;
 });
 
-async function hosted(hash: string, opts: { onBoat?: typeof NORTH; southAt?: number; boats?: Array<[typeof NORTH, 'n' | 's']>; cards?: unknown[]; relay?: (call: Hosted['relayed'][number]) => Response | Promise<Response> | undefined } = {}): Promise<Hosted> {
+async function hosted(
+  hash: string,
+  opts: {
+    onBoat?: typeof NORTH;
+    southAt?: number;
+    boats?: Array<[typeof NORTH, 'n' | 's']>;
+    snapshots?: Partial<Record<'n' | 's', GlassSnapshot>>;
+    wharfDispatches?: unknown[];
+    passkeys?: boolean;
+    cards?: unknown[];
+    relay?: (call: Hosted['relayed'][number]) => Response | Promise<Response> | undefined;
+  } = {},
+): Promise<Hosted> {
   const window = new Window({
     url: 'https://glass.test/' + hash,
     width: 1280,
@@ -68,6 +81,10 @@ async function hosted(hash: string, opts: { onBoat?: typeof NORTH; southAt?: num
   const w = window as unknown as Record<string, unknown> & { Date: DateConstructor };
   w.Date.now = () => NOW;
   w.WebSocket = class { close() {} };
+  if (opts.passkeys) {
+    w.PublicKeyCredential = class {};
+    Object.defineProperty(window.navigator, 'credentials', { configurable: true, value: { get: async () => null } });
+  }
   const timers: Array<() => unknown> = [];
   w.setInterval = (fn: () => unknown) => (timers.push(fn), timers.length);
   w.clearInterval = () => {};
@@ -87,10 +104,10 @@ async function hosted(hash: string, opts: { onBoat?: typeof NORTH; southAt?: num
       return Response.json({ focused: true });
     }
     if (path === '/api/glass') return Response.json({ ...wharfAccount, requests: [], documents: [], workers: [] });
-    if (path === '/api/glass/dispatches') return Response.json([]);
+    if (path === '/api/glass/dispatches') return Response.json(opts.wharfDispatches ?? []);
     if (path === '/api/glass/cards') return Response.json(opts.cards ?? []);
     if (path === '/api/glass/mirror' || path.startsWith('/api/glass/mirror?')) {
-      return Response.json({ boats: boats.map(([b, tag]) => ({ boat: b.boat, name: b.name, etag: tag.repeat(64), bytes: 1, at: new Date(b === SOUTH && opts.southAt !== undefined ? opts.southAt : NOW - 5_000).toISOString(), snapshot: put(tag, b) })) });
+      return Response.json({ boats: boats.map(([b, tag]) => ({ boat: b.boat, name: b.name, etag: tag.repeat(64), bytes: 1, at: new Date(b === SOUTH && opts.southAt !== undefined ? opts.southAt : NOW - 5_000).toISOString(), snapshot: opts.snapshots?.[tag] ?? put(tag, b) })) });
     }
     if (path === '/api/glass/mirror/relay') {
       const call = JSON.parse(String(init.body)) as Hosted['relayed'][number];
@@ -339,6 +356,30 @@ describe('↗ Open from the hosted glass', () => {
     const page = text(h.doc.querySelector('#page-traps'));
     expect(page).toContain('Running on north');
     expect(page).toContain('Running on south');
+  });
+});
+
+describe('Run on a paired phone while the wharf holds its own dispatches', () => {
+  const runOn = (phones: number): GlassSnapshot => {
+    const fleet = runCardFleet(glassRun('#!/bin/bash\necho hi\n', { inputs: [] }));
+    fleet.runPasskeys = { count: 0, hosted: phones };
+    const { focusToken: _token, ...body } = fleet;
+    return { ...body, mirror: { port: NORTH.port, id: NORTH.id } };
+  };
+  const open = (phones: number) =>
+    hosted(`#decision/${encodeURIComponent(RUN_KEY)}`, { boats: [[NORTH, 'n']], snapshots: { n: runOn(phones) }, wharfDispatches: wharfJobs, passkeys: true });
+
+  it("turns Run on for the boat's run card", async () => {
+    const h = await open(2);
+    expect(text(h.doc.querySelector('#doverlay .runhead .badge'))).toBe('runs on north');
+    expect((h.doc.querySelector('#doverlay .runbtn') as HTMLButtonElement).disabled).toBe(false);
+    expect(text(h.doc.querySelector('#doverlay .runfoot'))).not.toContain('Pair this phone first');
+  });
+
+  it('still asks to pair when the boat holds no phone passkey', async () => {
+    const h = await open(0);
+    expect((h.doc.querySelector('#doverlay .runbtn') as HTMLButtonElement).disabled).toBe(true);
+    expect(text(h.doc.querySelector('#doverlay .runfoot .dim'))).toBe('Pair this phone first: run lobstah run passkey add --hosted on the Mac.');
   });
 });
 

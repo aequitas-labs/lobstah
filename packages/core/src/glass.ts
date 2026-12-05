@@ -429,7 +429,7 @@ export interface GlassSnapshot {
   focusToken?: string;
   mirror?: { port: number; id: string };
   viewer?: GlassViewer;
-  runPasskeys?: { count: number; newestAt?: string; hosted?: number };
+  runPasskeys?: { count: number; newestAt?: string; hosted?: number; hostedByBoat?: Record<string, number> };
   repoKeys?: string[];
   repoTraps?: GlassRepoTraps[];
   helmOn?: boolean;

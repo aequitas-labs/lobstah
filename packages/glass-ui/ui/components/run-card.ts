@@ -58,7 +58,8 @@ function Warnings({ warnings }: { warnings: ScriptWarning[] }) {
 
 export function runBlocked(run: GlassRunCard, passkeys?: number): string | undefined {
   const hosted = run.boat !== undefined;
-  const count = passkeys ?? (hosted ? getState().snapshot?.runPasskeys?.hosted : getState().snapshot?.runPasskeys?.count) ?? 0;
+  const known = getState().snapshot?.runPasskeys;
+  const count = passkeys ?? (hosted ? (known?.hostedByBoat?.[run.boat!] ?? known?.hosted) : known?.count) ?? 0;
   if (run.altered) return "This script changed after it was proposed, so it can't run.";
   if (hosted && run.interactive && !run.sealKey) return 'Interactive cards run from the Mac.';
   if (hosted && !run.sealKey && run.inputs.some((i) => i.secret)) return 'Secret inputs are typed on the Mac for now.';
