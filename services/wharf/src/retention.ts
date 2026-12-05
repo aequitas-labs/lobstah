@@ -7,14 +7,17 @@ export const RETENTION = {
   reportsPerDispatch: 50,
   closedRequestsMs: 7 * DAY_MS,
   settledAnswersMs: 7 * DAY_MS,
+  departedWorkerMs: DAY_MS,
   pruneEveryMs: 60 * 60_000,
   readsPerRun: 10_000,
   rowsPerPass: 200,
   dispatchesPerPass: 25,
 } as const;
 
-export type PrunedRows = { events: number; dispatches: number; requests: number; answers: number; idempotency: number };
+export type PrunedRows = { events: number; dispatches: number; requests: number; answers: number; idempotency: number; workers: number };
 export type PruneRun = PrunedRows & { passes: number; read: number; caughtUp: boolean };
+
+const WORKER_TABLES: ReadonlyArray<'workers' | 'configured_workers'> = ['workers', 'configured_workers'];
 
 const RECORDS_OF_A_DISPATCH: ReadonlyArray<string> = [
   'DELETE FROM reports WHERE dispatch=?',
@@ -56,7 +59,7 @@ export class Retention {
 
   prune(now: number): PruneRun {
     this.read = 0;
-    const run: PruneRun = { events: 0, dispatches: 0, requests: 0, answers: 0, idempotency: 0, passes: 0, read: 0, caughtUp: false };
+    const run: PruneRun = { events: 0, dispatches: 0, requests: 0, answers: 0, idempotency: 0, workers: 0, passes: 0, read: 0, caughtUp: false };
     while (!run.caughtUp && this.read < RETENTION.readsPerRun) {
       const pass = this.pass(now);
       for (const table of Object.keys(pass) as Array<keyof PrunedRows>) run[table] += pass[table];
@@ -79,6 +82,7 @@ export class Retention {
       requests: this.pruneClosedRequests(now),
       answers: this.pruneSettledAnswers(now),
       idempotency: this.pruneIdempotency(now),
+      workers: this.pruneDepartedWorkers(now),
     };
   }
 
@@ -133,5 +137,16 @@ export class Retention {
     if (!oldest || (oldest.at !== null && oldest.at > expiredBefore)) return 0;
     return this.exec('DELETE FROM idem WHERE rowid IN (SELECT rowid FROM idem ORDER BY rowid LIMIT ?) AND (at IS NULL OR at<=?) RETURNING key',
       RETENTION.rowsPerPass, expiredBefore).length;
+  }
+
+  private pruneDepartedWorkers(now: number): number {
+    const lastSeenBefore = now - RETENTION.departedWorkerMs;
+    const departed = WORKER_TABLES.flatMap((table) => this.exec<{ id: string }>(`DELETE FROM ${table} WHERE id IN (SELECT w.id FROM ${table} w WHERE w.seen<?
+      AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.worker=w.id AND d.state='active') LIMIT ?) RETURNING id`, lastSeenBefore, RETENTION.rowsPerPass));
+    for (const { id } of departed) {
+      this.exec('DELETE FROM worker_nicknames WHERE worker=?', id);
+      this.exec('DELETE FROM worker_details WHERE id=?', id);
+    }
+    return departed.length;
   }
 }
