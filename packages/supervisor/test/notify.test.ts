@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { appendStatus, enqueue, ensureLayout, observeReviewRequest, writeReview } from '@lobstah/core';
+import { appendStatus, askDecision, enqueue, ensureLayout, observeReviewRequest, withdrawDecision, writeReview } from '@lobstah/core';
 import { attentionNow, captureWaitBaseline, freshWakeEvents, notifiableIds, pendingNotifications } from '../src/notify.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -66,6 +66,39 @@ describe('notifications', () => {
     expect(freshWakeEvents(baseline)).toMatchObject([{ entry: { verb: 'paused', waitingOn: 'external', note: 'waiting outside' } }]);
     expect(freshWakeEvents(baseline)).toEqual([]);
     expect(attentionNow(true, 1, Date.now() + 86400_000)).toMatchObject([{ id: 'pause', entry: { verb: 'paused' } }]);
+  });
+
+  it('a bound open card suppresses a pause and its reminders until withdrawal', () => {
+    fs.mkdirSync(path.join(home, 'active', 'pause'));
+    const at = Date.now() - 60_000;
+    appendStatus('pause', 'work', 'paused', 'Waiting outside', new Date(at).toISOString(), { waitingOn: 'external' });
+    expect(attentionNow(true, 1000, at)).toHaveLength(1);
+    const card = askDecision({ dispatch: 'pause', title: 'Choose the next step', askedBy: 'helm', maxBytes: 0, now: new Date(at + 500) }).meta;
+    expect(attentionNow(false, 1000, at + 1000)).toEqual([]);
+    expect(attentionNow(true, 1000, at + 1000)).toEqual([]);
+    expect(attentionNow(true, 1000, at + 100_000)).toEqual([]);
+    withdrawDecision(card.key);
+    expect(attentionNow(false, 1000, at + 1001)).toHaveLength(1);
+    expect(attentionNow(true, 1000, at + 1001)).toHaveLength(1);
+    expect(attentionNow(true, 1000, at + 1002)).toEqual([]);
+  });
+
+  it('a card for another dispatch or lane does not suppress a pause', () => {
+    fs.mkdirSync(path.join(home, 'active', 'pause'));
+    appendStatus('pause', 'work', 'paused', 'Waiting outside', new Date(Date.now() - 60_000).toISOString(), { waitingOn: 'external' });
+    askDecision({ dispatch: 'other', title: 'Other dispatch', askedBy: 'helm', maxBytes: 0 });
+    askDecision({ dispatch: 'pause', lane: 'chore', title: 'Other lane', askedBy: 'helm', maxBytes: 0 });
+    expect(attentionNow()).toMatchObject([{ id: 'pause', entry: { verb: 'paused' } }]);
+  });
+
+  it('a card created for a question after a pause keeps ordinary working updates quiet', () => {
+    fs.mkdirSync(path.join(home, 'active', 'pause'));
+    const at = Date.now() - 60_000;
+    appendStatus('pause', 'work', 'paused', 'Waiting outside', new Date(at).toISOString(), { waitingOn: 'external' });
+    appendStatus('pause', 'work', 'needs-decision', 'Choose a database', new Date(at + 1000).toISOString());
+    askDecision({ dispatch: 'pause', title: 'Choose a database', askedBy: 'helm', maxBytes: 0, now: new Date(at + 2000) });
+    appendStatus('pause', 'work', 'working', 'Continuing');
+    expect(attentionNow()).toEqual([]);
   });
 
   it('a push in the heavy line wakes nobody and notifies nobody', () => {

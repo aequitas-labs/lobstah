@@ -2966,7 +2966,8 @@ async function mainCli(): Promise<void> {
           }
           if (callerHelm) heartbeatHelm(callerHelm.sessionId);
           if (requestedPass()) return;
-          const fresh = freshWakeEvents(baseline, undefined, matchGrounds);
+          let fresh = freshWakeEvents(baseline, undefined, matchGrounds);
+          if (fresh.length === 0) fresh = attentionNow(true, remindMs, Date.now(), matchGrounds);
           const replies = takeReplies(true, matchGrounds);
           if (fresh.length > 0 || replies.length > 0) {
             console.log(wakeIndex({ events: fresh, replies }));

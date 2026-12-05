@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawn } from 'node:child_process';
-import { activeIds, answeredAt, reviewDispatchIds, laneDirs, lastEventAt, questionHeld, questionCard, quietWait, readStatusLog, reconcile, standingQuestion } from '@lobstah/core';
+import { activeIds, answeredAt, reviewDispatchIds, laneDirs, lastEventAt, questionHeld, questionCard, quietWait, readStatusLog, reconcile, standingDecisions, standingQuestion } from '@lobstah/core';
 import type { Lane, StatusEntry } from '@lobstah/core';
 
 export interface NotifyEvent {
@@ -96,21 +96,22 @@ function attnCursorPath(id: string, lane: Lane): string {
 interface AttnCursor {
   seen: number;
   at: number;
+  pausedCard?: string;
 }
 
 function readAttnCursor(file: string): AttnCursor {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as AttnCursor;
-    return { seen: parsed.seen ?? 0, at: parsed.at ?? 0 };
+    return { seen: parsed.seen ?? 0, at: parsed.at ?? 0, pausedCard: parsed.pausedCard };
   } catch {
     return { seen: 0, at: 0 };
   }
 }
 
-function advanceAttentionCursor(id: string, lane: Lane, entriesSeen: number, at: number): void {
+function advanceAttentionCursor(id: string, lane: Lane, entriesSeen: number, at: number, pausedCard?: string): void {
   const file = attnCursorPath(id, lane);
   const cursor = readAttnCursor(file);
-  fs.writeFileSync(file, JSON.stringify({ seen: Math.max(cursor.seen, entriesSeen), at }));
+  fs.writeFileSync(file, JSON.stringify({ seen: Math.max(cursor.seen, entriesSeen), at, ...(pausedCard ? { pausedCard } : {}) }));
 }
 
 export function attentionNow(
@@ -120,22 +121,35 @@ export function attentionNow(
   ownedByThisGrounds?: (id: string, lane: Lane) => boolean,
 ): NotifyEvent[] {
   const out: NotifyEvent[] = [];
+  const cards = standingDecisions(now);
   for (const lane of ['work', 'chore'] as Lane[]) {
     for (const id of activeIds(lane)) {
       if (ownedByThisGrounds && !ownedByThisGrounds(id, lane)) continue;
       const log = readStatusLog(id, lane);
+      const cursor = readAttnCursor(attnCursorPath(id, lane));
+      const latest = log.at(-1);
+      const changedCardedPause = log.length > cursor.seen && (cursor.pausedCard !== undefined || cards.some(card =>
+        card.dispatch === id && (card.lane ?? 'work') === lane && latest !== undefined && latest.at > card.askedAt &&
+        log.filter(entry => entry.at <= card.askedAt).at(-1)?.verb === 'paused',
+      ));
       const state = reconcile({ log, lastEventAt: lastEventAt(id, lane) });
-      if (state !== 'needs-decision' && state !== 'blocked' && state !== 'paused') continue;
-      const index = log.length - 1 - [...log].reverse().findIndex((e) => e.verb === state);
+      if (!changedCardedPause && state !== 'needs-decision' && state !== 'blocked' && state !== 'paused') continue;
+      const index = changedCardedPause ? log.length - 1 : log.length - 1 - [...log].reverse().findIndex((e) => e.verb === state);
       const entry = log[index];
       if (!entry) continue;
       if (quietWait(entry)) continue;
+      const pausedCard = entry.verb === 'paused'
+        ? cards.find(card => card.dispatch === id && (card.lane ?? 'work') === lane && card.askedAt >= entry.at)
+        : undefined;
+      if (pausedCard && !(changedCardedPause && pausedCard.key === cursor.pausedCard)) {
+        if (consume && cursor.pausedCard !== pausedCard.key) advanceAttentionCursor(id, lane, index + 1, cursor.at, pausedCard.key);
+        continue;
+      }
       const answeredSinceAsked = state !== 'paused' && answeredAt(id, lane, entry.at) !== undefined;
       if (answeredSinceAsked) continue;
-      const cursor = readAttnCursor(attnCursorPath(id, lane));
-      const fresh = index >= cursor.seen;
+      const fresh = index >= cursor.seen || cursor.pausedCard !== undefined;
       const remindersEnabled = remindMs > 0;
-      const cardOwnsHumanWait = (): boolean => Boolean(questionCard(id, lane, entry));
+      const cardOwnsHumanWait = (): boolean => Boolean(questionCard(id, lane, entry, cards));
       const remind = !fresh && remindersEnabled && now - cursor.at >= remindMs && !cardOwnsHumanWait();
       if (!fresh && !remind) continue;
       out.push({ id, lane, entry });
