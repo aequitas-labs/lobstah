@@ -10,7 +10,7 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,53 +23,44 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - name: Compare the same tests on the same runner
+      - name: Compare full suites and trace CLI subprocesses
         shell: bash
         run: |
           node -e 'const os=require("os"); console.log(JSON.stringify({node:process.version,cpus:os.availableParallelism(),model:os.cpus()[0].model,memory:os.totalmem()}))'
-          files=(apps/cli/test/attention-json.test.ts apps/cli/test/man-wait-peek.test.ts apps/cli/test/send-reply.test.ts apps/cli/test/session-title.test.ts apps/cli/test/threads.test.ts)
-          common='acks a lob clicked|lists the send as a standing item|sign-on says to apply the title|delivers a thread event'
-          baseline=4f64c47433046bb42ba4eac92373834a529c4047
-          git show HEAD:apps/cli/src/main.ts > "$RUNNER_TEMP/head-main.ts"
-          git show HEAD:packages/supervisor/src/notify.ts > "$RUNNER_TEMP/head-notify.ts"
-          git show "$baseline":apps/cli/src/main.ts > "$RUNNER_TEMP/base-main.ts"
-          git show "$baseline":packages/supervisor/src/notify.ts > "$RUNNER_TEMP/base-notify.ts"
-          git show b57f146b:apps/cli/src/main.ts > "$RUNNER_TEMP/fallback-main.ts"
-          measure() {
-            pnpm exec vitest run "${files[@]}" -t "$common" --reporter=json --outputFile="$RUNNER_TEMP/$1.json" || true
-          }
-          rebuild() {
-            pnpm --filter @lobstah/supervisor build
-            pnpm --filter ./apps/cli build
-          }
-          pnpm exec vitest run "${files[@]}" --reporter=json --outputFile="$RUNNER_TEMP/head-full.json" || true
-          measure head
-          cp "$RUNNER_TEMP/base-main.ts" apps/cli/src/main.ts
-          rebuild
-          measure no-wait
-          cp "$RUNNER_TEMP/fallback-main.ts" apps/cli/src/main.ts
-          cp "$RUNNER_TEMP/base-notify.ts" packages/supervisor/src/notify.ts
-          rebuild
-          measure no-notify
-          cp "$RUNNER_TEMP/base-main.ts" apps/cli/src/main.ts
-          rebuild
-          measure base
-          cp "$RUNNER_TEMP/head-main.ts" apps/cli/src/main.ts
-          cp "$RUNNER_TEMP/head-notify.ts" packages/supervisor/src/notify.ts
-          rebuild
-          measure head-repeat
+          cat > "$RUNNER_TEMP/trace-cli.mjs" <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { performance } from 'node:perf_hooks';
+          const started = performance.now();
+          const cpu = process.cpuUsage();
+          if (process.argv[1]?.endsWith('/apps/cli/dist/main.js')) process.on('exit', () => {
+            const used = process.cpuUsage(cpu);
+            const command = [process.argv[2], ...(['man', 'hook'].includes(process.argv[2]) ? [process.argv[3]] : [])];
+            try {
+              fs.appendFileSync(`${process.env.RUNNER_TEMP}/trace-${process.env.TRACE_CASE}.jsonl`, JSON.stringify({home:path.basename(process.env.LOBSTAH_HOME ?? ''),command,ms:performance.now()-started,cpuMs:(used.user+used.system)/1000})+'\n');
+            } catch {}
+          });
+          NODE
+          for variant in base head; do
+            if [ "$variant" = base ]; then revision=4f64c47433046bb42ba4eac92373834a529c4047; else revision=464b963aa5be60778e39eaa84a8d86a1cac65716; fi
+            git checkout --detach "$revision"
+            pnpm build
+            TRACE_CASE="$variant" NODE_OPTIONS="--import=$RUNNER_TEMP/trace-cli.mjs" pnpm exec vitest run --reporter=json --outputFile="$RUNNER_TEMP/full-$variant.json" || true
+          done
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
-          for (const label of ['head-full', 'head', 'no-wait', 'no-notify', 'base', 'head-repeat']) {
-            const report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/${label}.json`, 'utf8'));
+          for (const label of ['base', 'head']) {
+            const report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/full-${label}.json`, 'utf8'));
+            console.log(JSON.stringify({label,passed:report.numPassedTests,failed:report.numFailedTests}));
             for (const file of report.testResults) for (const test of file.assertionResults) {
-              if (test.status !== 'skipped' && test.status !== 'pending') console.log(JSON.stringify({label, name:test.fullName, status:test.status, duration:test.duration}));
+              if (test.status==='failed' || /acks a lob clicked|suppresses the pause on repeated|lists the send as a standing item|sign-on says to apply the title|delivers a thread event/.test(test.fullName)) console.log(JSON.stringify({label,name:test.fullName,status:test.status,duration:test.duration}));
             }
           }
           NODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: paused-wait-measurements
-          path: ${{ runner.temp }}/*.json
+          name: paused-wait-full-measurements
+          path: |
+            ${{ runner.temp }}/full-*.json
+            ${{ runner.temp }}/trace-*.jsonl
