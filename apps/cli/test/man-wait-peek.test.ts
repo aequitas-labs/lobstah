@@ -1,13 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   addWatch,
   readWatch,
   appendStatus,
+  answerDecision,
+  askDecision,
   claimNext,
   closeRequest,
   enqueue,
@@ -22,6 +24,7 @@ import {
   DEFAULT_WAIT,
   IdleWait,
   takeHelm,
+  withdrawDecision,
 } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -104,6 +107,96 @@ describe('man wait --peek — a check, never a park', () => {
     const res = lobstah('man', 'wait', '--peek', '--timeout', '3');
     expect(res.status).toBe(2);
     expect(res.stdout).toContain('--peek never blocks');
+  });
+});
+
+describe('man wait: a paused dispatch with a bound card', () => {
+  function pausedCard() {
+    enqueue({ id: 'pause', repo: 'r', brief: 'b' });
+    claimNext('work');
+    appendStatus('pause', 'work', 'paused', 'Waiting outside', new Date(Date.now() - 60_000).toISOString(), { waitingOn: 'external' });
+    return askDecision({ dispatch: 'pause', title: 'Choose the next step', askedBy: 'helm', maxBytes: 0, now: new Date(Date.now() - 30_000) }).meta;
+  }
+
+  it('suppresses the pause on repeated peeks and re-arms while preserving tend and report output', () => {
+    const card = pausedCard();
+    const before = JSON.parse(lobstah('man', 'report', '--json', '--peek').stdout);
+    for (let i = 0; i < 2; i++) {
+      const peek = lobstah('man', 'wait', '--peek');
+      expect(peek.status, peek.stderr).toBe(0);
+      expect(peek.stdout).toContain('standing: none');
+      const wait = lobstah('man', 'wait', '--timeout', '0.01');
+      expect(wait.status, wait.stderr).toBe(3);
+      expect(wait.stdout).not.toContain('wake[');
+    }
+    expect(lobstah('man', 'tend').stdout).toContain('pause:paused');
+    const after = JSON.parse(lobstah('man', 'report', '--json', '--peek').stdout);
+    expect(after.standing).toEqual(before.standing);
+    expect(after.openCards).toMatchObject([{ key: card.key, title: card.title }]);
+    expect(lobstah('man', 'report').stdout).toContain(card.key);
+  });
+
+  it('wakes when the card is answered', () => {
+    const card = pausedCard();
+    expect(lobstah('man', 'wait', '--timeout', '0.01').status).toBe(3);
+    answerDecision({ key: card.key, text: 'Continue', by: 'cli', maxBytes: 0 });
+    const wait = lobstah('man', 'wait', '--timeout', '0.01');
+    expect(wait.status, wait.stderr).toBe(0);
+    expect(wait.stdout).toContain('wake[');
+    expect(wait.stdout).toContain('Waiting outside');
+  });
+
+  it('makes the pause a standing item immediately when its card is withdrawn', () => {
+    const card = pausedCard();
+    expect(lobstah('man', 'wait', '--timeout', '0.01').status).toBe(3);
+    withdrawDecision(card.key);
+    const wait = lobstah('man', 'wait', '--timeout', '0.01');
+    expect(wait.status, wait.stderr).toBe(0);
+    expect(wait.stdout).toContain('verb: paused');
+    expect(lobstah('man', 'wait', '--peek').stdout).toContain('standing: none');
+  });
+
+  it('wakes an already armed wait when its card is withdrawn', async () => {
+    const card = pausedCard();
+    const wait = spawn(process.execPath, [cli, 'man', 'wait', '--timeout', '3'], {
+      env: { ...process.env, LOBSTAH_HOME: home },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    wait.stdout.on('data', (data) => { stdout += data; });
+    const closed = new Promise<number | null>((resolve) => wait.on('close', resolve));
+    try {
+      await vi.waitFor(() => {
+        const cursor = JSON.parse(fs.readFileSync(path.join(home, 'state', 'pause.attn'), 'utf8'));
+        expect(cursor.pausedCard).toBe(card.key);
+      });
+      withdrawDecision(card.key);
+      expect(await closed, stdout).toBe(0);
+      expect(stdout).toContain('verb: paused');
+    } finally {
+      if (wait.exitCode === null) wait.kill();
+      await closed;
+    }
+  });
+
+  it.each(['working', 'needs-decision', 'blocked', 'paused', 'done', 'failed'])('wakes for a new %s entry', (verb) => {
+    pausedCard();
+    expect(lobstah('man', 'wait', '--timeout', '0.01').status).toBe(3);
+    appendStatus('pause', 'work', verb, 'A new status');
+    const wait = lobstah('man', 'wait', '--timeout', '0.01');
+    expect(wait.status, wait.stderr).toBe(0);
+    expect(wait.stdout).toContain(`verb: ${verb}`);
+    expect(wait.stdout).toContain('A new status');
+  });
+
+  it.each(['working', 'done', 'failed'])('wakes for a new %s entry before the first re-arm', (verb) => {
+    pausedCard();
+    appendStatus('pause', 'work', verb, 'Changed before re-arm');
+    const wait = lobstah('man', 'wait', '--timeout', '0.01');
+    expect(wait.status, wait.stderr).toBe(0);
+    expect(wait.stdout).toContain(`verb: ${verb}`);
+    expect(wait.stdout).toContain('Changed before re-arm');
+    expect(lobstah('man', 'wait', '--timeout', '0.01').status).toBe(3);
   });
 });
 
