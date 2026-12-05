@@ -313,7 +313,8 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
       round.reason = 'The PR changed. Re-drafting.';
       writeReview(item);
     }
-    if (!staleDraft && !stageFailed && !(round.refresh && round.state === 'failed')) continue;
+    const stageFailedWithoutDraft = stageFailed && (!draft || 'error' in draft);
+    if (!staleDraft && !stageFailedWithoutDraft && !(round.refresh && round.state === 'failed')) continue;
     if (round.refresh && gh.now < Date.parse(round.refresh.retryAt)) continue;
     const job = round.dispatch ? verbOf(round.dispatch) : undefined;
     if (job && round.dispatch && dispatchWasCancelled(round.dispatch, job.lane) && round.refresh?.cancelledDispatch !== round.dispatch) {
