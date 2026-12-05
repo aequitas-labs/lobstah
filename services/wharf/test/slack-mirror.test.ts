@@ -4,6 +4,7 @@ import type { Account } from '../src/account.js';
 import { glassTables } from '../src/glass-state.js';
 import { mirrorTables } from '../src/mirror-state.js';
 import { sealToken } from '../src/slack-install.js';
+import type { OutboxDeps } from '../src/slack-outbox.js';
 import { authFixtures } from './auth-fixture.js';
 import type { MirrorHelmRequestPayload, WharfHumanRequest, WharfMirrorCall } from '../../../packages/core/src/backend-model.js';
 import { encodeFrame } from '../../../packages/core/src/wharf-socket.js';
@@ -92,6 +93,7 @@ beforeEach(async () => {
     for (const table of ['boats', 'boat_permissions', 'workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'messages', 'files', ...glassTables, ...mirrorTables]) state.storage.sql.exec(`DELETE FROM ${table}`);
     state.storage.sql.exec("DELETE FROM meta WHERE key<>'generation'");
     (instance as unknown as { budgets: Map<string, unknown> }).budgets.clear();
+    (instance as unknown as { outbox: { deps: OutboxDeps } }).outbox.deps.pause = async () => {};
   });
   posted = [];
   let n = 0;
