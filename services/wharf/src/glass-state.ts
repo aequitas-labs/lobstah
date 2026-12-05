@@ -258,7 +258,7 @@ export class GlassState {
     if (c.path === 'glass' && c.method === 'GET') {
       const threads = this.hooks.threads(now);
       return ok({ threadGrounds: this.hooks.threadGrounds(threads), messageLimits: this.hooks.messageLimits(), threads, boats: this.boats(), workers: this.workers(), documents: this.list<WharfDocument>('documents').filter((d) => d.published && !d.withdrawn),
-        requests: this.list<WharfHumanRequest>('human_requests').map((r) => ({ ...r, waitingForHelm: r.state === 'queued' && !r.mirror && !this.hooks.helmLive(now) })), helmLive: this.hooks.helmLive(now) });
+        helmLive: this.hooks.helmLive(now) });
     }
     if (parts[0] === 'dispatches' && parts.length === 3 && parts[2] === 'ack' && c.method === 'POST') {
       return ok(this.ackDispatch(identifier(parts[1]), b.at, this.acker(actor), now));
