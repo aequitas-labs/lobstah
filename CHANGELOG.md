@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.21 — 2026-12-04
+
+- Stabilize glass lifecycle and heavy cancellation tests (#643)
+- Add the no-extraneous-comments rule and its check (#644)
+- Fire dispatch todos only on reported outcomes (#649)
+- Merge when green from each PR's current head, and merge chained stacks bottom-up (#650)
+- Wake threads only for new person messages and reopens (#651)
+- Let glass grants approve the Codex connector call they name (#652)
+- Read the wharf's hot paths by key, and log rows read and written per day (#653)
+- Prune old wharf rows, and cap accounts by bytes instead of counting rows (#654)
+- Project only the wharf cards a write changed (#655)
+- Let keepalive renewals skip work only the alarm needs (#656)
+- Keep unanswered dispatch cards visible (#658)
+- Draw Mermaid charts in the glass as diagrams (#657)
+- Keep a finished review draft when GitHub refuses to stage it (#659)
+
 ## 0.8.20 — 2026-12-02
 
 - Nudge card discussions into threads (#634)
