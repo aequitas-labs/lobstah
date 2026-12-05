@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import * as fs from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { appendStatus, askDecision, enqueue, ensureLayout, observeReviewRequest, withdrawDecision, writeReview } from '@lobstah/core';
-import { attentionNow, captureWaitBaseline, freshWakeEvents, notifiableIds, pendingNotifications } from '../src/notify.js';
+import { attentionNow, captureWaitBaseline, freshWakeEvents, notifiableIds, pausedDecisionWakes, pendingNotifications, type PausedDecisionWait } from '../src/notify.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 let home: string;
@@ -13,11 +14,64 @@ beforeEach(() => {
   ensureLayout();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
+  syncBuiltinESMExports();
   removeTempDir(home);
   delete process.env.LOBSTAH_HOME;
 });
 
 describe('notifications', () => {
+  it('skips decision files and attention cursors for working dispatches without pauses', () => {
+    fs.mkdirSync(path.join(home, 'active', 'working'));
+    appendStatus('working', 'work', 'working');
+    askDecision({ dispatch: 'other', title: 'Unrelated card', askedBy: 'helm', maxBytes: 0 });
+    const reads = vi.spyOn(fs, 'readFileSync');
+    const directories = vi.spyOn(fs, 'readdirSync');
+    syncBuiltinESMExports();
+    expect(attentionNow()).toEqual([]);
+    const files = reads.mock.calls.map(([file]) => String(file));
+    expect(files.some(file => file.endsWith('.status'))).toBe(true);
+    expect(files.filter(file => file.includes(`${path.sep}decisions${path.sep}`) || file.endsWith('.attn'))).toEqual([]);
+    expect(directories.mock.calls.filter(([dir]) => String(dir) === path.join(home, 'decisions'))).toEqual([]);
+  });
+
+  it('loads the decision directory once for a pass with several paused dispatches', () => {
+    const at = new Date(Date.now() - 60_000).toISOString();
+    for (const id of ['first', 'second', 'third']) {
+      fs.mkdirSync(path.join(home, 'active', id));
+      appendStatus(id, 'work', 'paused', 'Waiting outside', at, { waitingOn: 'external' });
+      askDecision({ dispatch: id, title: 'Choose the next step', askedBy: 'helm', maxBytes: 0 });
+    }
+    const directories = vi.spyOn(fs, 'readdirSync');
+    syncBuiltinESMExports();
+    expect(attentionNow()).toEqual([]);
+    expect(directories.mock.calls.filter(([dir]) => String(dir) === path.join(home, 'decisions'))).toHaveLength(1);
+  });
+
+  it('polls only the covering card until it closes or the status baseline changes', () => {
+    fs.mkdirSync(path.join(home, 'active', 'pause'));
+    appendStatus('pause', 'work', 'paused', 'Waiting outside', new Date(Date.now() - 60_000).toISOString(), { waitingOn: 'external' });
+    const card = askDecision({ dispatch: 'pause', title: 'Choose the next step', askedBy: 'helm', maxBytes: 0 }).meta;
+    askDecision({ dispatch: 'other', title: 'Unrelated card', askedBy: 'helm', maxBytes: 0 });
+    const waiting = new Map<string, PausedDecisionWait>();
+    expect(attentionNow(true, 1000, Date.now(), undefined, waiting)).toEqual([]);
+    const baseline = captureWaitBaseline();
+    const reads = vi.spyOn(fs, 'readFileSync');
+    const directories = vi.spyOn(fs, 'readdirSync');
+    syncBuiltinESMExports();
+    expect(pausedDecisionWakes(waiting, baseline)).toEqual([]);
+    expect(reads.mock.calls.map(([file]) => String(file))).toEqual([
+      path.join(home, 'decisions', card.key.slice('decision:'.length), 'decision.json'),
+      path.join(home, 'decisions', card.key.slice('decision:'.length), 'answer.json'),
+    ]);
+    expect(directories).not.toHaveBeenCalled();
+    appendStatus('pause', 'work', 'working', 'Continuing');
+    expect(freshWakeEvents(baseline)).toEqual([]);
+    expect(pausedDecisionWakes(waiting, baseline)).toMatchObject([{ id: 'pause', entry: { verb: 'working' } }]);
+    expect(waiting.size).toBe(0);
+    expect(pausedDecisionWakes(waiting, baseline)).toEqual([]);
+  });
+
   it('consumes successful review completions silently while ordinary chores and review failures still wake', () => {
     const item = observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number: 8, url: 'https://github.com/acme/web/pull/8', title: 'Review the tray', author: 'a', headSha: 'abc' }, round: { id: 'round', requestedAt: new Date().toISOString() } }).item;
     item.rounds[0]!.dispatch = 'draft-job';

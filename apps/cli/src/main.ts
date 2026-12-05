@@ -238,7 +238,7 @@ import {
 } from '@lobstah/core';
 import type { Descriptor, HarnessEnding, Lane, Notice, NoticeKind, ReplyEvent, RepoConfig, ReportMeta, SentExpectation, TodoDueEvent, Watch, WatchAttention } from '@lobstah/core';
 import { removeIfSafe } from '@lobstah/worktree';
-import { attentionNow, captureWaitBaseline, daemon, freshWakeEvents, killGroup, pidAlive } from '@lobstah/supervisor';
+import { attentionNow, captureWaitBaseline, daemon, freshWakeEvents, killGroup, pausedDecisionWakes, pidAlive, type PausedDecisionWait } from '@lobstah/supervisor';
 import { dismissReviewRound, postReview, redraftReviewRound, runPickup } from '@lobstah/pick';
 import { mergeHaulHook } from './hooks.js';
 import { recordHookFailure } from './hook-failures.js';
@@ -2923,7 +2923,8 @@ async function mainCli(): Promise<void> {
         const dueTodos = () => (todoGroundsName !== undefined ? takeTodoDue(todoGroundsName, consume) : []);
         const emitDueTodos = (events: TodoDueEvent[]) => emitTodoDue(events, (g) => displayGrounds(g, cfgWait));
         const standingTodos = dueTodos();
-        const standing = attentionNow(consume, remindMs, Date.now(), matchGrounds);
+        const pausedDecisions = new Map<string, PausedDecisionWait>();
+        const standing = attentionNow(consume, remindMs, Date.now(), matchGrounds, pausedDecisions);
         const standingWatches = pendingWatchEvents(consume, 'man', Date.now(), floorMs);
         const standingNotices = unseenNotices(consume, noticeFilter, wakes).filter((n) => n.by === undefined || n.by !== sid);
         const standingReplies = takeReplies(consume, matchGrounds);
@@ -2967,7 +2968,7 @@ async function mainCli(): Promise<void> {
           if (callerHelm) heartbeatHelm(callerHelm.sessionId);
           if (requestedPass()) return;
           let fresh = freshWakeEvents(baseline, undefined, matchGrounds);
-          if (fresh.length === 0) fresh = attentionNow(true, remindMs, Date.now(), matchGrounds);
+          if (fresh.length === 0) fresh = pausedDecisionWakes(pausedDecisions, baseline, remindMs);
           const replies = takeReplies(true, matchGrounds);
           if (fresh.length > 0 || replies.length > 0) {
             console.log(wakeIndex({ events: fresh, replies }));
