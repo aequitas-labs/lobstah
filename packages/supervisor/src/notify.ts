@@ -1,13 +1,20 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawn } from 'node:child_process';
-import { activeIds, answeredAt, reviewDispatchIds, laneDirs, lastEventAt, questionHeld, questionCard, quietWait, readStatusLog, reconcile, standingQuestion } from '@lobstah/core';
-import type { Lane, StatusEntry } from '@lobstah/core';
+import { activeIds, answeredAt, reviewDispatchIds, laneDirs, lastEventAt, questionHeld, questionCard, quietWait, readDecision, readDecisionAnswer, readStatusLog, reconcile, runCardSettled, standingDecisions, standingQuestion } from '@lobstah/core';
+import type { DecisionMeta, Lane, StatusEntry } from '@lobstah/core';
 
 export interface NotifyEvent {
   id: string;
   lane: Lane;
   entry: StatusEntry;
+}
+
+export interface PausedDecisionWait {
+  id: string;
+  lane: Lane;
+  card: string;
+  seen: number;
 }
 
 export const DEFAULT_NOTIFY_VERBS = ['needs-decision', 'blocked', 'paused', 'done', 'failed'];
@@ -96,21 +103,22 @@ function attnCursorPath(id: string, lane: Lane): string {
 interface AttnCursor {
   seen: number;
   at: number;
+  pausedCard?: string;
 }
 
 function readAttnCursor(file: string): AttnCursor {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as AttnCursor;
-    return { seen: parsed.seen ?? 0, at: parsed.at ?? 0 };
+    return { seen: parsed.seen ?? 0, at: parsed.at ?? 0, pausedCard: parsed.pausedCard };
   } catch {
     return { seen: 0, at: 0 };
   }
 }
 
-function advanceAttentionCursor(id: string, lane: Lane, entriesSeen: number, at: number): void {
+function advanceAttentionCursor(id: string, lane: Lane, entriesSeen: number, at: number, pausedCard?: string): void {
   const file = attnCursorPath(id, lane);
   const cursor = readAttnCursor(file);
-  fs.writeFileSync(file, JSON.stringify({ seen: Math.max(cursor.seen, entriesSeen), at }));
+  fs.writeFileSync(file, JSON.stringify({ seen: Math.max(cursor.seen, entriesSeen), at, ...(pausedCard ? { pausedCard } : {}) }));
 }
 
 export function attentionNow(
@@ -118,29 +126,81 @@ export function attentionNow(
   remindMs = DEFAULT_ATTENTION_REMIND_MS,
   now = Date.now(),
   ownedByThisGrounds?: (id: string, lane: Lane) => boolean,
+  pausedDecisions?: Map<string, PausedDecisionWait>,
 ): NotifyEvent[] {
   const out: NotifyEvent[] = [];
+  let cards: DecisionMeta[] | undefined;
+  const standingCards = (): DecisionMeta[] => cards ??= standingDecisions(now);
+  let cardsByDispatch: Map<string, DecisionMeta[]> | undefined;
+  const dispatchCards = (id: string, lane: Lane): readonly DecisionMeta[] => {
+    if (!cardsByDispatch) {
+      cardsByDispatch = new Map();
+      for (const card of standingCards()) {
+        if (!card.dispatch) continue;
+        const key = `${card.lane ?? 'work'}:${card.dispatch}`;
+        const cards = cardsByDispatch.get(key) ?? [];
+        cards.push(card);
+        cardsByDispatch.set(key, cards);
+      }
+    }
+    return cardsByDispatch.get(`${lane}:${id}`) ?? [];
+  };
   for (const lane of ['work', 'chore'] as Lane[]) {
     for (const id of activeIds(lane)) {
       if (ownedByThisGrounds && !ownedByThisGrounds(id, lane)) continue;
       const log = readStatusLog(id, lane);
+      const latest = log.at(-1);
+      if (latest && quietWait(latest)) continue;
       const state = reconcile({ log, lastEventAt: lastEventAt(id, lane) });
-      if (state !== 'needs-decision' && state !== 'blocked' && state !== 'paused') continue;
-      const index = log.length - 1 - [...log].reverse().findIndex((e) => e.verb === state);
+      const standing = state === 'needs-decision' || state === 'blocked' || state === 'paused';
+      const wasPaused = log.some(entry => entry.verb === 'paused');
+      if (!standing && !wasPaused) continue;
+      const cursor = readAttnCursor(attnCursorPath(id, lane));
+      const changedCardedPause = log.length > cursor.seen && wasPaused && (cursor.pausedCard !== undefined || dispatchCards(id, lane).some(card =>
+        latest !== undefined && latest.at > card.askedAt &&
+        log.filter(entry => entry.at <= card.askedAt).at(-1)?.verb === 'paused',
+      ));
+      if (!changedCardedPause && !standing) continue;
+      const index = changedCardedPause ? log.length - 1 : log.length - 1 - [...log].reverse().findIndex((e) => e.verb === state);
       const entry = log[index];
       if (!entry) continue;
       if (quietWait(entry)) continue;
+      const pausedCard = entry.verb === 'paused'
+        ? dispatchCards(id, lane).find(card => card.askedAt >= entry.at)
+        : undefined;
+      if (pausedCard && !(changedCardedPause && pausedCard.key === cursor.pausedCard)) {
+        if (consume && cursor.pausedCard !== pausedCard.key) advanceAttentionCursor(id, lane, index + 1, cursor.at, pausedCard.key);
+        pausedDecisions?.set(`${lane}:${id}`, { id, lane, card: pausedCard.key, seen: log.length });
+        continue;
+      }
       const answeredSinceAsked = state !== 'paused' && answeredAt(id, lane, entry.at) !== undefined;
       if (answeredSinceAsked) continue;
-      const cursor = readAttnCursor(attnCursorPath(id, lane));
-      const fresh = index >= cursor.seen;
+      const fresh = index >= cursor.seen || cursor.pausedCard !== undefined;
       const remindersEnabled = remindMs > 0;
-      const cardOwnsHumanWait = (): boolean => Boolean(questionCard(id, lane, entry));
+      const cardOwnsHumanWait = (): boolean => Boolean(questionCard(id, lane, entry, standingCards()));
       const remind = !fresh && remindersEnabled && now - cursor.at >= remindMs && !cardOwnsHumanWait();
       if (!fresh && !remind) continue;
       out.push({ id, lane, entry });
       if (consume) advanceAttentionCursor(id, lane, index + 1, now);
     }
+  }
+  return out;
+}
+
+export function pausedDecisionWakes(
+  waiting: Map<string, PausedDecisionWait>,
+  baseline: Record<string, number>,
+  remindMs = DEFAULT_ATTENTION_REMIND_MS,
+  now = Date.now(),
+): NotifyEvent[] {
+  const out: NotifyEvent[] = [];
+  for (const [key, pause] of [...waiting]) {
+    if (baseline[key] === pause.seen) {
+      const card = readDecision(pause.card);
+      if (card && !readDecisionAnswer(card.key) && !runCardSettled(card, now)) continue;
+    }
+    waiting.delete(key);
+    out.push(...attentionNow(true, remindMs, now, (id, lane) => id === pause.id && lane === pause.lane, waiting));
   }
   return out;
 }
