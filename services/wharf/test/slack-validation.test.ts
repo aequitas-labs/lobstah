@@ -250,7 +250,8 @@ it('a DM goes to the helm on its seat’s grounds, however many grounds the whar
   expect((await send(await signed('/slack/events', dm))).status).toBe(200);
   const requests = await (await call('requests')).json<WharfHumanRequest[]>();
   expect(requests).toMatchObject([{ grounds: 'away', text: 'Investigate the build', kind: 'work' }]);
-  expect(await sql("SELECT kind FROM events WHERE kind='human-request'")).toHaveLength(1);
+  expect(await sql("SELECT kind FROM events WHERE kind='thread'")).toHaveLength(1);
+  expect(await sql("SELECT kind FROM events WHERE kind='human-request'")).toHaveLength(0);
   await deliver();
   expect(posted.some((p) => p.body.text.includes('Which grounds'))).toBe(false);
   const dispatch = { id: 'selected-job', repo: 'repo', repoRemote: 'github.com/test/repo', brief: 'Investigate the build', request: requests[0]!.id };

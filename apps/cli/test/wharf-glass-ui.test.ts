@@ -5,6 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import { GLASS_SCRIPT, GLASS_CSS } from '../../../services/wharf/src/glass-page.generated.js';
 import { snapshot, jobs, detail, markdown } from './fixtures/wharf-glass.js';
 import { attachCommand, resume } from '../../../services/wharf/glass/src/model.js';
+import type { WharfHumanRequest } from '../../../packages/core/src/backend-model.js';
 
 let windows: Window[] = [];
 const stopFeedbackTimers: Array<() => void> = [];
@@ -267,9 +268,19 @@ it("renders the wharf in the local glass's own views and tabs", async () => {
   expect(g.text('#foot')).toContain('lobstah · wharf · PR watches and repair run on your boats');
 });
 
+it('leaves the request history out of the hosted glass, including older account payloads', async () => {
+  const requests: WharfHumanRequest[] = [
+    { id: 'old-request', kind: 'work', text: 'Old request history', at: '2026-10-10T16:59:00Z', expiresAt: '2026-10-10T17:09:00Z', state: 'expired', by: 'person' },
+  ];
+  const account = { ...snapshot, requests };
+  const g = await page('/', false, { snapshot: account });
+  expect(g.text()).not.toContain('Your requests');
+  expect(g.text()).not.toContain('Old request history');
+  expect(g.text('#deck')).toContain('In flight');
+});
+
 it('shows jobs, notes, reports, PR links and messages in the dispatch modal, without claiming window focus', async () => {
   const g = await page();
-  expect(g.text('#deck')).toContain('waiting for helm');
   await g.go('#dispatches');
   await g.click('#dispatches tr', 'job');
   const modal = g.text('#modalbox');

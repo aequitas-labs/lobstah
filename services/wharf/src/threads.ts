@@ -1,4 +1,4 @@
-import type { HelmThread, ThreadSummary, ThreadView } from '../../../packages/core/src/thread-model.js';
+import type { HelmThread, ThreadSummary, ThreadVia, ThreadView } from '../../../packages/core/src/thread-model.js';
 import { responseState, dispatchThreadTitle, recordThreadResponse, sayInThread, appendThreadEntry, personWords, acknowledgeThreadResponse, pendingThreadNotice, classifyThread, THREAD_ID, THREAD_IDLE_MS, THREAD_MESSAGES_MAX, ThreadError, threadOutcome, threadWords } from '../../../packages/core/src/thread-model.js';
 import { messageFileType } from '../../../packages/core/src/message-files.js';
 import type { ThreadAttachment as Attachment } from '../../../packages/core/src/thread-model.js';
@@ -91,6 +91,27 @@ export class Threads {
     this.hooks.event('thread', undefined, item.id);
     this.put({ ...item, notifiedAt: new Date(now).toISOString() });
   }
+  start(b: Record<string, unknown>, via: ThreadVia, now: number): ThreadView {
+    const id = b.id === undefined ? crypto.randomUUID() : String(b.id); requireThat(THREAD_ID.test(id) && !this.read(id), 409, 'Choose a new conversation');
+    const attachments = this.files(id, b.files ?? []), words = (b.text === undefined || b.text === '') && attachments.length ? '' : threadWords(b.text);
+    const at = new Date(now).toISOString(), grounds = identifier(b.grounds ?? 'home');
+    const about = b.about === undefined ? undefined : identifier(b.about);
+    const item: HelmThread = { id, grounds, kind: via === 'chat' ? 'thread' : 'untriaged', title: b.title === undefined ? (this.dispatchTitle(about) ?? (words.split('\n')[0] || attachments[0]!.name).slice(0, 200)) : threadWords(b.title, 'a title', 200), text: words, attachments,
+      state: 'open', notes: { decided: [], open: [] }, rounds: [{ at, entries: [{ by: 'person', via, text: words, attachments, at }] }], createdAt: at, updatedAt: at, lastPersonAt: at,
+      ...(about === undefined ? {} : { about }) };
+    this.put(item); if (via !== 'chat') this.notify(item, now); return this.view(item);
+  }
+  post(id: string, b: Record<string, unknown>, via: ThreadVia, now: number): void {
+    let item = this.need(id);
+    if (via === 'slack' && item.state !== 'open') item = { ...item, state: 'open', outcome: undefined, lastHelmAt: undefined };
+    this.open(item);
+    requireThat(item.rounds.length < THREAD_MESSAGES_MAX, 409, 'This conversation needs a report or plan before more messages');
+    const attachments = this.files(item.id, b.files ?? [], item), words = (b.text === undefined || b.text === '') && attachments.length ? '' : threadWords(b.text);
+    const at = this.at(item, now);
+    item.rounds.push({ at, entries: [{ by: 'person', via, text: words, attachments, at }] });
+    this.put({ ...item, updatedAt: at, lastPersonAt: at, notifiedAt: undefined });
+    if (via !== 'chat') this.notify(this.read(item.id)!, now);
+  }
   event(id: string) { const item = this.read(id); return item ? { id, grounds: item.grounds, kind: item.kind, title: item.title, text: personWords(item.rounds.at(-1)) } : undefined; }
   uploadScope(c: Command, actor: Actor, now: number): string {
     if (actor.kind === 'person') this.person(actor); else this.hooks.helm(c, actor, now);
@@ -110,14 +131,7 @@ export class Threads {
     if (c.path === 'threads' && c.method === 'GET') return ok(this.summaries(now));
     if (c.path === 'threads' && c.method === 'POST') {
       if (b.via === 'chat') this.hooks.helm(c, actor, now); else this.person(actor);
-      const id = b.id === undefined ? crypto.randomUUID() : String(b.id); requireThat(THREAD_ID.test(id) && !this.read(id), 409, 'Choose a new conversation');
-      const attachments = this.files(id, b.files ?? []), words = (b.text === undefined || b.text === '') && attachments.length ? '' : threadWords(b.text);
-      const at = new Date(now).toISOString(), grounds = identifier(b.grounds ?? 'home');
-      const about = b.about === undefined ? undefined : identifier(b.about);
-      const item: HelmThread = { id, grounds, kind: b.via === 'chat' ? 'thread' : 'untriaged', title: b.title === undefined ? (this.dispatchTitle(about) ?? (words.split('\n')[0] || attachments[0]!.name).slice(0, 200)) : threadWords(b.title, 'a title', 200), text: words, attachments,
-        state: 'open', notes: { decided: [], open: [] }, rounds: [{ at, entries: [{ by: 'person', via: b.via === 'chat' ? 'chat' : 'glass', text: words, attachments, at }] }], createdAt: at, updatedAt: at, lastPersonAt: at,
-        ...(about === undefined ? {} : { about }) };
-      this.put(item); if (b.via !== 'chat') this.notify(item, now); return ok(this.view(item), 201);
+      return ok(this.start(b, b.via === 'chat' ? 'chat' : 'glass', now), 201);
     }
     const item = this.need(parts[1]), at = this.at(item, now);
     requireThat(b.grounds === undefined || b.grounds === item.grounds, 400, 'Choose a conversation on these grounds');
@@ -130,12 +144,8 @@ export class Threads {
     if (parts[2] === 'seen' || parts[2] === 'dismiss-notice') {
       this.person(actor); this.put(acknowledgeThreadResponse(item, actor.id, b.through, parts[2] === 'dismiss-notice'));
     } else if (parts[2] === 'post') {
-      this.open(item); if (b.via === 'chat') this.hooks.helm(c, actor, now); else this.person(actor);
-      requireThat(item.rounds.length < THREAD_MESSAGES_MAX, 409, 'This conversation needs a report or plan before more messages');
-      const attachments = this.files(item.id, b.files ?? [], item), words = (b.text === undefined || b.text === '') && attachments.length ? '' : threadWords(b.text);
-      item.rounds.push({ at, entries: [{ by: 'person', via: b.via === 'chat' ? 'chat' : 'glass', text: words, attachments, at }] });
-      this.put({ ...item, updatedAt: at, lastPersonAt: at, notifiedAt: undefined });
-      if (b.via !== 'chat') this.notify(this.read(item.id)!, now);
+      if (b.via === 'chat') this.hooks.helm(c, actor, now); else this.person(actor);
+      this.post(item.id, b, b.via === 'chat' ? 'chat' : 'glass', now);
     } else if (parts[2] === 'reopen') {
       this.person(actor); this.put({ ...item, state: 'open', outcome: undefined, updatedAt: at, lastPersonAt: at, lastHelmAt: undefined, notifiedAt: undefined }); this.notify(this.read(item.id)!, now);
     } else {

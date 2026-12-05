@@ -5,7 +5,6 @@ import type { WharfBackend } from '../../../../packages/glass-ui/ui/backends/wha
 import { createMirrorBackend } from '../../../../packages/glass-ui/ui/backends/mirror.js';
 import type { MirrorBackend } from '../../../../packages/glass-ui/ui/backends/mirror.js';
 import { Age } from '../../../../packages/glass-ui/ui/components/common.js';
-import { LinkedText } from '../../../../packages/glass-ui/ui/components/links.js';
 import { startGlassPage } from '../../../../packages/glass-ui/ui/start.js';
 import type { GlassPage } from '../../../../packages/glass-ui/ui/start.js';
 import { HttpError, json } from './api.js';
@@ -16,11 +15,9 @@ import { CardDetail } from '../../../../packages/glass-ui/ui/components/canonica
 import { html } from './common.js';
 import { DeviceConsent } from './device.js';
 import { PasskeyPairing } from './pairing.js';
-import { requestState } from './model.js';
 import { glassSocket } from './socket.js';
 import { Button } from '../../../../packages/glass-ui/ui/components/button.js';
 import { ITEM_ICON } from '../../../../packages/glass-ui/ui/components/icons.js';
-import { SectionHead } from '../../../../packages/glass-ui/ui/components/section-head.js';
 
 type HostedBackend = WharfBackend | MirrorBackend;
 
@@ -118,15 +115,6 @@ async function deleteAccount(): Promise<void> {
   }
 }
 
-function HumanRequests({ backend }: { backend: HostedBackend }) {
-  const requests = backend.account()?.requests ?? [];
-  if (!requests.length) return null;
-  return html`<section class="human-requests"><${SectionHead} title="Your requests" count=${requests.length} />${requests.map(
-    (r) =>
-      html`<div class="msg" key=${r.id}><b>${r.kind}</b> · ${r.dispatch ?? r.boat ?? r.document ?? 'new work'} · ${requestState(r)}<div>${LinkedText(r.text ?? r.repo ?? r.document)}</div></div>`,
-  )}</section>`;
-}
-
 function MirrorChips({ backend }: { backend: MirrorBackend }) {
   return backend
     .boats()
@@ -181,7 +169,6 @@ function start(mirror = false): void {
       notice && html`<div class=${notice.bad ? 'bad' : 'ok'} role=${notice.bad ? 'alert' : 'status'}>${notice.text}</div>`,
       html`<${HostedCard} backend=${backend} />`,
     ],
-    deck: () => html`<${HumanRequests} backend=${backend} />`,
     boats: () =>
       html`<${Boats} boats=${backend.account()?.boats ?? []} mirrors=${mirror ? (backend as MirrorBackend).boats() : []} action=${action} deleteAccount=${deleteAccount} />`,
     footer: 'wharf · PR watches and repair run on your boats',

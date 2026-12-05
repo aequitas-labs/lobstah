@@ -29,6 +29,8 @@ export const glassSchema = `
 export const glassTables = ['helm_threads', 'documents', 'human_requests', 'worker_details', 'dispatch_acks', ...cardTables, ...slackTables];
 type Result = { status: number; value: unknown };
 type Hooks = { threadGrounds: (threads: ThreadSummary[]) => string[]; messageLimits: () => unknown; threads: (now: number) => ThreadSummary[]; threadCheck: (id: unknown, grounds?: string) => import('../../../packages/core/src/thread-model.js').HelmThread; threadLink: (id: string, key: string, now: number) => void; helm: (c: Command, actor: Actor, now: number) => void; read: (actor: Actor) => void; work: (actor: Actor) => void; helmLive: (now: number) => boolean; event: (kind: string, dispatch?: string, note?: string) => void;
+  startSlackThread: (grounds: string, text: string, now: number) => string;
+  postSlackThread: (id: string, text: string, now: number) => void;
   slackUpdate: (request: string, update: { seq?: number; dispatches?: string[] }, now: number) => void;
   stored: (table: GlassTable, id: string, value: unknown) => void };
 type GlassTable = 'documents' | 'human_requests' | 'dispatch_acks' | 'worker_details';
@@ -111,23 +113,26 @@ export class GlassState {
         this.put('human_requests', id, request);
         return { request: id, relay: { boat: mac.boat, payload: { request: id, grounds, text: m.text, by: person, at } } };
       }
-      this.put('human_requests', id, request); this.hooks.event('human-request', undefined, id);
+      if (grounds) request.thread = this.hooks.startSlackThread(grounds, m.text, now);
+      this.put('human_requests', id, request);
+      if (!request.thread) this.hooks.event('human-request', undefined, id);
       return { request: id };
     }
     if (!r || r.kind !== 'work' || !['queued', 'received'].includes(r.state) || Date.parse(r.expiresAt) <= now) return { ignored: 'not an open request thread' };
     if (r.mirror && (r.mirror.state === 'offline' || r.mirror.state === 'refused')) return { ignored: 'the boat did not take this request' };
     if (r.followUps?.some((f) => f.source === m.ts)) return { request: id };
     const followUp = { text: m.text, at, source: m.ts };
+    if (r.thread) this.hooks.postSlackThread(r.thread, m.text, now);
     r.followUps = [...(r.followUps ?? []), followUp].slice(-20);
     this.put('human_requests', id, r);
     this.hooks.slackUpdate(id, {}, now);
     if (r.mirror) return { request: id, relay: { boat: r.mirror.boat, payload: { request: id, grounds: r.grounds!, text: r.text ?? '', by: r.by, at: r.at, followUp } } };
-    this.hooks.event('human-request-update', undefined, id);
+    if (!r.thread) this.hooks.event('human-request-update', undefined, id);
     return { request: id };
   }
   relayWaiting(mac: { boat: string; name: string; grounds: string }, now: number): Array<{ boat: string; payload: MirrorHelmRequestPayload }> {
     const waiting = this.sql.exec<{ data: string }>(`SELECT data FROM human_requests WHERE json_extract(data,'$.kind')='work' AND json_extract(data,'$.state')='queued'
-      AND json_extract(data,'$.mirror') IS NULL AND json_extract(data,'$.origin') IS NOT NULL AND json_extract(data,'$.expiresAt')>? ORDER BY json_extract(data,'$.at')`, new Date(now).toISOString()).toArray();
+      AND json_extract(data,'$.mirror') IS NULL AND json_extract(data,'$.thread') IS NULL AND json_extract(data,'$.origin') IS NOT NULL AND json_extract(data,'$.expiresAt')>? ORDER BY json_extract(data,'$.at')`, new Date(now).toISOString()).toArray();
     return waiting.map((row) => {
       const r = JSON.parse(row.data) as WharfHumanRequest;
       r.mirror = { boat: mac.boat, name: mac.name, state: 'sent' }; r.grounds = mac.grounds;
@@ -258,7 +263,7 @@ export class GlassState {
     if (c.path === 'glass' && c.method === 'GET') {
       const threads = this.hooks.threads(now);
       return ok({ threadGrounds: this.hooks.threadGrounds(threads), messageLimits: this.hooks.messageLimits(), threads, boats: this.boats(), workers: this.workers(), documents: this.list<WharfDocument>('documents').filter((d) => d.published && !d.withdrawn),
-        requests: this.list<WharfHumanRequest>('human_requests').map((r) => ({ ...r, waitingForHelm: r.state === 'queued' && !r.mirror && !this.hooks.helmLive(now) })), helmLive: this.hooks.helmLive(now) });
+        helmLive: this.hooks.helmLive(now) });
     }
     if (parts[0] === 'dispatches' && parts.length === 3 && parts[2] === 'ack' && c.method === 'POST') {
       return ok(this.ackDispatch(identifier(parts[1]), b.at, this.acker(actor), now));

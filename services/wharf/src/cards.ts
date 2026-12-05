@@ -146,6 +146,7 @@ export function requestCard(r: WharfHumanRequest): ProjectedCard {
 export function workRequestCard(r: WharfHumanRequest): ProjectedCard {
   const waiting = r.state === 'queued' && r.waitingForHelm;
   const boat = r.mirror;
+  const thread = r.thread ?? boat?.thread;
   const stands = r.state === 'fulfilled' ? `Dispatched as ${r.dispatch}`
     : boat?.state === 'offline' ? `${boat.name} is offline. Send this again when it’s back.`
     : boat?.state === 'refused' ? `${boat.name} couldn’t take this request. Send it again, or check the glass.`
@@ -158,9 +159,9 @@ export function workRequestCard(r: WharfHumanRequest): ProjectedCard {
   const ended = r.state === 'fulfilled' || r.state === 'expired';
   return {
     family: 'request', key: r.id, sourceAt: r.at, ...(r.grounds ? { grounds: r.grounds } : {}),
-    stateHash: `${r.state}:${r.dispatch ?? ''}:${r.followUps?.length ?? 0}:${waiting ? 'waiting' : ''}:${boat?.state ?? ''}:${boat?.thread ?? ''}`,
+    stateHash: `${r.state}:${r.dispatch ?? ''}:${r.followUps?.length ?? 0}:${waiting ? 'waiting' : ''}:${boat?.state ?? ''}:${thread ?? ''}`,
     title: firstLine(r.text ?? '', 150) || 'Work request', summary: [stands, notes].filter(Boolean).join('\n'),
-    ...(r.dispatch ? { item: { kind: 'job', id: r.dispatch } } : boat?.thread ? { item: { kind: 'thread', id: boat.thread } } : {}),
+    ...(r.dispatch ? { item: { kind: 'job', id: r.dispatch } } : thread ? { item: { kind: 'thread', id: thread } } : {}),
     quiet: true,
     ...(ended ? { terminal: { state: r.state as 'fulfilled' | 'expired', at: r.state === 'expired' ? r.expiresAt : '', ...(r.outcome ? { outcome: r.outcome } : {}) } } : {}),
   };

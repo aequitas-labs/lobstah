@@ -73,6 +73,7 @@ it('person send stays queued without a helm and expires visibly, never firing la
   expect(await created.json()).toMatchObject({ state: 'queued', waitingForHelm: true });
   expect((await call('requests', payload, person, 'helm', 'same')).status).toBe(200);
   expect(await sql('SELECT count(*) AS n FROM human_requests')).toEqual([{ n: 1 }]);
+  expect(await (await call('glass')).json()).not.toHaveProperty('requests');
   expect(await sql('SELECT count(*) AS n FROM messages')).toEqual([{ n: 0 }]);
   expect((await call('dispatches/job/messages', { text: 'cannot bypass seat' })).status).toBe(409);
   await sql("UPDATE human_requests SET data=json_set(data,'$.expiresAt','2000-01-01T00:00:00.000Z') WHERE id='request'");
