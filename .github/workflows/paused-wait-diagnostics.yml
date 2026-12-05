@@ -1,0 +1,75 @@
+name: Measure paused wait CI
+
+on:
+  push:
+    branches: [diagnose/paused-wait-f68a]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Compare the same tests on the same runner
+        shell: bash
+        run: |
+          node -e 'const os=require("os"); console.log(JSON.stringify({node:process.version,cpus:os.availableParallelism(),model:os.cpus()[0].model,memory:os.totalmem()}))'
+          files=(apps/cli/test/attention-json.test.ts apps/cli/test/man-wait-peek.test.ts apps/cli/test/send-reply.test.ts apps/cli/test/session-title.test.ts apps/cli/test/threads.test.ts)
+          common='acks a lob clicked|lists the send as a standing item|sign-on says to apply the title|delivers a thread event'
+          baseline=4f64c47433046bb42ba4eac92373834a529c4047
+          git show HEAD:apps/cli/src/main.ts > "$RUNNER_TEMP/head-main.ts"
+          git show HEAD:packages/supervisor/src/notify.ts > "$RUNNER_TEMP/head-notify.ts"
+          git show "$baseline":apps/cli/src/main.ts > "$RUNNER_TEMP/base-main.ts"
+          git show "$baseline":packages/supervisor/src/notify.ts > "$RUNNER_TEMP/base-notify.ts"
+          git show b57f146b:apps/cli/src/main.ts > "$RUNNER_TEMP/fallback-main.ts"
+          measure() {
+            pnpm exec vitest run "${files[@]}" -t "$common" --reporter=json --outputFile="$RUNNER_TEMP/$1.json" || true
+          }
+          rebuild() {
+            pnpm --filter @lobstah/supervisor build
+            pnpm --filter ./apps/cli build
+          }
+          pnpm exec vitest run "${files[@]}" --reporter=json --outputFile="$RUNNER_TEMP/head-full.json" || true
+          measure head
+          cp "$RUNNER_TEMP/base-main.ts" apps/cli/src/main.ts
+          rebuild
+          measure no-wait
+          cp "$RUNNER_TEMP/fallback-main.ts" apps/cli/src/main.ts
+          cp "$RUNNER_TEMP/base-notify.ts" packages/supervisor/src/notify.ts
+          rebuild
+          measure no-notify
+          cp "$RUNNER_TEMP/base-main.ts" apps/cli/src/main.ts
+          rebuild
+          measure base
+          cp "$RUNNER_TEMP/head-main.ts" apps/cli/src/main.ts
+          cp "$RUNNER_TEMP/head-notify.ts" packages/supervisor/src/notify.ts
+          rebuild
+          measure head-repeat
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          for (const label of ['head-full', 'head', 'no-wait', 'no-notify', 'base', 'head-repeat']) {
+            const report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/${label}.json`, 'utf8'));
+            for (const file of report.testResults) for (const test of file.assertionResults) {
+              if (test.status !== 'skipped' && test.status !== 'pending') console.log(JSON.stringify({label, name:test.fullName, status:test.status, duration:test.duration}));
+            }
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paused-wait-measurements
+          path: ${{ runner.temp }}/*.json
