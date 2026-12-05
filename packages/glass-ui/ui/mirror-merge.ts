@@ -224,6 +224,13 @@ export function mergeMirror(sources: readonly MirrorBoatSnapshot[], now: number,
     const found = parts.find((p) => p[key] !== undefined)?.[key];
     if (found !== undefined) (snapshot as unknown as Record<string, unknown>)[key] = found;
   }
+  const passkeyParts = parts.flatMap((p, i) => (p.runPasskeys ? [{ name: sources[i]!.name, passkeys: p.runPasskeys }] : []));
+  if (passkeyParts.length)
+    snapshot.runPasskeys = {
+      count: passkeyParts.reduce((n, p) => n + p.passkeys.count, 0),
+      hosted: passkeyParts.reduce((n, p) => n + (p.passkeys.hosted ?? 0), 0),
+      hostedByBoat: Object.fromEntries(passkeyParts.map((p) => [p.name, p.passkeys.hosted ?? 0])),
+    };
   const notes = parts.map((p, i) => p.todoNote && `${sources[i]!.name}: ${p.todoNote}`).filter(Boolean);
   if (notes.length) snapshot.todoNote = notes.join(' · ');
   const errors = parts.map((p, i) => p.attentionError && `${sources[i]!.name}: ${p.attentionError}`).filter(Boolean);
