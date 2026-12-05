@@ -289,7 +289,7 @@ review or a draft the person asked for stays, but nothing drafts or
 refreshes it automatically. The Reviews tab lists it under Done, not Needs
 your review. A truncated search (more than 50 results) withdraws nothing.
 
-**Drafting.** `[reviews].mode = "notify"` starts no jobs. `"on-demand"` enables the glass Review action for requested, stale, or failed rounds and starts no new requested reviews automatically. Existing drafts are repaired automatically when stale. After a force-push with verified identical changes, an approval without inline comments or blocking findings carries over to the new head without another review job. Other old-head drafts show “stale: re-drafting” in the glass while repair starts, replacing any previous failure reason. `"auto-draft"` and `"auto-review"` start a review job for each requested round in
+**Drafting.** `[reviews].mode = "notify"` starts no jobs. `"on-demand"` enables the glass Review action for requested, stale, or failed rounds and starts no new requested reviews automatically. Existing drafts are repaired automatically when stale or staging fails. After a force-push with verified identical changes, an approval without inline comments or blocking findings carries over to the new head without another review job. Other old-head drafts show “stale: re-drafting” in the glass while repair starts, replacing any previous failure reason. `"auto-draft"` and `"auto-review"` start a review job for each requested round in
 a configured repo: a chore-lane dispatch with the
 `prReview` brief, `readOnly` (the runner pushes nothing, opens no PR, and
 checkpoints nothing), and the `[reviews]` cost bounds. With `work = "trap"`
@@ -342,11 +342,11 @@ most once: `staged.json` and `posted.json` in the round's directory are
 created with `wx` before the call and removed if it fails, and a review on
 the PR that already carries the round's marker is adopted (pending) or
 recorded (sent) instead of written again. A failed stage or post keeps its
-reason on the round. Neither is retried on its own: the finished draft stays on the Reviews tab, and only a new head or a new review request starts another draft. `lobstah reviews dismiss`
+reason on the round. Failed publishing is not retried on its own; failed staging is repaired automatically. `lobstah reviews dismiss`
 deletes any lobstah-marked pending review on the PR, including older rounds;
 personal drafts and reviews already sent are never deleted.
 Redraft keeps the pending review and unsent edits for the next staging pass.
-Stale drafts automatically start a replacement draft, with
+Stale drafts and staging failures automatically start a replacement draft, with
 persisted backoff between failed attempts. Repairs always require a send
 click, including when the repo otherwise enables automatic posting. While
 repair runs, Glass shows only a quiet Updating state without a new attention
