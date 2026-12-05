@@ -367,6 +367,7 @@ export function listDecisions(): DecisionMeta[] {
 export function standingDecisions(now = Date.now()): DecisionMeta[] {
   return listDecisions().filter((d) => {
     if (readDecisionAnswer(d.key) !== undefined || runCardSettled(d, now)) return false;
+    if (d.askedBy === 'helm') return true;
     const question = d.dispatch && !d.permission ? questionEntry(readStatusLog(d.dispatch, d.lane ?? 'work')) : undefined;
     const since = d.questionAt ?? (question && d.askedAt >= question.at ? question.at : undefined);
     return !since || !answeredAt(d.dispatch!, d.lane ?? 'work', since);
@@ -630,8 +631,8 @@ export function answerDecision(input: AnswerInput): DecisionAnswer {
       const answer = storeDecisionAnswer(input, true);
       return { value: answer, text: [answer.option, answer.text, ...answer.attachments.map((file) => `${file.name}: ${file.path}`)].filter(Boolean).join('\n\n'), from: input.by, attachments: answer.attachments };
     });
-    if (!result.accepted) throw new DecisionError('This question has already been answered.', 409);
-    return result.value;
+    if (result.accepted) return result.value;
+    if (decision.askedBy !== 'helm') throw new DecisionError('This question has already been answered.', 409);
   }
   return storeDecisionAnswer(input);
 }

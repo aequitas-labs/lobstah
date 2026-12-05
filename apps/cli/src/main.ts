@@ -259,7 +259,7 @@ import { questionPark } from '@lobstah/core';
 import { deliverHelmPass, helmPassNotice } from './helm-pass.js';
 import { charter, HELM_REMINDER, HELM_STOP_REMINDER, helmChatRule } from './charter.js';
 import { buildBriefContext, titleReminder } from './brief.js';
-import { attentionKindLabel, answeredCardRows, buildTendReport, renderAnsweredCards, renderTend, poolRows, POOL_COLUMNS, walkingAttention } from './tend.js';
+import { attentionKindLabel, answeredCardRows, buildTendReport, openCardRows, renderAnsweredCards, renderOpenCards, renderTend, poolRows, POOL_COLUMNS, walkingAttention } from './tend.js';
 import { runCullWithServers } from './cull.js';
 import { telemetryCommand } from './telemetry.js';
 import { worktreeView } from './worktree-view.js';
@@ -269,7 +269,7 @@ import { MANUAL } from './manual.js';
 import { decisionEventFields, decisionLine, decisionThreadNext, reusedTitleCard } from './decisions.js';
 import { staleThreadNoticeFields } from './thread-notices.js';
 import { readHelmPassRequest, requestHelmPass } from '@lobstah/core';
-import { cardsDueAtStop, openCardsAtStop, waitingCardsAtStop } from './open-cards.js';
+import { cardsDueAtStop, openCardsAtStop } from './open-cards.js';
 import { answerKey } from './decision-answer.js';
 import { runDoctor } from './doctor.js';
 import { serveGlass } from './glass.js';
@@ -2709,11 +2709,14 @@ async function mainCli(): Promise<void> {
       const cursor = storageGrounds(opt('--cursor') ?? grounds?.name ?? 'fleet', cfgReport);
       const digest = buildDigest({ cursor, grounds: grounds?.name, repos: grounds ? new Set(grounds.repos) : undefined });
       const todos = todoViews(Date.now(), grounds?.name);
-      if (has('--json')) console.log(JSON.stringify({ ...digest, todos, ...(staleNotices.length ? { staleThreads: staleNotices.map(staleThreadNoticeFields) } : {}) }, null, 2));
+      const openCards = openCardRows(cfgReport).filter((card) => !grounds || card.grounds === displayGrounds(grounds.name, cfgReport));
+      if (has('--json')) console.log(JSON.stringify({ ...digest, todos, ...(openCards.length ? { openCards } : {}), ...(staleNotices.length ? { staleThreads: staleNotices.map(staleThreadNoticeFields) } : {}) }, null, 2));
       else if (digest.changed) console.log(renderDigest(digest));
       else console.log(toonKV({ digest: 'no change', since: digest.since, fleet: digest.verdict }));
       if (!has('--json') && todos.length > 0) console.log(todoTable(todos, grounds === undefined && new Set(todos.map((t) => t.grounds)).size > 1));
       if (!has('--json')) {
+        const open = renderOpenCards(openCards);
+        if (open) console.log(open);
         for (const notice of staleNotices) console.log(toonKV(staleThreadNoticeFields(notice)));
         const cards = answeredCardRows(cfgReport).filter((card) => !grounds || card.grounds === undefined || card.grounds === displayGrounds(grounds.name, cfgReport));
         const answered = renderAnsweredCards(cards);
@@ -3096,7 +3099,7 @@ async function mainCli(): Promise<void> {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
           const rule = helmChatRule(helmNow?.grounds);
           stopBlocked = true;
-          console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), helmNow ? waitingCardsAtStop(helmNow, loadConfig()) : '', rule, helmNow ? HELM_STOP_REMINDER : ''].filter(Boolean).join('\n') }));
+          console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), rule, helmNow ? HELM_STOP_REMINDER : ''].filter(Boolean).join('\n') }));
         };
         const relievedNotice = hook?.session_id ? consumeRelievedNotice(hook.session_id) : undefined;
         if (relievedNotice) {
@@ -3286,7 +3289,7 @@ async function mainCli(): Promise<void> {
         );
       } catch {
       } finally {
-        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [waitingCardsAtStop(stopHelm, loadConfig()), HELM_STOP_REMINDER].filter(Boolean).join('\n') }));
+        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [openCardsAtStop(stopHelm, loadConfig(), false), HELM_STOP_REMINDER].filter(Boolean).join('\n') }));
       }
       break;
     }

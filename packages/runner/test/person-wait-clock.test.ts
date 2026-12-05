@@ -65,6 +65,11 @@ it.each(['pr', 'send', 'glass'] as const)('a carded headless question pauses its
   else expect(routePrQuestionReply(pr, { ...posted, id: 200, body: '> Which option?\n\nUse A', user: { login: 'reviewer', type: 'User' } }, transport.identity)).toBe(true);
   expect(unhandled('clock', 'work')).toHaveLength(1);
   expect(workClockWaiting('clock', 'work')).toBe(false);
+  if (surface !== 'glass') {
+    expect(standingDecisions().map(item => item.key)).toContain(card.key);
+    answerDecision({ key: card.key, text: 'Use A', by: 'glass', maxBytes: 1000 });
+    expect(unhandled('clock', 'work')).toHaveLength(1);
+  }
   expect(standingDecisions().map(item => item.key)).not.toContain(card.key);
   vi.advanceTimersByTime(5000);
   expect(clock.elapsed()).toBe(10_000);
