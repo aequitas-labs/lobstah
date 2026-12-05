@@ -33,6 +33,17 @@ export async function buildGlass({ minify: min = minify } = {}) {
     loader: { '.png': 'dataurl', '.webp': 'dataurl' },
     logLevel: 'silent',
   });
+  const diagrams = await esbuild.build({
+    entryPoints: [path.join(glassUi, 'ui', 'mermaid.ts')],
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    target: 'es2020',
+    minify: min,
+    legalComments: 'none',
+    write: false,
+    logLevel: 'silent',
+  });
   const readWithLfEndings = (f) => fs.readFileSync(path.join(glass, f), 'utf8').replace(/\r\n/g, '\n');
   const css = await esbuild.transform(fs.readFileSync(path.join(glassUi, 'ui', 'glass.css'), 'utf8').replace(/\r\n/g, '\n'), {
     loader: 'css',
@@ -56,9 +67,10 @@ export async function buildGlass({ minify: min = minify } = {}) {
       ...icons,
       '/app-icon-192.png': fs.readFileSync(path.join(glass, 'assets', 'app-icon-192.png')).toString('base64'),
       '/app-icon-512.png': fs.readFileSync(path.join(root, 'plugins', 'codex', 'assets', 'logo.png')).toString('base64'),
-    })};\n`;
+    })};\n` +
+    `export const GLASS_DIAGRAM_SCRIPT: string = ${JSON.stringify(diagrams.outputFiles[0].text)};\n`;
   if (!fs.existsSync(out) || fs.readFileSync(out, 'utf8') !== body) fs.writeFileSync(out, body);
-  if (watch && fs.existsSync(distOut)) fs.writeFileSync(distOut, body.replace(': string =', ' =').replace(': Record<string, string> =', ' ='));
+  if (watch && fs.existsSync(distOut)) fs.writeFileSync(distOut, body.replaceAll(': string =', ' =').replace(': Record<string, string> =', ' ='));
   return page;
 }
 

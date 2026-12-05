@@ -116,8 +116,8 @@ import { reviewSetupView } from './reviews-setup.js';
 import { buildTendReport, landedCatches, walkingAttention } from './tend.js';
 import { helmTimezone, todoStaleLine, todoViews } from './todo.js';
 import type { LandedCatch } from './tend.js';
-import { GLASS_PAGE, GLASS_APP_ICONS } from './glass-page.generated.js';
-import { attachmentContentType, attachmentDownloadDisposition, attachmentPreviewKind } from '@lobstah/glass-ui';
+import { GLASS_PAGE, GLASS_APP_ICONS, GLASS_DIAGRAM_SCRIPT } from './glass-page.generated.js';
+import { GLASS_DIAGRAM_SCRIPT_PATH, attachmentContentType, attachmentDownloadDisposition, attachmentPreviewKind } from '@lobstah/glass-ui';
 import { deriveGlassPrs, dispatchPrHead, dispatchPrList } from './glass-prs.js';
 import { githubViewer } from './pr-ownership.js';
 import { PrMergeRefused, cancelPrMerge, cancelStackMerge, prMergeMethod, requestPrMerge, requestStackMerge } from './pr-merge.js';
@@ -809,12 +809,12 @@ const OLDER_KINDS: readonly GlassOlderKind[] = ['dispatches', 'notices', 'prs'];
 
 const PAGE = GLASS_PAGE;
 
-export function glassPageCsp(page: string): string {
+export function glassPageCsp(page: string, diagramScripts: readonly string[] = []): string {
   const script = /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? '';
   const hash = createHash('sha256').update(script, 'utf8').digest('base64');
   return [
     "default-src 'none'",
-    `script-src 'sha256-${hash}'`,
+    [`script-src 'sha256-${hash}'`, ...diagramScripts].join(' '),
     "style-src 'unsafe-inline'",
     "img-src 'self' https: data: blob:",
     "connect-src 'self'",
@@ -825,7 +825,15 @@ export function glassPageCsp(page: string): string {
   ].join('; ');
 }
 
-const PAGE_HEADERS = { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': glassPageCsp(PAGE) };
+const DIAGRAM_SCRIPT_ETAG = `"${createHash('sha256').update(GLASS_DIAGRAM_SCRIPT, 'utf8').digest('base64url')}"`;
+
+const pageHeaders = (ownHosts: readonly string[]) => ({
+  'content-type': 'text/html; charset=utf-8',
+  'content-security-policy': glassPageCsp(
+    PAGE,
+    ownHosts.map((host) => `http://${host}${GLASS_DIAGRAM_SCRIPT_PATH}`),
+  ),
+});
 
 export function serveGlass(
   port: number,
@@ -868,6 +876,7 @@ export function serveGlass(
   };
   const ownHost = () => `127.0.0.1:${ownPort()}`;
   const isOwnHost = (host: string | undefined): host is string => host === ownHost() || host === `localhost:${ownPort()}`;
+  const ownPageHeaders = () => pageHeaders([ownHost(), `localhost:${ownPort()}`]);
   const authorized = (req: http.IncomingMessage, header: string): boolean => {
     const supplied = req.headers[header];
     const token = typeof supplied === 'string' ? supplied : '';
@@ -1444,6 +1453,20 @@ export function serveGlass(
     } else if (req.method === 'GET' && Object.hasOwn(GLASS_APP_ICONS, req.url ?? '')) {
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
       res.end(Buffer.from(GLASS_APP_ICONS[req.url!]!, 'base64'));
+    } else if (req.method === 'GET' && req.url === GLASS_DIAGRAM_SCRIPT_PATH) {
+      const headers = {
+        'content-type': 'text/javascript; charset=utf-8',
+        'cache-control': 'no-cache',
+        etag: DIAGRAM_SCRIPT_ETAG,
+        'x-content-type-options': 'nosniff',
+      };
+      if (req.headers['if-none-match'] === DIAGRAM_SCRIPT_ETAG) {
+        res.writeHead(304, headers);
+        res.end();
+      } else {
+        res.writeHead(200, headers);
+        res.end(GLASS_DIAGRAM_SCRIPT);
+      }
     } else if (req.url === '/lob.png' && lob) {
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
       res.end(fs.readFileSync(lob));
@@ -1484,7 +1507,7 @@ export function serveGlass(
         res.end(JSON.stringify(row ?? { error: 'report not found' }));
         return;
       }
-      res.writeHead(row ? 200 : 404, { ...PAGE_HEADERS, 'cache-control': 'no-store' });
+      res.writeHead(row ? 200 : 404, { ...ownPageHeaders(), 'cache-control': 'no-store' });
       res.end(PAGE);
     } else if ((req.url?.startsWith('/report/') || req.url?.startsWith('/decision/')) && req.method === 'GET' && serveReport(req.url, res)) {
       return;
@@ -1576,7 +1599,7 @@ export function serveGlass(
         }
       });
     } else {
-      res.writeHead(200, PAGE_HEADERS);
+      res.writeHead(200, ownPageHeaders());
       res.end(PAGE);
     }
   };

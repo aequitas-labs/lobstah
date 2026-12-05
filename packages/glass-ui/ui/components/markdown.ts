@@ -7,7 +7,10 @@ import { h } from 'preact';
 import { checklistSource, hasChecklistSource } from '../checklists.js';
 import type { Children } from '../html.js';
 import { Button } from './button.js';
+import { Diagram } from './diagram.js';
 import { UrlLink } from './links.js';
+
+const isMermaid = (lang: string): boolean => lang.toLowerCase() === 'mermaid';
 
 type Image = (name: string, alt: string) => Children;
 
@@ -155,8 +158,11 @@ function blocks(options: RenderOptions, list: MdBlock[]): Children {
       }
       case 'p':
         return html`<p>${inline(options, b.c)}</p>`;
-      case 'code':
-        return options.copyCode ? html`<${CopyableBlock} text=${b.v} />` : html`<pre class="mdcode"><code>${b.v}</code></pre>`;
+      case 'code': {
+        const code = (text: string) =>
+          options.copyCode ? html`<${CopyableBlock} text=${text} />` : html`<pre class="mdcode"><code>${text}</code></pre>`;
+        return isMermaid(b.lang) ? html`<${Diagram} source=${b.v} code=${code} />` : code(b.v);
+      }
       case 'hr':
         return html`<hr />`;
       case 'quote':
