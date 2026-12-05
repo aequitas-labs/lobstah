@@ -8,6 +8,7 @@ import { authFixtures } from './auth-fixture.js';
 import type { MirrorHelmRequestPayload, WharfHumanRequest, WharfMirrorCall } from '../../../packages/core/src/backend-model.js';
 import { encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import type { ServerSocketMessage } from '../../../packages/core/src/wharf-socket.js';
+import type { ThreadSummary, ThreadView } from '../../../packages/core/src/thread-model.js';
 
 let sequence = 0;
 const person = 'test-helm-a';
@@ -146,12 +147,40 @@ it('hr-seat-dm: while the wharf’s helm holds the seat, a DM wakes it on its gr
   expect((await cloudHelm()).taken.status).toBe(200);
   expect((await slack(message())).status).toBe(200);
   expect(await (await call('requests')).json()).toMatchObject([{ id: requestId, grounds: 'away', state: 'queued', waitingForHelm: false }]);
-  expect(await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec("SELECT kind FROM events WHERE kind='human-request'").toArray())).toHaveLength(1);
+  expect(await runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec("SELECT kind FROM events WHERE kind='thread'").toArray())).toHaveLength(1);
   await deliver();
   expect(receipt()).toContain('Received · queued for the helm');
   expect(threadPosts()).toEqual([receipts()[0]]);
   expect(JSON.stringify(posted)).not.toContain('Which grounds');
   expect(calls(b)).toEqual([]);
+});
+
+it('opens one readable untriaged thread for a Slack DM with only the wharf helm live', async () => {
+  const cloud = await cloudHelm();
+  expect(cloud.taken.status).toBe(200);
+  expect((await slack(message())).status).toBe(200);
+  expect((await slack(message())).status).toBe(200);
+  const threads = await (await call('threads')).json<ThreadSummary[]>();
+  expect(threads).toHaveLength(1);
+  const thread = threads[0]!;
+  expect(thread).toMatchObject({ grounds: 'away', kind: 'untriaged', state: 'open', title: 'Investigate the flaky checkout', waitingForHelm: true });
+  expect(await stored()).toMatchObject({ thread: thread.id });
+  const readable = await call(`threads/${thread.id}`);
+  expect(readable.status).toBe(200);
+  expect(await readable.json<ThreadView>()).toMatchObject({ id: thread.id, rounds: [{ entries: [{ by: 'person', via: 'slack', text: 'Investigate the flaky checkout' }] }] });
+  expect(await (await call('glass')).json()).toMatchObject({ threads: [{ id: thread.id }] });
+  await deliver();
+  expect(opens()).toBe(`${env.GLASS_ORIGIN}/#thread/${thread.id}`);
+  const followUp = { ts: '1700000000.000200', thread_ts: '1700000000.000100', text: 'It fails on Safari only' };
+  expect((await slack(message(followUp))).status).toBe(200);
+  expect((await slack(message(followUp))).status).toBe(200);
+  const updated = await (await call(`threads/${thread.id}`)).json<ThreadView>();
+  expect(updated.rounds).toHaveLength(2);
+  expect(updated.rounds[1]!.entries).toMatchObject([{ by: 'person', via: 'slack', text: followUp.text }]);
+  expect(await (await call('threads')).json<ThreadSummary[]>()).toHaveLength(1);
+  expect((await call(`threads/${thread.id}/resolve`, { outcome: 'answered', note: 'Checked' }, cloud.boat.token, OTHER_SESSION)).status).toBe(200);
+  expect((await slack(message({ ...followUp, ts: '1700000000.000300', text: 'One more detail' }))).status).toBe(200);
+  expect(await (await call(`threads/${thread.id}`)).json<ThreadView>()).toMatchObject({ state: 'open', rounds: [{}, {}, { entries: [{ via: 'slack', text: 'One more detail' }] }] });
 });
 
 it('hr-second: a second helm without take is refused, naming the one that holds the seat', async () => {
@@ -169,7 +198,7 @@ it('hr-second: a second helm without take is refused, naming the one that holds 
   expect(await takeSeat(other, MAC_SESSION, 'home')).toMatchObject({ status: 409, value: { error: 'The helm is held by session 8b7c6d5e on cloud-helm. Sign on with --take to take it over, or leave it.' } });
 });
 
-it('hr-take: a second helm with take displaces the first, the first learns it, and the next DM reaches the second', async () => {
+it('hr-take: a takeover retains the wharf conversation and sends the next DM to the new Mac helm', async () => {
   const mac = await enrol('chriss-macbook-pro'), first = await boatSocket(mac, 'home');
   const cloud = await cloudHelm(true, OTHER_SESSION, 'home');
   expect(cloud.taken.status).toBe(200);
@@ -178,13 +207,15 @@ it('hr-take: a second helm with take displaces the first, the first learns it, a
   expect((await slack(message())).status).toBe(200);
   expect(await (await call('requests')).json()).toMatchObject([{ id: requestId, grounds: 'home', waitingForHelm: false }]);
   expect(calls(first)).toEqual([]);
+  const thread = (await stored())!.thread!;
 
   const studio = await boatSocket(await enrol('studio-mac'));
   expect((await takeSeat(studio, MAC_SESSION, 'home', true)).status).toBe(200);
   expect((await call('helm/renew', {}, cloud.boat.token, OTHER_SESSION)).status).toBe(409);
-  expect((await helmCall(studio)).write).toMatchObject({ payload: { request: requestId, grounds: 'home' } });
+  expect((await call(`threads/${thread}`)).status).toBe(200);
+  expect(calls(studio)).toEqual([]);
   expect((await slack(message({ ts: '1700000000.000900', text: 'Ship the release notes' }))).status).toBe(200);
-  expect((await helmCall(studio, 2)).write).toMatchObject({ payload: { request: 'slack-D1-1700000000-000900', grounds: 'home' } });
+  expect((await helmCall(studio)).write).toMatchObject({ payload: { request: 'slack-D1-1700000000-000900', grounds: 'home' } });
   expect(calls(first)).toEqual([]);
 });
 

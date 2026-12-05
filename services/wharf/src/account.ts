@@ -343,7 +343,7 @@ export class Account extends DurableObject<Env> {
       const now = Date.now(); this.expire(now); this.capacity();
       const mac = this.macHelm(now);
       const preferred = this.seat(now);
-      const { relay, ...recorded } = this.glass.slackMessage(message, person, now, mac?.grounds ?? (preferred && !preferred.mirror ? preferred.grounds : undefined), mac);
+      const { relay, ...recorded } = this.glass.slackMessage(message, person, now, mac?.grounds ?? (preferred && !preferred.mirror ? preferred.grounds ?? 'home' : undefined), mac);
       if (relay) call = this.mirrorState.queueWrite(relay.boat, { kind: 'helm-request', payload: relay.payload }, 'wharf', now).id;
       this.cards.project(now);
       return recorded;
@@ -438,6 +438,8 @@ export class Account extends DurableObject<Env> {
     }
     this.threads = new Threads(ctx.storage.sql, { person: () => threadReader(ctx), remindMs: () => (JSON.parse(this.get('helm') ?? 'null')?.remindSecs ?? DEFAULT_HELM_REMIND_SECS) * 1000, helm: (c, a, n) => this.helm(c, a, n), event: (k, d, note) => this.event(k, d, note) });
     this.glass = new GlassState(ctx.storage.sql, { threadGrounds: (threads) => [...new Set([...this.helmSeats().filter((seat) => seat.until > Date.now() && !seat.mirror && seat.grounds).map((seat) => seat.grounds!), ...threads.map(t => t.grounds)])], messageLimits: () => ({ maxBytes: Math.min(10 * 1024 * 1024, Number(this.env.MAX_FILE_BYTES)), maxFiles: 8, textMax: 20000, extensions: Object.keys(MESSAGE_FILE_TYPES) }), threads: (n) => this.threads.summaries(n), threadCheck: (id, g) => this.threads.checkCard(id, g), threadLink: (id, key, n) => this.threads.linkCard(id, key, n), helm: (c, a, n) => this.helm(c, a, n), read: (a) => this.requirePermission(a, 'read'), work: (a) => this.requirePermission(a, 'work'), event: (k, d, note) => this.event(k, d, note),
+      startSlackThread: (grounds, text, now) => this.threads.start({ grounds, text }, 'slack', now).id,
+      postSlackThread: (id, text, now) => this.threads.post(id, { text }, 'slack', now),
       helmLive: (now) => this.helmLive(now), slackUpdate: (request, update, now) => this.outbox.repost(request, update, now),
       stored: (table, id, value) => {
         if (table === 'documents') this.cardChanges.document((value as { dispatch?: string }).dispatch);
@@ -487,7 +489,8 @@ export class Account extends DurableObject<Env> {
         const r = this.glass.workRequest(request);
         if (!r?.origin) return undefined;
         const card = ctx.storage.sql.exec<{ seq: number }>("SELECT seq FROM cards WHERE source='wharf' AND family='request' AND key=?", request).toArray()[0];
-        const open = r.mirror?.thread ? `#thread/${r.mirror.thread}` : card ? `#card/c${card.seq}` : '';
+        const thread = r.thread ?? r.mirror?.thread;
+        const open = thread ? `#thread/${thread}` : card ? `#card/c${card.seq}` : '';
         return { person: r.by, channel: r.origin.channel, threadTs: r.origin.ts, title: r.text ?? '', open };
       },
     });

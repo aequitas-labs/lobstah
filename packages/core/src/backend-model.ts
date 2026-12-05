@@ -81,6 +81,7 @@ export interface WharfHumanRequest {
   followUps?: Array<{ text: string; at: string; source?: string }>;
   response?: string;
   mirror?: WharfMirrorRequest;
+  thread?: string;
   document?: string;
   at: string; expiresAt: string; state: 'queued' | 'received' | 'authorized' | 'fulfilled' | 'expired'; by: string;
   outcome?: string;
