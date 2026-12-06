@@ -38,6 +38,6 @@ export function MessageSheet() {
   return html`<${Dialog} title="Message the helm" icon=${HelmIcon} cls="message-dialog" onClose=${closeMessage}>
     ${!context.about && grounds.length > 1 && html`<label>Helm <select aria-label="Helm" value=${selected} onChange=${(e: Event) => choose((e.currentTarget as HTMLSelectElement).value)}>${grounds.map((g) => html`<option key=${g}>${g}</option>`)}</select></label>`}
     ${context.about && html`<p class="dim">About ${state.snapshot?.dispatches.find((d) => d.id === context.about)?.title || 'this dispatch'}</p>`}
-    <${Composer} autoFocus allowFiles draftKey=${key} draft=${state.drafts[key]} accept=${state.snapshot?.answerLimits?.extensions.join(',') ?? ''} label="Your message" onSend=${() => sendMessage(key, context.about ? { about: context.about } : { grounds: selected })} done="Message sent" />
+    <${Composer} autoFocus allowFiles draftKey=${key} draft=${state.drafts[key]} accept=${state.snapshot?.answerLimits?.extensions.join(',') ?? ''} label="Your message" onSend=${() => sendMessage(key, context.about ? { about: context.about } : { grounds: selected })} done="" />
   <//>`;
 }

@@ -103,31 +103,36 @@ it('shows an outcome and reopens without answering the standing card', async () 
   reopen.click(); await g.settle();
   expect(g.posts().map(p => JSON.parse(p.body).kind)).toEqual(['thread-reopen']);
 });
-it('shows the thread name on a decision row and its notes above the question', async () => {
-  const d = fleet(); d.decisions = [{ key: KEY, thread: ID, title: 'Use Helm?', detail: 'Which tab?', options: ['Yes'], attachments: [], askedBy: 'helm', askedAt: AT, stateHash: 's' }];
+function threadCardFleet(): GlassSnapshot {
+  const d = fleet(); d.threads = [{ ...summary(), updatedAt: new Date(NOW - 4 * 60_000).toISOString() }];
+  d.decisions = [{ key: KEY, thread: ID, title: 'Use Helm?', detail: 'Which tab?', options: ['Yes'], attachments: [], askedBy: 'helm', askedAt: AT, stateHash: 's' }];
   d.attention = [{ kind: 'decision', key: KEY, id: KEY, verb: 'decision', ageSecs: 0, stateHash: 's' }];
-  const g = await page(d);
+  return d;
+}
+
+it('heads a card with a chip for its conversation, drawn from the snapshot without loading the conversation', async () => {
+  const threadReads: string[] = [];
+  const g = await page(threadCardFleet(), { get: (url) => { if (url.startsWith('/threads/')) threadReads.push(url); return url === `/threads/${ID}` ? { status: 200, body: view() } : undefined; } });
   expect(g.$('.drow')?.textContent).toContain('Navigation');
   await click(g, '.drow .dopen');
-  expect(g.$('.thread-notes')?.textContent).toContain('Keep Reviews');
-  expect(g.$('.dbody')?.textContent?.indexOf('Keep Reviews')).toBeLessThan(g.$('.dbody')!.textContent!.indexOf('Use Helm?'));
+  const chip = g.$('.dbody > .thread-chip')!;
+  expect(chip.getAttribute('href')).toBe(`#thread/${ID}`);
+  expect(chip.querySelector('.thread-avatar.helm svg')).not.toBeNull();
+  expect([chip.querySelector('.thread-chip-title')?.textContent, chip.querySelector('.thread-chip-meta')?.textContent, chip.querySelector('.thread-chip-chevron')?.textContent]).toEqual(['Navigation', '4m ago', '›']);
+  expect(g.$('.dbody')?.textContent?.indexOf('Navigation')).toBeLessThan(g.$('.dbody')!.textContent!.indexOf('Use Helm?'));
+  expect(g.$('.dbody')?.textContent).not.toContain('Keep Reviews');
   expect(g.$('.dcompose')).not.toBeNull();
+  expect(threadReads).toEqual([]);
+  await g.go(chip.getAttribute('href')!);
+  expect(g.$('.tsheet')?.textContent).toContain('Keep Reviews');
 });
 
-it("heads a card with its thread: the helm's last message under its wheel and the notes, without the work box", async () => {
-  const d = fleet(); d.decisions = [{ key: KEY, thread: ID, title: 'Use Helm?', detail: 'Which tab?', options: ['Yes'], attachments: [], askedBy: 'helm', askedAt: AT, stateHash: 's' }];
-  d.attention = [{ kind: 'decision', key: KEY, id: KEY, verb: 'decision', ageSecs: 0, stateHash: 's' }];
-  const detail: ThreadView = { ...view(), responseText: 'Pick the middle tab', responseAt: AT, tracked: [{ kind: 'dispatch', ref: 'd1', title: 'Fix the deck', state: 'open', status: 'working', href: '#dispatch/d1' }] };
-  const g = await page(d, { get: (url) => (url === `/threads/${ID}` ? { status: 200, body: detail } : undefined) });
+it('names a card’s conversation on its chip before the snapshot lists it', async () => {
+  const d = threadCardFleet(); d.threads = [];
+  const g = await page(d);
   await click(g, '.drow .dopen');
-  const notes = g.$('.dbody .thread-notes')!;
-  expect(notes.querySelector('.thread-notes-title > .thread-avatar.helm svg')).not.toBeNull();
-  expect(notes.querySelector('.thread-notes-title a')?.getAttribute('href')).toBe(`#thread/${ID}`);
-  const message = notes.querySelector('.thread-response .thread-msg.from-helm .thread-bubble')!;
-  expect(message.querySelector('.thread-meta > .thread-avatar.helm')).not.toBeNull();
-  expect(message.querySelector('.thread-text')?.textContent).toBe('Pick the middle tab');
-  expect(notes.querySelector('.thread-notes-box')?.textContent).toContain('Keep Reviews');
-  expect(notes.querySelector('.thread-tracked')).toBeNull();
+  expect(g.$('.thread-chip .thread-chip-title')?.textContent).toBe('Conversation');
+  expect(g.$('.thread-chip .thread-chip-meta')).toBeNull();
 });
 
 it('uses the shared message sheet with dispatch context', async () => {

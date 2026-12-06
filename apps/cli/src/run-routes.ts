@@ -15,10 +15,12 @@ import {
   type RegistrationResponse,
 } from './run-passkey.js';
 import { RunRegistry, runInterpreterRefusal, runStdin } from './run-exec.js';
-import { endPairing, pendingPairing } from './run-pairing.js';
+import { createHostedPairing, endPairing, pendingPairing, phonePairingRequest } from './run-pairing.js';
+import type { HostedPairingOptions } from './run-pairing.js';
+import qrcode from 'qrcode-generator';
 import { RunWindows, pageKeySigned } from './run-window.js';
 import { openRunInputs, openSealedInput, runSealKey } from './run-seal.js';
-import { RUN_LINE_SEAL_INFO, isSealedInput, runInputsText, runLineSignedText, sha256Hex } from '@lobstah/core';
+import { RUN_LINE_SEAL_INFO, isSealedInput, runInputsText, runLineSignedText, sha256Hex, phonePairingSignedText } from '@lobstah/core';
 import type { RunInputValues } from '@lobstah/core';
 
 export const RUN_REQUEST_KINDS = [
@@ -32,6 +34,8 @@ export const RUN_REQUEST_KINDS = [
   'run-dismiss',
   'run-pair-challenge',
   'run-pair-register',
+  'run-pair-start',
+  'run-pair-request',
 ] as const;
 export type RunRequestKind = (typeof RUN_REQUEST_KINDS)[number];
 
@@ -49,6 +53,7 @@ export interface RunRequestContext {
   passkeysFile?: string;
   hostedPasskeysFile?: string;
   pairingFile?: string;
+  phonePairing?: Omit<HostedPairingOptions, 'file' | 'phone'>;
   runs: RunRegistry;
   relayed?: boolean;
   windows: RunWindows;
@@ -116,6 +121,8 @@ function logUndeliveredLine(key: string, runs: RunRegistry, relayed: boolean, re
 export async function handleRunRequest(kind: RunRequestKind, payload: unknown, ctx: RunRequestContext): Promise<RunReply> {
   const relayed = ctx.relayed === true;
   if (relayed && (kind === 'run-passkey-challenge' || kind === 'run-passkey-register')) return refuse(403, 'Set up the Mac’s passkey on the Mac.');
+  if (relayed && kind === 'run-pair-start') return refuse(403, 'Pair a phone from the Mac');
+  if (!relayed && kind === 'run-pair-request') return refuse(403, 'Request pairing from the hosted glass');
   const wrongOrigin = !relayed && ['run-passkey-challenge', 'run-passkey-register', 'run-challenge', 'run'].includes(kind) ? passkeyOrigin(ctx) : undefined;
   if (wrongOrigin) return wrongOrigin;
   const keysFile = relayed ? (ctx.hostedPasskeysFile ?? hostedPasskeysFile()) : ctx.passkeysFile;
@@ -233,14 +240,29 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
         withdrawDecision(card.meta.key, 'you dismissed its run');
         return { status: 200, body: { ok: true } };
       }
+      case 'run-pair-start': {
+        const pairing = await createHostedPairing({ ...ctx.phonePairing, file: ctx.pairingFile });
+        const qr = qrcode(0, 'M');
+        qr.addData(pairing.link);
+        qr.make();
+        return { status: 201, body: { ok: true, link: pairing.link, expiresAt: pairing.expiresAt, qr: qr.createDataURL(4, 16) } };
+      }
+      case 'run-pair-request': {
+        const phone = phonePairingRequest(p);
+        if (!phone) return refuse(400, 'Not approved');
+        const pairing = await createHostedPairing({ ...ctx.phonePairing, file: ctx.pairingFile, phone });
+        return { status: 201, body: { ok: true, pair: pairing.pair, expiresAt: pairing.expiresAt } };
+      }
       case 'run-pair-challenge': {
         const pairing = pendingPairing(p.pair, Date.now(), ctx.pairingFile);
         if (!pairing) return refuse(403, PAIRING_EXPIRED);
+        if (pairing.phone && !pageKeySigned(pairing.phone.publicKey, phonePairingSignedText(p.pair as string, 'challenge'), p.signature)) return refuse(403, 'Not approved');
         return { status: 200, body: { ok: true, challenge: ctx.challenges.issue({ kind: 'pair', code: p.pair as string }), rpId: pairing.rpId } };
       }
       case 'run-pair-register': {
         const pairing = pendingPairing(p.pair, Date.now(), ctx.pairingFile);
         if (!pairing) return refuse(403, PAIRING_EXPIRED);
+        if (pairing.phone && !pageKeySigned(pairing.phone.publicKey, phonePairingSignedText(p.pair as string, 'register', p.registration), p.signature)) return refuse(403, 'Not approved');
         const passkey = verifyRegistration(p.registration as RegistrationResponse, ctx.challenges, pairing.origin, new Date(), {
           rpId: pairing.rpId,
           scope: (s) => s.kind === 'pair' && s.code === p.pair,

@@ -232,6 +232,14 @@ body:has(.auth-shell) {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 1px;
 }
+.auth-pairing select,
+.auth-pairing .btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-color: var(--line-hover);
+  border-radius: 5px;
+  font-size: 14px;
+}
 .auth-consent-lists {
   display: grid;
   grid-template-columns: 1fr 1fr;

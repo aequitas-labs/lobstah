@@ -345,8 +345,66 @@ describe('the Reviews tab', () => {
     (g.$('#reviews .splitcaret') as unknown as HTMLElement).click(); await g.settle();
     const redraft = g.$$('#reviews button').find(b => b.textContent === 'Re-draft')!;
     (redraft as unknown as HTMLElement).click(); await g.settle();
+    (g.$$('.redraft-dialog button').find(b => b.textContent === 'Re-draft') as unknown as HTMLElement).click(); await g.settle();
     expect(g.$$('.toast-content').map(t => t.textContent)).toEqual(['This review has already been published.']);
     expect(g.$('#reviews [role="alert"]')).toBeNull();
+    expect(g.$('.redraft-dialog')).not.toBeNull();
+  });
+
+  describe('Re-draft asks for notes first', () => {
+    const redraftPosts = (g: GlassDom) => g.posts().map(post => JSON.parse(post.body) as { kind: string; payload: Record<string, unknown> }).filter(post => post.kind === 'review-redraft');
+    const typeNotes = async (g: GlassDom, notes: string) => {
+      const field = g.$('.redraft-dialog textarea') as unknown as HTMLTextAreaElement;
+      field.value = notes;
+      field.dispatchEvent(new (g.window as unknown as { Event: typeof Event }).Event('input'));
+      await g.settle();
+    };
+    const sendRedraft = async (g: GlassDom) => {
+      (g.$$('.redraft-dialog button').find(b => b.textContent === 'Re-draft') as unknown as HTMLElement).click();
+      await g.settle();
+    };
+    async function openSheet(view: 'cards' | 'table', r: GlassReview) {
+      const g = await loadGlass(GLASS_PAGE, { ...emptyFleet(), focusToken: 'tok', reviews: [r] }, {
+        now: NOW, hash: '#reviews', prefs: { view }, post: () => ({ status: 200, body: { ok: true } }),
+      });
+      open.push(g);
+      if (view === 'cards') { (g.$('#reviews .splitcaret') as unknown as HTMLElement).click(); await g.settle(); }
+      (g.$$('#reviews button').find(b => b.textContent === 'Re-draft') as unknown as HTMLElement).click();
+      await g.settle();
+      return g;
+    }
+
+    it.each(['cards', 'table'] as const)('opens the sheet from %s and sends nothing until Re-draft', async view => {
+      const g = await openSheet(view, review(7, { state: 'drafted' }));
+      expect(g.$('.redraft-dialog h3')?.textContent).toBe('Re-draft #7');
+      expect(g.$('.redraft-dialog textarea')).not.toBeNull();
+      expect(redraftPosts(g)).toEqual([]);
+      (g.$$('.redraft-dialog button').find(b => b.textContent === 'Cancel') as unknown as HTMLElement).click(); await g.settle();
+      expect(g.$('.redraft-dialog')).toBeNull();
+      expect(redraftPosts(g)).toEqual([]);
+    });
+
+    it('sends trimmed notes with the redraft and closes the sheet', async () => {
+      const g = await openSheet('cards', review(7, { state: 'drafted' }));
+      await typeNotes(g, '  Focus on the retry loop.\n');
+      await sendRedraft(g);
+      expect(redraftPosts(g)).toEqual([{ kind: 'review-redraft', payload: { key: 'review:acme/web#7', notes: 'Focus on the retry loop.' } }]);
+      expect(g.$('.redraft-dialog')).toBeNull();
+      expect(g.$$('.toast-content').map(t => t.textContent)).toEqual(['Draft requested']);
+    });
+
+    it('sends only the key when the notes are empty', async () => {
+      const g = await openSheet('table', review(7, { state: 'drafted' }));
+      await typeNotes(g, '   ');
+      await sendRedraft(g);
+      expect(redraftPosts(g)).toEqual([{ kind: 'review-redraft', payload: { key: 'review:acme/web#7' } }]);
+    });
+
+    it.each(['cards', 'table'] as const)('shows the round’s notes in %s', async view => {
+      const g = await loadGlass(GLASS_PAGE, { ...emptyFleet(), focusToken: 'tok', reviews: [review(7, { state: 'drafting', reviewerNotes: 'Focus on the retry loop.' })] }, { now: NOW, hash: '#reviews', prefs: { view } });
+      open.push(g);
+      expect(g.$('#reviews [data-review="review:acme/web#7"] .rv-notes')?.textContent).toBe('Your notes: Focus on the retry loop.');
+    });
   });
 
   it.each(['cards', 'table', 'detail'].flatMap(view => ['approve', 'comment', 'request_changes'].map(verdict => [view, verdict])))('disables publishing while preparing a %s %s draft', async (view, verdict) => {
@@ -674,6 +732,20 @@ describe('review requests on /requests', () => {
     expect((await send(base, token, 'review-dismiss', { key: 'review:acme/web#7' })).status).toBe(200);
     expect(latestRound(readReview('review:acme/web#7')!)).toMatchObject({ state: 'dismissed', by: 'glass' });
     expect((await send(base, token, 'review-dismiss', { key: 'not-a-review' })).status).toBe(400);
+  });
+
+  it('keeps a redraft’s notes on the round and shows them on the row, refusing notes it cannot use', async () => {
+    const key = 'review:acme/web#7';
+    const item = observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 't', author: 'dana', headSha: 'aaaaaaa1' }, round: { id: 'RRE_7', requestedAt: ago(60) } }).item;
+    Object.assign(item.rounds[0]!, { state: 'drafted', draftedAt: ago(30) }); writeReview(item);
+    const { base, token } = await start();
+    expect((await send(base, token, 'review-redraft', { key, notes: 'x'.repeat(4001) })).status).toBe(400);
+    expect((await send(base, token, 'review-redraft', { key, notes: 7 })).status).toBe(400);
+    expect((await send(base, token, 'review-dismiss', { key, notes: 'Focus on the retry loop.' })).status).toBe(400);
+    expect(latestRound(readReview(key)!)?.state).toBe('drafted');
+    expect((await send(base, token, 'review-redraft', { key, notes: ' Focus on the retry loop. ' })).status).toBe(200);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'requested', reviewerNotes: 'Focus on the retry loop.' });
+    expect(glassReviews()[0]!.reviewerNotes).toBe('Focus on the retry loop.');
   });
 
   it('mutes a PR through future requests and resumes when unmuted', async () => {

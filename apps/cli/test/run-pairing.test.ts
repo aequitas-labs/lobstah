@@ -5,10 +5,11 @@ import * as path from 'node:path';
 import { request as httpRequest } from 'node:http';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { ensureLayout } from '@lobstah/core';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { ensureLayout, PHONE_PAIRING_REQUEST_MS, phonePairingSignedText } from '@lobstah/core';
 import { serveGlass } from '../src/glass.js';
 import { RunChallenges, readRunPasskeys } from '../src/run-passkey.js';
-import { PAIRING_MS, endPairing, issuePairing, pairingBoatName, pairingOrigin, pendingPairing } from '../src/run-pairing.js';
+import { PAIRING_MS, createHostedPairing, endPairing, issuePairing, pairingBoatName, pairingOrigin, pendingPairing } from '../src/run-pairing.js';
 import { RunRegistry } from '../src/run-exec.js';
 import { SoftPasskey } from './fixtures/soft-passkey.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -23,6 +24,8 @@ let passkeysFile: string;
 let hostedFile: string;
 let pairFile: string;
 let challenges: RunChallenges;
+let confirmations: number;
+let confirmPhone: () => Promise<string | undefined>;
 
 beforeEach(async () => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-run-pairing-'));
@@ -33,7 +36,10 @@ beforeEach(async () => {
   hostedFile = path.join(home, 'run', 'hosted-passkeys.json');
   pairFile = path.join(home, 'run', 'pairing.json');
   challenges = new RunChallenges();
-  server = serveGlass(0, { runChallenges: challenges, confirmPasskeyRegistration: async () => undefined, passkeysFile, hostedPasskeysFile: hostedFile, pairingFile: pairFile, runs });
+  confirmations = 0;
+  confirmPhone = async () => undefined;
+  server = serveGlass(0, { runChallenges: challenges, confirmPasskeyRegistration: async () => undefined, passkeysFile, hostedPasskeysFile: hostedFile, pairingFile: pairFile, runs,
+    phonePairing: { target: async () => ({ glass: GLASS, boat: 'studio' }), confirm: async () => { confirmations++; return confirmPhone(); } } });
   await new Promise<void>((resolve) => server!.once('listening', resolve));
   port = (server.address() as AddressInfo).port;
 });
@@ -62,6 +68,108 @@ async function relayed(kind: string, payload: unknown) {
   const token = (await call('/data')).json.focusToken as string;
   return call('/requests', { method: 'POST', body: { kind, payload }, headers: { Origin: `http://127.0.0.1:${port}`, 'x-lobstah-token': token, 'x-lobstah-relay': 'wharf' } });
 }
+
+async function local(kind: string, payload: unknown = {}) {
+  const token = (await call('/data')).json.focusToken as string;
+  return call('/requests', { method: 'POST', body: { kind, payload }, headers: { Origin: `http://127.0.0.1:${port}`, 'x-lobstah-token': token } });
+}
+
+function phoneRequest() {
+  const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const phone = { id: 'phone-request', publicKey: key.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'), expiresAt: Date.now() + PHONE_PAIRING_REQUEST_MS - 1000 };
+  const proof = (pair: string, action: 'challenge' | 'register', registration?: unknown) => sign('sha256', Buffer.from(phonePairingSignedText(pair, action, registration)), { key: key.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  return { phone, proof };
+}
+
+describe('pairing buttons', () => {
+  it('issues no local link until the Mac password is accepted, then returns its QR code', async () => {
+    let approve!: (reason: string | undefined) => void;
+    confirmPhone = () => new Promise((resolve) => { approve = resolve; });
+    const pending = local('run-pair-start');
+    for (let i = 0; i < 100 && !approve; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(confirmations).toBe(1);
+    expect(fs.existsSync(pairFile)).toBe(false);
+    approve(undefined);
+    const result = await pending;
+    expect(result.status).toBe(201);
+    const link = new URL(result.json.link as string);
+    expect(link.origin).toBe(GLASS);
+    expect(link.searchParams.get('boat')).toBe('studio');
+    expect(pendingPairing(link.searchParams.get('pair'), Date.now(), pairFile)).toBeTruthy();
+    expect(result.json.qr).toMatch(/^data:image\/gif;base64,/);
+    expect(readRunPasskeys(hostedFile)).toEqual([]);
+  });
+
+  it('refuses local cancellation and keeps the local link route off the relay', async () => {
+    confirmPhone = async () => 'Password refused';
+    expect((await local('run-pair-start')).status).toBe(403);
+    expect(fs.existsSync(pairFile)).toBe(false);
+    expect((await relayed('run-pair-start', {})).status).toBe(403);
+    expect(confirmations).toBe(1);
+    expect(readRunPasskeys(hostedFile)).toEqual([]);
+  });
+
+  it('requires the local page token and origin before asking for the Mac password', async () => {
+    expect((await call('/requests', { method: 'POST', body: { kind: 'run-pair-start' } })).status).toBe(403);
+    const token = (await call('/data')).json.focusToken as string;
+    expect((await call('/requests', { method: 'POST', body: { kind: 'run-pair-start' }, headers: { Origin: 'https://evil.test', 'x-lobstah-token': token } })).status).toBe(403);
+    expect(confirmations).toBe(0);
+  });
+
+  it('binds the approved pairing to the requesting phone and spends its registration once', async () => {
+    const { phone, proof } = phoneRequest();
+    const approved = await relayed('run-pair-request', phone);
+    expect(approved.status).toBe(201);
+    expect(confirmations).toBe(1);
+    const pair = approved.json.pair as string;
+    expect((await relayed('run-pair-request', phone)).status).toBe(403);
+    expect(confirmations).toBe(1);
+    expect((await relayed('run-pair-challenge', { pair })).status).toBe(403);
+    expect((await relayed('run-pair-challenge', { pair, signature: phoneRequest().proof(pair, 'challenge') })).status).toBe(403);
+    const challenge = await relayed('run-pair-challenge', { pair, signature: proof(pair, 'challenge') });
+    expect(challenge.status).toBe(200);
+    const registration = new SoftPasskey('glass.test').register(challenge.json.challenge as string, GLASS);
+    expect((await relayed('run-pair-register', { pair, registration })).status).toBe(403);
+    const signed = { pair, registration, signature: proof(pair, 'register', registration) };
+    expect((await relayed('run-pair-register', { ...signed, registration: { ...registration, credentialId: 'other' } })).status).toBe(403);
+    expect((await relayed('run-pair-register', signed)).status).toBe(201);
+    expect((await relayed('run-pair-register', signed)).status).toBe(403);
+    expect(readRunPasskeys(hostedFile)).toHaveLength(1);
+  });
+
+  it.each(['refused', 'expired'])('never pairs a hosted request that is %s, or prompts again on replay', async (outcome) => {
+    const { phone } = phoneRequest();
+    confirmPhone = async () => 'Not approved';
+    if (outcome === 'expired') phone.expiresAt = Date.now() - 1;
+    expect((await relayed('run-pair-request', phone)).status).toBe(403);
+    expect((await relayed('run-pair-request', phone)).status).toBe(403);
+    expect(confirmations).toBe(outcome === 'refused' ? 1 : 0);
+    expect(fs.existsSync(pairFile)).toBe(false);
+    expect((await relayed('run-pair-register', { pair: 'x'.repeat(24), registration: {} })).status).toBe(403);
+    expect(readRunPasskeys(hostedFile)).toEqual([]);
+  });
+
+  it('checks expiry again when the password is finally accepted', async () => {
+    const { phone } = phoneRequest();
+    let now = Date.now();
+    await expect(createHostedPairing({ phone, now: () => now, file: pairFile, target: async () => ({ glass: GLASS, boat: 'studio' }), confirm: async () => { now = phone.expiresAt; return undefined; } })).rejects.toThrow('Not approved');
+    expect(fs.existsSync(pairFile)).toBe(false);
+    expect(readRunPasskeys(hostedFile)).toEqual([]);
+  });
+
+  it('expires an approval before registration even with a valid phone signature', async () => {
+    const { phone, proof } = phoneRequest();
+    const approved = await relayed('run-pair-request', phone);
+    const pair = approved.json.pair as string;
+    const asked = await relayed('run-pair-challenge', { pair, signature: proof(pair, 'challenge') });
+    const registration = new SoftPasskey('glass.test').register(asked.json.challenge as string, GLASS);
+    const stored = JSON.parse(fs.readFileSync(pairFile, 'utf8'));
+    stored.phone.expiresAt = Date.now() - 1;
+    fs.writeFileSync(pairFile, JSON.stringify(stored));
+    expect((await relayed('run-pair-register', { pair, registration, signature: proof(pair, 'register', registration) })).status).toBe(403);
+    expect(readRunPasskeys(hostedFile)).toEqual([]);
+  });
+});
 
 async function pair(code: string, passkey = new SoftPasskey('glass.test'), origin = GLASS) {
   const challenge = await relayed('run-pair-challenge', { pair: code });

@@ -51,7 +51,8 @@ function useThread(id: string | undefined) {
       live = false;
     };
   }, [id, revision, cards]);
-  return { view: loaded && loaded.id === id ? loaded.view : undefined, error };
+  const started: ThreadView | undefined = id ? getState().startedThreads?.[id] : undefined;
+  return { view: loaded && loaded.id === id ? loaded.view : started, error };
 }
 function useSeen(view: ThreadView) {
   const box = useRef<HTMLDivElement>(null);
@@ -84,13 +85,6 @@ function useSeen(view: ThreadView) {
   }, [view.id, view.responseSeq, view.unreadResponse, covered]);
   return box;
 }
-function ThreadResponse({ view }: { view: ThreadView }) {
-  const box = useSeen(view);
-  return html`<div class="thread-response" ref=${box}>${outcome(view)}${
-    view.responseText &&
-    html`<div class="thread-msg from-helm"><div class="thread-bubble"><p class="thread-meta"><${Avatar} by="helm" /><span>${view.responseAt ? html`Helm · ${Age(view.responseAt)} ago` : 'Helm'}</span></p><div class="thread-text">${LinkedText(view.responseText)}</div></div></div>`
-  }</div>`;
-}
 function Avatar({ by }: { by: 'helm' | 'person' }) {
   return html`<span class=${`thread-avatar ${by}`} aria-hidden="true">${by === 'helm' ? HelmIcon : PersonIcon}</span>`;
 }
@@ -98,9 +92,12 @@ function SeenMark({ view }: { view: ThreadView }) {
   const box = useSeen(view);
   return html`<div class="thread-seen" ref=${box} aria-hidden="true"></div>`;
 }
-export function ThreadNotes({ id }: { id: string }) {
-  const { view, error } = useThread(id);
-  return html`<aside class="thread-notes"><p class="thread-notes-title"><${Avatar} by="helm" /><a href=${`#thread/${id}`}>${view?.title ?? 'Conversation'}</a></p>${error && html`<p class="dim">${error}</p>`}${view && html`<${ThreadResponse} view=${view} />`}${view && Notes(view)}</aside>`;
+export function ThreadChip({ id }: { id: string }) {
+  const thread: ThreadSummary | undefined = getState().snapshot?.threads?.find((t) => t.id === id);
+  const title = thread?.title ?? 'Conversation';
+  return html`<a class="thread-chip" href=${`#thread/${encodeURIComponent(id)}`} aria-label=${`Open conversation: ${title}`}>
+    <${Avatar} by="helm" /><span class="thread-chip-title">${title}</span>${thread && html`<span class="thread-chip-meta dim">${Age(thread.updatedAt)} ago</span>`}<span class="thread-chip-chevron" aria-hidden="true">›</span>
+  </a>`;
 }
 function Notes(view: Pick<ThreadView, 'notes' | 'notesAt'>) {
   const notes = [

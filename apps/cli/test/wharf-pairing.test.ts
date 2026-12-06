@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { GLASS_SCRIPT, GLASS_CSS } from '../../../services/wharf/src/glass-page.generated.js';
 import { authDestination } from '../../../services/wharf/glass/src/auth-screen.js';
 import { snapshot } from './fixtures/wharf-glass.js';
+import { phonePairingSignedText } from '@lobstah/core';
+import { pageKeySigned } from '../src/run-window.js';
 
 const windows: Window[] = [];
 afterEach(async () => {
@@ -114,10 +116,43 @@ describe('the pairing page', () => {
     await away.click('Make a passkey');
     expect(away.text('#auth-detail')).toBe("mini isn't mirroring to this glass. Check that it's on, then try again");
     expect(away.relayed).toEqual([]);
-    const broken = await page('/passkey?boat=studio');
+    const broken = await page('/passkey?pair=PAIRCODE0123456789ab');
     expect(broken.text('#auth-title')).toBe("This pairing link doesn't work");
     const old = await page('/passkey?boat=studio&pair=PAIRCODE0123456789ab', { webauthn: false });
     expect(old.text('#auth-title')).toBe("This browser can't make passkeys");
+  });
+
+  it('requests Mac approval before making a passkey, then signs pairing with the requesting phone key', async () => {
+    const g = await page('/passkey', { answer: (call) => call.write.kind === 'run-pair-request'
+      ? { status: 201, body: { ok: true, pair: 'approved-phone-code' } }
+      : okAnswer(call) });
+    expect(g.text('#auth-title')).toBe('Pair this phone with studio');
+    await g.click('Request pairing');
+    expect(g.relayed.map((call) => call.write.kind)).toEqual(['run-pair-request', 'run-pair-challenge', 'run-pair-register']);
+    const publicKey = g.relayed[0]!.write.payload.publicKey as string;
+    const challenge = g.relayed[1]!.write.payload;
+    expect(pageKeySigned(publicKey, phonePairingSignedText('approved-phone-code', 'challenge'), challenge.signature)).toBe(true);
+    const register = g.relayed[2]!.write.payload;
+    expect(pageKeySigned(publicKey, phonePairingSignedText('approved-phone-code', 'register', register.registration), register.signature)).toBe(true);
+    expect(g.text('#auth-title')).toBe('This phone is paired');
+  });
+
+  it.each([403, 410, 504])('shows Not approved after a refusal or timeout (%s) and never creates a passkey', async (status) => {
+    const g = await page('/passkey?boat=studio', { answer: () => ({ status, body: { ok: false } }) });
+    await g.click('Request pairing');
+    expect(g.text('#auth-title')).toBe('Not approved');
+    expect(g.relayed.map((call) => call.write.kind)).toEqual(['run-pair-request']);
+    expect(g.asked).toEqual([]);
+  });
+
+  it.each(['run-pair-challenge', 'run-pair-register'])('shows Not approved when a request expires before %s finishes', async (expiredKind) => {
+    const g = await page('/passkey?boat=studio', { answer: (call) => {
+      if (call.write.kind === 'run-pair-request') return { status: 201, body: { ok: true, pair: 'approved-phone-code' } };
+      return call.write.kind === expiredKind ? { status: 403, body: { ok: false } } : okAnswer(call);
+    } });
+    await g.click('Request pairing');
+    expect(g.text('#auth-title')).toBe('Not approved');
+    expect(g.relayed.some((call) => call.write.kind === 'run-pair-register')).toBe(expiredKind === 'run-pair-register');
   });
 
   it('returns to the pairing link after sign-in', () => {

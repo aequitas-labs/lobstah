@@ -1,4 +1,4 @@
-import { MIRROR_ATTENTION_MAX_BYTES, MIRROR_ATTENTION_MAX_ITEMS, MIRROR_CALL_MS, MIRROR_WHARF_KINDS, mirrorReadAllowed, mirrorWriteAllowed } from '../../../packages/core/src/backend-model.js';
+import { MIRROR_ATTENTION_MAX_BYTES, MIRROR_ATTENTION_MAX_ITEMS, MIRROR_CALL_MS, MIRROR_WHARF_KINDS, mirrorReadAllowed, mirrorWriteAllowed, PHONE_PAIRING_REQUEST_MS, PHONE_PAIRING_RATE_MS, PHONE_PAIRING_RATE_LIMIT } from '../../../packages/core/src/backend-model.js';
 import type { MirrorWriteKind, WharfAttentionList, WharfMirrorCall, WharfMirrorCallInput, WharfMirrorSnapshot } from '../../../packages/core/src/backend-model.js';
 import { identifier, object, requireThat, text } from './protocol.js';
 import { MIRRORED_CARD_MS } from './cards.js';
@@ -7,12 +7,13 @@ import type { Actor, Command } from './account.js';
 export const mirrorSchema = `
   CREATE TABLE IF NOT EXISTS mirror_snapshots (boat TEXT PRIMARY KEY, etag TEXT NOT NULL, bytes INTEGER NOT NULL, at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS mirror_calls (id TEXT PRIMARY KEY, boat TEXT NOT NULL, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS phone_pairing_requests (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS mirror_call_boat ON mirror_calls(boat);
   CREATE TABLE IF NOT EXISTS mirror_files (id TEXT PRIMARY KEY, boat TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS mirror_attention (boat TEXT PRIMARY KEY, etag TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS mirror_grounds (boat TEXT NOT NULL, grounds TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(boat,grounds));
 `;
-export const mirrorTables = ['mirror_snapshots', 'mirror_calls', 'mirror_files', 'mirror_attention', 'mirror_grounds'];
+export const mirrorTables = ['mirror_snapshots', 'mirror_calls', 'mirror_files', 'mirror_attention', 'mirror_grounds', 'phone_pairing_requests'];
 
 export function attentionJson(body: unknown): string {
   const b = object(body);
@@ -198,7 +199,20 @@ export class MirrorState {
         for (const file of call.files ?? []) {
           requireThat(this.sql.exec('SELECT id FROM mirror_files WHERE id=? AND boat=?', file, call.boat).toArray().length, 400, 'file was not uploaded for this boat');
         }
-        const stored: WharfMirrorCall = { ...call, at: new Date(now).toISOString(), expiresAt: new Date(now + MIRROR_CALL_MS).toISOString(), state: 'queued', by: actor.id };
+        const pairing = 'write' in call && call.write.kind === 'run-pair-request';
+        if (pairing) {
+          requireThat(!call.files?.length, 400, 'a pairing request carries no files');
+          const payload = object(call.write.payload);
+          requireThat(Object.keys(payload).every((key) => key === 'publicKey'), 400, 'unexpected field');
+          requireThat(typeof payload.publicKey === 'string' && /^[A-Za-z0-9_-]{40,400}$/.test(payload.publicKey), 400, 'phone key required');
+          this.sql.exec('DELETE FROM phone_pairing_requests WHERE at<=?', now - PHONE_PAIRING_RATE_MS);
+          requireThat(!this.sql.exec('SELECT id FROM phone_pairing_requests WHERE id=?', call.id).toArray().length, 409, 'pairing request already used');
+          const recent = this.sql.exec<{ n: number }>('SELECT count(*) AS n FROM phone_pairing_requests').one().n;
+          requireThat(recent < PHONE_PAIRING_RATE_LIMIT, 429, 'Too many pairing requests. Try again in 15 minutes');
+          this.sql.exec('INSERT INTO phone_pairing_requests VALUES (?,?)', call.id, now);
+          call.write.payload = { id: call.id, publicKey: payload.publicKey, expiresAt: now + PHONE_PAIRING_REQUEST_MS };
+        }
+        const stored: WharfMirrorCall = { ...call, at: new Date(now).toISOString(), expiresAt: new Date(now + (pairing ? PHONE_PAIRING_REQUEST_MS : MIRROR_CALL_MS)).toISOString(), state: 'queued', by: actor.id };
         this.save(stored);
         return { ...ok(stored), hint: call.boat };
       }

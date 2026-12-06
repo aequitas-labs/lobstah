@@ -12,7 +12,7 @@ import { ActionIcon, Avatar, githubAvatarUrl, SplitButton } from './card.js';
 import type { CardPerson, CardTone, MenuAction } from './card.js';
 import { MergeIntent, MergeWhenGreen, PrStateIcon, PrTags, StatusChip, StackCard, dispatchTrap } from './prs.js';
 import { ItemCard } from './item-card.js';
-import { GITHUB_REVIEW_SOURCE } from '../../../core/src/review-item.js';
+import { GITHUB_REVIEW_SOURCE, REVIEWER_NOTES_MAX_CHARS } from '../../../core/src/review-item.js';
 import type { ReviewAttention, ReviewRequestItem, ReviewLifecyclePhase, ReviewStatusMeaning } from '@lobstah/core';
 import type { PrIconState } from './prs.js';
 import { Button } from './button.js';
@@ -122,6 +122,25 @@ function muteMenuAction(r: GlassReview): MenuAction | undefined {
   };
 }
 
+function RedraftNotesDialog({ r, pending, onClose }: { r: GlassReview; pending?: ReviewRequestKind; onClose: () => void }): Children {
+  const [reviewerNotes, setReviewerNotes] = useState('');
+  const redraft = async (event: Event): Promise<string | undefined> => {
+    event.stopPropagation();
+    const notes = reviewerNotes.trim();
+    const why = await reviewRequest('review-redraft', { key: r.key, ...(notes ? { notes } : {}) });
+    if (!why) onClose();
+    return why;
+  };
+  return html`<${Dialog} title=${`Re-draft #${r.number}`} cls="redraft-dialog" onClose=${onClose}>
+    <div class="redraft-form">
+      <label>What should this review focus on? (optional)
+        <textarea class="danswer" name="notes" rows="4" maxlength=${REVIEWER_NOTES_MAX_CHARS} value=${reviewerNotes} onInput=${(event: Event) => setReviewerNotes((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
+      </label>
+      <div class="dialog-actions"><${Button} type="button" onClick=${onClose}>Cancel<//><${Button} variant="primary" onError=${showReviewError} pending=${pending === 'review-redraft'} disabled=${!!pending} sending="Sending…" done="Draft requested" action=${redraft}>Re-draft<//></div>
+    </div>
+  <//>`;
+}
+
 const SEND = {
   approve: { kind: 'review-approve', label: 'Approve', posts: 'approval' },
   request_changes: { kind: 'review-request-changes', label: 'Request changes', posts: 'changes request' },
@@ -146,6 +165,7 @@ export function ReviewActions({
   decisionSaving?: boolean;
 }) {
   const [confirmApproval, setConfirmApproval] = useState(false);
+  const [askingRedraftNotes, setAskingRedraftNotes] = useState(false);
   const pending = getState().reviewActions?.[r.key];
   if (!can('review-request')) {
     if (r.mutedAt) return html`<span class="rv-actions"><${MuteAction} r=${r} /></span>`;
@@ -205,6 +225,13 @@ export function ReviewActions({
   <//>`,
       document.body,
     );
+  const askRedraftNotes = (event: Event): void => {
+    event.stopPropagation();
+    setAskingRedraftNotes(true);
+  };
+  const redraftNotesSheet =
+    askingRedraftNotes &&
+    createPortal(html`<${RedraftNotesDialog} r=${r} pending=${pending} onClose=${() => setAskingRedraftNotes(false)} />`, document.body);
   const send = SEND[r.verdict ?? 'comment'];
   const verdictDone =
     send.kind === 'review-approve'
@@ -234,6 +261,7 @@ export function ReviewActions({
   const postBlocked = r.state === 'drafted' && (decisionSaving || unansweredReviewDecisions(r).length > 0);
   const hasPublishAction = r.state === 'drafted' || drafting;
   const draftKind = r.state === 'stale' ? 'review-redraft' : 'review-draft';
+  const startDraft = draftKind === 'review-redraft' ? { onClick: askRedraftNotes } : { action: act(draftKind), done: done(draftKind) };
   const sendButton =
     hasPublishAction &&
     html`<${Button} onError=${showReviewError} disabled=${drafting || postBlocked || !!pending} title=${drafting ? preparing : `Publish ${send.posts}`}  pending=${pending === send.kind} action=${act(send.kind)} sending=${sending(send.kind)} done=${done(send.kind)}>${drafting ? preparing : send.label}<//>`;
@@ -245,7 +273,7 @@ export function ReviewActions({
     const main = hasPublishAction
       ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" disabled=${drafting || postBlocked || !!pending} title=${drafting ? preparing : `Publish ${send.posts}`}  pending=${pending === send.kind} action=${act(send.kind)} sending=${sending(send.kind)} done=${done(send.kind)}>${SEND_ICON[r.verdict ?? 'comment']}${drafting ? preparing : send.label}<//>`
       : drafts
-        ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" pending=${pending === draftKind} disabled=${!!pending} action=${act(draftKind)} done=${done(draftKind)} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`
+        ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" pending=${pending === draftKind} disabled=${!!pending} ...${startDraft} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`
         : null;
     const more: MenuAction[] = [...approvalMenu];
     if (inView && r.state === 'dismissed')
@@ -261,17 +289,16 @@ export function ReviewActions({
         sending: sending('review-skip'),
         done: done('review-skip'),
       });
-    if (r.state === 'drafted' && !updating)
-      more.push({ label: 'Re-draft', icon: ActionIcon.draft, action: act('review-redraft'), done: 'Draft requested' });
+    if (r.state === 'drafted' && !updating) more.push({ label: 'Re-draft', icon: ActionIcon.draft, onClick: askRedraftNotes });
     const mute = muteMenuAction(r);
     if (mute) more.push(mute);
-    return html`<span class=${'rv-actions' + (!main && more.length ? ' rv-menu-only' : '')}>${(main || more.length) && html`<${SplitButton} main=${main} more=${more.map((action) => ({ ...action, onError: showReviewError }))} />`}${confirmation}</span>`;
+    return html`<span class=${'rv-actions' + (!main && more.length ? ' rv-menu-only' : '')}>${(main || more.length) && html`<${SplitButton} main=${main} more=${more.map((action) => ({ ...action, onError: showReviewError }))} />`}${confirmation}${redraftNotesSheet}</span>`;
   }
   return html`<span class="rv-actions">
-    ${!updating && ((canDraft && ['requested', 'failed'].includes(r.state)) || r.state === 'stale') && html`<${Button} onError=${showReviewError} pending=${pending === draftKind} disabled=${!!pending} action=${act(draftKind)} done=${done(draftKind)} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`}
+    ${!updating && ((canDraft && ['requested', 'failed'].includes(r.state)) || r.state === 'stale') && html`<${Button} onError=${showReviewError} pending=${pending === draftKind} disabled=${!!pending} ...${startDraft} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`}
     ${sendButton}
-    ${r.state === 'drafted' && !updating && html`<${Button} onError=${showReviewError} pending=${pending === 'review-redraft'} disabled=${!!pending} action=${act('review-redraft')} done="Draft requested">Re-draft<//>`}
-    <${SplitButton} more=${approvalMenu} />${confirmation}
+    ${r.state === 'drafted' && !updating && html`<${Button} onError=${showReviewError} pending=${pending === 'review-redraft'} disabled=${!!pending} onClick=${askRedraftNotes}>Re-draft<//>`}
+    <${SplitButton} more=${approvalMenu} />${confirmation}${redraftNotesSheet}
     <${MuteAction} r=${r} />
     ${(OPEN.has(r.state) || r.notification) && html`<${Button} onError=${showReviewError} pending=${pending === 'review-skip'} disabled=${!!pending} sending=${sending('review-skip')} action=${act('review-skip')} done=${done('review-skip')} title="Handle it yourself; removes lobstah's draft. Deletes its staged pending review; does not decline the review on GitHub.">Dismiss<//>`}
   </span>`;
@@ -286,8 +313,10 @@ export function ReviewTags({ r, state = reviewPrState(r) }: { r: GlassReview; st
 }
 
 const badge = (r: GlassReview): Children => html`<${ReviewTags} r=${r} />`;
+const reviewerNotesLine = (r: GlassReview) =>
+  r.reviewerNotes && html`<div class="rv-reason rv-notes" title=${r.reviewerNotes}>Your notes: ${r.reviewerNotes}</div>`;
 const findings = (r: GlassReview) =>
-  html`${r.summary && html`<details onClick=${(e: Event) => e.stopPropagation()}><summary>Summary</summary><div class="rv-reason">${r.summary}</div></details>`}${r.blocking?.map((b) => html`<div class="rv-reason bad">${b.path}:${b.line} · ${b.body}</div>`)}`;
+  html`${reviewerNotesLine(r)}${r.summary && html`<details onClick=${(e: Event) => e.stopPropagation()}><summary>Summary</summary><div class="rv-reason">${r.summary}</div></details>`}${r.blocking?.map((b) => html`<div class="rv-reason bad">${b.path}:${b.line} · ${b.body}</div>`)}`;
 
 export { initials } from './card.js';
 
@@ -423,7 +452,7 @@ function card(r: GlassReview, canDraft: boolean, publish: boolean) {
   return html`<${ItemCard}
     key=${r.key}
     item=${githubReviewRequestItem(r)}
-    status=${[posted(r), html`<${MergeIntent} p=${mergePr(r)} />`]}
+    status=${[posted(r), html`<${MergeIntent} p=${mergePr(r)} />`, reviewerNotesLine(r)]}
     controls=${[
       mergePr(r)?.mergeRequest && html`<${MergeWhenGreen} p=${mergePr(r)} />`,
       html`<${ReviewActions} r=${r} canDraft=${r.mode ? r.mode !== 'notify' : canDraft} publish=${r.publish ?? publish} split />`,
@@ -443,7 +472,7 @@ export function reviewModal(r: GlassReview) {
     html`<h3><a href=${r.reviewUrl} target="_blank" rel="noopener" onClick=${() => void reviewRequest('review-seen', { key: r.key })}>${r.repo}#${r.number}</a> ${r.title} ${badge(r)}</h3>`,
     html`<div class="sub" title=${meta.text}>${meta.nodes}</div>`,
     html`<div class="sec">asked by</div><div class="rv-asker">${asker(r)}</div>`,
-    (r.summary || r.blocking?.length) && html`<div class="sec">findings</div>${findings(r)}`,
+    (r.summary || r.blocking?.length || r.reviewerNotes) && html`<div class="sec">findings</div>${findings(r)}`,
     r.staged && html`<div class="sec">pending review</div><div>${staged(r)}</div>`,
     r.postedAt && html`<div class="sec">posted review</div><div>${posted(r)}</div>`,
     html`<div class="sec">actions</div><div class="rv-modal-actions"><${ReviewActions} r=${r} canDraft=${r.mode ? r.mode !== 'notify' : effective?.mode !== 'notify'} publish=${r.publish ?? effective?.publish ?? false} /></div>`,

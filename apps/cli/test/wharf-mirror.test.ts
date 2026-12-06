@@ -7,7 +7,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ANSWER_INLINE_MAX_BYTES, readThread, threadView, askDecision, claimBait, decodeFrame, enqueue, ensureLayout, listGrants, listNotices, loadConfig, readDecisionAnswer, settlePermissionCards, signOnTrap } from '@lobstah/core';
 import type { ClientSocketMessage, MirrorStatus, WharfMirrorCall } from '@lobstah/core';
-import { readHelmPassRequest } from '@lobstah/core';
+import { latestRound, observeReviewRequest, readHelmPassRequest, readReview, writeReview } from '@lobstah/core';
 import { serveGlass } from '../src/glass.js';
 import { askPermission } from '../src/grants-cli.js';
 import { MIRROR_IDLE_READ_MS, MIRROR_STALE_NOTICE_MS, MIRROR_WATCHED_READ_MS, WharfMirror, loopbackGlass, startWharfMirror } from '../src/wharf-mirror.js';
@@ -278,6 +278,24 @@ describe('relayed calls', () => {
     expect(wharf.answers.get('big')).toMatchObject({ status: 200, over: 'http' });
   });
 
+  it('keeps relaying reads while a phone pairing waits for the Mac password', async () => {
+    const wharf = new FakeWharf();
+    let finish!: (answer: Awaited<ReturnType<LocalGlass['request']>>) => void;
+    const glass: LocalGlass = {
+      get: async () => ({ status: 200, contentType: 'application/json', body: Buffer.from('{"focusToken":"local-token"}') }),
+      request: async () => new Promise((resolve) => { finish = resolve; }),
+    };
+    const m = mirror(wharf, glass);
+    await m.onWatch(true);
+    const waiting = m.onCall(call('pair', { write: { kind: 'run-pair-request', payload: {} } }));
+    await m.onCall(call('during-pair', { read: '/data/settings' }));
+    expect(wharf.answers.get('during-pair')?.status).toBe(200);
+    expect(wharf.answers.has('pair')).toBe(false);
+    finish({ status: 403, contentType: 'application/json', body: Buffer.from('{"ok":false}') });
+    await waiting;
+    expect(wharf.answers.get('pair')?.status).toBe(403);
+  });
+
   it('refuses a call outside the allowlist without calling the local glass', async () => {
     const wharf = new FakeWharf();
     const glass = recordingGlass();
@@ -338,6 +356,17 @@ describe('relayed calls', () => {
     const answer = readDecisionAnswer(meta.key)!;
     expect(answer.attachments.map((a) => a.name)).toEqual(['tray.txt']);
     expect(fs.readFileSync(answer.attachments[0]!.path, 'utf8')).toBe('the wide one');
+  });
+
+  it('carries a hosted re-draft’s notes to the boat’s review round', async () => {
+    const key = 'review:acme/web#7';
+    const item = observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 't', author: 'dana', headSha: 'aaaaaaa1' }, round: { id: 'RRE_7', requestedAt: new Date(now - 60_000).toISOString() } }).item;
+    Object.assign(item.rounds[0]!, { state: 'drafted', draftedAt: new Date(now - 30_000).toISOString() });
+    writeReview(item);
+    const wharf = new FakeWharf();
+    await mirror(wharf).onCall(call('redraft', { write: { kind: 'review-redraft', payload: { key, notes: 'Focus on the retry loop.\nSkip the docs.' } } }));
+    expect(wharf.answers.get('redraft')?.status).toBe(200);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'requested', reviewerNotes: 'Focus on the retry loop.\nSkip the docs.' });
   });
 
   it('lets a person allow a permission card from the hosted glass, as from the local one', async () => {

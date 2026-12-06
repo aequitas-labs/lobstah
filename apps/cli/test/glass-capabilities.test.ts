@@ -109,6 +109,7 @@ describe('a glass shows only what its source can fill and do', () => {
     expect(WHARF_CAPABILITIES.actions.has('run')).toBe(false);
     expect(MIRROR_CAPABILITIES.actions.has('run')).toBe(true);
     for (const kind of ['run-challenge', 'run', 'run-output', 'run-line', 'run-stop', 'run-dismiss', 'run-pair-challenge', 'run-pair-register']) expect(mirrorWriteAllowed(kind), kind).toBe(true);
-    for (const kind of ['run-passkey-challenge', 'run-passkey-register']) expect(mirrorWriteAllowed(kind), kind).toBe(false);
+    expect(mirrorWriteAllowed('run-pair-request')).toBe(true);
+    for (const kind of ['run-passkey-challenge', 'run-passkey-register', 'run-pair-start']) expect(mirrorWriteAllowed(kind), kind).toBe(false);
   });
 });
