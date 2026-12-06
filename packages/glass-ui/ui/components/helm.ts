@@ -51,7 +51,8 @@ function useThread(id: string | undefined) {
       live = false;
     };
   }, [id, revision, cards]);
-  return { view: loaded && loaded.id === id ? loaded.view : undefined, error };
+  const started: ThreadView | undefined = id ? getState().startedThreads?.[id] : undefined;
+  return { view: loaded && loaded.id === id ? loaded.view : started, error };
 }
 function useSeen(view: ThreadView) {
   const box = useRef<HTMLDivElement>(null);
