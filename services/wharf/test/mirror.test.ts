@@ -6,6 +6,7 @@ import { glassTables } from '../src/glass-state.js';
 import { mirrorTables } from '../src/mirror-state.js';
 import { authFixtures } from './auth-fixture.js';
 import { rowsWritten } from './rows.js';
+import { PHONE_PAIRING_REQUEST_MS, PHONE_PAIRING_RATE_LIMIT } from '../../../packages/core/src/backend-model.js';
 import type { WharfMirrorCall } from '../../../packages/core/src/backend-model.js';
 import { MINIMUM_SOCKET_CLIENT, decodeFrame, encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import type { AnswerFrame, ServerSocketMessage, SnapshotFrame } from '../../../packages/core/src/wharf-socket.js';
@@ -132,6 +133,43 @@ beforeEach(async () => {
   });
   const stored = await env.FILES.list({ prefix: `${account}/` }); if (stored.objects.length) await env.FILES.delete(stored.objects.map((o) => o.key));
   await env.AUTH_DB.exec('DELETE FROM rateLimit');
+});
+
+describe('phone pairing requests', () => {
+  const publicKey = 'p'.repeat(120);
+
+  it('sets a three-minute expiry and the relay id, and rejects replay', async () => {
+    const boat = await enrol('studio', ['mirror', 'read']);
+    const requested = Date.now();
+    const call = await relay(boat, { write: { kind: 'run-pair-request', payload: { publicKey } } });
+    expect(Date.parse(call.expiresAt) - requested).toBeLessThanOrEqual(PHONE_PAIRING_REQUEST_MS + 1000);
+    expect('write' in call && call.write.payload).toEqual({ id: call.id, publicKey, expiresAt: Date.parse(call.expiresAt) });
+    expect((await browser('mirror/calls', { body: { id: call.id, boat: boat.id, write: { kind: 'run-pair-request', payload: { publicKey } } } })).status).toBe(409);
+    await sql('DELETE FROM mirror_calls WHERE id=?', call.id);
+    expect((await browser('mirror/calls', { body: { id: call.id, boat: boat.id, write: { kind: 'run-pair-request', payload: { publicKey } } } })).status).toBe(409);
+    expect(await sql('SELECT id FROM mirror_calls')).toEqual([]);
+  });
+
+  it('rate limits the account across boats even after a request is refused or removed', async () => {
+    const studio = await enrol('studio', ['mirror', 'read']), mini = await enrol('mini', ['mirror', 'read']);
+    for (let i = 0; i < PHONE_PAIRING_RATE_LIMIT; i++) {
+      const call = await relay(i % 2 ? mini : studio, { write: { kind: 'run-pair-request', payload: { publicKey } } });
+      await sql('DELETE FROM mirror_calls WHERE id=?', call.id);
+    }
+    const limit = await browser('mirror/calls', { body: { id: 'too-many', boat: mini.id, write: { kind: 'run-pair-request', payload: { publicKey } } } });
+    expect(limit.status).toBe(429);
+    expect(await sql('SELECT id FROM mirror_calls')).toEqual([]);
+    await sql('UPDATE phone_pairing_requests SET at=0');
+    expect((await relay(studio, { write: { kind: 'run-pair-request', payload: { publicKey } } })).state).toBe('queued');
+  });
+
+  it('does not let the phone choose the deadline or request id sent to the Mac', async () => {
+    const boat = await enrol('studio', ['mirror', 'read']);
+    for (const payload of [{ publicKey, expiresAt: Date.now() + 1000000 }, { publicKey, id: 'replay' }, {}]) {
+      expect((await browser('mirror/calls', { body: { id: crypto.randomUUID(), boat: boat.id, write: { kind: 'run-pair-request', payload } } })).status).toBe(400);
+    }
+    expect(await sql('SELECT id FROM phone_pairing_requests')).toEqual([]);
+  });
 });
 
 describe('mirror snapshots', () => {

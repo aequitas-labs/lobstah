@@ -970,8 +970,14 @@ handoff. A running command has no answer to ack. To run a command again,
 offer a new card.
 
 From the phone: a Mac that mirrors to a hosted glass runs its cards from
-there too. Run `lobstah run passkey add --hosted` on the Mac, open the link it
-prints on the phone within 5 minutes, and tap Pair. Then press Run on the card
+there too. In Configuration on the local glass, press **Pair a phone**, enter
+the Mac password, and scan the QR code with the phone within 5 minutes.
+Alternatively, press **Request pairing** on the hosted glass and approve the
+request with the Mac password within 3 minutes. Only the requesting phone can
+finish that pairing. A refused or expired request shows **Not approved**;
+an account can request pairing three times per 15 minutes.
+The CLI's `lobstah run passkey add --hosted` still prints a pairing link.
+Make a passkey on the phone, then press Run on the card
 on the hosted glass: the phone's passkey confirms it, and covers 15 minutes of
 runs on that page. Secret inputs, and every line typed into an interactive
 run, are sealed to the Mac, so the wharf can't read them. Only the page that

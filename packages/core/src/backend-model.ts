@@ -179,6 +179,17 @@ export interface WharfAttentionList {
 export const MIRROR_ATTENTION_MAX_BYTES = 256 * 1024;
 export const MIRROR_ATTENTION_MAX_ITEMS = 500;
 export const MIRROR_CALL_MS = 600_000;
+export const PHONE_PAIRING_REQUEST_MS = 3 * 60_000;
+export const PHONE_PAIRING_RATE_MS = 15 * 60_000;
+export const PHONE_PAIRING_RATE_LIMIT = 3;
+export interface PhonePairingRequest {
+  id: string;
+  publicKey: string;
+  expiresAt: number;
+}
+export function phonePairingSignedText(pair: string, action: 'challenge' | 'register', registration?: unknown): string {
+  return JSON.stringify(['lobstah-phone-pairing', pair, action, registration ?? null]);
+}
 export const MIRROR_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 export const MIRROR_SNAPSHOT_MAX_JSON_BYTES = 16 * 1024 * 1024;
 export const MIRROR_READ_PATHS: readonly RegExp[] = [
@@ -200,7 +211,7 @@ export const MIRROR_WRITE_KINDS = [
   'decision-answer', 'decision-viewed', 'report-viewed', 'checklist-tick', 'trap-request', 'todo-schedule', 'helm-pass-request', 'pr-ack', 'pr-merge', 'stack-merge', 'attention-ack',
   'grant-revoke', 'permissions-proposal-answer', 'permissions-proposal-preview',
   'review-approve', 'review-comment', 'review-decision-answer', 'review-new', 'review-dismiss', 'review-mute', 'review-unmute', 'review-draft', 'review-redraft', 'review-request-changes', 'review-seen', 'review-skip',
-  'run-pair-challenge', 'run-pair-register',
+  'run-pair-request', 'run-pair-challenge', 'run-pair-register',
   'run-challenge', 'run', 'run-output',
   'run-line',
   'run-stop', 'run-dismiss',

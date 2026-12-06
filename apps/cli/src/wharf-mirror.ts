@@ -130,6 +130,7 @@ export class WharfMirror {
     if (this.handled.has(call.id)) return this.queue;
     this.handled.add(call.id);
     if (this.handled.size > 1000) this.handled.delete(this.handled.values().next().value!);
+    if ('write' in call && call.write.kind === 'run-pair-request') return this.carryOut(call);
     this.queue = this.queue.then(() => this.carryOut(call)).catch((error) => this.fail(error));
     return this.queue;
   }
@@ -298,9 +299,9 @@ function refusal(status: number, reason: string): LocalGlassResponse {
 
 export function loopbackGlass(port: number): LocalGlass {
   const host = `127.0.0.1:${port}`;
-  const send = (method: 'GET' | 'POST', path: string, headers: Record<string, string>, body?: string): Promise<LocalGlassResponse> =>
+  const send = (method: 'GET' | 'POST', path: string, headers: Record<string, string>, body?: string, timeout = 30_000): Promise<LocalGlassResponse> =>
     new Promise((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port, method, path, headers: { Host: host, ...headers }, timeout: 30_000 }, (res) => {
+      const req = http.request({ host: '127.0.0.1', port, method, path, headers: { Host: host, ...headers }, timeout }, (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('data', (chunk: Buffer) => {
@@ -325,7 +326,7 @@ export function loopbackGlass(port: number): LocalGlass {
   return {
     get: (path, etag) => send('GET', path, etag ? { 'If-None-Match': etag } : {}),
     request: (kind, payload, token) =>
-      send('POST', '/requests', { Origin: `http://${host}`, 'Content-Type': 'application/json', 'X-Lobstah-Token': token, 'X-Lobstah-Relay': 'wharf' }, JSON.stringify({ kind, payload })),
+      send('POST', '/requests', { Origin: `http://${host}`, 'Content-Type': 'application/json', 'X-Lobstah-Token': token, 'X-Lobstah-Relay': 'wharf' }, JSON.stringify({ kind, payload }), kind === 'run-pair-request' ? 125_000 : 30_000),
   };
 }
 
