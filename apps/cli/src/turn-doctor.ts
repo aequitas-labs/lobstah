@@ -3,10 +3,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { parse } from 'smol-toml';
 import { readTrap, trapLabel } from '@lobstah/core';
-import { readSeenTurnTools, readTurnWaitRecords } from './turn-waits.js';
+import { FAILING_WAIT_NOTICE_AFTER, readSeenTurnTools, readTurnWaitRecords } from './turn-waits.js';
 
 const LONG_STOP_SECS = 60;
-const FAILING_AFTER = 3;
 
 export interface OtherStopHook {
   harness: 'claude' | 'codex';
@@ -107,7 +106,7 @@ export function turnWaitsRow(opts: Opts = {}): { check: string; status: 'ok' | '
     const trap = readTrap(r.trapId);
     const who = trap ? trapLabel(trap) : `${r.trapId.slice(0, 8)} (gone)`;
     const state = r.failures ? `failing ${r.failures}x: ${r.lastError ?? 'no output'}` : 'running';
-    if ((r.failures ?? 0) >= FAILING_AFTER) failing.push(`${r.from} for ${who}`);
+    if ((r.failures ?? 0) >= FAILING_WAIT_NOTICE_AFTER) failing.push(`${r.from} for ${who}`);
     parts.push(`wait ${r.from} for ${who}${r.dispatch ? ` on ${r.dispatch.slice(0, 8)}` : ''}: ${state}`);
   }
   const remedies: string[] = [];

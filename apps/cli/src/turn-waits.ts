@@ -38,6 +38,7 @@ const QUIET_EXITS: ReadonlySet<number> = new Set([0, 2]);
 const FAILED_WAIT_FIRST_BACKOFF_MS = 5_000;
 const FAILED_WAIT_MAX_BACKOFF_MS = 300_000;
 const backoffMs = (failures: number): number => Math.min(FAILED_WAIT_MAX_BACKOFF_MS, FAILED_WAIT_FIRST_BACKOFF_MS * 2 ** Math.max(0, failures - 1));
+export const FAILING_WAIT_NOTICE_AFTER = 3;
 
 export interface DispatchParkContext {
   report?: StatusEntry;
@@ -57,8 +58,10 @@ export interface TurnWaitRecord {
   registeredAt: string;
   parkContext?: DispatchParkContext;
   failures?: number;
+  failingSince?: string;
   nextRunAt?: string;
   lastError?: string;
+  noticedError?: string;
   pointer?: { inbox: string; lane: Lane; file: string; at: string; staleNoticed?: boolean };
   ownerRestart?: { failures: number; nextAttemptAt: string; lastError: string };
 }
@@ -248,6 +251,31 @@ export function noticeUnreadPointers(now = Date.now()): string[] {
   return noticed;
 }
 
+function turnWaitCommandLine(r: Pick<TurnWaitRecord, 'session' | 'from' | 'wait' | 'cursor'>): string {
+  const projectEnv = Object.entries(toolProjectEnv(r.session, r.from)).map(([variable, value]) => `${variable}=${value} `).join('');
+  return `${projectEnv}${turnWaitCommand(r.wait, r.cursor)}`;
+}
+
+export function failingWaitText(r: Pick<TurnWaitRecord, 'from' | 'failures' | 'failingSince' | 'lastError'>): string | undefined {
+  if ((r.failures ?? 0) < FAILING_WAIT_NOTICE_AFTER) return undefined;
+  return `${r.from} review wait failing since ${r.failingSince ?? 'unknown'}: ${r.lastError ?? 'no output'}`;
+}
+
+function noticeFailingWait(r: TurnWaitRecord): TurnWaitRecord {
+  if ((r.failures ?? 0) < FAILING_WAIT_NOTICE_AFTER || r.noticedError === r.lastError) return r;
+  const trap = readTrap(turnWaitOwnerId(r));
+  const name = trap ? trapLabel(trap) : r.trapId;
+  const lane = r.dispatch ? laneOf(r.dispatch) : undefined;
+  const repo = r.dispatch && lane ? storedDescriptor(r.dispatch, lane)?.repo : undefined;
+  postNotice({
+    kind: 'trap-not-receiving',
+    text: `trap ${name} can't hear ${r.from} reviews${r.dispatch ? ` on dispatch ${r.dispatch}` : ''}: its wait has failed ${r.failures} times in a row since ${r.failingSince}. Last error: ${r.lastError}. Run \`${turnWaitCommandLine(r)}\` in ${r.cwd} to see why.`,
+    ...(r.dispatch ? { refId: r.dispatch } : {}),
+    ...(repo ? { repo } : {}),
+  });
+  return { ...r, noticedError: r.lastError };
+}
+
 export function parkContextText(record: Pick<TurnWaitRecord, 'dispatch' | 'cwd' | 'read' | 'parkContext'>): string {
   const report = record.parkContext?.report;
   return [
@@ -321,14 +349,16 @@ export function createTurnWaits(start: SpawnWait = spawnWait, options: TurnWaitO
         }
         const current = readRecord(r.key);
         if (!current) return;
-        const failed = !printed && signal === null && code !== null && !QUIET_EXITS.has(code);
+        const exited = signal === null && code !== null;
+        const failed = !printed && exited && !QUIET_EXITS.has(code);
         if (failed) {
           const failures = (current.failures ?? 0) + 1;
           const error = errText.trim().split('\n').at(-1) || `exit ${String(code)}`;
-          writeRecord({ ...current, failures, lastError: error, nextRunAt: new Date(Date.now() + backoffMs(failures)).toISOString() });
+          const failing: TurnWaitRecord = { ...current, failures, failingSince: current.failingSince ?? new Date().toISOString(), lastError: error, nextRunAt: new Date(Date.now() + backoffMs(failures)).toISOString() };
+          writeRecord(noticeFailingWait(failing));
           log(`turn wait ${r.key}: failed (${error}); retry in ${Math.round(backoffMs(failures) / 1000)}s`);
-        } else if (current.failures || current.nextRunAt || current.lastError) {
-          const { failures: _f, nextRunAt: _n, lastError: _e, ...rest } = current;
+        } else if ((printed || exited) && (current.failures || current.nextRunAt || current.lastError)) {
+          const { failures: _f, failingSince: _s, nextRunAt: _n, lastError: _e, noticedError: _o, ...rest } = current;
           writeRecord(rest);
         }
       });

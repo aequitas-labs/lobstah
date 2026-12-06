@@ -1,5 +1,17 @@
 import { configuredTrapViews, listRoster, listTraps, listReservations, loadConfig, readRoster, repoTrapCount, trapAvailability, trapLabel, workerLabel, toonTable, type Config, type TrapRegistration, type WorkerConfig } from '@lobstah/core';
 import { nextStartMode } from './throw.js';
+import { failingWaitText, readTurnWaitRecords, turnWaitOwnerId } from './turn-waits.js';
+
+function failingWaitsByTrap(): Map<string, string> {
+  const failing = new Map<string, string>();
+  for (const record of readTurnWaitRecords()) {
+    const text = failingWaitText(record);
+    if (!text) continue;
+    const trapId = turnWaitOwnerId(record);
+    failing.set(trapId, [failing.get(trapId), text].filter(Boolean).join('; '));
+  }
+  return failing;
+}
 
 function safeConfig(): Pick<Config, 'repos' | 'harness'> {
   try {
@@ -19,14 +31,17 @@ function liveWorker(r: TrapRegistration): string {
 export function trapRows(now = Date.now(), repos?: readonly string[], cfg: Pick<Config, 'repos' | 'harness'> = safeConfig()) {
   const live = listTraps();
   const reservations = listReservations();
+  const failingWaits = failingWaitsByTrap();
   const rows = live.map((r) => {
     const availability = trapAvailability(r, now);
     const hbAgeSecs = Math.max(0, Math.round((now - Date.parse(r.heartbeatAt)) / 1000));
+    const heard = r.firstParkedAt === undefined ? 'never' : hbAgeSecs <= 10 ? 'now' : `${hbAgeSecs}s ago`;
+    const failingWait = failingWaits.get(r.trapId);
     return {
       trap: `wt:${r.trapId}`, name: r.name, label: trapLabel(r), session: r.sessionId.slice(0, 8),
       worker: liveWorker(r), repo: r.configured ? `trap:${r.configured.profile} (${r.configured.grounds}, ${r.configured.surface})` : r.repo ?? '(addressed only)', worktree: r.worktree,
       claimed: availability.dispatch, availability: availability.text,
-      listening: r.firstParkedAt === undefined ? 'never' : hbAgeSecs <= 10 ? 'now' : `${hbAgeSecs}s ago`,
+      listening: failingWait ? `${heard}; ${failingWait}` : heard,
       state: (availability.state === 'limited' ? 'limited' : undefined) as 'limited' | 'starting' | 'start-failed' | 'stowed' | 'ghosted' | undefined,
     };
   });
