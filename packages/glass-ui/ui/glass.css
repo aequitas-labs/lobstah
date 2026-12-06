@@ -3751,6 +3751,21 @@ footer .glass-brand {
 .detail-open {
   margin-left: auto;
 }
+.detail-bar .cmenulist {
+  top: calc(100% + 4px);
+  right: 0;
+  bottom: auto;
+  left: auto;
+  width: max(100%, 160px);
+}
+.detail-bar .cmenuitem {
+  justify-content: flex-start;
+  padding: 8px 10px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .detail-scroll {
   min-height: 0;
   padding: 20px 24px 24px;
