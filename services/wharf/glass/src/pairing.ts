@@ -100,7 +100,7 @@ export function PasskeyPairing({ signedOut }: { signedOut: (status: 401 | 403) =
         ? { signature: b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, phone.privateKey, new TextEncoder().encode(phonePairingSignedText(pair, action, registration)))) }
         : {};
       const asked = await relay(boat, 'run-pair-challenge', { pair, ...await proof('challenge') });
-      if (asked.status !== 200 || !asked.body.challenge || !asked.body.rpId) return fail(asked.body.reason ?? "The boat couldn't start pairing. Try again");
+      if (asked.status !== 200 || !asked.body.challenge || !asked.body.rpId) return pairLink ? fail(asked.body.reason ?? "The boat couldn't start pairing. Try again") : setStep('refused');
       const created = (await navigator.credentials.create({
         publicKey: {
           rp: { id: asked.body.rpId, name: 'lobstah glass' },
@@ -124,7 +124,7 @@ export function PasskeyPairing({ signedOut }: { signedOut: (status: 401 | 403) =
         alg: response.getPublicKeyAlgorithm(),
       };
       const stored = await relay(boat, 'run-pair-register', { pair, registration, ...await proof('register', registration) });
-      if (stored.status !== 201) return fail(stored.body.reason ?? "The boat didn't take the passkey. Try again");
+      if (stored.status !== 201) return pairLink ? fail(stored.body.reason ?? "The boat didn't take the passkey. Try again") : setStep('refused');
       setStep('paired');
     } catch (e) {
       if (e instanceof HttpError && (e.status === 401 || e.status === 403)) return signedOut(e.status);

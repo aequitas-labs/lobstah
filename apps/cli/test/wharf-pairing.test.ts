@@ -145,6 +145,16 @@ describe('the pairing page', () => {
     expect(g.asked).toEqual([]);
   });
 
+  it.each(['run-pair-challenge', 'run-pair-register'])('shows Not approved when a request expires before %s finishes', async (expiredKind) => {
+    const g = await page('/passkey?boat=studio', { answer: (call) => {
+      if (call.write.kind === 'run-pair-request') return { status: 201, body: { ok: true, pair: 'approved-phone-code' } };
+      return call.write.kind === expiredKind ? { status: 403, body: { ok: false } } : okAnswer(call);
+    } });
+    await g.click('Request pairing');
+    expect(g.text('#auth-title')).toBe('Not approved');
+    expect(g.relayed.some((call) => call.write.kind === 'run-pair-register')).toBe(expiredKind === 'run-pair-register');
+  });
+
   it('returns to the pairing link after sign-in', () => {
     const back = authDestination({ href: '', origin: 'https://glass.test', pathname: '/api/auth/error', search: '?returnTo=' + encodeURIComponent('/passkey?boat=studio&pair=X') });
     expect(back.href).toBe('https://glass.test/passkey?boat=studio&pair=X');
