@@ -119,6 +119,32 @@ it('keeps the newest reports of a long-running dispatch', async () => {
   });
 });
 
+it('forgets traps unseen for a day, with their names and details, unless one still holds a job', async () => {
+  const now = Date.now();
+  await inAccount((sql, retention) => {
+    const addWorker = (id: string, seen: number) => {
+      sql.exec("INSERT INTO workers VALUES (?,'boat-1','github.com/test/repo',?)", id, seen);
+      sql.exec("INSERT INTO worker_nicknames VALUES (?,'repo')", id);
+      sql.exec("INSERT INTO worker_details VALUES (?,'{}')", id);
+    };
+    addWorker('signed-on', now - 60_000);
+    addWorker('left-hours-ago', now - RETENTION.departedWorkerMs + 3_600_000);
+    addWorker('left-last-week', now - 7 * DAY_MS);
+    addWorker('holds-a-job', now - 7 * DAY_MS);
+    addDispatch(sql, 'open', 'active', now);
+    sql.exec("UPDATE dispatches SET worker='holds-a-job' WHERE id='open'");
+    sql.exec("INSERT INTO configured_workers VALUES ('desktop-gone','boat-1','{}',?),('desktop-on','boat-1','{}',?)", now - 2 * DAY_MS, now);
+
+    expect(pruneUntilSettled(retention, now).reduce((n, run) => n + run.workers, 0)).toBe(2);
+
+    expect(ids(sql, 'SELECT id FROM workers ORDER BY id')).toEqual(['holds-a-job', 'left-hours-ago', 'signed-on']);
+    expect(ids(sql, 'SELECT id FROM configured_workers')).toEqual(['desktop-on']);
+    expect(rows(sql, "SELECT 1 FROM worker_nicknames WHERE worker='left-last-week'")).toEqual([]);
+    expect(rows(sql, "SELECT 1 FROM worker_details WHERE id IN ('left-last-week','desktop-gone')")).toEqual([]);
+    expect(rows(sql, "SELECT 1 FROM worker_details WHERE id='signed-on'")).toHaveLength(1);
+  });
+});
+
 it('holds a busy account steady through a month of hourly pruning', async () => {
   const start = Date.now() - 30 * DAY_MS;
   const dayStart = (day: number) => start + day * DAY_MS;

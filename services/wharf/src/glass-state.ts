@@ -234,7 +234,7 @@ export class GlassState {
   }
   boats() {
     return this.sql.exec<{ id: string; name: string; revoked: number; permissions: string; seen: number | null }>(`SELECT b.id,b.name,b.revoked,coalesce(p.permissions,'["work"]') AS permissions,
-      (SELECT max(seen) FROM (SELECT boat,seen FROM workers UNION ALL SELECT boat,seen FROM configured_workers) w WHERE w.boat=b.id) AS seen FROM boats b LEFT JOIN boat_permissions p ON p.boat=b.id LIMIT 100`).toArray().map(({ permissions, seen, ...b }) => ({ ...b, permissions: JSON.parse(permissions),
+      max(coalesce((SELECT max(seen) FROM workers WHERE boat=b.id),0),coalesce((SELECT max(seen) FROM configured_workers WHERE boat=b.id),0)) AS seen FROM boats b LEFT JOIN boat_permissions p ON p.boat=b.id LIMIT 100`).toArray().map(({ permissions, seen, ...b }) => ({ ...b, permissions: JSON.parse(permissions),
       lastCheckIn: seen ? new Date(seen).toISOString() : null,
       repos: this.sql.exec<{ repo: string }>('SELECT DISTINCT repo FROM workers WHERE boat=? LIMIT 100', b.id).toArray().map((r) => r.repo),
     }));

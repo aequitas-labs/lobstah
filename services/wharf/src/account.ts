@@ -400,7 +400,11 @@ export class Account extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS boat_permissions (boat TEXT PRIMARY KEY, permissions TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, boat TEXT NOT NULL, repo TEXT NOT NULL, seen INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS worker_repo ON workers(repo,seen);
+      CREATE INDEX IF NOT EXISTS worker_seen ON workers(seen);
+      CREATE INDEX IF NOT EXISTS worker_boat ON workers(boat,seen);
       CREATE TABLE IF NOT EXISTS configured_workers (id TEXT PRIMARY KEY, boat TEXT NOT NULL, target TEXT NOT NULL, seen INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS configured_worker_seen ON configured_workers(seen);
+      CREATE INDEX IF NOT EXISTS configured_worker_boat ON configured_workers(boat,seen);
       CREATE TABLE IF NOT EXISTS worker_nicknames (worker TEXT PRIMARY KEY, nickname TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS unservable (dispatch TEXT PRIMARY KEY, repo TEXT NOT NULL, note TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS dispatches (id TEXT PRIMARY KEY, data TEXT NOT NULL, state TEXT NOT NULL, worker TEXT, boat TEXT, epoch INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0, hash TEXT, nonce TEXT, parent TEXT);

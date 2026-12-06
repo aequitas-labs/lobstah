@@ -176,6 +176,32 @@ it('keeps every hot call, card projection and page read to a fixed number of row
   });
 }, 240_000);
 
+it('reads no more rows per call for traps that came and went, and forgets them within a day', async () => {
+  const departedTraps = 400, departedDesktopTraps = 40;
+  const expectNoGrowth = (before: Map<string, { read: number }>, after: Map<string, { read: number; heaviest: string }>) => {
+    for (const [name, { read, heaviest }] of after) expect(read - before.get(name)!.read, `${name} grew from ${before.get(name)!.read} to ${read} rows:\n${heaviest}`).toBeLessThanOrEqual(GROWTH_READS);
+  };
+  const projections: Calls = [...cardProjections, ['GET glass', () => api('glass')]];
+  const renewalsBefore = await readsPerCall(renewals);
+  const projectionsBefore = await readsPerCall(projections);
+  await runInDurableObject(stub(), (_instance: Account, state) => {
+    const sql = state.storage.sql, now = Date.now();
+    for (let i = 0; i < departedTraps; i++) {
+      sql.exec("INSERT INTO workers VALUES (?,?,'github.com/test/repo',?)", `departed-${i}`, boat.id, now - 86400_000 * (2 + i % 20));
+      sql.exec("INSERT INTO worker_nicknames VALUES (?,'repo')", `departed-${i}`);
+    }
+    for (let i = 0; i < departedDesktopTraps; i++) sql.exec("INSERT INTO configured_workers VALUES (?,?,'{}',?)", `departed-desktop-${i}`, boat.id, now - 2 * 86400_000);
+  });
+  expectNoGrowth(renewalsBefore, await readsPerCall(renewals));
+  await runInDurableObject(stub(), (instance: Account) => {
+    const retention = (instance as unknown as { retention: { prune(now: number): { caughtUp: boolean; workers: number } } }).retention;
+    let forgotten = 0;
+    for (let caughtUp = false; !caughtUp;) { const run = retention.prune(Date.now()); forgotten += run.workers; caughtUp = run.caughtUp; }
+    expect(forgotten).toBe(departedTraps + departedDesktopTraps);
+  });
+  expectNoGrowth(projectionsBefore, await readsPerCall(projections));
+});
+
 it('prunes after a write, then starts no pruning run while only keepalives arrive', async () => {
   type Pruning = { prunedAt: number; noteWrite(): void; pruneWhenDue(now: number): { caughtUp: boolean } | undefined };
   const retention = (instance: Account) => (instance as unknown as { retention: Pruning }).retention;
