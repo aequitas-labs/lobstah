@@ -35,7 +35,8 @@ try {
         const box = element.getBoundingClientRect();
         return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth };
       };
-      return { viewport: innerWidth, menu: rect('.detail-bar [role="menu"]'), trigger: rect('.detail-bar .split'), group: rect('.detail-open'), text: document.querySelector('.detail-bar [role="menu"]').textContent };
+      const buttons = [...document.querySelectorAll('.detail-bar > .btn, .dispatch-actions > .btn, .dispatch-actions .split > .btn')].filter(element => getComputedStyle(element).display !== 'none').map(element => ({ label: element.getAttribute('aria-label') ?? element.textContent, y: element.getBoundingClientRect().y, height: element.getBoundingClientRect().height, bottom: element.getBoundingClientRect().bottom }));
+      return { buttons, viewport: innerWidth, menu: rect('.detail-bar [role="menu"]'), trigger: rect('.detail-bar .split'), group: rect('.detail-open'), text: document.querySelector('.detail-bar [role="menu"]').textContent };
     })));
     if (width === 390 || width === 1200) await page.screenshot({ path: `${root}/.temp/dispatch-menu-evidence/${process.env.CAPTURE_PREFIX ?? 'before'}-${width}.png` });
     await context.close();
