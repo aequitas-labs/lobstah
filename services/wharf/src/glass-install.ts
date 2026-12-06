@@ -6,7 +6,7 @@ export const GLASS_MANIFEST = {
   id: '/', name: 'lobstah spyglass', short_name: 'spyglass',
   description: 'Dispatches, decisions and reports of the grounds on this wharf.',
   start_url: '/', scope: '/', display: 'standalone',
-  background_color: '#0e1116', theme_color: '#0e1116',
+  background_color: '#0e1116', theme_color: '#161b22',
   icons: [icon('icon-192.png', 192, 'any'), icon('icon-512.png', 512, 'any'), icon('icon-maskable-512.png', 512, 'maskable')],
 };
 export const GLASS_INSTALL_HEAD = '<link rel="manifest" href="/manifest.webmanifest">'

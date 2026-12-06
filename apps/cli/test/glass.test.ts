@@ -209,7 +209,7 @@ describe('glass snapshot', () => {
     expect(manifestResponse.headers.get('content-type')).toBe('application/manifest+json');
     const manifest = await manifestResponse.json() as { icons: Array<{ src: string; sizes: string; purpose: string }> };
     expect(manifest).toMatchObject({ id: '/', name: 'lobstah glass', short_name: 'glass', start_url: '/', scope: '/', display: 'standalone',
-      background_color: '#0e1116', theme_color: '#0e1116' });
+      background_color: '#0e1116', theme_color: '#161b22' });
     expect(manifest.icons.map((i) => `${i.sizes} ${i.purpose}`)).toEqual(['192x192 any', '512x512 any', '512x512 maskable']);
     for (const icon of [...manifest.icons, { src: '/icons/apple-touch-icon.png', sizes: '180x180' }, { src: '/icons/favicon.png', sizes: '64x64' }]) {
       const response = await fetch(`http://127.0.0.1:${port}${icon.src}`);

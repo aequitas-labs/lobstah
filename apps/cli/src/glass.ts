@@ -1443,7 +1443,7 @@ export function serveGlass(
       res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-cache' });
       res.end(JSON.stringify({
         id: '/', name: 'lobstah glass', short_name: 'glass', start_url: '/', scope: '/',
-        display: 'standalone', background_color: '#0e1116', theme_color: '#0e1116',
+        display: 'standalone', background_color: '#0e1116', theme_color: '#161b22',
         icons: [
           { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
           { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
