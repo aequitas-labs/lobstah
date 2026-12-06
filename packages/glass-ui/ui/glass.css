@@ -3751,6 +3751,13 @@ footer .glass-brand {
 .detail-open {
   margin-left: auto;
 }
+.dispatch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
 .detail-bar .cmenulist {
   top: calc(100% + 4px);
   right: 0;
