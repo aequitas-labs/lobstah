@@ -21,8 +21,6 @@ import { ITEM_ICON } from '../../../../packages/glass-ui/ui/components/icons.js'
 
 type HostedBackend = WharfBackend | MirrorBackend;
 
-const SOCKET_RECONNECT_EVERY_MS = 15_000;
-
 interface Session {
   page: GlassPage;
   backend: HostedBackend;
@@ -182,7 +180,6 @@ function start(mirror = false): void {
   if (pending) page.open(pending);
   const live = page;
   socket.connect();
-  const reconnect = setInterval(() => socket.connect(), SOCKET_RECONNECT_EVERY_MS);
   hadSession = true;
   document.title = 'lobstah spyglass';
   session = {
@@ -191,7 +188,6 @@ function start(mirror = false): void {
     stop() {
       live.stop();
       socket.close();
-      clearInterval(reconnect);
       window.removeEventListener('hashchange', follow);
     },
   };

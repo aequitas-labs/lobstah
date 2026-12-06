@@ -22,7 +22,7 @@ export type { GlassRead, GlassVerdict, GlassWrite } from './answers.js';
 
 export interface GlassBackend {
   capabilities: GlassCapabilities;
-  pollMs?: number;
+  updates?: GlassUpdates;
   poll(etag: string | null): Promise<GlassPoll>;
   thread?(id: string): Promise<GlassRead<import('@lobstah/core').ThreadView>>;
   snapshot(): Promise<GlassSnapshot>;
@@ -42,6 +42,8 @@ export interface GlassBackend {
   drawDiagram?: DrawDiagram;
   fileUrl(owner: GlassFileOwner, name: string): string;
 }
+
+export type GlassUpdates = 'polled' | 'pushed-over-wake-socket';
 
 export interface SubmissionVerdict extends GlassVerdict {
   submission?: string;

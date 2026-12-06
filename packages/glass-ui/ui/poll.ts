@@ -11,6 +11,8 @@ let liveSocketOpen = false;
 let timer: ReturnType<typeof setInterval> | null = null;
 let etag: string | null = null;
 
+const pushedOverWakeSocket = (): boolean => backend().updates === 'pushed-over-wake-socket';
+
 export async function poll(): Promise<void> {
   if (inflight || !startedAndNotStopped) return;
   inflight = true;
@@ -38,7 +40,7 @@ export async function poll(): Promise<void> {
 }
 
 const startPoll = () => {
-  if (!timer && !liveSocketOpen) timer = setInterval(poll, backend().pollMs ?? DEFAULT_VISIBLE_POLL_MS);
+  if (!timer && !liveSocketOpen && !pushedOverWakeSocket()) timer = setInterval(poll, DEFAULT_VISIBLE_POLL_MS);
 };
 const stopPoll = () => {
   if (timer) clearInterval(timer);
@@ -48,7 +50,9 @@ const stopPoll = () => {
 export function setLive(open: boolean): void {
   liveSocketOpen = open;
   if (open) stopPoll();
-  else if (startedAndNotStopped && !document.hidden) {
+  else if (!startedAndNotStopped) return;
+  else if (pushedOverWakeSocket()) markStale();
+  else if (!document.hidden) {
     void poll();
     startPoll();
   }
@@ -56,6 +60,7 @@ export function setLive(open: boolean): void {
 
 export function startPolling(): () => void {
   const visibility = () => {
+    if (pushedOverWakeSocket()) return;
     if (document.hidden) stopPoll();
     else {
       poll();
