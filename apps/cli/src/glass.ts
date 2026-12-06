@@ -1,5 +1,5 @@
 import { trapAvailability, withProcessTable } from '@lobstah/core';
-import { questionParkNote } from '@lobstah/core';
+import { questionParkNote, REVIEWER_NOTES_MAX_CHARS } from '@lobstah/core';
 import { ChecklistError, readChecklist, setChecklistTick } from './checklists.js';
 import { requestHelmPass, resolveGrounds } from '@lobstah/core';
 import { readArchivedDecision, readDecision, readDecisionAnswer, readMirrorStatus, reconcilePermissionCards } from '@lobstah/core';
@@ -169,7 +169,7 @@ export const REQUEST_KIND_MAX_BYTES: ReadonlyMap<string, number> = new Map([
   ...['review-skip', 'review-seen', 'review-approve', 'review-approve-anyway', 'review-request-changes', 'review-comment'].map(k => [k, 1024] as [string, number]),
   ['review-decision-answer', 12 * 1024],
   ['review-new', 1024],
-  ['review-redraft', 1024],
+  ['review-redraft', 32 * 1024],
   ['review-draft', 1024],
   ['pr-ack', 256 * 1024],
   ['pr-merge', 1024],
@@ -1155,8 +1155,12 @@ export function serveGlass(
           case 'review-draft':
           case 'review-new':
           case 'review-redraft': {
-            const key = (body.payload as { key?: unknown } | undefined)?.key;
+            const { key, notes: reviewerNotes } = (body.payload ?? {}) as { key?: unknown; notes?: unknown };
             if (typeof key !== 'string' || !key.startsWith('review:') || key.length > 200) return reply(400, { ok: false, reason: 'A review key is required.' });
+            if (reviewerNotes !== undefined && (body.kind !== 'review-redraft' || typeof reviewerNotes !== 'string'))
+              return reply(400, { ok: false, reason: 'Notes go only with a redraft.' });
+            if (typeof reviewerNotes === 'string' && reviewerNotes.length > REVIEWER_NOTES_MAX_CHARS)
+              return reply(400, { ok: false, reason: `Keep notes under ${REVIEWER_NOTES_MAX_CHARS} characters.` });
             if (body.kind === 'review-seen') { const ok = markReviewSeen(key); return reply(ok ? 200 : 404, { ok }); }
             if (body.kind !== 'review-mute' && body.kind !== 'review-unmute') acknowledgeReview(key);
             const current = readReview(key);
@@ -1172,7 +1176,7 @@ export function serveGlass(
               : body.kind === 'review-mute' ? Promise.resolve(muteReview(key)).then((out) => typeof out === 'string' ? out : undefined)
               : body.kind === 'review-unmute' ? Promise.resolve(unmuteReview(key)).then((out) => typeof out === 'string' ? out : undefined)
               : body.kind === 'review-new' ? Promise.resolve().then(() => requestNewReview(key))
-              : ['review-dismiss', 'review-skip'].includes(body.kind) ? dismissReviewRound(key, 'glass') : body.kind === 'review-draft' ? draftReviewOnDemand(key) : redraftReviewRound(key);
+              : ['review-dismiss', 'review-skip'].includes(body.kind) ? dismissReviewRound(key, 'glass') : body.kind === 'review-draft' ? draftReviewOnDemand(key) : redraftReviewRound(key, typeof reviewerNotes === 'string' ? { reviewerNotes } : {});
             void act.then(
               (why) => (why ? reply(409, { ok: false, reason: why }) : reply(200, { ok: true, key })),
               (err: unknown) => {

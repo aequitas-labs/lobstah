@@ -1547,7 +1547,8 @@ a.lob.extlink::after {
   gap: 6px;
   margin-top: 16px;
 }
-.newtrap-form label {
+.newtrap-form label,
+.redraft-form label {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -3096,6 +3097,14 @@ a.lob {
 .rv-reason {
   margin-top: 6px;
   color: var(--dim);
+}
+.rv-notes {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .rv-actions {
   display: inline-flex;

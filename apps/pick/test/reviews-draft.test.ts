@@ -240,6 +240,43 @@ describe('starting a review job', () => {
     expect(pendingIds('chore')).toHaveLength(1);
   });
 
+  describe('a re-draft with reviewer notes', () => {
+    const PR_REVIEW_HOOKS = '\n\nFlag missing tests.\n\nCheck the migration order.';
+    function redraftBrief(reviewerNotes?: string): string {
+      config('work = "headless"', 'mode = "auto-draft"');
+      fs.appendFileSync(path.join(home, 'config.toml'), '\n[hooks.brief]\nprReview = "Flag missing tests."\n[repos.web.hooks.brief]\nprReview = "Check the migration order."\n');
+      request();
+      const failed = readReview(KEY)!;
+      latestRound(failed)!.state = 'failed';
+      writeReview(failed);
+      expect(typeof redraftReview(KEY, NOW, reviewerNotes)).toBe('object');
+      draftReviews('chris', () => {}, NOW);
+      return queuedDescriptor(round().dispatch!, 'chore')!.brief;
+    }
+
+    it('puts the notes after the repo prReview text and keeps them on the round', () => {
+      const brief = redraftBrief('  Focus on the retry loop.\nIgnore the docs.  ');
+      expect(brief.endsWith(`${PR_REVIEW_HOOKS}\n\nReviewer notes for this round:\nFocus on the retry loop.\nIgnore the docs.`)).toBe(true);
+      expect(round().reviewerNotes).toBe('Focus on the retry loop.\nIgnore the docs.');
+    });
+
+    it.each([undefined, '', '   '])('leaves the brief unchanged for notes %j', (reviewerNotes) => {
+      const brief = redraftBrief(reviewerNotes);
+      expect(brief.endsWith(PR_REVIEW_HOOKS)).toBe(true);
+      expect(brief).not.toContain('Reviewer notes');
+      expect(round().reviewerNotes).toBeUndefined();
+    });
+
+    it('drops the notes when the round is re-drafted again without them', () => {
+      redraftBrief('Focus on the retry loop.');
+      const drafting = readReview(KEY)!;
+      latestRound(drafting)!.state = 'failed';
+      writeReview(drafting);
+      expect(typeof redraftReview(KEY, NOW + 1)).toBe('object');
+      expect(round().reviewerNotes).toBeUndefined();
+    });
+  });
+
   it('defaults to fresh headless Codex jobs, never claims a trap, and queues several within the daily cap', () => {
     config('maxPerDay = 2');
     fs.appendFileSync(path.join(home, 'config.toml'), '\n[harness]\ndefault = "claude"\n[harness.codex]\nheadless_sandbox = "danger-full-access"\nheadless_model = "gpt-5.6-sol"\n');

@@ -571,7 +571,7 @@ export async function dismissReviewRound(key: string, by: string, opts: Opts = {
   return typeof out === 'string' ? out : undefined;
 }
 
-export async function redraftReviewRound(key: string, opts: Opts & { newRound?: boolean } = {}): Promise<string | undefined> {
+export async function redraftReviewRound(key: string, opts: Opts & { newRound?: boolean; reviewerNotes?: string } = {}): Promise<string | undefined> {
   if (opts.newRound) {
     const out = newReviewRound(key, opts.now);
     return typeof out === 'string' ? out : undefined;
@@ -580,6 +580,6 @@ export async function redraftReviewRound(key: string, opts: Opts & { newRound?: 
   const r = item && latestRound(item);
   if (r && !['drafted', 'stale', 'failed'].includes(r.state)) return `${key}: the newest round is ${r.state}; only a drafted, stale or failed round re-drafts`;
   if (r?.staged) fs.rmSync(path.join(reviewRoundDir(key, r.id)!, 'staged.json'), { force: true });
-  const out = redraftReview(key, opts.now);
+  const out = redraftReview(key, opts.now, opts.reviewerNotes);
   return typeof out === 'string' ? out : undefined;
 }

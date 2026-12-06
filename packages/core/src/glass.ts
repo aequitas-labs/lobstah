@@ -266,6 +266,7 @@ export interface GlassReview {
   summary?: string;
   comments?: import('./reviews.js').ReviewComment[];
   roundId?: string;
+  reviewerNotes?: string;
   decisions?: import('./reviews.js').ReviewDecision[];
   decisionAnswers?: import('./reviews.js').ReviewDecisionAnswers;
   threadHistory?: import('./review-threads.js').ReviewThreadResolution[];

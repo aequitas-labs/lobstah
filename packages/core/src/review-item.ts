@@ -1,3 +1,5 @@
+export const REVIEWER_NOTES_MAX_CHARS = 4000;
+
 export const REVIEW_ITEM_GLYPHS = ['github', 'source', 'pull-request', 'document'] as const;
 export type ReviewRequestItemGlyph = (typeof REVIEW_ITEM_GLYPHS)[number];
 
