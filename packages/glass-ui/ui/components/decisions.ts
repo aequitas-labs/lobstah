@@ -1,6 +1,6 @@
 import { WithdrawalNote } from './decision-withdrawal.js';
 import { DecisionRow } from './decision-row.js';
-import { ThreadNotes } from './helm.js';
+import { ThreadChip } from './helm.js';
 import { Composer } from './composer.js';
 import { DesktopStartAction } from './common.js';
 import { validDesktopStartLink } from '../../../core/src/desktop-start-link.js';
@@ -327,7 +327,7 @@ export function DecisionModal({
         </div>
       </div>
       <div class="dbody">
-        ${c.kind === 'decision' && c.thread && html`<${ThreadNotes} id=${c.thread} />`}
+        ${c.kind === 'decision' && c.thread && html`<${ThreadChip} id=${c.thread} />`}
         <div class="dtop">
           ${c.kind === 'question' && html`<span class=${'badge ' + (c.verb === 'blocked' ? 'bad' : 'warn')}>${c.verb}</span>`}
           <b class="dtitle">${titleOf(c)}</b>
