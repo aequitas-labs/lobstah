@@ -1,0 +1,44 @@
+{
+  "name": "matcha money",
+  "short_name": "matcha",
+  "description": "Develop your ritual for financial wellness. Use our AI-native tools to connect your accounts, automate your budgeting, and reach your goals together.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#f3f1e8",
+  "theme_color": "#f3f1e8",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshot-wide.png",
+      "sizes": "2546x1440",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "matcha money dashboard on desktop"
+    },
+    {
+      "src": "/screenshot-narrow.png",
+      "sizes": "1290x2796",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "matcha money dashboard on mobile"
+    }
+  ]
+}
