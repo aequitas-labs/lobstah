@@ -136,11 +136,11 @@ export function PasskeyPairing({ signedOut }: { signedOut: (status: 401 | 403) =
   const copy = COPY[step];
   const body =
     step === 'ready'
-      ? html`${!pairLink && html`<label>Mac <select aria-label="Mac" value=${boatName} onChange=${(event: Event) => setBoatName((event.currentTarget as HTMLSelectElement).value)}>${boats.map((boat) => html`<option value=${boat.name}>${boat.name}</option>`)}</select></label>`}<div class="auth-consent-actions"><${Button} disabled=${!boatName} variant="primary" size="lg" class="auth-consent-primary" onClick=${() => void start()}>${pairLink ? 'Make a passkey' : 'Request pairing'}<//></div>`
+      ? html`${!pairLink && html`<label class="auth-consent-access">Mac <select aria-label="Mac" value=${boatName} onChange=${(event: Event) => setBoatName((event.currentTarget as HTMLSelectElement).value)}>${boats.map((boat) => html`<option value=${boat.name}>${boat.name}</option>`)}</select></label>`}<div class="auth-consent-actions"><${Button} disabled=${!boatName} variant="primary" size="lg" class="auth-consent-primary" onClick=${() => void start()}>${pairLink ? 'Make a passkey' : 'Request pairing'}<//></div>`
       : step === 'failed' || step === 'refused'
         ? html`<div class="auth-consent-actions"><${Button} variant="primary" size="lg" class="auth-consent-primary" onClick=${() => void start()}>Try again<//></div>`
         : step === 'paired'
           ? html`<a class="auth-consent-link" href="/">Open the glass</a>`
           : null;
-  return html`<div class="auth-shell"><header class="auth-brand"><img src=${logo} width="64" height="64" alt="Lobstah lobster and star" /><b>lobstah spyglass</b></header><main class="auth-main auth-consent-main"><section class="auth-card auth-consent-card" aria-labelledby="auth-title" aria-busy=${waiting}><div class="auth-card-body"><h2 id="auth-title" ref=${heading} tabindex="-1" role=${waiting ? 'status' : undefined}>${copy.title}</h2>${copy.detail && html`<p id="auth-detail" class="auth-detail">${copy.detail}</p>`}${body}</div></section></main><footer class="auth-footer">Nobody stares at the water</footer></div>`;
+  return html`<div class="auth-shell"><header class="auth-brand"><img src=${logo} width="64" height="64" alt="Lobstah lobster and star" /><b>lobstah spyglass</b></header><main class="auth-main auth-consent-main"><section class="auth-card auth-consent-card auth-pairing" aria-labelledby="auth-title" aria-busy=${waiting}><div class="auth-card-body"><h2 id="auth-title" ref=${heading} tabindex="-1" role=${waiting ? 'status' : undefined}>${copy.title}</h2>${copy.detail && html`<p id="auth-detail" class="auth-detail">${copy.detail}</p>`}${body}</div></section></main><footer class="auth-footer">Nobody stares at the water</footer></div>`;
 }
