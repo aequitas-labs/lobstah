@@ -80,3 +80,45 @@ for (const source of ['local', 'hosted', 'mirror'] as const) {
     }
   }
 }
+
+it('puts a live trap session, Message the helm and the menu on one bar, each with a short label and its full name', async () => {
+  const fleet = acceptanceFleet();
+  const dispatch = fleet.dispatches.find(dispatch => dispatch.id.startsWith('cccccccc'))!;
+  Object.assign(dispatch, { verb: 'working', bucket: 'active', for: undefined, worker: undefined, prList: undefined, evidence: undefined });
+  const trap = { ...fleet.traps[0]!, live: true, liveLink: 'https://claude.ai/code/session_0123', boat: 'studio' };
+  dispatch.claimedBy = `wt:${trap.trapId}`;
+  fleet.dispatches = [dispatch];
+  fleet.traps = [trap];
+  fleet.prs = [];
+  fleet.viewer = { onMachine: false, windowFocus: false, machine: 'studio', device: 'phone' };
+  const page = await loadGlass(pages.hosted, fleet, { now: NOW, hash: '#dispatch/' + encodeURIComponent('work:' + dispatch.id) });
+  opened.push(page);
+  const controls = page.$$('.dispatch-actions button, .dispatch-actions a');
+  expect(controls.map(control => control.getAttribute('aria-label'))).toEqual(['Open this live session in Claude', 'Message the helm', 'More actions']);
+  expect(controls[0]!.getAttribute('href')).toBe(trap.liveLink);
+  expect(controls.slice(0, 2).map(control => [control.querySelector('.label-full')?.textContent, control.querySelector('.label-short')?.textContent])).toEqual([
+    ['Open live in Claude', 'Open'],
+    ['Message the helm', 'Message'],
+  ]);
+  (controls[2] as HTMLElement).click();
+  await page.settle();
+  expect(page.$$('.detail-bar [role="menuitem"]').map(control => control.textContent)).toEqual(['Cancel dispatch']);
+});
+
+it('names the local Open session control in full while it shows a short label', async () => {
+  const fleet = acceptanceFleet();
+  const dispatch = fleet.dispatches.find(dispatch => dispatch.id.startsWith('cccccccc'))!;
+  Object.assign(dispatch, { verb: 'working', bucket: 'active', for: undefined, claimedBy: undefined, prList: undefined, evidence: undefined });
+  dispatch.worker = { harness: 'codex', model: null, config: { effort: null, permissionMode: null } };
+  fleet.dispatches = [dispatch];
+  fleet.traps = [];
+  fleet.prs = [];
+  fleet.viewer = { onMachine: true, windowFocus: false, machine: 'studio', device: 'desktop' };
+  const page = await loadGlass(pages.local, fleet, { now: NOW, hash: '#dispatch/' + encodeURIComponent('work:' + dispatch.id) });
+  opened.push(page);
+  const controls = page.$$('.dispatch-actions button, .dispatch-actions a');
+  expect(controls.map(control => [control.getAttribute('aria-label'), control.querySelector('.label-short')?.textContent])).toEqual([
+    ['Open session', 'Session'],
+    ['Message the helm', 'Message'],
+  ]);
+});

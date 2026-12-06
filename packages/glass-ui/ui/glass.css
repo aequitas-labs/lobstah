@@ -3758,6 +3758,9 @@ footer .glass-brand {
   justify-content: flex-end;
   gap: 6px;
 }
+.dispatch-actions .label-short {
+  display: none;
+}
 .detail-bar .cmenulist {
   top: calc(100% + 4px);
   right: 0;
@@ -3903,6 +3906,15 @@ footer .glass-brand {
   }
   .detail-bar {
     padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  }
+  .dispatch-actions {
+    flex-wrap: nowrap;
+  }
+  .dispatch-actions .label-full {
+    display: none;
+  }
+  .dispatch-actions .label-short {
+    display: inline;
   }
   .detail-back,
   .detail-identity {
