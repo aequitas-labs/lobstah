@@ -57,6 +57,7 @@ export function glassReviews(tools: Readonly<Record<string, string>> = {}): Glas
       ...(r.refresh || staleDraft ? { updating: true } : {}),
       reReview: r.reReview, autoReapproved: r.autoReapprovals?.at(-1)?.headSha === item.pr.headSha,
       roundId: r.id, decisions: r.decisions, decisionAnswers: r.decisionAnswers,
+      ...(r.reviewerNotes ? { reviewerNotes: r.reviewerNotes } : {}),
       verdict: r.verdict, blocking: r.blocking, needsYou: r.needsYou, seenAt: r.seenAt, acknowledgedAt: r.acknowledgedAt, notification: r.notification,
       ...(draft && !('error' in draft) ? { summary: draft.body, comments: draft.comments, decisions: draft.decisions } : {}),
       ...(threadHistory.length ? { threadHistory } : {}),

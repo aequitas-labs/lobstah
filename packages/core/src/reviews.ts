@@ -216,6 +216,7 @@ export interface ReviewRound {
   autoPostRequestChanges?: ReviewAutoPost;
   onDemand?: boolean;
   byHand?: boolean;
+  reviewerNotes?: string;
   verdict?: ReviewVerdict;
   blocking?: BlockingFinding[];
   decisions?: ReviewDecision[];
@@ -676,15 +677,20 @@ export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identi
   ].join('\n');
 }
 
-export function redraftReview(key: string, now = Date.now()): ReviewItem | string {
+export function withReviewerNotes(brief: string, round: Pick<ReviewRound, 'reviewerNotes'>): string {
+  return round.reviewerNotes ? `${brief}\n\nReviewer notes for this round:\n${round.reviewerNotes}` : brief;
+}
+
+export function redraftReview(key: string, now = Date.now(), reviewerNotes?: string): ReviewItem | string {
   const item = readReview(key);
   const r = item && latestRound(item);
   if (!item || !r) return `no review item ${key}`;
   if (!['drafted', 'stale', 'failed'].includes(r.state)) return `${key}: the newest round is ${r.state}; only a drafted, stale or failed round re-drafts`;
-  const { dispatch: _d, dispatchedAt: _a, draftedAt: _t, reason: _r, staged: _s, verdict: _v, blocking: _b, notification: _n, needsYou: _y, seenAt: _seen, acknowledgedAt: _ack, ...rest } = r;
+  const { dispatch: _d, dispatchedAt: _a, draftedAt: _t, reason: _r, staged: _s, verdict: _v, blocking: _b, notification: _n, needsYou: _y, seenAt: _seen, acknowledgedAt: _ack, reviewerNotes: _previousNotes, ...rest } = r;
   const memory = reviewMemory(item, r);
+  const notes = reviewerNotes?.trim();
   delete rest.openThreads;
-  item.rounds[item.rounds.length - 1] = { ...rest, ...(_s ? { pendingReview: _s } : {}), ...(memory ? { previousReviews: [...(r.previousReviews ?? []), memory] } : {}), ...(_a && !rest.draftStarts ? { draftStarts: [_a] } : {}), state: 'requested', headSha: item.pr.headSha, baseSha: item.pr.baseSha, diffId: item.pr.diffId, byHand: true };
+  item.rounds[item.rounds.length - 1] = { ...rest, ...(_s ? { pendingReview: _s } : {}), ...(memory ? { previousReviews: [...(r.previousReviews ?? []), memory] } : {}), ...(_a && !rest.draftStarts ? { draftStarts: [_a] } : {}), ...(notes ? { reviewerNotes: notes } : {}), state: 'requested', headSha: item.pr.headSha, baseSha: item.pr.baseSha, diffId: item.pr.diffId, byHand: true };
   return writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 }
 
