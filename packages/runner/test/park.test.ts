@@ -99,6 +99,40 @@ function deps(adapter: Adapter, reaps: { n: number }): Partial<RunnerDeps> {
 }
 
 describe('a paused headless dispatch parks without a harness', () => {
+  it('keeps a review pending after its harness exits and resumes the original dispatch on feedback', async () => {
+    enqueue({ id: 'review', repo: 'r', brief: 'Write the plan' });
+    claimNext('work');
+    const dir = path.join(laneDirs('work').active, 'review');
+    const adapter: Adapter = {
+      name: 'claude',
+      start: async s => ({
+        events: (async function* (): AsyncGenerator<NormalizedEvent> {
+          yield { at: at(), type: 'session', data: { sessionId: 'sess' } };
+          const file = path.join(s.cwd, '.ume', 'next.json');
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, JSON.stringify({ park: { artifacts: ['plan'], session: 'sess' } }));
+          yield { at: at(), type: 'turn-end', data: { subtype: 'success' } };
+          fs.writeFileSync(file, JSON.stringify({ park: null }));
+        })(),
+        done: Promise.resolve({ sessionId: 'sess' }),
+        send: () => {}, end: () => {}, kill: () => {},
+      }),
+    };
+    await main(dir, 'work', deps(adapter, { n: 0 }));
+    expect(readStatusLog('review', 'work').at(-1)).toMatchObject({ verb: 'paused', waitingOn: 'review' });
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(isParked('review', 'work')).toBe(true);
+    sendMessage('review', 'work', 'Review received');
+    process.env.LOBSTAH_RESUME = 'sess';
+    process.env.LOBSTAH_WAKE = 'review feedback arrived';
+    const resumed = harness(id => appendStatus(id, 'work', 'done', 'Review addressed'));
+    await main(dir, 'work', deps(resumed.adapter, { n: 0 }));
+    expect(resumed.calls.starts[0]?.resumeSession).toBe('sess');
+    expect(resumed.calls.starts[0]?.prompt).toContain('Review received');
+    expect(readStatusLog('review', 'work').at(-1)?.verb).toBe('done');
+    expect(fs.existsSync(path.join(laneDirs('work').done, 'review'))).toBe(true);
+  });
+
   it('parks an unanswered question without failing, frees its slot, and resumes its session with a late answer', async () => {
     fs.appendFileSync(path.join(home, 'config.toml'), 'questionWaitSecs = 0\n');
     enqueue({ id: 'question', repo: 'r', brief: 'Do the thing' });

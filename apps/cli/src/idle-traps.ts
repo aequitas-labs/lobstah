@@ -1,5 +1,5 @@
 import {
-  endHarnessProcess, hasOpenCatch, listTraps, pendingIds, queuedDescriptor,
+  endHarnessProcess, hasLiveReviewWait, hasOpenCatch, listTraps, pendingIds, queuedDescriptor,
   releaseCatch, stowIdleTrap, trapAvailability, trapLabel, unhandledTrapMessages,
   type Config, type TrapRegistration,
 } from '@lobstah/core';
@@ -7,6 +7,7 @@ import { stopCodexThread } from './codex-server.js';
 
 export function idleTrapDue(trap: TrapRegistration, minutes: number, now = Date.now()): boolean {
   if (!minutes || !trap.idleSince || hasOpenCatch(trap) || trap.hostedCatch || unhandledTrapMessages(trap.trapId).length) return false;
+  if (hasLiveReviewWait(trap.sessionId, trap.cwd)) return false;
   const since = Date.parse(trap.idleSince);
   if (!Number.isFinite(since) || now - since < minutes * 60_000 || trapAvailability(trap, now).state === 'busy') return false;
   return !(['chore', 'work'] as const).some(lane => pendingIds(lane).some(id => {

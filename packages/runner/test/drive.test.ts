@@ -10,6 +10,9 @@ import {
   eventsPath,
   joinHeavyLine,
   laneDirs,
+  mergeEvidence,
+  claimTurnEnd,
+  readTurnOwner,
   lastEventAt,
   readStatusLog,
   releaseHeavyTicket,
@@ -26,11 +29,13 @@ let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-runner-test-'));
   process.env.LOBSTAH_HOME = home;
+  process.env.AGENT_TURN_HOME = path.join(home, 'agent-turn');
   ensureLayout();
 });
 afterEach(() => {
   removeTempDir(home);
   delete process.env.LOBSTAH_HOME;
+  delete process.env.AGENT_TURN_HOME;
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -264,6 +269,40 @@ describe("drive — only the worker's report finishes a dispatch", () => {
     await drive(f.run, { id: 'q4', lane: 'work', pollMs: 10, backgroundWaitMs: 50 });
     expect(f.sent).toEqual([unreportedNudge('q4')]);
     expect(verbs('q4').at(-1)).toBe('failed');
+  });
+
+  it('holds a registered review wait past the background timeout without asking for a result', async () => {
+    claimed('review');
+    mergeEvidence('review', 'work', { sessionId: 'review-session' });
+    claimTurnEnd('review-session', home);
+    const file = path.join(readTurnOwner('review-session')!.waits, 'review.json');
+    fs.writeFileSync(file, JSON.stringify({ from: 'review-tool', wait: 'review-tool await', read: 'review-tool feedback' }));
+    const f = fakeRun([() => {}, () => appendStatus('review', 'work', 'done', 'Review addressed')]);
+    const driving = drive(f.run, { id: 'review', lane: 'work', pollMs: 10, backgroundWaitMs: 30 });
+    await sleep(100);
+    expect(f.sent).toEqual([]);
+    expect(verbs('review')).toEqual(['working']);
+    fs.rmSync(file);
+    f.wake();
+    expect(await driving).toMatchObject({ final: true, cancelled: false });
+  });
+
+  it('keeps a review resumable when the harness exits and its session-end hook clears the ume park', async () => {
+    claimed('stowed-review');
+    mergeEvidence('stowed-review', 'work', { sessionId: 'review-session' });
+    fs.mkdirSync(path.join(home, '.ume'));
+    const file = path.join(home, '.ume', 'next.json');
+    fs.writeFileSync(file, JSON.stringify({ park: { artifacts: ['plan'], session: 'review-session' } }));
+    const f = fakeRun([api => api.bg(1)]);
+    const driving = drive(f.run, { id: 'stowed-review', lane: 'work', cwd: home, pollMs: 10 });
+    await sleep(30);
+    fs.writeFileSync(file, JSON.stringify({ park: null }));
+    f.bg(0);
+    f.wake();
+    f.run.end();
+    expect(await driving).toMatchObject({ parked: true, final: false, cancelled: false });
+    expect(f.sent).toEqual([]);
+    expect(readStatusLog('stowed-review', 'work').at(-1)).toMatchObject({ verb: 'paused', waitingOn: 'review' });
   });
 
   it('settled work that does not wake the worker gets a short grace, not the whole window', async () => {
