@@ -5,6 +5,7 @@ import { passkeysWorkHere, registerRunPasskey, runPasskeyUrl } from '../actions.
 import type { GlassState } from '../store.js';
 import { Button } from './button.js';
 import { TAB_ICON } from './icons.js';
+import { PairPhone } from './phone-pairing.js';
 
 export function trapCountText(traps: { used: number; limit?: number; idle?: number; held?: string[] }): string {
   const used =
@@ -36,7 +37,7 @@ export function RunPasskeySettings({
     const phones = passkeys?.hosted ?? 0;
     return html`<section class="runpasskeys"><h2>Run cards</h2>
       <div class=${phones ? 'ok' : 'dim'}>${phones ? `${phones} phone passkey${phones === 1 ? '' : 's'} paired. Run asks for one, then covers 15 minutes on that page.` : 'No phone passkey yet.'}</div>
-      <div class="dim">To pair this phone, run <code>lobstah run passkey add --hosted</code> on the Mac.</div>
+      <div class="runfoot"><${Button} href="/passkey">Request pairing<//></div>
     </section>`;
   }
   const count = passkeys?.count ?? 0;
@@ -49,6 +50,7 @@ export function RunPasskeySettings({
     }
     ${passkey?.done && html`<div class="ok">${passkey.done}</div>`}
     ${passkey?.error && html`<div class="bad">${passkey.error}</div>`}
+    <${PairPhone} />
   </section>`;
 }
 

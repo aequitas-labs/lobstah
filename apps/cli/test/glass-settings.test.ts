@@ -355,10 +355,30 @@ describe('the Settings tab', () => {
   it('is read-only: no control can change a setting', async () => {
     const g = await open(page);
     try {
-      expect(g.$$('#settings input, #settings select, #settings textarea, #settings button, #settings form')).toEqual([]);
+      expect(g.$$('#settings .cfg input, #settings .cfg select, #settings .cfg textarea, #settings .cfg button, #settings .cfg form')).toEqual([]);
     } finally {
       await g.close();
     }
+  });
+
+  it('shows the phone pairing link and QR code after the local password request succeeds', async () => {
+    const link = 'https://glass.test/passkey?boat=studio&pair=example';
+    const qr = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+    const fleet = { ...emptyFleet(), focusToken: 'local-token' };
+    const g = await loadGlass(GLASS_PAGE, fleet, { now: NOW, hash: '#settings', settings: page,
+      post: (_url, request) => {
+        expect(JSON.parse(request.body)).toEqual({ kind: 'run-pair-start', payload: {} });
+        expect(request.headers['x-lobstah-token']).toBe('local-token');
+        return { status: 201, body: { ok: true, link, qr, expiresAt: NOW + 300000 } };
+      } });
+    try {
+      const button = g.$$('#settings button').find((button) => button.textContent === 'Pair a phone') as HTMLButtonElement;
+      button.click();
+      await g.settle();
+      expect(g.$('#settings img[alt="Phone pairing QR code"]')?.getAttribute('src')).toBe(qr);
+      expect(g.$('#settings a[href^="https://glass.test/passkey"]')?.getAttribute('href')).toBe(link);
+      expect(g.$('#settings')?.textContent).toContain('Scan with your phone');
+    } finally { await g.close(); }
   });
 
   it('says when the settings could not be read', async () => {

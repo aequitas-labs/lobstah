@@ -846,6 +846,7 @@ export function serveGlass(
     runWindows?: RunWindows;
     hostedPasskeysFile?: string;
     pairingFile?: string;
+    phonePairing?: Omit<import('./run-pairing.js').HostedPairingOptions, 'file' | 'phone'>;
     confirmPasskeyRegistration?: () => Promise<string | undefined>;
     passkeysFile?: string;
     runs?: RunRegistry;
@@ -1246,6 +1247,8 @@ export function serveGlass(
           case 'run-dismiss':
           case 'run-line':
           case 'run-pair-challenge':
+          case 'run-pair-start':
+          case 'run-pair-request':
           case 'run-pair-register': {
             if (!isRunRequestKind(body.kind)) return reply(400, { ok: false, reason: 'Unknown run request.' });
             void handleRunRequest(body.kind, body.payload, {
@@ -1257,6 +1260,7 @@ export function serveGlass(
               ...(options.passkeysFile ? { passkeysFile: options.passkeysFile } : {}),
               ...(options.hostedPasskeysFile ? { hostedPasskeysFile: options.hostedPasskeysFile } : {}),
               ...(options.pairingFile ? { pairingFile: options.pairingFile } : {}),
+              ...(options.phonePairing ? { phonePairing: options.phonePairing } : {}),
               runs,
               maxBytes: attachmentLimit(),
             }).then(

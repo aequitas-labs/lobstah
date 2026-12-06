@@ -278,6 +278,24 @@ describe('relayed calls', () => {
     expect(wharf.answers.get('big')).toMatchObject({ status: 200, over: 'http' });
   });
 
+  it('keeps relaying reads while a phone pairing waits for the Mac password', async () => {
+    const wharf = new FakeWharf();
+    let finish!: (answer: Awaited<ReturnType<LocalGlass['request']>>) => void;
+    const glass: LocalGlass = {
+      get: async () => ({ status: 200, contentType: 'application/json', body: Buffer.from('{"focusToken":"local-token"}') }),
+      request: async () => new Promise((resolve) => { finish = resolve; }),
+    };
+    const m = mirror(wharf, glass);
+    await m.onWatch(true);
+    const waiting = m.onCall(call('pair', { write: { kind: 'run-pair-request', payload: {} } }));
+    await m.onCall(call('during-pair', { read: '/data/settings' }));
+    expect(wharf.answers.get('during-pair')?.status).toBe(200);
+    expect(wharf.answers.has('pair')).toBe(false);
+    finish({ status: 403, contentType: 'application/json', body: Buffer.from('{"ok":false}') });
+    await waiting;
+    expect(wharf.answers.get('pair')?.status).toBe(403);
+  });
+
   it('refuses a call outside the allowlist without calling the local glass', async () => {
     const wharf = new FakeWharf();
     const glass = recordingGlass();

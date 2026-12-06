@@ -63,7 +63,7 @@ export function Boats({
       state=${boatState(b, mirror)}
       context=${html`<dl class="boat-details"><dt>Permissions</dt><dd class="boat-permissions">${access}</dd><dt>${mirror ? 'Last mirror' : 'Last check-in'}</dt><dd>${age}</dd></dl>`}
       contextTitle=${`${access} · last check-in ${when(b.lastCheckIn)}`}
-      actions=${revoke}
+      actions=${!b.revoked ? [mirror && html`<${Button} href=${`/passkey?boat=${encodeURIComponent(b.name)}`}>Request pairing<//>`, revoke] : undefined}
       quiet=${!!b.revoked}
       more=${[
         html`<div>${b.repos.join('') ? LinkedText(b.repos.join(' · ')) : 'no repos checked in'}</div>`,

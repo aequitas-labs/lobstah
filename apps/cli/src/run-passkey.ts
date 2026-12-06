@@ -253,7 +253,7 @@ export function verifyExistingPasskey(res: AssertionResponse, challenges: RunCha
 
 export const PASSKEY_DIALOG_PROMPT = 'lobstah glass wants to register a passkey that confirms run cards. Allow it only if you just pressed Register in the glass.';
 export const HOSTED_PASSKEY_DIALOG_PROMPT =
-  'lobstah wants to let a phone confirm run cards on this Mac from the hosted glass. Allow it only if you just ran lobstah run passkey add --hosted.';
+  'lobstah wants to pair a phone that can run cards on this Mac. Allow it only if you just chose Pair a phone or Request pairing in the glass, or ran lobstah run passkey add --hosted.';
 
 export type ExitOf = (command: string, args: string[]) => Promise<number>;
 

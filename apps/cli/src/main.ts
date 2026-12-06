@@ -1069,19 +1069,10 @@ async function mainCli(): Promise<void> {
   switch (cmd) {
     case 'run': {
       if (pos[0] !== 'passkey' || pos[1] !== 'add' || !has('--hosted')) throw new UsageError(usageFor('run')!);
-      const { readMirrorStatus, wharfFor } = await import('@lobstah/core');
-      const { mirrorScope } = await import('./wharf-mirror.js');
-      const { issuePairing, pairingBoatName } = await import('./run-pairing.js');
-      const status = readMirrorStatus();
-      const boat = await pairingBoatName(status, (wharf) => wharfFor(mirrorScope(loadConfig(), wharf)).request('_boat'));
-      if (!status?.glass || !boat) throw new Error("This Mac doesn't mirror to a hosted glass yet. Run lobstah wharf login --mirror, then try again.");
-      const { HOSTED_PASSKEY_DIALOG_PROMPT, macPasswordGate } = await import('./run-passkey.js');
-      const refused = await macPasswordGate(undefined, undefined, HOSTED_PASSKEY_DIALOG_PROMPT)();
-      if (refused) throw new Error(refused);
-      const code = issuePairing(status.glass);
-      const link = `${status.glass}/passkey?boat=${encodeURIComponent(boat)}&pair=${code}`;
+      const { createHostedPairing } = await import('./run-pairing.js');
+      const { link } = await createHostedPairing();
       const { canOpenBrowser, openBrowser } = await import('./wharf-login.js');
-      console.log(`Open this on your phone to pair its passkey with ${boat}. It works once, for 5 minutes:\n${link}`);
+      console.log(`Open this on your phone to pair its passkey with this Mac. It works once, for 5 minutes:\n${link}`);
       if (canOpenBrowser()) openBrowser(link);
       return;
     }
