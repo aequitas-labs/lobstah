@@ -3760,6 +3760,31 @@ footer .glass-brand {
 .detail-open {
   margin-left: auto;
 }
+.dispatch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.dispatch-actions .label-short {
+  display: none;
+}
+.detail-bar .cmenulist {
+  top: calc(100% + 4px);
+  right: 0;
+  bottom: auto;
+  left: auto;
+  width: max(100%, 160px);
+}
+.detail-bar .cmenuitem {
+  justify-content: flex-start;
+  padding: 8px 10px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .detail-scroll {
   min-height: 0;
   padding: 20px 24px 24px;
@@ -3890,6 +3915,15 @@ footer .glass-brand {
   }
   .detail-bar {
     padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  }
+  .dispatch-actions {
+    flex-wrap: nowrap;
+  }
+  .dispatch-actions .label-full {
+    display: none;
+  }
+  .dispatch-actions .label-short {
+    display: inline;
   }
   .detail-back,
   .detail-identity {

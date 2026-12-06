@@ -5,6 +5,7 @@ import { dispatchReport, type DispatchDetail, trapView } from '../../src/glass-d
 import { cancelJob, copyText, openLightbox } from '../actions.js';
 import { can, capabilities, fileUrl } from '../backend.js';
 import { html } from '../html.js';
+import type { Children } from '../html.js';
 import { Button } from './button.js';
 import { CardLink, SplitButton } from './card.js';
 import {
@@ -19,6 +20,7 @@ import {
   viewerHasTerminal,
   reviewLink,
 } from './common.js';
+import type { TrapRoute } from './common.js';
 import { DetailFrame } from './detail-frame.js';
 import { Ago, MetaLine, WorkerLine, ViewMessages } from './detail-parts.js';
 import { Dialog } from './dialog.js';
@@ -27,6 +29,12 @@ import { MarkdownElements } from './markdown.js';
 import { prCard, prShapedCard, StatusChip } from './prs.js';
 import { reportCard } from './reports.js';
 import { isIconVerb, VerbIcon, VERB_TONE } from './run-status.js';
+
+const ROUTE_SHORT_LABEL: Record<TrapRoute['kind'], string> = { raise: 'Raise', live: 'Open', link: 'Open' };
+
+function CompactLabel({ full, short }: { full: string; short: string }): Children {
+  return html`<span class="label-full">${full}</span><span class="label-short">${short}</span>`;
+}
 
 export function DispatchView({
   snapshot,
@@ -48,15 +56,15 @@ export function DispatchView({
   const attach = trap?.attachCommand ?? `lobstah attach ${x.id}`;
   const copy = (text: string) => async () => ((await copyText(text)) ? undefined : 'Could not copy. Use the command in Details.');
   const open = route
-    ? route.control(route.name)
+    ? route.control(CompactLabel({ full: route.name, short: ROUTE_SHORT_LABEL[route.kind] }))
     : capabilities().daemon && viewerHasTerminal()
-      ? html`<${Button} action=${copy(attach)} done="Attach command copied">Open session<//>`
+      ? html`<${Button} label="Open session" action=${copy(attach)} done="Attach command copied">${CompactLabel({ full: 'Open session', short: 'Session' })}<//>`
       : null;
-  const sessionControl =
+  const cancelControl =
     can('cancel') && x.bucket !== 'done'
-      ? html`<${SplitButton} main=${open} more=${[{ label: 'Cancel dispatch…', onClick: () => setConfirming(true) }]} />`
-      : open;
-  const top = html`<div>${sessionControl}${can('thread-message') && html`<${Button} onClick=${() => openMessage(x.id)}>Message the helm<//>`}</div>`;
+      ? html`<${SplitButton} more=${[{ label: 'Cancel dispatch', onClick: () => setConfirming(true) }]} />`
+      : null;
+  const top = html`<div class="dispatch-actions">${open}${can('thread-message') && html`<${Button} label="Message the helm" onClick=${() => openMessage(x.id)}>${CompactLabel({ full: 'Message the helm', short: 'Message' })}<//>`}${cancelControl}</div>`;
   const urls = new Set(
     [x.evidence?.prUrl, ...(x.evidence?.prUrls ?? []), x.evidence?.pr?.url, ...(x.prList ?? []).map((pr) => pr.url)].filter(Boolean),
   );

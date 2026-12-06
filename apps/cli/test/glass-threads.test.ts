@@ -139,7 +139,7 @@ it('uses the shared message sheet with dispatch context', async () => {
   const d = everyAttentionFleet(); d.focusToken = 'tok';
   const id = d.dispatches[0]!.id;
   const g = await page(d, { hash: '#dispatch/' + id, post: () => ({ status: 503, body: { ok: false, reason: 'Retry' } }) });
-  const control = g.$$('button').find(el => el.textContent === 'Message the helm') as HTMLElement;
+  const control = g.$('button[aria-label="Message the helm"]') as HTMLElement;
   expect(control).toBeDefined(); control.click(); await g.settle();
   expect(g.$('[role="dialog"] p.dim')?.textContent).toMatch(/^About Brief for /);
   await type(g, 'Consider this change'); await click(g, '.dsend');
@@ -356,7 +356,7 @@ it('opens Message the helm on a dispatch page with the cursor in the message, ov
   const d = everyAttentionFleet(); d.focusToken = 'tok'; d.threads = [];
   const id = d.dispatches[0]!.id;
   const g = await page(d, { hash: '#dispatch/' + id });
-  (g.$$('button').find((el) => el.textContent === 'Message the helm') as HTMLElement).click();
+  (g.$('button[aria-label="Message the helm"]') as HTMLElement).click();
   await g.settle(); await new Promise((r) => setTimeout(r, 5)); await g.settle();
   expect(g.$('.dialog-scrim .message-dialog')).not.toBeNull();
   expect(g.window.document.activeElement).toBe(g.$('.message-dialog textarea[aria-label="Your message"]'));
@@ -368,7 +368,7 @@ it("opens the dispatch's unresolved thread instead of a new message, ready to ty
   const id = d.dispatches[0]!.id;
   d.threads = [{ ...summary(), about: id, title: d.dispatches[0]!.title, cards: [] }];
   const g = await page(d, { hash: '#dispatch/' + id });
-  (g.$$('button').find((el) => el.textContent === 'Message the helm') as HTMLElement).click();
+  (g.$('button[aria-label="Message the helm"]') as HTMLElement).click();
   await g.settle(); await new Promise((r) => setTimeout(r, 5)); await g.settle();
   expect(g.window.location.hash).toBe(`#thread/${ID}`);
   expect(g.$('.message-dialog')).toBeNull();

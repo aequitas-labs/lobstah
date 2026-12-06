@@ -341,10 +341,11 @@ it('confirms cancellation from the dispatch menu and sends no bearer or helm tak
   await g.click('#dispatches tr', 'job');
   expect(g.doc.querySelector('.jobmsg')).toBeNull();
   await g.click('#modalbox button[aria-label="More actions"]');
-  await g.click('#modalbox button', 'Cancel dispatch…');
+  await g.click('#modalbox [role="menuitem"]', 'Cancel dispatch');
   expect(g.writes).toHaveLength(0);
+  expect(g.doc.querySelector('#modalbox [role="menu"]')).toBeNull();
   expect(g.text('#modalbox')).toContain('Cancel this dispatch? Its worker stops.');
-  await g.click('#modalbox button', 'Cancel dispatch');
+  await g.click('#modalbox .dialog-actions button', 'Cancel dispatch');
   expect(g.writes[0]).toMatchObject({ path: '/api/glass/dispatches/job/cancel', body: {} });
   for (const write of g.writes) {
     expect(write.headers['Idempotency-Key']).toBeTruthy();
