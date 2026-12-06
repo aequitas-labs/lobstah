@@ -452,7 +452,7 @@ describe('the daemon pass', () => {
     expect(failingNotices().map((n) => n.refId)).toEqual(['plan']);
     expect(failingNotices()[0]?.text).toContain('trap amber-gull');
     expect(failingNotices()[0]?.text).toContain('Last error: ume: wait failed on https://app.ume.so: D1 read limit.');
-    expect(failingNotices()[0]?.text).toContain("`ume await a1 --since '30' --turn-line`");
+    expect(failingNotices()[0]?.text).toContain(`\`${turnWaitCommand(UME.wait, UME.cursor)}\``);
     const failing = readTurnWaitRecords()[0]!;
     expect(trapRows().find((row) => row.trap === `wt:${t.trapId}`)?.listening).toContain(`ume review wait failing since ${failing.failingSince}: ume: wait failed on https://app.ume.so: D1 read limit`);
     await runOnce();
