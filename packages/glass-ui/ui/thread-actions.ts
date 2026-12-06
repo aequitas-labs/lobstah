@@ -1,7 +1,7 @@
 import type { ThreadView } from '@lobstah/core';
 import { backend } from './backend.js';
 import { getState, setState } from './store.js';
-import type { PendingMessage } from './store.js';
+import type { DecisionDraft, PendingMessage } from './store.js';
 import { receive, setDraft, toastTitle } from './actions.js';
 import { newSubmissionId, submissionFingerprint, submit, takesSubmissions } from './submissions.js';
 import { showToast } from './components/toast.js';
@@ -61,34 +61,17 @@ export async function sendMessage(key: string, target: { id?: string; grounds?: 
   if (takesSubmissions()) {
     const fingerprint = submissionFingerprint({ target, text: draft.text, files: draft.files.map((f) => f.name) });
     const submission = draft.submission && draft.submissionFor === fingerprint ? draft.submission : newSubmissionId();
-    const message: PendingMessage = {
-      submission,
-      thread: target.id ?? submission,
-      kind: target.id ? 'thread-post' : 'thread-start',
-      target,
-      draftKey: key,
-      text: draft.text,
-      files: draft.files,
-      at: new Date().toISOString(),
-      state: 'sending',
-    };
-    setState({ pendingMessages: [...(getState().pendingMessages ?? []), message] });
-    setDraft(key, { text: '', files: [], sending: false, error: undefined, submission: undefined, submissionFor: undefined });
-    if (!target.id) {
-      if (history.state?.glassOverlay) {
-        const { glassOverlay: _overlay, ...rest } = history.state;
-        history.replaceState(rest, '', location.href);
-      }
-      closeMessage();
-      openThread(message.thread);
-    }
-    void deliverMessage(message, state.snapshot.focusToken);
+    void deliverMessage(holdMessage(key, draft, target, submission), state.snapshot.focusToken);
+    return undefined;
+  }
+  if (!target.id) {
+    void startThread(holdMessage(key, draft, target, newSubmissionId()), state.snapshot.focusToken);
     return undefined;
   }
   setDraft(key, { sending: true, error: undefined });
   try {
     const response = await backend().request<{ ok?: boolean; reason?: string; item?: ThreadView }>(
-      target.id ? 'thread-post' : 'thread-start',
+      'thread-post',
       {
         ...target,
         text: draft.text,
@@ -98,12 +81,6 @@ export async function sendMessage(key: string, target: { id?: string; grounds?: 
     );
     if (!response.ok || !response.body.ok || !response.body.item) return fail(response.body.reason ?? 'The message could not be sent');
     setDraft(key, { text: '', files: [], sending: false, error: undefined });
-    if (history.state?.glassOverlay) {
-      const { glassOverlay: _overlay, ...rest } = history.state;
-      history.replaceState(rest, '', location.href);
-    }
-    closeMessage();
-    openThread(response.body.item.id);
     try {
       receive(await backend().snapshot());
     } catch {}
@@ -112,6 +89,55 @@ export async function sendMessage(key: string, target: { id?: string; grounds?: 
     return fail('The message could not be sent');
   }
 }
+function holdMessage(key: string, draft: DecisionDraft, target: PendingMessage['target'], submission: string): PendingMessage {
+  const message: PendingMessage = {
+    submission,
+    thread: target.id ?? submission,
+    kind: target.id ? 'thread-post' : 'thread-start',
+    target,
+    draftKey: key,
+    text: draft.text,
+    files: draft.files,
+    at: new Date().toISOString(),
+    state: 'sending',
+  };
+  setState({ pendingMessages: [...(getState().pendingMessages ?? []), message] });
+  setDraft(key, { text: '', files: [], sending: false, error: undefined, submission: undefined, submissionFor: undefined });
+  if (!target.id) {
+    if (history.state?.glassOverlay) {
+      const { glassOverlay: _overlay, ...rest } = history.state;
+      history.replaceState(rest, '', location.href);
+    }
+    closeMessage();
+    openThread(message.thread);
+    routeThread(message.thread);
+  }
+  return message;
+}
+
+async function startThread(message: PendingMessage, token: string): Promise<void> {
+  const payload = { ...message.target, text: message.text, files: message.files.map(({ name, data }) => ({ name, data })) };
+  let started: ThreadView | undefined;
+  let reason: string | undefined;
+  try {
+    const response = await backend().request<{ ok?: boolean; reason?: string; item?: ThreadView }>('thread-start', payload, token);
+    started = response.ok && response.body.ok ? response.body.item : undefined;
+    reason = response.body.reason;
+  } catch {}
+  if (!started) return unsent(message, reason ?? MESSAGE_UNSENT, false);
+  setState({
+    pendingMessages: (getState().pendingMessages ?? []).filter((m) => m.submission !== message.submission),
+    startedThreads: { ...getState().startedThreads, [started.id]: started },
+  });
+  if (getState().threadSheet === message.thread) {
+    history.replaceState(history.state, '', `#thread/${encodeURIComponent(started.id)}`);
+    routeThread(started.id);
+  }
+  try {
+    receive(await backend().snapshot());
+  } catch {}
+}
+
 export const MESSAGE_UNSENT = "Your message didn't go through. Try again.";
 
 export function messageUnsentToast(title: string | undefined): string {

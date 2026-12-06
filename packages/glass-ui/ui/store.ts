@@ -26,6 +26,7 @@ export interface GlassState {
   reportSheet?: string | null;
   threadSheet?: string | null;
   pendingMessages?: PendingMessage[];
+  startedThreads?: Record<string, import('@lobstah/core').ThreadView>;
   prefs: GlassPrefs;
   modal: ModalRef | null;
   detail: DispatchDetail | null;
