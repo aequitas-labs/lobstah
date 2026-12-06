@@ -15,6 +15,7 @@ import type { GlassRead, GlassVerdict, GlassWrite } from '../answers.js';
 import { decisionFileUrl, dispatchFileUrl, reportFileUrl, reportMarkdownUrl, trapFileUrl } from '../../src/glass-diff.js';
 import { mergeMirror, mergeSettings, mergeStats } from '../mirror-merge.js';
 import type { MirrorBoatSnapshot, MirrorBoatView, MirrorMerge } from '../mirror-merge.js';
+import { WAKE_SOCKET_FALLBACK_POLL_MS } from './wharf.js';
 import type { WharfBackend } from './wharf.js';
 import type { WharfGlass } from '../wharf-model.js';
 import { viewerDevice } from '../../../core/src/viewer-device.js';
@@ -257,7 +258,7 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
     get capabilities() {
       return capabilities();
     },
-    pollMs: 2000,
+    pollMs: WAKE_SOCKET_FALLBACK_POLL_MS,
     boats: () => merged?.boats.filter((b) => b.boat !== WHARF_SOURCE) ?? [],
     account: () => options.wharf.account(),
     applySnapshot(pushed) {

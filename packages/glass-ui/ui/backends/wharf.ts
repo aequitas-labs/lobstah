@@ -19,7 +19,7 @@ const WRITES_BY_COOKIE = 'wharf-session';
 
 const MARKDOWN_LIMIT = 65536;
 
-const WAKE_SOCKET_FALLBACK_POLL_MS = 15_000;
+export const WAKE_SOCKET_FALLBACK_POLL_MS = 15_000;
 
 export interface WharfBackendOptions {
   onSignedOut?: (status: 401 | 403) => void;
