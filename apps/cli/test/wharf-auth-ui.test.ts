@@ -16,7 +16,17 @@ async function page(path = '/', initialStatus = 401, startStatus = 200, extra: E
   const w = window as unknown as Record<string, unknown>;
   w.setInterval = (fn: () => void) => { intervals.push(fn); return intervals.length; };
   w.clearInterval = () => {};
-  w.WebSocket = class { close() {} };
+  class AccountSocket {
+    onopen: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    readyState = 0;
+    constructor() { sockets.push(this); }
+    send() {}
+    open() { this.readyState = 1; this.onopen?.(); }
+    close() { this.readyState = 3; this.onclose?.(); }
+  }
+  const sockets: AccountSocket[] = [];
+  w.WebSocket = AccountSocket;
   Object.defineProperty(window.location, 'assign', { value: (url: string) => assigned.push(url) });
   w.fetch = async (path: string, init: RequestInit = {}) => {
     if (init.method === 'POST') {
@@ -37,7 +47,12 @@ async function page(path = '/', initialStatus = 401, startStatus = 200, extra: E
     const button = [...window.document.querySelectorAll('button')].find((el) => el.textContent?.includes(text));
     expect(button, text).toBeTruthy(); button!.click(); await settle();
   };
-  return { window, doc: window.document, writes, reads, assigned, settle, click, setStatus: (next: number) => { status = next; }, poll: async () => { intervals.forEach((fn) => fn()); await settle(); } };
+  return { window, doc: window.document, writes, reads, assigned, settle, click, setStatus: (next: number) => { status = next; }, tickIntervals: async () => { intervals.forEach((fn) => fn()); await settle(); }, reconnect: async () => {
+    sockets.at(-1)!.close();
+    window.dispatchEvent(new window.Event('online'));
+    sockets.at(-1)!.open();
+    await settle();
+  } };
 }
 
 it('uses the exact sign-in copy and original transparent mark and marketing art', async () => {
@@ -128,10 +143,10 @@ it.each([403, 503])('makes a failed OAuth start (%i) retryable and focuses its f
 it('clears expired or denied account details and gives a separate signed-out state', async () => {
   for (const status of [401, 403]) {
     const g = await page('/', 200);
-    g.setStatus(status); await g.poll();
+    g.setStatus(status); await g.reconnect();
     expect(g.doc.querySelector('#auth-title')?.textContent).toBe(status === 401 ? 'Your session timed out' : 'Not on the crew list');
     expect(g.doc.body.textContent).not.toContain('Choose the next catch');
-    const count = g.reads.length; await g.poll(); expect(g.reads).toHaveLength(count);
+    const count = g.reads.length; await g.tickIntervals(); expect(g.reads).toHaveLength(count);
   }
   const g = await page('/', 200); await g.click('Sign out');
   expect(g.doc.querySelector('#auth-title')?.textContent).toBe('Ashore for now');
