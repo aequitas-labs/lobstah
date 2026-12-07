@@ -1,0 +1,17 @@
+dist/
+android/.gradle/
+android/.idea/
+android/local.properties
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/
+android/app/capacitor.build.gradle
+android/capacitor.settings.gradle
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+ios/App/App.xcodeproj/xcuserdata/
+ios/App/App.xcodeproj/project.xcworkspace/xcuserdata/
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
