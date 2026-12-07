@@ -1,0 +1,181 @@
+[
+  {
+    "capture": "android-gestural-deck",
+    "screen": "deck"
+  },
+  {
+    "tap": "Configuration",
+    "bounds": [
+      181,
+      351,
+      430,
+      401
+    ]
+  },
+  {
+    "capture": "android-gestural-configuration",
+    "screen": "configuration"
+  },
+  {
+    "tap": "Standalone report",
+    "bounds": [
+      456,
+      351,
+      782,
+      401
+    ]
+  },
+  {
+    "capture": "android-gestural-reading",
+    "screen": "report"
+  },
+  {
+    "capture": "android-gestural-back",
+    "screen": "configuration"
+  },
+  {
+    "tap": "Standalone report",
+    "bounds": [
+      456,
+      351,
+      782,
+      401
+    ]
+  },
+  {
+    "capture": "android-edge-back",
+    "screen": "configuration"
+  },
+  {
+    "capture": "android-gestural-keyboard",
+    "screen": "deck"
+  },
+  {
+    "capture": "android-threebutton-deck",
+    "screen": "deck"
+  },
+  {
+    "tap": "Configuration",
+    "bounds": [
+      181,
+      351,
+      430,
+      401
+    ]
+  },
+  {
+    "capture": "android-threebutton-configuration",
+    "screen": "configuration"
+  },
+  {
+    "tap": "Standalone report",
+    "bounds": [
+      456,
+      351,
+      782,
+      401
+    ]
+  },
+  {
+    "capture": "android-threebutton-reading",
+    "screen": "report"
+  },
+  {
+    "capture": "android-threebutton-back",
+    "screen": "configuration"
+  },
+  {
+    "capture": "android-threebutton-keyboard",
+    "screen": "deck"
+  },
+  {
+    "capture": "android-font-1.3-deck",
+    "screen": "deck"
+  },
+  {
+    "tap": "Configuration",
+    "bounds": [
+      204,
+      378,
+      525,
+      441
+    ]
+  },
+  {
+    "capture": "android-font-1.3-configuration",
+    "screen": "configuration"
+  },
+  {
+    "tap": "Standalone report",
+    "bounds": [
+      553,
+      378,
+      976,
+      441
+    ]
+  },
+  {
+    "capture": "android-font-1.3-reading",
+    "screen": "report"
+  },
+  {
+    "capture": "android-gestural-landscape-deck",
+    "screen": "deck"
+  },
+  {
+    "tap": "Configuration",
+    "bounds": [
+      273,
+      635,
+      522,
+      682
+    ]
+  },
+  {
+    "capture": "android-gestural-landscape-configuration",
+    "screen": "configuration"
+  },
+  {
+    "tap": "Standalone report",
+    "bounds": [
+      548,
+      525,
+      874,
+      572
+    ]
+  },
+  {
+    "capture": "android-gestural-landscape-reading",
+    "screen": "report"
+  },
+  {
+    "capture": "android-threebutton-landscape-deck",
+    "screen": "deck"
+  },
+  {
+    "tap": "Configuration",
+    "bounds": [
+      273,
+      635,
+      522,
+      682
+    ]
+  },
+  {
+    "capture": "android-threebutton-landscape-configuration",
+    "screen": "configuration"
+  },
+  {
+    "tap": "Standalone report",
+    "bounds": [
+      548,
+      525,
+      874,
+      572
+    ]
+  },
+  {
+    "capture": "android-threebutton-landscape-reading",
+    "screen": "report"
+  }
+]

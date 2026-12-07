@@ -1,0 +1,9 @@
+{
+  "source": "0f8dabb65706acbf20cafab5c9b2e827a25a5925",
+  "androidBuiltFrom": "aa5f7b47",
+  "androidFilesUnchangedAtFinalSource": true,
+  "apkSHA256": "eb44b6fe73ffda10865c21203583312bcdd6b5e9cf59bcaebbf68af651e786f9",
+  "existingDebugCertificateMatches": true,
+  "debugKeystoreMtime": 1775228421.488352,
+  "iosBuiltFrom": "0f8dabb6"
+}

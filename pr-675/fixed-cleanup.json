@@ -1,0 +1,10 @@
+{
+  "androidSettingsMatchBaseline": true,
+  "androidWindowManagerRotation": "free",
+  "androidShutdown": true,
+  "iosContentSizeRestored": "large",
+  "iosOrientationRestored": "PORTRAIT",
+  "iosShutdown": true,
+  "keysCreated": false,
+  "accountsCreated": false
+}

@@ -1,0 +1,13 @@
+{
+  "screens": [
+    "shared Deck",
+    "shared Configuration",
+    "shared standalone ReportShell"
+  ],
+  "backNavigation": true,
+  "reportReturn": true,
+  "coldReport": true,
+  "externalRequests": [],
+  "scriptErrors": [],
+  "note": "Browser rendering is not native system-bar proof."
+}
