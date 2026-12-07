@@ -165,8 +165,67 @@ function claimOnceOnlyReceipt(key: string, roundId: string, name: string, by: st
   }
 }
 
-function inlineComments(comments: ReviewComment[], r: ReviewRound) {
+interface InlineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
+
+function inlineComments(comments: ReviewComment[], r: ReviewRound): InlineComment[] {
   return comments.map((x) => ({ path: x.path, line: x.line, side: x.side ?? 'RIGHT', body: `${publishableBody(x.body)}\n\n${reviewMarker(r.id)}` }));
+}
+
+const UNPLACEABLE_COMMENT = /\b(?:path|line|position|start_line|start line) could not be resolved\b/i;
+const MAX_PR_FILE_PAGES = 30;
+
+function commentCouldNotBePlaced(err: unknown): boolean {
+  return err instanceof GitHubError && err.status === 422 && UNPLACEABLE_COMMENT.test(err.message);
+}
+
+interface PullFile { filename: string; patch?: string }
+type DiffLines = Record<'LEFT' | 'RIGHT', Set<number>>;
+
+function diffLines(patch: string): DiffLines {
+  const lines: DiffLines = { LEFT: new Set(), RIGHT: new Set() };
+  let left = 0, right = 0;
+  for (const text of patch.split('\n')) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+    if (hunk) { left = Number(hunk[1]); right = Number(hunk[2]); continue; }
+    if (text.startsWith('-')) lines.LEFT.add(left++);
+    else if (text.startsWith('+')) lines.RIGHT.add(right++);
+    else if (!text.startsWith('\\')) { lines.LEFT.add(left++); lines.RIGHT.add(right++); }
+  }
+  return lines;
+}
+
+async function placeableInDiff(gh: { f: FetchLike; token: () => string; base: string }): Promise<(comment: ReviewComment) => boolean> {
+  const files = new Map<string, DiffLines>();
+  try {
+    for (let page = 1; page <= MAX_PR_FILE_PAGES; page++) {
+      const batch = await github<PullFile[]>(gh.f, gh.token(), 'GET', `${gh.base.replace(/\/reviews$/, '/files')}?per_page=100&page=${page}`);
+      for (const file of batch) if (file.patch) files.set(file.filename, diffLines(file.patch));
+      if (batch.length < 100) break;
+    }
+  } catch {
+    return () => false;
+  }
+  return (comment) => files.get(comment.path)?.[comment.side ?? 'RIGHT'].has(comment.line) === true;
+}
+
+function unplacedCommentNotes(comments: readonly ReviewComment[]): string {
+  return comments.map((comment) => `\`${comment.path}:${comment.line}\` ${publishableBody(comment.body)}`).join('\n\n');
+}
+
+async function sendPlacingComments<T>(
+  comments: ReviewComment[],
+  gh: { f: FetchLike; token: () => string; base: string },
+  send: (placed: ReviewComment[], unplaced: ReviewComment[]) => Promise<T>,
+): Promise<T> {
+  try {
+    return await send(comments, []);
+  } catch (err) {
+    if (!commentCouldNotBePlaced(err) || !comments.length) throw err;
+    const placeable = await placeableInDiff(gh);
+    const misplaced = comments.filter((comment) => !placeable(comment));
+    const unplaced = misplaced.length ? misplaced : comments;
+    return send(comments.filter((comment) => !unplaced.includes(comment)), unplaced);
+  }
 }
 
 function publishableBody(body: string): string {
@@ -200,10 +259,11 @@ export function draftComments(draft: { comments: ReviewComment[]; blocking: Revi
   ];
 }
 
-function reviewBody(body: string, r: ReviewRound, decisions: ReviewDecision[], threads?: readonly ReviewThreadCall[]): string {
+function reviewBody(body: string, r: ReviewRound, decisions: ReviewDecision[], threads?: readonly ReviewThreadCall[], unplaced: readonly ReviewComment[] = []): string {
   const staleLine = r.state === 'stale' ? `\n\n_Drafted at ${r.headSha.slice(0, 7)}; the PR has moved since._` : '';
   const replies = reviewThreadReplies(r, threads, loadConfig().reviews.identity);
-  return `${[publishableBody(body), reviewDecisionBody(decisions, r.decisionAnswers), replies].filter(Boolean).join('\n\n')}${staleLine}\n\n${reviewMarker(r.id)}`;
+  const parts = [publishableBody(body), reviewDecisionBody(decisions, r.decisionAnswers), replies, unplacedCommentNotes(unplaced)];
+  return `${parts.filter(Boolean).join('\n\n')}${staleLine}\n\n${reviewMarker(r.id)}`;
 }
 
 function generatedDraftContent(key: string): { bodies: string[]; comments: Set<string> } {
@@ -294,16 +354,23 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
     const pending = prior && isLobstahReview(prior) ? prior : drafts.find(isLobstahReview);
     let generatedBody = reviewBody(draft.body, r, draft.decisions, draft.threads);
     let created = false;
+    let placedComments: ReviewComment[] = draftComments(draft);
     let id: number;
     const createPending = async (preservedBody = ''): Promise<number> => {
       const refused = postRefusal(key, r, 'cli');
       if (refused) throw new Error(refused);
       created = true;
-      return (await github<{ id: number }>(f, token(), 'POST', base, {
-        commit_id: readReview(key)!.pr.headSha,
-        body: [preservedBody, generatedBody].filter(Boolean).join('\n\n---\n\n'),
-        comments: inlineComments(draftComments(draft), r),
-      })).id;
+      return sendPlacingComments(draftComments(draft), { f, token, base }, async (placed, unplaced) => {
+        const body = reviewBody(draft.body, r, draft.decisions, draft.threads, unplaced);
+        const pendingId = (await github<{ id: number }>(f, token(), 'POST', base, {
+          commit_id: readReview(key)!.pr.headSha,
+          body: [preservedBody, body].filter(Boolean).join('\n\n---\n\n'),
+          comments: inlineComments(placed, r),
+        })).id;
+        generatedBody = body;
+        placedComments = placed;
+        return pendingId;
+      });
     };
     if (pending) {
       const live = await github<{ state: string; body?: string | null; commit_id?: string }>(f, token(), 'GET', `${base}/${pending.id}`);
@@ -343,7 +410,7 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
       key,
       r.id,
       (x) => {
-        x.staged = { reviewId: String(id), at, generatedBody, generatedComments: !created ? [] : inlineComments(draftComments(draft), r).map(comment => comment.body) };
+        x.staged = { reviewId: String(id), at, generatedBody, generatedComments: !created ? [] : inlineComments(placedComments, r).map(comment => comment.body) };
         delete x.pendingReview;
         delete x.refresh;
         delete x.reason;
@@ -493,12 +560,13 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
       : reviewBody(draft.body, latestRound(readReview(key)!)!, draft.decisions, draft.threads);
     const posted = r.staged
       ? await github<{ id: number }>(f, token(), 'POST', `${base}/${r.staged.reviewId}/events`, { event, body })
-      : await github<{ id: number }>(f, token(), 'POST', base, {
-          commit_id: targetHead,
-          event,
-          body: reviewBody(draft.body, latestRound(readReview(key)!)!, draft.decisions, draft.threads),
-          comments: inlineComments(draftComments(draft), r),
-        });
+      : await sendPlacingComments(draftComments(draft), { f, token, base }, (placed, unplaced) =>
+          github<{ id: number }>(f, token(), 'POST', base, {
+            commit_id: targetHead,
+            event,
+            body: reviewBody(draft.body, latestRound(readReview(key)!)!, draft.decisions, draft.threads, unplaced),
+            comments: inlineComments(placed, r),
+          }));
     fs.writeFileSync(lock, JSON.stringify({ reviewId: String(posted.id), by: opts.by, at }));
     markReviewPosted(key, r.id, { reviewId: String(posted.id), by: opts.by, at, event });
     if (opts.by !== 'auto') acknowledgeReview(key, opts.now);

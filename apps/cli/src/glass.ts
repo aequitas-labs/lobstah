@@ -108,8 +108,8 @@ import { answerKey, viewKey } from './decision-answer.js';
 import { markThreadResponsesSeen, dismissThreadNotice, threadSubscriberNotices, startThread, postThread, reopenThread, readThread, threadView, threadSummaries, resolveThreadFile, ThreadError } from '@lobstah/core';
 import { answerPermissionsProposal, previewPermissionsProposal } from './permission-proposals.js';
 import type { TendAttention } from './tend.js';
-import { dismissReviewRound, postReview, draftReviewOnDemand, requestNewReview, readMergeView, redraftReviewRound, reviewFailureLogText } from '@lobstah/pick';
-import type { PostResult } from '@lobstah/pick';
+import { dismissReviewRound, postReview, draftReviewOnDemand, requestNewReview, readMergeView, redraftReviewRound, reviewFailureLogText, stageReview } from '@lobstah/pick';
+import type { PostResult, StageResult } from '@lobstah/pick';
 import { muteReview, unmuteReview } from '@lobstah/core';
 import { glassReviews } from './reviews.js';
 import { reviewSetupView } from './reviews-setup.js';
@@ -171,6 +171,7 @@ export const REQUEST_KIND_MAX_BYTES: ReadonlyMap<string, number> = new Map([
   ['review-new', 1024],
   ['review-redraft', 32 * 1024],
   ['review-draft', 1024],
+  ['review-stage', 1024],
   ['pr-ack', 256 * 1024],
   ['pr-merge', 1024],
   ['stack-merge', 1024],
@@ -1154,6 +1155,7 @@ export function serveGlass(
           case 'review-unmute':
           case 'review-draft':
           case 'review-new':
+          case 'review-stage':
           case 'review-redraft': {
             const { key, notes: reviewerNotes } = (body.payload ?? {}) as { key?: unknown; notes?: unknown };
             if (typeof key !== 'string' || !key.startsWith('review:') || key.length > 200) return reply(400, { ok: false, reason: 'A review key is required.' });
@@ -1171,7 +1173,13 @@ export function serveGlass(
               console.error(`lobstah glass: ${body.kind} ${key} not posted: ${reviewFailureLogText(out)}`);
               return out.why;
             };
+            const staged = (out: StageResult): string | undefined => {
+              if (out.staged) return undefined;
+              console.error(`lobstah glass: ${body.kind} ${key} not staged: ${reviewFailureLogText(out)}`);
+              return out.why;
+            };
             const act = body.kind === 'review-approve-anyway' ? postReview(key, { by: 'glass', approveAnyway: true }).then(posted)
+              : body.kind === 'review-stage' ? stageReview(key).then(staged)
               : event ? postReview(key, { by: 'glass', event }).then(posted)
               : body.kind === 'review-mute' ? Promise.resolve(muteReview(key)).then((out) => typeof out === 'string' ? out : undefined)
               : body.kind === 'review-unmute' ? Promise.resolve(unmuteReview(key)).then((out) => typeof out === 'string' ? out : undefined)

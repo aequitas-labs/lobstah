@@ -22,7 +22,7 @@ export type { MergeView, MergeViewPr } from './merge-view.js';
 export { githubRepoFromOrigin, loadPickupConfig, pickupPlan } from './config.js';
 export { dismissReviewRound, draftComments, postReview, redraftReviewRound, reviewFailureLogText, stageReview } from './reviews-post.js';
 export { draftReviewOnDemand, requestNewReview } from './loops/reviews.js';
-export type { PostBy, PostResult } from './reviews-post.js';
+export type { PostBy, PostResult, StageResult } from './reviews-post.js';
 export type { PickupConfig } from './config.js';
 
 function makeNotifier(command: string | undefined, log: (m: string) => void): (n: ReportNotification) => void {

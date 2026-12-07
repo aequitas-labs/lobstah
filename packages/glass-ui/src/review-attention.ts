@@ -4,11 +4,34 @@ import { unansweredReviewDecisions } from '@lobstah/core/dist/review-decisions.j
 const FINISHED_ROUND_STATES: readonly string[] = ['posted', 'dismissed', 'withdrawn', 'merged', 'closed'];
 const OPEN_ROUND_STATES: readonly string[] = ['requested', 'drafting', 'drafted', 'stale', 'failed'];
 const CLOSED_PR_STATES: readonly string[] = ['CLOSED', 'MERGED'];
+const MAX_SHORT_REASON_CHARS = 80;
 
-export function reviewUpdating(review: Pick<GlassReview, 'state' | 'updating' | 'reason'>): boolean {
+export type ReviewDeliveryStep = 'stage' | 'post';
+
+export interface ReviewDeliveryFailure {
+  step: ReviewDeliveryStep;
+  label: string;
+}
+
+export function reviewUpdating(review: Pick<GlassReview, 'state' | 'updating'>): boolean {
   if (FINISHED_ROUND_STATES.includes(review.state)) return false;
-  return review.updating === true || review.state === 'stale' ||
-    (review.state === 'drafted' && review.reason?.startsWith('stage failed') === true);
+  return review.updating === true || review.state === 'stale';
+}
+
+function shortDeliveryReason(detail: string): string {
+  if (/could not be resolved/i.test(detail)) return "GitHub couldn't place an inline comment";
+  if (/couldn't be reached/i.test(detail)) return "GitHub couldn't be reached";
+  const gitHubError = /"errors":\["([^"]+)"/.exec(detail)?.[1] ?? /"message":"([^"]+)"/.exec(detail)?.[1];
+  const reason = (gitHubError ?? detail.replace(/^GitHub [A-Z]+ \S+: \d{3}\s*/, '')).trim() || 'GitHub refused it';
+  return reason.length > MAX_SHORT_REASON_CHARS ? `${reason.slice(0, MAX_SHORT_REASON_CHARS - 1)}…` : reason;
+}
+
+export function reviewDeliveryFailure(review: Pick<GlassReview, 'state' | 'updating' | 'reason'>): ReviewDeliveryFailure | undefined {
+  if (review.state !== 'drafted' || review.updating === true) return undefined;
+  const failed = /^(stage|post) failed:\s*(.*)$/s.exec(review.reason ?? '');
+  if (!failed) return undefined;
+  const step = failed[1] as ReviewDeliveryStep;
+  return { step, label: `Couldn't ${step}: ${shortDeliveryReason(failed[2]!)}` };
 }
 
 export function reviewUnreadReason(review: GlassReview): string | undefined {

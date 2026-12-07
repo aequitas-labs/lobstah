@@ -626,7 +626,8 @@ export type ReviewRequestKind =
   | 'review-mute'
   | 'review-unmute'
   | 'review-redraft'
-  | 'review-draft';
+  | 'review-draft'
+  | 'review-stage';
 
 export async function reviewRequest(kind: ReviewRequestKind, payload: Record<string, unknown>): Promise<string | undefined> {
   if (!can('review-request') && !can('review-dismiss') && !can('review-mute') && !can('review-unmute'))

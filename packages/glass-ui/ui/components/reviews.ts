@@ -19,7 +19,7 @@ import { Button } from './button.js';
 import { showToast } from './toast.js';
 import { Dialog } from './dialog.js';
 import { unansweredReviewDecisions } from '../../../core/src/review-decisions.js';
-import { reviewUnreadReason, reviewUpdating } from '../review-attention.js';
+import { reviewDeliveryFailure, reviewUnreadReason, reviewUpdating } from '../review-attention.js';
 
 function showReviewError(reason: string): void {
   const why = reason.replace(/^review:[^\s]+:\s*/, '');
@@ -55,6 +55,10 @@ export const reviewState = (r: Pick<GlassReview, 'state' | 'decisions' | 'decisi
 
 export { reviewUpdating } from '../review-attention.js';
 
+export function reviewReasonText(r: Pick<GlassReview, 'state' | 'updating' | 'reason'>): string | undefined {
+  return reviewUpdating(r) || reviewDeliveryFailure(r) ? undefined : r.reason;
+}
+
 export function reviewPrState(r: Pick<GlassReview, 'prState' | 'prDraft' | 'state'>, draft = false): PrIconState {
   const state = r.prState ?? (r.state === 'merged' ? 'MERGED' : r.state === 'closed' ? 'CLOSED' : 'OPEN');
   return state === 'MERGED' ? 'merged' : state === 'CLOSED' ? 'closed' : (r.prDraft ?? draft) ? 'draft' : 'open';
@@ -79,11 +83,9 @@ export function reviewMeta(r: GlassReview): { nodes: unknown[]; text: string } {
       ' · ',
       Age(r.requestedAt),
       ' ago',
-      r.reason && !reviewUpdating(r) ? ` · ${r.reason}` : '',
+      reviewReasonText(r) ? ` · ${reviewReasonText(r)}` : '',
     ],
-    text: [`${r.repo}#${r.number}`, asked, `${ageText(r.requestedAt)} ago`, reviewUpdating(r) ? '' : (r.reason ?? '')]
-      .filter(Boolean)
-      .join(' · '),
+    text: [`${r.repo}#${r.number}`, asked, `${ageText(r.requestedAt)} ago`, reviewReasonText(r) ?? ''].filter(Boolean).join(' · '),
   };
 }
 
@@ -244,6 +246,7 @@ export function ReviewActions({
     if (kind === 'review-draft') return 'Draft ready';
     if (kind === 'review-redraft') return 'Draft requested';
     if (kind === 'review-skip') return 'Dismissed';
+    if (kind === 'review-stage') return 'Saved as your pending review';
     return undefined;
   };
   const sending = (kind: ReviewRequestKind): string =>
@@ -255,32 +258,42 @@ export function ReviewActions({
           ? 'Publishing…'
           : kind === 'review-skip'
             ? 'Skipping…'
-            : 'Sending…';
+            : kind === 'review-stage'
+              ? 'Saving…'
+              : 'Sending…';
   if (r.mutedAt)
     return html`<${MuteAction} r=${r} /><span class="rv-actions rv-menu-only"><${SplitButton} more=${approvalMenu} />${confirmation}</span>`;
   const postBlocked = r.state === 'drafted' && (decisionSaving || unansweredReviewDecisions(r).length > 0);
   const hasPublishAction = r.state === 'drafted' || drafting;
   const draftKind = r.state === 'stale' ? 'review-redraft' : 'review-draft';
   const startDraft = draftKind === 'review-redraft' ? { onClick: askRedraftNotes } : { action: act(draftKind), done: done(draftKind) };
+  const deliveryFailure = reviewDeliveryFailure(r);
+  const retryKind: ReviewRequestKind = deliveryFailure?.step === 'stage' ? 'review-stage' : send.kind;
+  const retryButton = (variant?: 'primary', size?: 'lg' | 'md') =>
+    html`<${Button} onError=${showReviewError} size=${size} variant=${variant} disabled=${postBlocked || !!pending} title=${deliveryFailure?.step === 'stage' ? 'Save this draft as your pending review again' : `Publish ${send.posts} again`} pending=${pending === retryKind} action=${act(retryKind)} sending=${sending(retryKind)} done=${done(retryKind)}>Retry<//>`;
   const sendButton =
     hasPublishAction &&
-    html`<${Button} onError=${showReviewError} disabled=${drafting || postBlocked || !!pending} title=${drafting ? preparing : `Publish ${send.posts}`}  pending=${pending === send.kind} action=${act(send.kind)} sending=${sending(send.kind)} done=${done(send.kind)}>${drafting ? preparing : send.label}<//>`;
+    (deliveryFailure
+      ? retryButton()
+      : html`<${Button} onError=${showReviewError} disabled=${drafting || postBlocked || !!pending} title=${drafting ? preparing : `Publish ${send.posts}`}  pending=${pending === send.kind} action=${act(send.kind)} sending=${sending(send.kind)} done=${done(send.kind)}>${drafting ? preparing : send.label}<//>`);
   if (split) {
     const drafts = (canDraft && ['requested', 'failed'].includes(r.state)) || r.state === 'stale';
     const skips = OPEN.has(r.state) || !!r.notification;
     const skipTitle =
       "Handle it yourself; removes lobstah's draft. Deletes its staged pending review; does not decline the review on GitHub.";
-    const main = hasPublishAction
-      ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" disabled=${drafting || postBlocked || !!pending} title=${drafting ? preparing : `Publish ${send.posts}`}  pending=${pending === send.kind} action=${act(send.kind)} sending=${sending(send.kind)} done=${done(send.kind)}>${SEND_ICON[r.verdict ?? 'comment']}${drafting ? preparing : send.label}<//>`
-      : drafts
-        ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" pending=${pending === draftKind} disabled=${!!pending} ...${startDraft} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`
-        : null;
+    const main = deliveryFailure
+      ? retryButton('primary', inView ? 'lg' : 'md')
+      : hasPublishAction
+        ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" disabled=${drafting || postBlocked || !!pending} title=${drafting ? preparing : `Publish ${send.posts}`}  pending=${pending === send.kind} action=${act(send.kind)} sending=${sending(send.kind)} done=${done(send.kind)}>${SEND_ICON[r.verdict ?? 'comment']}${drafting ? preparing : send.label}<//>`
+        : drafts
+          ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" pending=${pending === draftKind} disabled=${!!pending} ...${startDraft} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`
+          : null;
     const more: MenuAction[] = [...approvalMenu];
     if (inView && r.state === 'dismissed')
       more.push({ label: 'New review', icon: ActionIcon.draft, action: act('review-new'), done: 'New review requested' });
     if (skips)
       more.push({
-        label: inView ? 'Dismiss' : 'Skip',
+        label: inView || deliveryFailure ? 'Dismiss' : 'Skip',
         icon: ActionIcon.skip,
         title: skipTitle,
         action: act('review-skip'),
@@ -373,6 +386,8 @@ export function reviewStatus(
   tone: CardTone;
 } {
   if (reviewUpdating(r)) return { word: r.state === 'stale' ? 'stale: re-drafting' : 'Updating', tone: 'dim' };
+  const deliveryFailure = reviewDeliveryFailure(r);
+  if (deliveryFailure) return { word: deliveryFailure.label, tone: 'bad' };
   if (r.reReview) return { word: 're-review needed', tone: 'bad' };
   if (r.autoReapproved) return { word: 'automatically re-approved', tone: 'ok' };
   if (reviewState(r) === 'needs your call') return { word: 'needs your call', tone: 'bad' };
@@ -386,7 +401,7 @@ export function reviewStatus(
 
 function reviewTone(r: GlassReview): CardTone {
   if (reviewUpdating(r)) return 'dim';
-  if (r.reReview) return 'bad';
+  if (r.reReview || reviewDeliveryFailure(r)) return 'bad';
   if (r.state === 'posted') return 'ok';
   if (['dismissed', 'withdrawn', 'merged', 'closed'].includes(r.state)) return 'dim';
   if (unansweredReviewDecisions(r).length || r.needsYou || r.stands || r.state === 'failed') return 'bad';
