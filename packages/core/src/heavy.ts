@@ -4,7 +4,7 @@ import os from 'node:os';
 import * as path from 'node:path';
 import { DEFAULT_HEAVY, loadConfig } from './config.js';
 import type { Config, HeavyConfig } from './config.js';
-import { withDirLock } from './dir-lock.js';
+import { isLockBusy, withDirLock } from './dir-lock.js';
 import { processStartedAt } from './harness-process.js';
 import type { GlassHeavy, GlassHeavyTicket } from './glass.js';
 import { postNotice } from './notices.js';
@@ -56,6 +56,7 @@ export type HeavyStep =
   | { kind: 'run'; slot: number; slots: number }
   | { kind: 'wait'; position: number; running: HeavyTicket[] }
   | { kind: 'cancelled'; reason: string }
+  | { kind: 'busy' }
   | { kind: 'lost' };
 
 export interface HeavyView {
@@ -295,6 +296,32 @@ export function joinHeavyLine(input: HeavyJoin, now = Date.now()): HeavyTicket {
 }
 
 export function checkHeavyLine(seq: number, now = Date.now()): HeavyStep {
+  try {
+    return stepInLine(seq, now);
+  } catch (err) {
+    if (isLockBusy(err)) return { kind: 'busy' };
+    throw err;
+  }
+}
+
+const UNSLOTTED_REASON = 'ran without a slot';
+
+export function leaveHeavyLineUnslotted(seq: number, now = Date.now()): void {
+  try {
+    withLine(() => {
+      const ticket = readTicket(seq);
+      if (ticket?.state !== 'waiting') return;
+      writeTicket({
+        ...ticket, state: 'over', reason: UNSLOTTED_REASON,
+        runningAt: new Date(now).toISOString(), seenAt: now, activeMs: 0,
+      });
+    });
+  } catch {
+    removeTicket(seq);
+  }
+}
+
+function stepInLine(seq: number, now: number): HeavyStep {
   const cfg = settings();
   return withLine(() => {
     const line = settle(cfg.holdLimitMins * 60_000, now);

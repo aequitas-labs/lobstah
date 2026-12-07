@@ -6,12 +6,13 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   checkHeavyLine, COMPILED_BINARY, formatHeavyView, heavyDir, heavyRunningText, heavyView, heavyWorkerEnv, heavyWorkers,
-  joinHeavyLine, laneDirs, laneOf, loadConfig, ordinal, readTrap, readStatusLog, readWorktreeLock, releaseHeavyTicket,
+  joinHeavyLine, laneDirs, leaveHeavyLineUnslotted, laneOf, loadConfig, ordinal, readTrap, readStatusLog, readWorktreeLock, releaseHeavyTicket,
   sendTrapMessage, sendMessageOnce, heavyResultDeliveryId, heavyResultText, setHeavyGroup, tickHeavyTicket, toonKV, trapIdAbove,
 } from '@lobstah/core';
 import type { Descriptor, HeavyJoin, Lane } from '@lobstah/core';
 
 const POLL_MS = 2000;
+export const LINE_BUSY_MS = 60_000;
 const TICK_MS = 5000;
 const EXIT_CANCELLED = 75;
 const LOG_KEEP_MS = 7 * 86_400_000;
@@ -158,9 +159,23 @@ export async function runInLine(
 ): Promise<Outcome> {
   const { input } = opts;
   if (baseEnv[TICKET_ENV]) return { exit: await runChild(argv, baseEnv, { input }), ranCommand: true };
-  const unqueued = async (err: unknown): Promise<Outcome> => {
+  const unqueued = async (err: unknown, joinedSeq?: number): Promise<Outcome> => {
     say(`running without a slot: the line failed (${err instanceof Error ? err.message : String(err)})`);
-    return { exit: await runChild(argv, baseEnv, { input }), ranCommand: true };
+    if (joinedSeq === undefined) return { exit: await runChild(argv, baseEnv, { input }), ranCommand: true };
+    try {
+      leaveHeavyLineUnslotted(joinedSeq);
+    } catch {
+    }
+    let exit: number | undefined;
+    try {
+      exit = await runChild(argv, baseEnv, { input });
+      return { exit, ranCommand: true, seq: joinedSeq };
+    } finally {
+      try {
+        releaseHeavyTicket(joinedSeq, exit);
+      } catch {
+      }
+    }
   };
 
   let seq: number;
@@ -197,14 +212,22 @@ export async function runInLine(
   let announced = false;
   let slot = 0;
   let slots = 0;
+  let busySince: number | undefined;
   for (;;) {
     let step;
     try {
       step = checkHeavyLine(seq);
     } catch (err) {
       stopWaitingHandlers();
-      return unqueued(err);
+      return unqueued(err, seq);
     }
+    if (step.kind === 'busy') {
+      busySince ??= Date.now();
+      if (Date.now() - busySince < LINE_BUSY_MS) continue;
+      stopWaitingHandlers();
+      return unqueued(new Error('the heavy line stayed locked'), seq);
+    }
+    busySince = undefined;
     if (step.kind === 'run') {
       ({ slot, slots } = step);
       break;
