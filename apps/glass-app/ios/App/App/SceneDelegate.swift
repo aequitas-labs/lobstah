@@ -27,7 +27,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-final class GeometryViewController: CAPBridgeViewController {
+final class GeometryViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     override func capacitorDidLoad() {
@@ -36,15 +36,27 @@ final class GeometryViewController: CAPBridgeViewController {
         webView?.isOpaque = false
         webView?.backgroundColor = UIColor(red: 14 / 255, green: 17 / 255, blue: 22 / 255, alpha: 1)
         webView?.scrollView.backgroundColor = webView?.backgroundColor
-        let fixtureBackGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(returnToPreviousFixtureScreen))
-        fixtureBackGesture.edges = .left
-        webView?.addGestureRecognizer(fixtureBackGesture)
-        webView?.scrollView.panGestureRecognizer.require(toFail: fixtureBackGesture)
+        let fixtureBackGesture = UIPanGestureRecognizer(target: self, action: #selector(returnToPreviousFixtureScreen))
+        fixtureBackGesture.maximumNumberOfTouches = 1
+        fixtureBackGesture.cancelsTouchesInView = false
+        fixtureBackGesture.delegate = self
+        webView?.scrollView.addGestureRecognizer(fixtureBackGesture)
     }
 
-    @objc private func returnToPreviousFixtureScreen(_ gesture: UIScreenEdgePanGestureRecognizer) {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let gesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+        let movement = gesture.translation(in: view)
+        let origin = gesture.location(in: view).x - movement.x
+        return origin >= 0 && origin <= 24 && movement.x > abs(movement.y)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return true
+    }
+
+    @objc private func returnToPreviousFixtureScreen(_ gesture: UIPanGestureRecognizer) {
         guard gesture.state == .ended,
-              gesture.translation(in: view).x > 80 || gesture.velocity(in: view).x > 500 else { return }
+              gesture.translation(in: view).x > 80 else { return }
         webView?.evaluateJavaScript("window.history.back()")
     }
 }
