@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import {
   ANSWER_INLINE_MAX_BYTES,
+  MIRROR_HELM_RENEW_MS,
   BackendError,
   WharfBackend,
   displayGrounds,
@@ -31,7 +32,7 @@ export const MIRROR_WATCHED_READ_MS = 2_000;
 export const MIRROR_IDLE_READ_MS = 30_000;
 export const MIRROR_STALE_NOTICE_MS = 10 * 60_000;
 const MIRROR_ANSWER_MAX_BYTES = 25 * 1024 * 1024;
-export const MIRROR_HELM_RENEW_MS = 60_000;
+export { MIRROR_HELM_RENEW_MS } from '@lobstah/core';
 
 export interface LocalGlassResponse {
   status: number;
@@ -95,6 +96,7 @@ export class WharfMirror {
   private retryMs = MIRROR_WATCHED_READ_MS;
   private helmAt = -Infinity;
   private helmSent?: string;
+  private helmRenewal: Promise<void> = Promise.resolve();
   constructor(private options: WharfMirrorOptions) {
     const prior = readMirrorStatus();
     const same = prior?.wharf === options.wharf ? prior : undefined;
@@ -115,11 +117,14 @@ export class WharfMirror {
       await this.read();
     } else this.writeStatus();
   }
-  onReconnect(): void {
+  async onReconnect(): Promise<void> {
     this.sentEtag = undefined;
     this.attentionSent = undefined;
     this.groundsSent = undefined;
     this.sendGroundsIfChanged();
+    await this.helmRenewal.catch(() => {});
+    this.helmSent = undefined;
+    await this.keepHelmSeat().catch((error: unknown) => this.fail(error));
   }
   onError(error: Error): void {
     this.sentEtag = undefined;
@@ -231,7 +236,11 @@ export class WharfMirror {
       threads.synced(sync);
     }
   }
-  private async keepHelmSeat(): Promise<void> {
+  private keepHelmSeat(): Promise<void> {
+    this.helmRenewal = this.helmRenewal.catch(() => {}).then(() => this.renewHelmSeat());
+    return this.helmRenewal;
+  }
+  private async renewHelmSeat(): Promise<void> {
     const helm = this.options.helm, channel = this.options.channel;
     if (!helm || !channel.command || !channel.connected()) return;
     const live = helm.live();
@@ -370,7 +379,7 @@ export function startWharfMirror(config: Config, log: (message: string) => void 
     client: lobstahVersion(),
     onState: (open) => {
       channel?.state(open);
-      if (open) mirror?.onReconnect();
+      if (open) void mirror?.onReconnect();
     },
     onError: (error) => mirror?.onError(error),
     onMessage: (message) => {

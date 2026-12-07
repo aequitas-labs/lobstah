@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { consumeRelievedNotice, ensureLayout, helmOf, loadConfig, readHelm, relieveHelm, standDownHelm } from '@lobstah/core';
+import { MIRROR_HELM_SEAT_LEASE_MS, consumeRelievedNotice, ensureLayout, helmOf, loadConfig, readHelm, relieveHelm, standDownHelm } from '@lobstah/core';
 import type { ClientSocketMessage, CommandMessage, MirrorStatus } from '@lobstah/core';
 import { MIRROR_HELM_RENEW_MS, MIRROR_IDLE_READ_MS, WharfMirror, localHelms, takeMirrorSeat } from '../src/wharf-mirror.js';
 import type { LocalGlass, MirrorChannel, MirrorWharf } from '../src/wharf-mirror.js';
@@ -132,6 +132,40 @@ it('hr-mac-seat: the daemon’s mirror takes the seat on its socket at its next 
   relieveHelm(MAC);
   now += MIRROR_HELM_RENEW_MS; await mirror.read();
   expect(seatTakes(socket)).toHaveLength(2);
+});
+
+it('renews at ten-minute intervals with five minutes of lease margin', async () => {
+  expect(MIRROR_HELM_RENEW_MS).toBeGreaterThanOrEqual(10 * 60_000);
+  expect(MIRROR_HELM_SEAT_LEASE_MS - MIRROR_HELM_RENEW_MS).toBeGreaterThanOrEqual(5 * 60_000);
+  configure(true);
+  expect((await run(['man', 'helm', '--session', MAC, '--grounds', 'home'])).status).toBe(0);
+  let now = Date.now();
+  const socket = new FakeSocket(), mirror = daemonMirror(socket, () => now);
+  await mirror.read();
+  now += MIRROR_HELM_RENEW_MS - 1;
+  await mirror.read();
+  expect(seatTakes(socket)).toHaveLength(1);
+  now += 1;
+  await mirror.read();
+  expect(seatTakes(socket)).toHaveLength(2);
+  now += MIRROR_HELM_SEAT_LEASE_MS * 2;
+  await mirror.read();
+  expect(seatTakes(socket)).toHaveLength(3);
+});
+
+it('reclaims immediately on reconnect and sends a new local helm before the renewal interval', async () => {
+  configure(true);
+  expect((await run(['man', 'helm', '--session', MAC, '--grounds', 'home'])).status).toBe(0);
+  const socket = new FakeSocket(), mirror = daemonMirror(socket, () => Date.now());
+  await mirror.read();
+  await mirror.onReconnect();
+  expect(seatTakes(socket)).toHaveLength(2);
+  await mirror.read();
+  expect(seatTakes(socket)).toHaveLength(2);
+  expect((await run(['man', 'helm', '--session', OTHER, '--grounds', 'home', '--take'])).status).toBe(0);
+  await mirror.read();
+  expect(seatTakes(socket).at(-1)).toEqual({ session: OTHER, grounds: 'home', mirror: true });
+  expect(seatTakes(socket)).toHaveLength(3);
 });
 
 it('hr-second: on a mirrored Mac, man helm is refused while another helm holds the wharf seat, naming it', async () => {
