@@ -1,0 +1,28 @@
+{
+  "name": "@lobstah/glass-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "web:build": "node scripts/build.mjs",
+    "sync": "pnpm run build && cap sync",
+    "ios:open": "cap open ios",
+    "android:open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/ios": "8.6.3",
+    "@lobstah/core": "workspace:*",
+    "@lobstah/glass-ui": "workspace:*",
+    "htm": "^3.1.1",
+    "preact": "^10.29.8"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.3"
+  }
+}
