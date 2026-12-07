@@ -75,7 +75,6 @@ const refuseMutation = (): never => {
 
 export const fixtureBackend: GlassBackend = {
   capabilities: { tabs: ['deck', 'reports', 'settings'], actions: new Set(), daemon: false },
-  pollMs: 60_000,
   poll: async () => ({ kind: 'snapshot', snapshot: fixtureSnapshot, etag: 'fixture' }),
   snapshot: async () => fixtureSnapshot,
   dispatch: async () => missing(),
