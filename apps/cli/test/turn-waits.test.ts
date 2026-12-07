@@ -31,6 +31,7 @@ import {
 import type { TrapRegistration } from '@lobstah/core';
 import { createTurnWaits, deliverTurnWaitLine, noticeUnreadPointers, readTurnWaitRecords, STALE_MS, syncTurnWaitRecords } from '../src/turn-waits.js';
 import { soakPark } from '../src/trap-park.js';
+import { trapRows } from '../src/trap-list.js';
 import { runBeat } from '../src/beat.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -79,6 +80,15 @@ function register(name: string, reg: object, session = SESSION): void {
 
 function idleWait(): ChildProcess {
   return Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() }) as unknown as ChildProcess;
+}
+
+function exitingWait(code: number, error?: string): ChildProcess {
+  const child = idleWait();
+  setImmediate(() => {
+    if (error) child.stderr!.emit('data', Buffer.from(`${error}\n`));
+    child.emit('close', code, null);
+  });
+  return child;
 }
 
 const UME = { from: 'ume', wait: 'ume await a1 --since {cursor} --turn-line', read: 'ume feedback a1', cursor: '30' };
@@ -412,6 +422,84 @@ describe('the daemon pass', () => {
     expect(readTurnWaitRecords()[0]).toMatchObject({ failures: 1, lastError: 'engine down' });
     pass(Date.now(), () => {});
     expect(children.size).toBe(0);
+  });
+
+  it('tells the helm once after three failures in a row, again only when the error changes or after a success', async () => {
+    const t = working();
+    register('ume.json', UME);
+    const readLimit = { code: 3, error: 'ume: wait failed on https://app.ume.so: D1 read limit' };
+    const exits: Array<{ code: number; error?: string }> = [
+      readLimit, readLimit, readLimit,
+      readLimit, { code: 3, error: 'ume: wait failed on https://app.ume.so: unauthorized' }, { code: 2 },
+      readLimit, readLimit, readLimit,
+    ];
+    const { pass } = createTurnWaits(() => {
+      const exit = exits.shift()!;
+      return exitingWait(exit.code, exit.error);
+    });
+    const failingNotices = () => listNotices().filter((n) => n.kind === 'trap-not-receiving');
+    const runOnce = async (): Promise<void> => {
+      const due = readTurnWaitRecords()[0]?.nextRunAt;
+      pass(due ? Date.parse(due) : Date.now(), () => {});
+      await new Promise((r) => setImmediate(r));
+    };
+
+    await runOnce();
+    await runOnce();
+    expect(failingNotices()).toEqual([]);
+    expect(trapRows().find((row) => row.trap === `wt:${t.trapId}`)?.listening).not.toContain('review wait failing');
+    await runOnce();
+    expect(failingNotices().map((n) => n.refId)).toEqual(['plan']);
+    expect(failingNotices()[0]?.text).toContain('trap amber-gull');
+    expect(failingNotices()[0]?.text).toContain('Last error: ume: wait failed on https://app.ume.so: D1 read limit.');
+    expect(failingNotices()[0]?.text).toContain(`\`${turnWaitCommand(UME.wait, UME.cursor)}\``);
+    const failing = readTurnWaitRecords()[0]!;
+    expect(trapRows().find((row) => row.trap === `wt:${t.trapId}`)?.listening).toContain(`ume review wait failing since ${failing.failingSince}: ume: wait failed on https://app.ume.so: D1 read limit`);
+    await runOnce();
+    expect(failingNotices()).toHaveLength(1);
+    await runOnce();
+    expect(failingNotices()).toHaveLength(2);
+    expect(failingNotices()[1]?.text).toContain('Last error: ume: wait failed on https://app.ume.so: unauthorized.');
+    await runOnce();
+    expect(readTurnWaitRecords()[0]).not.toHaveProperty('failures');
+    expect(readTurnWaitRecords()[0]).not.toHaveProperty('failingSince');
+    expect(readTurnWaitRecords()[0]).not.toHaveProperty('noticedError');
+    await runOnce();
+    await runOnce();
+    expect(failingNotices()).toHaveLength(2);
+    await runOnce();
+    expect(failingNotices()).toHaveLength(3);
+  });
+
+  it('backs a failing wait off further after each failure', async () => {
+    working();
+    register('ume.json', UME);
+    const { pass } = createTurnWaits(() => exitingWait(3, 'ume: wait failed on https://app.ume.so: D1 read limit'));
+    const delays: number[] = [];
+    let ranAt = Date.now();
+    for (let i = 0; i < 4; i++) {
+      pass(ranAt, () => {});
+      await new Promise((r) => setImmediate(r));
+      const nextRunAt = Date.parse(readTurnWaitRecords()[0]!.nextRunAt!);
+      delays.push(nextRunAt - Date.now());
+      ranAt = nextRunAt;
+    }
+    expect(delays.every((delay, i) => i === 0 || delay > delays[i - 1]! * 1.5)).toBe(true);
+  });
+
+  it("runs the wait with the trap's ume project and leaves the engine environment to ume", async () => {
+    const t = working();
+    vi.stubEnv('UME_URL', 'http://127.0.0.1:8787');
+    vi.stubEnv('UME_PROJECT', 'default');
+    runBeat({ session_id: SESSION, cwd: t.cwd, tool_name: 'Bash',
+      tool_input: { command: 'UME_PROJECT=vr95mce908 ume put plan.md' } }, { run: () => ({ status: 1, stdout: '' }) });
+    const script = path.join(dir, 'engine.cjs');
+    fs.writeFileSync(script, "console.log(JSON.stringify({ cursor: '31', summary: process.env.UME_URL + ' ' + process.env.UME_PROJECT }));");
+    register('ume.json', { ...UME, wait: `"${process.execPath}" "${script}"` });
+    const { pass, children } = createTurnWaits();
+    pass(Date.now(), () => {});
+    await new Promise<void>(resolve => children.values().next().value!.once('close', () => resolve()));
+    expect(unhandled('plan', 'work')[0]?.text).toContain('http://127.0.0.1:8787 vr95mce908');
   });
 
   it('exit 2 with nothing printed is a quiet timeout: no failure, and it runs again at once', async () => {
