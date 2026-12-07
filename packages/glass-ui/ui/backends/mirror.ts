@@ -257,7 +257,7 @@ export function createMirrorBackend(options: MirrorBackendOptions): MirrorBacken
     get capabilities() {
       return capabilities();
     },
-    pollMs: 2000,
+    updates: 'pushed-over-wake-socket',
     boats: () => merged?.boats.filter((b) => b.boat !== WHARF_SOURCE) ?? [],
     account: () => options.wharf.account(),
     applySnapshot(pushed) {

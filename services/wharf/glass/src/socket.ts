@@ -3,6 +3,15 @@ import type { ServerSocketMessage } from '../../../../packages/core/src/wharf-so
 import type { MirrorAnswer, MirrorCall, PushedSnapshot } from '../../../../packages/glass-ui/ui/backends/mirror.js';
 
 export const HIDDEN_CLOSE_MS = 60_000;
+export const FIRST_RECONNECT_MS = 1_000;
+export const LONGEST_RECONNECT_MS = 30_000;
+const RECONNECT_JITTER_SHARE = 0.2;
+
+export function reconnectDelayMs(failedAttempts: number, random: () => number = Math.random): number {
+  const backoffMs = Math.min(LONGEST_RECONNECT_MS, FIRST_RECONNECT_MS * 2 ** failedAttempts);
+  const jitterFactor = 1 - RECONNECT_JITTER_SHARE + 2 * RECONNECT_JITTER_SHARE * random();
+  return Math.min(LONGEST_RECONNECT_MS, Math.round(backoffMs * jitterFactor));
+}
 
 export interface GlassSocketHandlers {
   live(open: boolean): void;
@@ -19,7 +28,8 @@ export interface GlassSocket {
 
 const WEBSOCKET_OPEN_READY_STATE = 1;
 const CLOSE_NORMAL = 1000;
-const leaveItToOncloseWhichResumesPolling = (): void => {};
+const leaveItToOncloseWhichSchedulesReconnect = (): void => {};
+const pageHidden = (): boolean => typeof document !== 'undefined' && document.hidden;
 
 export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
   let socket: WebSocket | undefined;
@@ -27,7 +37,26 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
   let cursor: string | undefined;
   let pinger: ReturnType<typeof setInterval> | undefined;
   let hiding: ReturnType<typeof setTimeout> | undefined;
+  let reconnecting: ReturnType<typeof setTimeout> | undefined;
+  let failedAttempts = 0;
   const waiting = new Map<string, (answer: MirrorAnswer | undefined) => void>();
+
+  const cancelReconnect = () => {
+    if (reconnecting !== undefined) clearTimeout(reconnecting);
+    reconnecting = undefined;
+  };
+  const scheduleReconnect = () => {
+    if (stopped || socket || reconnecting !== undefined || pageHidden()) return;
+    reconnecting = setTimeout(() => {
+      reconnecting = undefined;
+      connect();
+    }, reconnectDelayMs(failedAttempts++));
+  };
+  const reconnectNow = () => {
+    cancelReconnect();
+    failedAttempts = 0;
+    connect();
+  };
 
   const settle = (id: string, answer: MirrorAnswer | undefined) => {
     const resolve = waiting.get(id);
@@ -44,6 +73,7 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
     stopPing();
     for (const id of [...waiting.keys()]) settle(id, undefined);
     handlers.live(false);
+    scheduleReconnect();
   };
 
   const onText = (text: string) => {
@@ -75,14 +105,15 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
     handlers.snapshot({ boat: header.boat, name: header.name, at: header.at, etag: header.etag, json });
   };
 
-  const connect = () => {
-    if (stopped || socket || typeof WebSocket === 'undefined' || (typeof document !== 'undefined' && document.hidden)) return;
+  function connect(): void {
+    if (stopped || socket || typeof WebSocket === 'undefined' || pageHidden()) return;
     const url = new URL('/api/glass/wake', location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const current = new WebSocket(url, WHARF_SOCKET_PROTOCOL);
     current.binaryType = 'arraybuffer';
     socket = current;
     current.onopen = () => {
+      failedAttempts = 0;
       current.send(JSON.stringify(cursor ? { t: 'resume', after: cursor } : { t: 'resume' }));
       handlers.live(true);
       handlers.refresh();
@@ -95,15 +126,16 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
       if (typeof e.data === 'string') onText(e.data);
       else void onBinary(e.data as ArrayBuffer);
     };
-    current.onerror = leaveItToOncloseWhichResumesPolling;
+    current.onerror = leaveItToOncloseWhichSchedulesReconnect;
     current.onclose = () => dropped(current);
-  };
+  }
 
   const visibility = () => {
     if (hiding !== undefined) clearTimeout(hiding);
     hiding = undefined;
-    if (!document.hidden) connect();
-    else
+    if (!document.hidden) reconnectNow();
+    else {
+      cancelReconnect();
       hiding = setTimeout(() => {
         const current = socket;
         if (current && document.hidden) {
@@ -111,15 +143,19 @@ export function glassSocket(handlers: GlassSocketHandlers): GlassSocket {
           dropped(current);
         }
       }, HIDDEN_CLOSE_MS);
+    }
   };
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', visibility);
+  if (typeof window !== 'undefined') window.addEventListener('online', reconnectNow);
 
   return {
     connect,
     close() {
       stopped = true;
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', visibility);
+      if (typeof window !== 'undefined') window.removeEventListener('online', reconnectNow);
       if (hiding !== undefined) clearTimeout(hiding);
+      cancelReconnect();
       const current = socket;
       if (current) {
         current.onopen = current.onmessage = current.onclose = null;

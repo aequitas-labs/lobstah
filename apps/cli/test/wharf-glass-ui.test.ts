@@ -57,6 +57,7 @@ async function page(path = '/', signedOut = false, data: Data = {}) {
     onmessage?: ((e: { data: string }) => void) | null;
     onclose?: (() => void) | null;
     closed: boolean;
+    open(): void;
     close(): void;
   }[] = [];
   w.WebSocket = class {
@@ -64,6 +65,12 @@ async function page(path = '/', signedOut = false, data: Data = {}) {
     onmessage?: ((e: { data: string }) => void) | null;
     onclose?: (() => void) | null;
     closed = false;
+    readyState = 0;
+    send() {}
+    open() {
+      this.readyState = 1;
+      this.onopen?.();
+    }
     constructor(
       public url: string,
       public protocol?: string,
@@ -72,6 +79,8 @@ async function page(path = '/', signedOut = false, data: Data = {}) {
     }
     close() {
       this.closed = true;
+      this.readyState = 3;
+      this.onclose?.();
     }
   };
   w.setInterval = (fn: () => void) => {
@@ -169,7 +178,19 @@ async function page(path = '/', signedOut = false, data: Data = {}) {
     input,
     text,
     activeTab: () => doc.querySelector('#tabs a.on')?.getAttribute('data-tab'),
-    poll: async () => {
+    push: async () => {
+      sockets.at(-1)!.onmessage?.({
+        data: JSON.stringify({ t: 'event', events: [], cursor: 'g.1' }),
+      });
+      await settle();
+    },
+    reconnect: async () => {
+      sockets.at(-1)!.close();
+      window.dispatchEvent(new window.Event('online'));
+      sockets.at(-1)!.open();
+      await settle();
+    },
+    tickIntervals: async () => {
       intervals.forEach((f) => f());
       await settle();
     },
@@ -179,7 +200,7 @@ async function page(path = '/', signedOut = false, data: Data = {}) {
   };
 }
 
-it('badges only open account decisions, updates on existing polls, and clears on sign-out', async () => {
+it('badges only open account decisions, updates on socket pushes, and clears on sign-out', async () => {
   const badges: number[] = [];
   const s = structuredClone(snapshot),
     card = s.documents[0]!;
@@ -192,14 +213,14 @@ it('badges only open account decisions, updates on existing polls, and clears on
   expect(badges.at(-1)).toBe(2);
   const reads = g.reads.length;
   s.documents = s.documents.filter((d) => d.id !== 'second');
-  await g.poll();
+  await g.push();
   expect(badges.at(-1)).toBe(1);
   expect(g.reads.slice(reads)).toEqual(['/api/glass', '/api/glass/dispatches']);
   s.documents = [];
-  await g.poll();
+  await g.push();
   expect(badges.at(-1)).toBe(0);
   s.documents = [card];
-  await g.poll();
+  await g.push();
   expect(badges.at(-1)).toBe(1);
   await g.click('button', 'Sign out');
   expect(badges.at(-1)).toBe(0);
@@ -220,11 +241,11 @@ it('keeps the hosted glass usable when the OS denies app badges', async () => {
       throw new Error('not allowed');
     },
   });
-  await g.poll();
+  await g.push();
   expect(g.text('#deck')).toContain('Choose the next catch');
 });
 
-it('opens a cookie-only lobstah.2 socket, refreshes on pushed events, retains polling on a drop and closes it on sign-out', async () => {
+it('opens a cookie-only lobstah.2 socket, refreshes on pushes and reconnect, and stops on sign-out', async () => {
   const g = await page();
   expect(g.sockets).toHaveLength(1);
   expect(String(g.sockets[0]!.url)).toBe('wss://glass.test/api/glass/wake');
@@ -233,20 +254,29 @@ it('opens a cookie-only lobstah.2 socket, refreshes on pushed events, retains po
   g.sockets[0]!.onmessage?.({ data: 'pong' });
   g.sockets[0]!.onmessage?.({ data: '{"type":"wake"}' });
   await g.settle();
-  expect(g.reads.length).toBe(reads);
+  expect(g.reads).toHaveLength(reads);
+  await g.push();
+  expect(g.reads.slice(reads)).toEqual(['/api/glass', '/api/glass/dispatches']);
+  g.sockets[0]!.close();
   reads = g.reads.length;
-  g.sockets[0]!.onmessage?.({
-    data: JSON.stringify({ t: 'event', events: [{ cursor: 'g.1', kind: 'queued', at: '2026-11-12T00:00:00Z' }], cursor: 'g.1' }),
-  });
+  await g.tickIntervals();
+  expect(g.reads).toHaveLength(reads);
+  g.window.dispatchEvent(new g.window.Event('online'));
+  g.sockets.at(-1)!.open();
   await g.settle();
-  expect(g.reads.length).toBeGreaterThan(reads);
-  g.sockets[0]!.onclose?.();
-  await g.poll();
   expect(g.sockets).toHaveLength(2);
+  expect(g.reads.slice(reads)).toEqual(['/api/glass', '/api/glass/dispatches']);
+  reads = g.reads.length;
+  await g.tickIntervals();
+  expect(g.reads).toHaveLength(reads);
   await g.click('button', 'Sign out');
   expect(g.sockets[1]!.closed).toBe(true);
-  await g.poll();
+  reads = g.reads.length;
+  await g.tickIntervals();
+  g.window.dispatchEvent(new g.window.Event('online'));
+  await g.settle();
   expect(g.sockets).toHaveLength(2);
+  expect(g.reads).toHaveLength(reads);
 });
 
 it("renders the wharf in the local glass's own views and tabs", async () => {
@@ -439,17 +469,17 @@ it('boat approval shows the resolved name and allows only requested or lower acc
 it('an expired cookie clears stale account details and asks for GitHub sign-in', async () => {
   const g = await page();
   g.unauthenticated();
-  await g.poll();
+  await g.reconnect();
   expect(g.text()).toContain('Continue with GitHub');
   expect(g.doc.querySelector('#tabs')).toBeNull();
   expect(g.text()).not.toContain('Choose the next catch');
 });
 
-it('sign-out stops polling instead of restoring account details on the next interval', async () => {
+it('sign-out stops refreshes instead of restoring account details on the next interval', async () => {
   const g = await page();
   await g.click('button', 'Sign out');
   const reads = g.reads.length;
-  await g.poll();
+  await g.tickIntervals();
   expect(g.reads).toHaveLength(reads);
   expect(g.doc.querySelector('#tabs')).toBeNull();
   expect(g.text()).not.toContain('Choose the next catch');
@@ -516,7 +546,7 @@ it('opening a decision acks it once with the page’s cookie, and opening a job 
   await g.click('button.dopen', 'Choose the next catch');
   const acks = () => g.writes.filter((w) => w.path.endsWith('/ack'));
   expect(acks()).toEqual([expect.objectContaining({ path: '/api/glass/documents/card/ack', body: {}, credentials: 'same-origin' })]);
-  await g.poll();
+  await g.push();
   await g.click('.dmodal button.x');
   await g.go('#dispatches');
   await g.click('#dispatches tr', 'job');
