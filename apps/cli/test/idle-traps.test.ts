@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   appendStatus, claimBait, enqueue, ensureLayout, heartbeatTrap, loadConfig, readRoster, readTrap,
-  reservationForTicket, resumeTrapTurn, sendTrapMessage, signOnTrap, stowIdleTrap, queuedDescriptor,
+  reservationForTicket, resumeTrapTurn, sendTrapMessage, signOnTrap, stowIdleTrap, queuedDescriptor, readTurnOwner,
 } from '@lobstah/core';
 import { createIdleTrapWatch, idleTrapDue } from '../src/idle-traps.js';
 import { createTrapDispatchScheduler } from '../src/trap-dispatch.js';
@@ -15,10 +15,11 @@ let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-idle-stow-'));
   process.env.LOBSTAH_HOME = home;
+  vi.stubEnv('AGENT_TURN_HOME', path.join(home, 'agent-turn'));
   ensureLayout();
   fs.writeFileSync(path.join(home, 'config.toml'), `[repos.r]\npath = ${JSON.stringify(home)}\n`);
 });
-afterEach(() => { delete process.env.LOBSTAH_HOME; removeTempDir(home); });
+afterEach(() => { vi.unstubAllEnvs(); delete process.env.LOBSTAH_HOME; removeTempDir(home); });
 
 function trap(harness = 'claude', codexServer = false) {
   const worktree = path.join(home, 'worktree');
@@ -62,6 +63,40 @@ it('stops only the idle Codex thread on the shared server', async () => {
   createIdleTrapWatch({ endProcess, stopThread })(loadConfig(), Date.parse(reg.idleSince!) + 60 * 60_000, () => {});
   await vi.waitFor(() => expect(stopThread).toHaveBeenCalledWith('old-session'));
   expect(endProcess).not.toHaveBeenCalled();
+});
+
+it.each(['turn wait', 'ume park'] as const)('preserves an old idle trap with a live %s, then stows it after withdrawal', source => {
+  const reg = trap();
+  const file = source === 'turn wait'
+    ? path.join(readTurnOwner(reg.sessionId)!.waits, 'review.json')
+    : path.join(reg.cwd, '.ume', 'next.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(source === 'turn wait'
+    ? { from: 'review-tool', wait: 'review-tool await', read: 'review-tool feedback' }
+    : { park: { artifacts: ['plan'], session: reg.sessionId, until: 'approved', at: Date.now() } }));
+  const now = Date.parse(reg.idleSince!) + 7 * 24 * 60 * 60_000;
+  const endProcess = vi.fn(async () => 'ended' as const);
+  const watch = createIdleTrapWatch({ endProcess });
+  expect(idleTrapDue(reg, 60, now)).toBe(false);
+  watch(loadConfig(), now, () => {});
+  expect(readTrap(reg.trapId)).toBeDefined();
+  expect(endProcess).not.toHaveBeenCalled();
+  fs.rmSync(file);
+  expect(idleTrapDue(reg, 60, now)).toBe(true);
+  watch(loadConfig(), now, () => {});
+  expect(readTrap(reg.trapId)).toBeUndefined();
+  expect(endProcess).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { park: null },
+  { park: { artifacts: [], session: 'old-session' } },
+  { park: { artifacts: ['plan'], session: 'another-session' } },
+])('does not preserve an idle trap for an inactive ume park: %j', state => {
+  const reg = trap();
+  fs.mkdirSync(path.join(reg.cwd, '.ume'));
+  fs.writeFileSync(path.join(reg.cwd, '.ume', 'next.json'), JSON.stringify(state));
+  expect(idleTrapDue(reg, 60, Date.parse(reg.idleSince!) + 60 * 60_000)).toBe(true);
 });
 
 it.each(['work', 'paused review', 'message', 'queued', 'disabled'])('preserves a trap with %s', reason => {

@@ -17,6 +17,7 @@ import {
   liveHeavyTickets,
   parkQuestion,
   questionPark,
+  hasLiveReviewWait,
 } from '@lobstah/core';
 import type { Lane, NormalizedEvent, Verb } from '@lobstah/core';
 import type { AdapterRun } from '@lobstah/adapters';
@@ -141,6 +142,8 @@ export async function drive(run: AdapterRun, opts: DriveOpts): Promise<DriveResu
     abandonEventStream();
   };
   let parked = false;
+  const reviewWaitPending = () => hasLiveReviewWait(readEvidence(id, lane).sessionId, opts.cwd);
+  let awaitingReview = reviewWaitPending();
   const endSession = (ending: 'final-report' | 'park') => {
     if (final || parked) return;
     if (ending === 'park') {
@@ -227,8 +230,9 @@ export async function drive(run: AdapterRun, opts: DriveOpts): Promise<DriveResu
     }, pollMs);
     const expiry = setTimeout(() => {
       releaseHold();
-      if (inHeavyLine()) {
-        runnerEvent({ holding: 'heavy', forSecs: Math.round(ms / 1000) });
+      awaitingReview ||= reviewWaitPending();
+      if (inHeavyLine() || awaitingReview) {
+        runnerEvent({ holding: awaitingReview ? 'review' : 'heavy', forSecs: Math.round(ms / 1000) });
         holdQuietTurnOpen(ms);
         return;
       }
@@ -241,6 +245,8 @@ export async function drive(run: AdapterRun, opts: DriveOpts): Promise<DriveResu
 
   for await (const ev of itemsUntilStopped(run.events, eventStreamAbandoned)) {
     record(ev);
+    const liveReviewWait = reviewWaitPending();
+    if (liveReviewWait || ev.type === 'tool-start' || ev.type === 'text') awaitingReview = liveReviewWait;
     if (ev.type === 'background') {
       liveBackgroundTasks = Number(ev.data?.live ?? 0);
       const backgroundWorkSettled = liveBackgroundTasks === 0;
@@ -289,7 +295,7 @@ export async function drive(run: AdapterRun, opts: DriveOpts): Promise<DriveResu
       run.end();
       continue;
     }
-    const backgroundWorkStillRunning = liveBackgroundTasks > 0 || inHeavyLine();
+    const backgroundWorkStillRunning = liveBackgroundTasks > 0 || inHeavyLine() || awaitingReview;
     if (backgroundWorkStillRunning) {
       runnerEvent({ holding: 'background', live: liveBackgroundTasks, forSecs: Math.round(backgroundWaitMs / 1000) });
       holdQuietTurnOpen(backgroundWaitMs);
@@ -301,6 +307,13 @@ export async function drive(run: AdapterRun, opts: DriveOpts): Promise<DriveResu
   clearExit();
   tracker.flush();
   tracker.stop();
+  const lastVerb = readStatusLog(id, lane).at(-1)?.verb;
+  if (!cancelled && !stopped() && !final && !parked && awaitingReview &&
+    !(lastVerb !== undefined && TERMINAL_VERBS.includes(lastVerb))) {
+    appendStatus(id, lane, 'paused', 'Waiting for review', undefined, { waitingOn: 'review' });
+    parked = true;
+    opts.onPark?.();
+  }
   return { cancelled, activity, final, ...(parked ? { parked } : {}), ...(stoppedHarness ? { stopped: stoppedHarness } : {}) };
 }
 
