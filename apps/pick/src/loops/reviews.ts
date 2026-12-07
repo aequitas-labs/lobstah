@@ -45,8 +45,10 @@ import {
   unansweredReviewDecisions,
   newReviewRound,
   fixedReviewThreads,
+  reviewOptInFor,
+  sameReviewOptIn,
 } from '@lobstah/core';
-import type { ReviewItem, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
+import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
 import { dismissReviewRound, postReview, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview } from '../reviews-post.js';
@@ -72,15 +74,23 @@ export const REVIEW_SEARCH = `query($q: String!, $identity: String!) {
           nodes { databaseId state submittedAt commit { oid } }
         }
         timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) {
-          nodes { ... on ReviewRequestedEvent { id createdAt actor { __typename login avatarUrl ... on User { name } } requestedReviewer { __typename ... on User { login } } } }
+          nodes { ... on ReviewRequestedEvent { id createdAt actor { __typename login avatarUrl ... on User { name } } requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
         }
       }
     }
   }
 }`;
 
-export function reviewSearchQuery(identity: string): string {
-  return `is:pr is:open user-review-requested:${identity} archived:false`;
+export function reviewSearchQuery(optIn: ReviewOptInIdentity): string {
+  const requested = optIn.kind === 'team' ? `team-review-requested:${optIn.combinedSlug}` : `user-review-requested:${optIn.login}`;
+  return `is:pr is:open ${requested} archived:false`;
+}
+
+type RequestedReviewer = { __typename?: string; login?: string; combinedSlug?: string };
+
+function requestsOptIn(reviewer: RequestedReviewer | null | undefined, optIn: ReviewOptInIdentity): boolean {
+  if (optIn.kind === 'team') return reviewer?.__typename === 'Team' && reviewer.combinedSlug?.toLowerCase() === optIn.combinedSlug;
+  return reviewer?.__typename === 'User' && reviewer.login?.toLowerCase() === optIn.login;
 }
 
 interface SearchPr {
@@ -98,7 +108,7 @@ interface SearchPr {
   labels?: { nodes?: Array<{ name?: string }> };
   reviews?: { nodes?: SubmittedReview[] };
   timelineItems?: {
-    nodes?: Array<{ id?: string; createdAt?: string; actor?: { __typename?: string; login?: string; name?: string; avatarUrl?: string } | null; requestedReviewer?: { __typename?: string; login?: string } | null }>;
+    nodes?: Array<{ id?: string; createdAt?: string; actor?: { __typename?: string; login?: string; name?: string; avatarUrl?: string } | null; requestedReviewer?: RequestedReviewer | null }>;
   };
 }
 
@@ -114,7 +124,7 @@ interface ReviewPrSnapshot {
   headRefOid?: string; baseRefOid?: string; isDraft?: boolean;
   headRefName?: string; baseRefName?: string; isCrossRepository?: boolean;
   reviews?: SearchPr['reviews'];
-  reviewRequests?: { nodes?: Array<{ requestedReviewer?: { __typename?: string; login?: string } | null }> };
+  reviewRequests?: { nodes?: Array<{ requestedReviewer?: RequestedReviewer | null }> };
 }
 
 type ReviewPrBatch = Record<string, { pullRequest?: ReviewPrSnapshot | null } | null>;
@@ -195,7 +205,8 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
     !['merged', 'closed'].includes(latestRound(item)?.state ?? ''));
   const confirmed = new Set<string>();
   const asked = new Set(found.seen);
-  const teams: ReviewItem[] = [];
+  const teams: Array<{ item: ReviewItem; member: string }> = [];
+  const reviews = loadConfig().reviews;
   for (let start = 0; start < missing.length; start += PRS_PER_GRAPHQL_BATCH) {
     if (githubBlockedUntil(gh.now)) break;
     const batch = missing.slice(start, start + PRS_PER_GRAPHQL_BATCH);
@@ -209,7 +220,7 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
         state headRefOid baseRefOid isDraft headRefName baseRefName isCrossRepository reviews(last: 100, author: $identity, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) {
           nodes { databaseId state submittedAt commit { oid } }
         }
-        reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } } } }
+        reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
       } }`);
     });
     const data = reviewQuery<ReviewPrBatch>(
@@ -220,8 +231,9 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
       if (!pr || !['OPEN', 'MERGED', 'CLOSED'].includes(pr.state)) continue;
       confirmed.add(item.key);
       const reviewers = (pr.reviewRequests?.nodes ?? []).map((node) => node.requestedReviewer);
-      if (pr.state === 'OPEN' && reviewers.some((r) => r?.__typename === 'User' && r.login?.toLowerCase() === identity.toLowerCase())) asked.add(item.key);
-      else if (pr.state === 'OPEN' && reviewers.some((r) => r?.__typename === 'Team')) teams.push(item);
+      const optIn = reviewOptInFor(reviews, identity, item.pr.repoKey);
+      if (pr.state === 'OPEN' && reviewers.some((r) => requestsOptIn(r, optIn))) asked.add(item.key);
+      else if (pr.state === 'OPEN' && optIn.kind === 'user' && reviewers.some((r) => r?.__typename === 'Team')) teams.push({ item, member: optIn.login });
       const observedPr = {
         ...item.pr, state: pr.state,
         ...(pr.headRefName !== undefined ? { headRefName: pr.headRefName } : {}),
@@ -239,7 +251,7 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
       }
     }
   }
-  for (const key of teamRequestsIncluding(teams, identity, gh, run, log)) asked.add(key);
+  for (const key of teamRequestsIncluding(teams, gh, run, log)) asked.add(key);
   for (const item of listReviews()) {
     const r = latestRound(item);
     if (!confirmed.has(item.key) || !r?.staged || !['drafted', 'stale', 'withdrawn'].includes(r.state) || item.pr.state !== 'OPEN') continue;
@@ -258,27 +270,26 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
     log(`${key}: review request gone; round ${latestRound(readReview(key)!)!.state}`);
 }
 
-function teamRequestsIncluding(items: ReviewItem[], identity: string, gh: { token: () => string; now: number }, run: GhGraphql, log: (m: string) => void): string[] {
+function teamRequestsIncluding(requests: Array<{ item: ReviewItem; member: string }>, gh: { token: () => string; now: number }, run: GhGraphql, log: (m: string) => void): string[] {
   const out: string[] = [];
-  const me = identity.toLowerCase();
-  for (let start = 0; start < items.length; start += PRS_PER_GRAPHQL_BATCH) {
-    const batch = items.slice(start, start + PRS_PER_GRAPHQL_BATCH);
-    const declarations = ['$identity: String!'];
+  for (let start = 0; start < requests.length; start += PRS_PER_GRAPHQL_BATCH) {
+    const batch = requests.slice(start, start + PRS_PER_GRAPHQL_BATCH);
+    const declarations: string[] = [];
     const fields: string[] = [];
-    const variables: Record<string, unknown> = { identity };
-    batch.forEach((item, index) => {
-      declarations.push(`$owner${index}: String!`, `$repo${index}: String!`, `$number${index}: Int!`);
-      Object.assign(variables, { [`owner${index}`]: item.pr.owner, [`repo${index}`]: item.pr.repo, [`number${index}`]: item.pr.number });
+    const variables: Record<string, unknown> = {};
+    batch.forEach(({ item, member }, index) => {
+      declarations.push(`$owner${index}: String!`, `$repo${index}: String!`, `$number${index}: Int!`, `$member${index}: String!`);
+      Object.assign(variables, { [`owner${index}`]: item.pr.owner, [`repo${index}`]: item.pr.repo, [`number${index}`]: item.pr.number, [`member${index}`]: member });
       fields.push(`pr${index}: repository(owner: $owner${index}, name: $repo${index}) { pullRequest(number: $number${index}) {
-        reviewRequests(first: 100) { nodes { requestedReviewer { ... on Team { members(query: $identity, first: 10) { nodes { login } } } } } }
+        reviewRequests(first: 100) { nodes { requestedReviewer { ... on Team { members(query: $member${index}, first: 10) { nodes { login } } } } } }
       } }`);
     });
     type TeamBatch = Record<string, { pullRequest?: { reviewRequests?: { nodes?: Array<{ requestedReviewer?: { members?: { nodes?: Array<{ login?: string }> } } | null }> } } | null } | null>;
     const data = githubBlockedUntil(gh.now) ? undefined : reviewQuery<TeamBatch>(
       { query: `query(${declarations.join(', ')}) { rateLimit { cost } ${fields.join('\n')} }`, variables }, gh.token, run, gh.now, log, 'team request check');
-    for (const [index, item] of batch.entries()) {
-      const requests = data?.[`pr${index}`]?.pullRequest?.reviewRequests?.nodes;
-      if (!requests || requests.some((request) => request.requestedReviewer?.members?.nodes?.some((member) => member.login?.toLowerCase() === me))) out.push(item.key);
+    for (const [index, { item, member }] of batch.entries()) {
+      const teamRequests = data?.[`pr${index}`]?.pullRequest?.reviewRequests?.nodes;
+      if (!teamRequests || teamRequests.some((request) => request.requestedReviewer?.members?.nodes?.some((m) => m.login?.toLowerCase() === member))) out.push(item.key);
     }
   }
   return out;
@@ -505,27 +516,36 @@ export function readOpenReviewThreads(item: ReviewItem, token: () => string, run
 
 async function searchReviews(identity: string, token: () => string, log: (m: string) => void, run: GhGraphql, now: number, fetch?: FetchLike): Promise<{ seen: Set<string>; inScope: (item: ReviewItem) => boolean } | undefined> {
   const rc = loadConfig().reviews;
-  const answer = reviewQuery<{ search?: { issueCount?: number; nodes?: SearchPr[] } }>(
-    { query: REVIEW_SEARCH, variables: { q: reviewSearchQuery(identity), identity } }, token, run, now, log, 'search');
-  const search = answer?.search;
-  if (!search) return undefined;
+  const optInOf = (repoKey?: string): ReviewOptInIdentity => reviewOptInFor(rc, identity, repoKey);
+  const optIns: ReviewOptInIdentity[] = [];
+  for (const optIn of [optInOf(), ...Object.keys(rc.perRepo).map(optInOf)]) if (!optIns.some((known) => sameReviewOptIn(known, optIn))) optIns.push(optIn);
+  const requested: Array<{ pr: SearchPr; optIn: ReviewOptInIdentity }> = [];
+  let searchTruncated = false;
+  for (const optIn of optIns) {
+    const answer = reviewQuery<{ search?: { issueCount?: number; nodes?: SearchPr[] } }>(
+      { query: REVIEW_SEARCH, variables: { q: reviewSearchQuery(optIn), identity } }, token, run, now, log, 'search');
+    const search = answer?.search;
+    if (!search) return undefined;
+    const nodes = search.nodes ?? [];
+    if ((search.issueCount ?? nodes.length) > nodes.length) searchTruncated = true;
+    for (const pr of nodes) requested.push({ pr, optIn });
+  }
 
   const repos = configuredRepos();
   const inScope = (nwo: string): boolean => rc.repos === 'any' || repos.has(nwo.toLowerCase());
-  const me = identity.toLowerCase();
   const seen = new Set<string>();
-  const nodes = search.nodes ?? [];
-  for (const pr of nodes) {
+  for (const { pr, optIn } of requested) {
     const nwo = pr.repository?.nameWithOwner;
     const [owner, repo] = nwo?.split('/') ?? [];
     if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid || !inScope(nwo)) continue;
+    const repoKey = repos.get(nwo.toLowerCase());
+    if (!sameReviewOptIn(optInOf(repoKey), optIn)) continue;
     const directRequests = (pr.timelineItems?.nodes ?? [])
-      .filter((e) => e.id && e.createdAt && e.requestedReviewer?.__typename === 'User' && e.requestedReviewer.login?.toLowerCase() === me)
+      .filter((e) => e.id && e.createdAt && requestsOptIn(e.requestedReviewer, optIn))
       .sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
     const request = directRequests.at(-1);
     if (!request) continue;
     const humanRequester = directRequests.filter((event) => event.actor?.login && !isReviewBot(event.actor.login, event.actor.__typename)).at(-1)?.actor;
-    const repoKey = repos.get(nwo.toLowerCase());
     const author = pr.author?.login ?? '';
     const labels = (pr.labels?.nodes ?? []).map((l) => l.name ?? '').filter(Boolean);
     const settings = reviewSettings(rc, repoKey);
@@ -587,7 +607,6 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
       await reapproveBaseUpdate(readReview(item.key)!, identity, { token, fetch, now, log });
     if (opened) log(`${item.key}: review requested by ${reviewAsker(item, latestRound(item)!).login}${skip ? ` (${skip})` : ''}`);
   }
-  const searchTruncated = (search.issueCount ?? nodes.length) > nodes.length;
   if (searchTruncated) return undefined;
   return { seen, inScope: (item: ReviewItem): boolean => inScope(`${item.pr.owner}/${item.pr.repo}`) };
 }

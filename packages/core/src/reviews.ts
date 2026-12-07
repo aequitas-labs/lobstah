@@ -38,6 +38,24 @@ export interface ReviewSettings {
   trapWaitSecs: number;
   skipAuthors: string[];
   skipLabels: string[];
+  reviewRequestedIdentity?: string;
+}
+
+export type ReviewOptInIdentity = { kind: 'user'; login: string } | { kind: 'team'; combinedSlug: string };
+
+const GITHUB_TEAM = /^[^/\s]+\/[^/\s]+$/;
+
+export function reviewOptInIdentity(value: string): ReviewOptInIdentity {
+  const lowered = value.toLowerCase();
+  return lowered.includes('/') ? { kind: 'team', combinedSlug: lowered } : { kind: 'user', login: lowered };
+}
+
+export function reviewOptInFor(cfg: ReviewsConfig, identity: string, repoKey?: string): ReviewOptInIdentity {
+  return reviewOptInIdentity((repoKey ? cfg.perRepo[repoKey]?.reviewRequestedIdentity : undefined) ?? cfg.reviewRequestedIdentity ?? identity);
+}
+
+export function sameReviewOptIn(a: ReviewOptInIdentity, b: ReviewOptInIdentity): boolean {
+  return a.kind === 'user' ? b.kind === 'user' && a.login === b.login : b.kind === 'team' && a.combinedSlug === b.combinedSlug;
 }
 
 export interface ReviewsConfig extends ReviewSettings {
@@ -117,6 +135,12 @@ function parseSettings(raw: Record<string, unknown>, where: string): Partial<Rev
   if (raw.trapWaitSecs !== undefined) out.trapWaitSecs = nonNegative(raw.trapWaitSecs, `${where}.trapWaitSecs`);
   if (raw.skipAuthors !== undefined) out.skipAuthors = strings(raw.skipAuthors, `${where}.skipAuthors`);
   if (raw.skipLabels !== undefined) out.skipLabels = strings(raw.skipLabels, `${where}.skipLabels`);
+  if (raw.reviewRequestedIdentity !== undefined) {
+    const value = raw.reviewRequestedIdentity;
+    if (typeof value !== 'string' || !value.trim() || (value.includes('/') && !GITHUB_TEAM.test(value.trim())))
+      throw new Error(`${where}.reviewRequestedIdentity must be a GitHub login or "org/team-slug"`);
+    out.reviewRequestedIdentity = value.trim();
+  }
   return out;
 }
 

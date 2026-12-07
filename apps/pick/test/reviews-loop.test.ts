@@ -36,7 +36,7 @@ interface Pr {
   state?: 'OPEN' | 'MERGED' | 'CLOSED';
   reviews?: Array<{ id: number; state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED'; head: string; at: string }>;
   requests?: Array<{ id: string; at: string; to: string; team?: boolean; actor?: { login: string; __typename?: string; name?: string; avatarUrl?: string } }>;
-  reviewers?: Array<{ user: string } | { team: string[] }>;
+  reviewers?: Array<{ user: string } | { team: string[]; slug?: string }>;
 }
 
 function node(pr: Pr) {
@@ -56,7 +56,7 @@ function node(pr: Pr) {
         id: r.id,
         createdAt: r.at,
         actor: r.actor ?? { login: pr.requester ?? 'dana', __typename: pr.automatic ? 'Bot' : 'User', name: pr.automatic ? undefined : 'Dana Developer', avatarUrl: 'https://avatars.githubusercontent.com/u/8?v=4' },
-        requestedReviewer: r.team ? { __typename: 'Team' } : { __typename: 'User', login: r.to },
+        requestedReviewer: r.team ? { __typename: 'Team', combinedSlug: r.to } : { __typename: 'User', login: r.to },
       })),
     },
   };
@@ -74,7 +74,7 @@ function gh(prs: Pr[], calls: Array<{ query: string; q: string }>, issueCount?: 
           if (body.query.includes('members(')) return [`pr${key.slice('number'.length)}`, { pullRequest: { reviewRequests: { nodes: reviewers.map((r) =>
             ({ requestedReviewer: 'team' in r ? { members: { nodes: r.team.map((login) => ({ login })) } } : {} })) } } }];
           return [`pr${key.slice('number'.length)}`, { pullRequest: { state: pr?.state ?? 'OPEN', reviews: node(pr ?? { number: Number(body.variables[key]) }).reviews,
-            reviewRequests: { nodes: reviewers.map((r) => ({ requestedReviewer: 'team' in r ? { __typename: 'Team' } : { __typename: 'User', login: r.user } })) } } }];
+            reviewRequests: { nodes: reviewers.map((r) => ({ requestedReviewer: 'team' in r ? { __typename: 'Team', combinedSlug: r.slug } : { __typename: 'User', login: r.user } })) } } }];
         }));
     return { status: 0, stdout: headers + JSON.stringify({ data }) };
   };
@@ -498,4 +498,73 @@ it('files historical requests without jobs on enable and starts only requests af
   expect(latestRound(readReview('review:acme/web#1')!)?.dispatch).toBeUndefined();
   expect(latestRound(readReview('review:acme/web#2')!)?.state).toBe('drafting');
   expect(pendingIds('chore')).toHaveLength(1);
+});
+
+describe('the review opt-in identity', () => {
+  const BOT = 'codeclaw[bot]';
+  const TEAM = 'acme/reviewers';
+  const optInConfig = (reviews: string[], ...repo: string[]) =>
+    fs.writeFileSync(path.join(home, 'config.toml'), ['[reviews]', 'enabled = true', 'work = "off"', ...reviews, ...CONFIG.slice(3), ...repo].join('\n'));
+  const searches = (run: GhGraphql, seen: Array<{ q: string; identity: unknown }>): GhGraphql => (body, token) => {
+    if (body.query === REVIEW_SEARCH) seen.push({ q: String(body.variables.q), identity: body.variables.identity });
+    return run(body, token);
+  };
+
+  it('unset, a review request for the reviewing identity opts the PR in', async () => {
+    config();
+    const seen: Array<{ q: string; identity: unknown }> = [];
+    await reviewsLoop(ME, tok, () => {}, { run: searches(gh([{ number: 1 }], []), seen) });
+    expect(seen).toEqual([{ q: 'is:pr is:open user-review-requested:chris archived:false', identity: ME }]);
+    expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#1']);
+  });
+
+  it('a login opts PRs in by its request, while reviews are still read as the reviewing identity', async () => {
+    optInConfig([`reviewRequestedIdentity = "${ME}"`]);
+    const seen: Array<{ q: string; identity: unknown }> = [];
+    const prs: Pr[] = [{ number: 1 }, { number: 2, requests: [{ id: 'RRE_bot', at: '2026-10-15T09:00:00Z', to: BOT }] }];
+    await reviewsLoop(BOT, tok, () => {}, { run: searches(gh(prs, []), seen) });
+    expect(seen).toEqual([{ q: 'is:pr is:open user-review-requested:chris archived:false', identity: BOT }]);
+    expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#1']);
+  });
+
+  it('a team opts PRs in by its team request, matched by org and slug', async () => {
+    optInConfig([`reviewRequestedIdentity = "${TEAM}"`]);
+    const seen: Array<{ q: string; identity: unknown }> = [];
+    const asked = (id: string, team: string) => [{ id, at: '2026-10-15T09:00:00Z', to: team, team: true }];
+    const prs: Pr[] = [{ number: 1, requests: asked('RRE_team', 'Acme/Reviewers') }, { number: 2, requests: asked('RRE_other', 'acme/other') }];
+    await reviewsLoop(BOT, tok, () => {}, { run: searches(gh(prs, []), seen) });
+    expect(seen).toEqual([{ q: `is:pr is:open team-review-requested:${TEAM} archived:false`, identity: BOT }]);
+    expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#1']);
+    expect(readReview('review:acme/web#1')).toMatchObject({ rounds: [{ id: 'RRE_team', requestedBy: 'dana' }] });
+  });
+
+  it.each([
+    { optIn: ME, reviewers: [{ user: ME }], expected: 'requested' },
+    { optIn: ME, reviewers: [{ user: BOT }], expected: 'withdrawn' },
+    { optIn: ME, reviewers: [{ team: ['dana', ME], slug: 'acme/other' }], expected: 'requested' },
+    { optIn: TEAM, reviewers: [{ team: [], slug: TEAM }], expected: 'requested' },
+    { optIn: TEAM, reviewers: [{ team: [BOT], slug: 'acme/other' }], expected: 'withdrawn' },
+    { optIn: TEAM, reviewers: [{ user: ME }], expected: 'withdrawn' },
+  ] as const)('a PR stays in scope only while $optIn is still requested: $reviewers', async ({ optIn, reviewers, expected }) => {
+    optInConfig([`reviewRequestedIdentity = "${optIn}"`]);
+    const requests = optIn === TEAM ? [{ id: 'RRE_1', at: '2026-10-15T09:00:00Z', to: TEAM, team: true }] : undefined;
+    await reviewsLoop(BOT, tok, () => {}, { run: gh([{ number: 1, requests }], []) });
+    expect(latestRound(readReview('review:acme/web#1')!)!.state).toBe('requested');
+    await reviewsLoop(BOT, tok, () => {}, { run: gh([], [], undefined, [{ number: 1, reviewers: [...reviewers] }]) });
+    expect(latestRound(readReview('review:acme/web#1')!)!.state).toBe(expected);
+  });
+
+  it('a repo can opt in through its own identity, searched alongside the default', async () => {
+    optInConfig([], '[repos.web.reviews]', `reviewRequestedIdentity = "${TEAM}"`);
+    const seen: Array<{ q: string; identity: unknown }> = [];
+    const prs: Pr[] = [{ number: 1 }, { number: 2, requests: [{ id: 'RRE_team', at: '2026-10-15T09:00:00Z', to: TEAM, team: true }] }];
+    await reviewsLoop(ME, tok, () => {}, { run: searches(gh(prs, []), seen) });
+    expect(seen.map((s) => s.q)).toEqual(['is:pr is:open user-review-requested:chris archived:false', `is:pr is:open team-review-requested:${TEAM} archived:false`]);
+    expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#2']);
+  });
+
+  it.each(['', 'acme/', 'acme/team/extra', 7])('refuses reviewRequestedIdentity = %j', async (value) => {
+    const { parseReviews } = await import('@lobstah/core');
+    expect(() => parseReviews({ reviewRequestedIdentity: value })).toThrow('[reviews].reviewRequestedIdentity must be a GitHub login or "org/team-slug"');
+  });
 });
