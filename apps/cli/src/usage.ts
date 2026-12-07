@@ -355,7 +355,8 @@ after the macOS password dialog it opens the hosted glass's pairing page, where 
 The link works once, for 5 minutes. This Mac must mirror to the wharf first (lobstah wharf login --mirror).`,
   heavy: `The machine's one line for heavy commands, such as full test runs and builds.
 With no command, shows the line. With one, waits for a slot, runs it, then frees the slot.
---bg returns at once and posts the exit code and log to this dispatch's inbox.`,
+For a trap, --bg returns at once and posts the exit code and log to this dispatch's inbox.
+A headless run with --bg runs in the foreground, since its session ends with its turn.`,
   tmux: `Open a new Terminal window on this Desktop with its own view of the trap
 session: it starts on that repo's window, or the first, and switches windows without
 moving other views. Closing the window ends the view, never a trap. Inside tmux or off
