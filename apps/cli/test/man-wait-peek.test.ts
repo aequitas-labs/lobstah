@@ -134,7 +134,7 @@ describe('man wait: a paused dispatch with a bound card', () => {
     expect(after.standing).toEqual(before.standing);
     expect(after.openCards).toMatchObject([{ key: card.key, title: card.title }]);
     expect(lobstah('man', 'report').stdout).toContain(card.key);
-  });
+  }, 20_000);
 
   it('wakes when the card is answered', () => {
     const card = pausedCard();

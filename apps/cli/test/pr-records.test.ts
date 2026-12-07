@@ -256,12 +256,13 @@ describe('man-owned PR watches are quiet unless something needs a human', () => 
 
 describe('cull', () => {
   it('removes records merged or closed longer than the window; never open ones', () => {
-    const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const now = Date.now();
+    const old = new Date(now - 31 * 86_400_000).toISOString();
     upsertPr(obs(1, { observedAt: old }));
     upsertPr(obs(2, { state: 'MERGED', observedAt: old }));
     upsertPr(obs(3, { state: 'CLOSED', observedAt: old }));
     upsertPr(obs(4, { state: 'MERGED' }));
-    const plan = planCull(14).filter((i) => i.kind === 'pr');
+    const plan = planCull(14, now).filter((i) => i.kind === 'pr');
     expect(plan.map((i) => i.id).sort()).toEqual(['pr:acme/lobstah#2', 'pr:acme/lobstah#3']);
     applyCull(plan);
     expect(readPrs().map((r) => r.number).sort()).toEqual([1, 4]);
