@@ -1,0 +1,141 @@
+{
+  "sourceCommit": "28a2dc70e044939ede8f8fe0072bf72c55f9042f",
+  "images": [
+    {
+      "file": "android-gestural-deck.png",
+      "sha256": "26ccd4535916596c5025396362e805eae6b5c39fee52c45d6754121471b6cf12"
+    },
+    {
+      "file": "android-gestural-configuration.png",
+      "sha256": "1e5720487da0e2d892a7058e5332b5a81f1cf2f280b9bb7e9c59ddad4afaddb1"
+    },
+    {
+      "file": "android-gestural-reading.png",
+      "sha256": "4d45dc45abdfa96bef0a6ca70ceec1305aea45e34982c736d99c0db8e6da6ea6"
+    },
+    {
+      "file": "android-gestural-back.png",
+      "sha256": "1e5720487da0e2d892a7058e5332b5a81f1cf2f280b9bb7e9c59ddad4afaddb1"
+    },
+    {
+      "file": "android-gestural-keyboard.png",
+      "sha256": "db9f4d1c726df84e9fabdefe7c59efd775daf0d104bbb5b0a9ac26f18e4637d2"
+    },
+    {
+      "file": "android-gestural-landscape-deck.png",
+      "sha256": "2fe34e508e7fefb7867301cb90ad8851c254a71dd24eb5b7326625d02b04676e"
+    },
+    {
+      "file": "android-gestural-landscape-configuration.png",
+      "sha256": "d02c951f2228a0ddca78b221be746b9e99c3abe834430fb6adbb9c1325d5ca9c"
+    },
+    {
+      "file": "android-gestural-landscape-reading.png",
+      "sha256": "1210ee6da89a329bdf3a712e571d175e830bdda5b71015de5456f29cd2fa2015"
+    },
+    {
+      "file": "android-threebutton-deck.png",
+      "sha256": "75e439df2d52e27390ee8014acf49691274798d9000a09bfca21afdd648a546a"
+    },
+    {
+      "file": "android-threebutton-configuration.png",
+      "sha256": "94e39ecd0cda8dfca1554943894597470b8d180d5e77463fe152142c99d1139e"
+    },
+    {
+      "file": "android-threebutton-reading.png",
+      "sha256": "f821a499555e20a0369882ddca237646b2a93ff48d5feae84b7a60cea9b483d2"
+    },
+    {
+      "file": "android-threebutton-back.png",
+      "sha256": "121e4ae615059b3220208e36fa56f8a274d92b68f3b0cc8db2f488c8fa16b45e"
+    },
+    {
+      "file": "android-threebutton-keyboard.png",
+      "sha256": "b76ed9c4fe07f1c41d10aec6bef6bda93f08a4858d1aa5d62bc2647f0390400a"
+    },
+    {
+      "file": "android-threebutton-landscape-deck.png",
+      "sha256": "64cf20d311481d814bf893538c2b1e931059e73e0dd7136185ef31ff797e720d"
+    },
+    {
+      "file": "android-threebutton-landscape-configuration.png",
+      "sha256": "0fe5c23cd7e4ddc8584d14a6e76ab3b7060fcc18509f2112799ef999a1dc0b2c"
+    },
+    {
+      "file": "android-threebutton-landscape-reading.png",
+      "sha256": "d30134d45fbeabe45964bad6c11e308ca1c1c761f3a4d33caac59666ee0ef822"
+    },
+    {
+      "file": "android-edge-back.png",
+      "sha256": "bc95df32ebbc95c12e3a1ce4efe48ab54d96f4056639eb263ba575197ba1eff6"
+    },
+    {
+      "file": "android-font-1.3-deck.png",
+      "sha256": "f24ee6aad364e2b2a91c91b0be1c95c3850c6f98f55f1ed9f64fd25263a20c7f"
+    },
+    {
+      "file": "android-font-1.3-configuration.png",
+      "sha256": "8d8ffbb8bfb409cc9385b729a0f38be6c44d9fc266a1010b6ac4316ae58ff902"
+    },
+    {
+      "file": "android-font-1.3-reading.png",
+      "sha256": "51c7c52ee67a62119ef8999ef681a8a77089ce40d5e6046e63b516ee64bebbad"
+    },
+    {
+      "file": "android-font-anchor-overlap.png",
+      "sha256": "5f931037449ab62fe52018b81d56ed26e8aa23fbc4f266028bd8f398bda76a6f"
+    },
+    {
+      "file": "android-landscape-anchor-overlap.png",
+      "sha256": "0ce6642d64a0a057b3f0f44a8b8b0fabaee8e0345e52cad05d90f21b790529c9"
+    },
+    {
+      "file": "android-systemui-anr.png",
+      "sha256": "e822213d5ed9eb873e3fe1f7d7a46626a341ed6c77d641fdfdabce39e223263f"
+    },
+    {
+      "file": "ios-deck.png",
+      "sha256": "2fd710682bbbbb855c7ed8850c748b2130b75a85a13bf8e0ea8b76f4294bb223"
+    },
+    {
+      "file": "ios-configuration.png",
+      "sha256": "11acfa0eb476a9c49dc095840cf14570467af40c5efdc12baa78c060f0e953e1"
+    },
+    {
+      "file": "ios-report.png",
+      "sha256": "b81da3b24f2d45c3d859553595511ec946804ed6fe5e5badbc4243c5f2355498"
+    },
+    {
+      "file": "ios-keyboard-focused.png",
+      "sha256": "0cc90c0c734548e81ccbb0b6692fce4cae243fe9c963e09aae6ad125619fb20b"
+    },
+    {
+      "file": "ios-edge-back.png",
+      "sha256": "b81da3b24f2d45c3d859553595511ec946804ed6fe5e5badbc4243c5f2355498"
+    },
+    {
+      "file": "ios-edge-back-retry.png",
+      "sha256": "b81da3b24f2d45c3d859553595511ec946804ed6fe5e5badbc4243c5f2355498"
+    },
+    {
+      "file": "ios-large-text-report.png",
+      "sha256": "b81da3b24f2d45c3d859553595511ec946804ed6fe5e5badbc4243c5f2355498"
+    },
+    {
+      "file": "ios-landscape-idb.png",
+      "sha256": "b88bfc91d96dc9faf30e1edb632197a1b8be83e64f412dfb75ba3c98deb8defc"
+    },
+    {
+      "file": "browser-deck.png",
+      "sha256": "4637279a4d1255c7cadc82924fc19ea8faae603f57e48d34ac65edf2672e62fd"
+    },
+    {
+      "file": "browser-configuration.png",
+      "sha256": "ed86a8867596d304388a0196fd504738640d6b04a92f2d3ac77560ff1b5a0710"
+    },
+    {
+      "file": "browser-report.png",
+      "sha256": "d0f6e30ba0fdaa32b2523c10178fd469c19b7e2f495d536ae8c1bb5152ab32dc"
+    }
+  ]
+}

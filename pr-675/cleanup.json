@@ -1,0 +1,18 @@
+{
+  "androidSettingsMatchBaseline": {
+    "font_scale": true,
+    "accelerometer_rotation": true,
+    "user_rotation": true,
+    "show_ime_with_hard_keyboard": true,
+    "overlays": true
+  },
+  "androidWindowRotationRestored": "free",
+  "androidEmulatorShutdown": true,
+  "iosContentSizeRestored": "large",
+  "iosOrientationRestored": "PORTRAIT",
+  "iosSimulatorShutdown": true,
+  "stoppedByThisTask": [
+    "emulator-5586",
+    "FC3FD489-3345-4C9C-B440-EF8505E132FF"
+  ]
+}
