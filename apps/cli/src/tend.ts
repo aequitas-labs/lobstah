@@ -577,7 +577,7 @@ export interface TendReport {
   helms: Array<{ grounds: string; man: string; session: string; heartbeatAgeSecs: number; worker?: string; chat: 'full' | 'brief' }>;
   merge?: MergeView;
   stacks: GlassStack[];
-  mergeWhenGreen?: Array<{ pr: string; by: string; at: string; method: string; status: string; hold?: string; note?: string; sha?: string }>;
+  mergeWhenGreen?: MergeWhenGreenRow[];
   parked?: Array<{ id: string; lane: Lane; trap: boolean; since: string; parkedSecs: number; note?: string; waiting?: WaitingView }>;
   repairsWaiting: TendRepairWaiting[];
   repairChores?: RepairChore[];
@@ -587,6 +587,18 @@ export interface TendReport {
   todoNote?: string;
   openCards?: TendOpenCard[];
   answeredCards?: TendAnsweredCard[];
+}
+
+export interface MergeWhenGreenRow {
+  pr: string;
+  by: string;
+  at: string;
+  method: string;
+  status: string;
+  hold?: string;
+  note?: string;
+  sha?: string;
+  mergedAt?: string;
 }
 
 export interface TendAnsweredCard {
@@ -1136,6 +1148,7 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     mergeWhenGreen: records.filter((pr) => pr.mergeRequest).map((pr) => ({
       pr: pr.key, by: pr.mergeRequest!.by, at: pr.mergeRequest!.at, method: pr.mergeRequest!.method,
       status: prMergeStatus(pr), hold: pr.mergeRequest!.hold, note: pr.mergeRequest!.note, sha: pr.mergeRequest!.mergeSha,
+      mergedAt: pr.mergedAt ?? pr.mergeRequest!.mergedAt,
     })),
     parked: parked.map((p) => ({
       id: p.id,
@@ -1165,7 +1178,13 @@ export function buildTendReport(now: number = Date.now()): TendReport {
   };
 }
 
-export function renderTend(r: TendReport): string {
+const RECENTLY_MERGED_WINDOW_MS: number = 24 * 60 * 60 * 1000;
+
+export function openOrRecentlyMergedRequests(rows: readonly MergeWhenGreenRow[], now: number): MergeWhenGreenRow[] {
+  return rows.filter((row) => row.status !== 'Merged' || (row.mergedAt !== undefined && now - Date.parse(row.mergedAt) < RECENTLY_MERGED_WINDOW_MS));
+}
+
+export function renderTend(r: TendReport, now: number = Date.now()): string {
   const lines: string[] = [];
   for (const g of r.goals ?? []) lines.push(`goals — ${g.grounds} · ${g.date}\n${g.lines.map((s) => `- ${s}`).join('\n')}`);
   for (const b of r.backends ?? []) lines.push(toonKV({ grounds: b.grounds, backend: b.wharf ?? 'local', ...(b.unavailable ? { state: 'unknown', note: b.unavailable } : {}) }));
@@ -1183,7 +1202,11 @@ export function renderTend(r: TendReport): string {
       ...(r.hold ? { diskHold: `${r.hold.reason} on ${r.hold.dir} (since ${r.hold.since})` } : {}),
     }),
   );
-  if (r.mergeWhenGreen?.length) lines.push(toonTable('merge when green', r.mergeWhenGreen.map((m) => ({ ...m })), ['pr', 'by', 'at', 'method', 'status', 'hold', 'note', 'sha']));
+  const mergeRequests = r.mergeWhenGreen ?? [];
+  const shownMergeRequests = openOrRecentlyMergedRequests(mergeRequests, now);
+  if (shownMergeRequests.length) lines.push(toonTable('merge when green', shownMergeRequests.map((m) => ({ ...m })), ['pr', 'by', 'at', 'method', 'status', 'hold', 'note', 'sha']));
+  const hiddenMergedCount = mergeRequests.length - shownMergeRequests.length;
+  if (hiddenMergedCount) lines.push(`merge when green: ${hiddenMergedCount} merged over 24h ago hidden (man tend --json lists all)`);
   if (r.heavy) lines.push(formatHeavyView(r.heavy));
   if (r.queueWait) lines.push(r.queueWait);
   if (r.queuedChores?.length) lines.push(toonTable('queued chores', r.queuedChores, ['id', 'reason']));
