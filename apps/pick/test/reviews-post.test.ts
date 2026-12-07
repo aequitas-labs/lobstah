@@ -300,6 +300,71 @@ describe('postReview', () => {
   });
 });
 
+describe('inline comments GitHub cannot place', () => {
+  const PLACED = { path: 'src/a.ts', line: 12, body: 'Why not b()?' };
+  const UNPLACED = { path: '.build/debug.yaml', line: 16, body: 'Remove the build cache.' };
+
+  function draftedWithUnplaceableComment(): void {
+    drafted();
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'comments.json'), JSON.stringify([PLACED, UNPLACED]));
+  }
+
+  function githubPlacingOnly(calls: Call[], placeable: readonly string[], refusal = 'Path could not be resolved'): FetchLike {
+    return async (url, init) => {
+      const body = init.body ? JSON.parse(init.body) as { comments?: Array<{ path: string }> } : undefined;
+      calls.push({ method: init.method, url, ...(body ? { body } : {}) });
+      if (init.method === 'GET' && /\/pulls\/7\/files\?/.test(url))
+        return new Response(JSON.stringify([{ filename: 'src/a.ts', patch: '@@ -10,3 +10,4 @@\n a\n+b\n c\n d' }]));
+      if (init.method === 'GET' && /\/pulls\/7$/.test(url)) return new Response(JSON.stringify({ head: { sha: 'aaaaaaa1' }, state: 'open' }));
+      if (init.method === 'GET') return new Response('[]');
+      if (body?.comments?.some(comment => !placeable.includes(comment.path)))
+        return new Response(JSON.stringify({ message: 'Unprocessable Entity', errors: [refusal], status: '422' }), { status: 422 });
+      return new Response(JSON.stringify({ id: 99 }));
+    };
+  }
+
+  const reviewPosts = (calls: Call[]) => posts(calls).filter(call => call.url.endsWith('/pulls/7/reviews'));
+  const unplacedNote = '`.build/debug.yaml:16` Remove the build cache.';
+
+  it.each(['Path could not be resolved', 'Line could not be resolved'])('stages again with a comment GitHub refuses (%s) moved into the review body', async (refusal) => {
+    draftedWithUnplaceableComment();
+    const calls: Call[] = [];
+    expect(await stageReview(KEY, { token: tok, fetch: githubPlacingOnly(calls, ['src/a.ts'], refusal) })).toEqual({ staged: true, reviewId: '99' });
+    const [first, retry] = reviewPosts(calls);
+    expect(reviewPosts(calls)).toHaveLength(2);
+    expect((first!.body!.comments as unknown[]).length).toBe(2);
+    expect(retry!.body).toMatchObject({ body: `Looks right.\n\n${unplacedNote}\n\n${MARKER}`, comments: [{ path: 'src/a.ts', line: 12, side: 'RIGHT' }] });
+    const round = latestRound(readReview(KEY)!)!;
+    expect(round.reason).toBeUndefined();
+    expect(round.staged).toMatchObject({ reviewId: '99', generatedBody: `Looks right.\n\n${unplacedNote}\n\n${MARKER}`, generatedComments: [`Why not b()?\n\n${MARKER}`] });
+  });
+
+  it('posts again with the comment GitHub refuses moved into the review body', async () => {
+    draftedWithUnplaceableComment();
+    const calls: Call[] = [];
+    expect(await postReview(KEY, { by: 'cli', token: tok, fetch: githubPlacingOnly(calls, ['src/a.ts']) })).toMatchObject({ posted: true, reviewId: '99' });
+    expect(reviewPosts(calls).at(-1)!.body).toMatchObject({ event: 'COMMENT', body: `Looks right.\n\n${unplacedNote}\n\n${MARKER}`, comments: [{ path: 'src/a.ts', line: 12 }] });
+    expect(latestRound(readReview(KEY)!)!.state).toBe('posted');
+  });
+
+  it('retries once and records the stage failure when GitHub still refuses', async () => {
+    draftedWithUnplaceableComment();
+    const calls: Call[] = [];
+    const out = await stageReview(KEY, { token: tok, fetch: githubPlacingOnly(calls, []) });
+    expect(out).toMatchObject({ staged: false, why: expect.stringContaining('Path could not be resolved') });
+    expect(reviewPosts(calls)).toHaveLength(2);
+    expect(reviewPosts(calls)[1]!.body).toMatchObject({ comments: [{ path: 'src/a.ts' }] });
+    expect(latestRound(readReview(KEY)!)).toMatchObject({ state: 'drafted', reason: expect.stringMatching(/^stage failed: .*Path could not be resolved/) });
+  });
+
+  it('does not retry a refusal that is not about placing a comment', async () => {
+    draftedWithUnplaceableComment();
+    const calls: Call[] = [];
+    expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github(calls, [], 422) })).toMatchObject({ posted: false });
+    expect(reviewPosts(calls)).toHaveLength(1);
+  });
+});
+
 describe('GitHub that gives no response', () => {
   const resetError = (): TypeError => new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
 

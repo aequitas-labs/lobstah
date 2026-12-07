@@ -212,7 +212,7 @@ export const MIRROR_WRITE_KINDS = [
   'thread-start', 'thread-post', 'thread-reopen', 'thread-seen', 'thread-notice-dismiss',
   'decision-answer', 'decision-viewed', 'report-viewed', 'checklist-tick', 'trap-request', 'todo-schedule', 'helm-pass-request', 'pr-ack', 'pr-merge', 'stack-merge', 'attention-ack',
   'grant-revoke', 'permissions-proposal-answer', 'permissions-proposal-preview',
-  'review-approve', 'review-comment', 'review-decision-answer', 'review-new', 'review-dismiss', 'review-mute', 'review-unmute', 'review-draft', 'review-redraft', 'review-request-changes', 'review-seen', 'review-skip',
+  'review-approve', 'review-comment', 'review-decision-answer', 'review-new', 'review-dismiss', 'review-mute', 'review-unmute', 'review-draft', 'review-redraft', 'review-request-changes', 'review-seen', 'review-skip', 'review-stage',
   'run-pair-request', 'run-pair-challenge', 'run-pair-register',
   'run-challenge', 'run', 'run-output',
   'run-line',

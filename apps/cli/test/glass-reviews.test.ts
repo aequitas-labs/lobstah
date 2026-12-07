@@ -11,7 +11,7 @@ import type { GlassReview } from '@lobstah/core';
 import { GLASS_PAGE } from '../src/glass-page.generated.js';
 import { serveGlass } from '../src/glass.js';
 import { lobItems } from '../../../packages/glass-ui/src/glass-lobs.js';
-import { reviewSections, reviewStatus } from '../../../packages/glass-ui/ui/components/reviews.js';
+import { reviewSections, reviewStatus, reviewUpdating } from '../../../packages/glass-ui/ui/components/reviews.js';
 import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, ago, emptyFleet } from './fixtures/glass-snapshots.js';
@@ -294,6 +294,32 @@ describe('the Reviews tab', () => {
     const button = [...scope.querySelectorAll('button')].find(button => button.textContent === 'Updating…')!;
     expect(button.hasAttribute('disabled')).toBe(true);
     expect(g.$$('.toast-content')).toEqual([]); expect(g.posts()).toEqual([]);
+  });
+
+  it.each(['cards', 'detail'])('shows a draft GitHub refused to stage in %s with Retry and Dismiss, not Updating', async view => {
+    const r = review(7, { state: 'drafted', verdict: 'request_changes', reason:
+      'stage failed: GitHub POST /repos/acme/web/pulls/7/reviews: 422 {"message":"Unprocessable Entity","errors":["Path could not be resolved"],"status":"422"}' });
+    const g = await loadGlass(GLASS_PAGE, { ...emptyFleet(), focusToken: 'tok', reviews: [r] }, {
+      now: NOW, prefs: { view: 'cards' }, hash: view === 'detail' ? '#pr/pr%3Aacme%2Fweb%237' : '#reviews',
+      post: () => ({ status: 200, body: { ok: true } }),
+    }); open.push(g);
+    const scope = g.$(view === 'detail' ? '.detail-frame' : '#reviews')!;
+    expect(scope.textContent).toContain("Couldn't stage: GitHub couldn't place an inline comment");
+    expect(scope.textContent).not.toContain('Updating');
+    expect(scope.textContent).not.toContain('422');
+    (scope.querySelector('.splitcaret') as unknown as HTMLElement).click(); await g.settle();
+    expect(g.$$('[role="menuitem"]').map(item => item.textContent)).toContain('Dismiss');
+    ([...scope.querySelectorAll('button')].find(button => button.textContent === 'Retry') as unknown as HTMLElement).click(); await g.settle();
+    expect(g.posts().map(post => JSON.parse(post.body))).toContainEqual({ kind: 'review-stage', payload: { key: r.key } });
+  });
+
+  it('labels stage and post failures by step and stops counting them as updating', () => {
+    const stageFailed = review(7, { state: 'drafted', reason: 'stage failed: GitHub POST /repos/acme/web/pulls/7/reviews: 422 {"message":"Validation Failed"}' });
+    const postFailed = review(7, { state: 'drafted', reason: "post failed: GitHub couldn't be reached. Try again in a moment." });
+    expect(reviewUpdating(stageFailed)).toBe(false);
+    expect(reviewStatus(stageFailed)).toEqual({ word: "Couldn't stage: Validation Failed", tone: 'bad' });
+    expect(reviewStatus(postFailed)).toEqual({ word: "Couldn't post: GitHub couldn't be reached", tone: 'bad' });
+    expect(reviewStatus({ ...stageFailed, updating: true }).word).toBe('Updating');
   });
 
   it.each(['cards', 'table', 'detail'])('quietly updates a stale draft instead of asking for manual re-drafting in %s', async (view) => {
