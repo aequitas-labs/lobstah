@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   checkHeavyLine, COMPILED_BINARY, formatHeavyView, heavyDir, heavyRunningText, heavyView, heavyWorkerEnv, heavyWorkers,
-  joinHeavyLine, laneDirs, laneOf, loadConfig, ordinal, readTrap, readStatusLog, readWorktreeLock, releaseHeavyTicket,
+  joinHeavyLine, laneDirs, leaveHeavyLineUnslotted, laneOf, loadConfig, ordinal, readTrap, readStatusLog, readWorktreeLock, releaseHeavyTicket,
   sendTrapMessage, sendMessageOnce, heavyResultDeliveryId, heavyResultText, setHeavyGroup, tickHeavyTicket, toonKV, trapIdAbove,
 } from '@lobstah/core';
 import type { Descriptor, HeavyJoin, Lane } from '@lobstah/core';
@@ -158,9 +158,23 @@ export async function runInLine(
 ): Promise<Outcome> {
   const { input } = opts;
   if (baseEnv[TICKET_ENV]) return { exit: await runChild(argv, baseEnv, { input }), ranCommand: true };
-  const unqueued = async (err: unknown): Promise<Outcome> => {
+  const unqueued = async (err: unknown, joinedSeq?: number): Promise<Outcome> => {
     say(`running without a slot: the line failed (${err instanceof Error ? err.message : String(err)})`);
-    return { exit: await runChild(argv, baseEnv, { input }), ranCommand: true };
+    if (joinedSeq === undefined) return { exit: await runChild(argv, baseEnv, { input }), ranCommand: true };
+    try {
+      leaveHeavyLineUnslotted(joinedSeq);
+    } catch {
+    }
+    let exit: number | undefined;
+    try {
+      exit = await runChild(argv, baseEnv, { input });
+      return { exit, ranCommand: true, seq: joinedSeq };
+    } finally {
+      try {
+        releaseHeavyTicket(joinedSeq, exit);
+      } catch {
+      }
+    }
   };
 
   let seq: number;
@@ -203,7 +217,11 @@ export async function runInLine(
       step = checkHeavyLine(seq);
     } catch (err) {
       stopWaitingHandlers();
-      return unqueued(err);
+      return unqueued(err, seq);
+    }
+    if (step.kind === 'busy') {
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      continue;
     }
     if (step.kind === 'run') {
       ({ slot, slots } = step);
