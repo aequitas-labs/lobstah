@@ -563,8 +563,9 @@ heavy commands (one line per machine):
   heavy [--bg] [--json] [-- <command>]
                                   with no command, show the line. With one,
                                   wait for a slot, run it, and free the slot.
-                                  The exit code is the command's. --bg returns
-                                  at once and posts the result to the inbox.
+                                  The exit code is the command's. In a trap,
+                                  --bg returns at once and posts the result to
+                                  the inbox; headless, it runs in the foreground.
 
 soaking (interactive sessions volunteering as workers):
   soak [--session <id>] [--repo <key>] [--name <word-word>] [--link <url>] [--ticket <t>] [--one] [--harness claude|codex] [--wait [--timeout <s>]]
