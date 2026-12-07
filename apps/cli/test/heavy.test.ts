@@ -305,7 +305,7 @@ describe('lobstah heavy', () => {
     }, TEST_MS);
   });
 
-  it('--bg returns at once and posts the exit code, log and last lines to the dispatch', async () => {
+  it('--bg in a headless dispatch runs in the foreground instead of returning before the result', () => {
     const wt = path.join(home, 'wt');
     fs.mkdirSync(wt);
     expect(spawnSync('git', ['init', '-q', wt]).status).toBe(0);
@@ -315,20 +315,12 @@ describe('lobstah heavy', () => {
     fs.writeFileSync(path.join(active, 'descriptor.json'), JSON.stringify({ id, repo: 'r', prompt: 'x' }));
     fs.writeFileSync(worktreeLockFile(wt)!, JSON.stringify({ id, lane: 'work', pid: process.pid, at: new Date().toISOString() }));
 
-    const started = Date.now();
-    const run = spawnSync(process.execPath, [cli, 'heavy', '--bg', '--', process.execPath, '-e', "console.log('the last line'); setTimeout(()=>process.exit(4),1500)"], { env: env(), cwd: wt, encoding: 'utf8' });
-    expect(run.status).toBe(0);
-    expect(Date.now() - started).toBeLessThan(1500 + 5000);
-    expect(run.stdout).toContain('in the background');
-
-    const inbox = () => spawnSync(process.execPath, [cli, 'inbox', id], { env: env(), cwd: wt, encoding: 'utf8' }).stdout;
-    let text = '';
-    await until(() => {
-      text = inbox();
-      return text.includes('exited 4');
-    });
-    expect(text).toContain('the last line');
-    expect(text).toMatch(/log: .*\.log/);
-    await until(() => tickets().length === 0);
+    const run = spawnSync(process.execPath, [cli, 'heavy', '--bg', '--', process.execPath, '-e', "console.log('the last line'); process.exit(4)"], { env: env(), cwd: wt, encoding: 'utf8' });
+    expect(run.status).toBe(4);
+    expect(run.stdout).toContain('the last line');
+    expect(run.stdout).not.toContain('in the background');
+    expect(run.stderr).toContain('runs in the foreground');
+    expect(unhandled(id, 'work')).toHaveLength(0);
+    expect(tickets()).toHaveLength(0);
   }, TEST_MS);
 });

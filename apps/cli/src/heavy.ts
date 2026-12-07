@@ -383,6 +383,10 @@ export async function heavyPushHook(argv: string[]): Promise<void> {
   process.exit(exit);
 }
 
+function runsHeadless(who: Pick<HeavyJoin, 'dispatch' | 'trap'>): boolean {
+  return who.dispatch !== undefined && who.trap === undefined;
+}
+
 export async function heavyCommand(argv: string[], opts: { bg?: boolean; json?: boolean }): Promise<void> {
   if (process.env[RELAY_ENV]) {
     const view = heavyView();
@@ -400,6 +404,11 @@ export async function heavyCommand(argv: string[], opts: { bg?: boolean; json?: 
     const view = heavyView();
     console.log(opts.json ? JSON.stringify(view, null, 2) : formatHeavyView(view));
     return;
+  }
+  if (opts.bg && runsHeadless(heavyIdentity(process.cwd()))) {
+    say("a headless run ends with its turn and can't wait on --bg, so this runs in the foreground");
+    const outcome = await runInLine(argv);
+    process.exit(outcome.exit);
   }
   if (opts.bg) {
     startBackground(argv);

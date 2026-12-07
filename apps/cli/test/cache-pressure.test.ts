@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ensureLayout, GB, listNotices, loadConfig, signOnTrap } from '@lobstah/core';
-import { spaceGuard } from '@lobstah/supervisor';
+import { spaceGuard, tick } from '@lobstah/supervisor';
 import { createSoakWorktree } from '../src/soak-worktree.js';
 import { runCull } from '../src/cull.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -38,6 +38,16 @@ it('recovers idle caches before the daemon culler can remove a whole worktree', 
   expect(culls).toBe(0);
   expect(fs.existsSync(cache)).toBe(false);
   expect(listNotices(20).some((notice) => notice.kind === 'caches-cleared')).toBe(true);
+});
+
+it('hands cache recovery to the background cull worker instead of walking caches on the daemon loop', () => {
+  let started = 0;
+  const culler = { start: () => { started++; return true; }, retention: () => 0, pressure: () => 0 };
+  expect(spaceGuard(loadConfig(), { freeBytes: free, culler }, () => {})).toBe(false);
+  expect(started).toBe(1);
+  tick(() => {}, { freeBytes: free, culler });
+  expect(fs.existsSync(cache)).toBe(true);
+  expect(started).toBeGreaterThan(1);
 });
 
 it('recovers idle caches before refusing a fresh trap for low space', async () => {
