@@ -1,0 +1,58 @@
+:root {
+  --fixture-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --fixture-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --fixture-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --fixture-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+}
+
+html {
+  background: var(--bg);
+  color-scheme: dark;
+}
+
+body {
+  min-height: 100dvh;
+  padding-top: calc(var(--page-pad-block) + var(--fixture-top));
+  padding-right: max(var(--space-4), var(--fixture-right));
+  padding-left: max(var(--space-4), var(--fixture-left));
+  padding-bottom: calc(var(--bottombar-height) + var(--fixture-bottom) + var(--space-4));
+}
+
+.bottombar {
+  padding-bottom: var(--fixture-bottom);
+  padding-right: var(--fixture-right);
+  padding-left: var(--fixture-left);
+}
+
+html[data-fixture-surface='reading'] body {
+  padding-bottom: calc(var(--fixture-bottom) + var(--space-4));
+}
+
+.fixture-banner {
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+  margin-bottom: var(--space-4);
+  font-size: 12px;
+}
+
+.fixture-banner nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-block: var(--space-2);
+}
+
+.fixture-banner label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fixture-banner input {
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-2);
+  font: inherit;
+}
