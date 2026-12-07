@@ -12,6 +12,7 @@ import {
 import type { Descriptor, HeavyJoin, Lane } from '@lobstah/core';
 
 const POLL_MS = 2000;
+export const LINE_BUSY_MS = 60_000;
 const TICK_MS = 5000;
 const EXIT_CANCELLED = 75;
 const LOG_KEEP_MS = 7 * 86_400_000;
@@ -211,6 +212,7 @@ export async function runInLine(
   let announced = false;
   let slot = 0;
   let slots = 0;
+  let busySince: number | undefined;
   for (;;) {
     let step;
     try {
@@ -220,9 +222,12 @@ export async function runInLine(
       return unqueued(err, seq);
     }
     if (step.kind === 'busy') {
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-      continue;
+      busySince ??= Date.now();
+      if (Date.now() - busySince < LINE_BUSY_MS) continue;
+      stopWaitingHandlers();
+      return unqueued(new Error('the heavy line stayed locked'), seq);
     }
+    busySince = undefined;
     if (step.kind === 'run') {
       ({ slot, slots } = step);
       break;
