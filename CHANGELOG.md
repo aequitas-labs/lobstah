@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.22 — 2026-12-07
+
+- Keep each boat's phone passkeys when the hosted glass merges sources (#661)
+- Keep hosted work requests in threads (#662)
+- Keep paused dispatches quiet while their card is open (#663)
+- Forget departed traps and index worker lookups to cut wharf row reads (#664)
+- Pair phones from the local and hosted glass (#665)
+- Keep the dispatch top bar on one row, with its menu below (#667)
+- Ask for reviewer notes before a glass Re-draft (#668)
+- Show a card's conversation as a compact chip (#669)
+- Show a new helm message as sending until its conversation exists (#670)
+- Tell the helm when a trap's review wait keeps failing (#672)
+- Keep traps waiting for review signed on (#673)
+
 ## 0.8.21 — 2026-12-04
 
 - Stabilize glass lifecycle and heavy cancellation tests (#643)
