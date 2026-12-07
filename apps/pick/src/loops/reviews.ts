@@ -44,6 +44,7 @@ import {
   carryReviewDecisionAnswers,
   unansweredReviewDecisions,
   newReviewRound,
+  NEW_ROUND_REFUSAL,
   fixedReviewThreads,
   reviewOptInFor,
   sameReviewOptIn,
@@ -562,10 +563,11 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
       if (round?.headSha === pr.headRefOid) previousDiffId ??= diffId;
     }
     const submitted = [...(pr.reviews?.nodes ?? [])].sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).at(-1);
-    if (prior && round && repoKey && settings.autoReapproveBaseOnly && pr.baseRefOid && diffId && previousDiffId && previousDiffId !== diffId &&
-        submitted?.state === 'APPROVED' && submitted.commit?.oid === round.headSha && Object.values(loadConfig().grounds).some(g => g.repos.includes(repoKey)) &&
-        await verifiedBaseUpdate({ ...prior, pr: { ...prior.pr, headSha: pr.headRefOid, baseSha: pr.baseRefOid } }, round.headSha, token()))
-      previousDiffId = diffId;
+    const reapprovableBaseUpdate: boolean = prior && round && repoKey && settings.autoReapproveBaseOnly && pr.baseRefOid && round.headSha !== pr.headRefOid &&
+        submitted?.state === 'APPROVED' && submitted.commit?.oid === round.headSha && Object.values(loadConfig().grounds).some(g => g.repos.includes(repoKey))
+      ? await verifiedBaseUpdate({ ...prior, pr: { ...prior.pr, headSha: pr.headRefOid, baseSha: pr.baseRefOid } }, round.headSha, token())
+      : false;
+    if (reapprovableBaseUpdate && diffId && previousDiffId) previousDiffId = diffId;
     const { item, opened } = observeReviewRequest(
       {
         pr: {
@@ -598,6 +600,7 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
         },
         ...(skip ? { skip } : {}),
         ...(previousDiffId && round ? { previousDiff: { headSha: round.headSha, diffId: previousDiffId } } : {}),
+        ...(reapprovableBaseUpdate ? { reapprovableBaseUpdate } : {}),
       },
       now,
     );
@@ -785,7 +788,7 @@ export async function draftReviewOnDemand(key: string, now = Date.now()): Promis
 
 export function requestNewReview(key: string, now = Date.now(), run: GhGraphql = runGraphql): string | undefined {
   const item = readReview(key);
-  if (!item || latestRound(item)?.state !== 'dismissed') return 'Only a skipped or dismissed review can start a new round.';
+  if (!item || !['dismissed', 'posted'].includes(latestRound(item)?.state ?? '')) return NEW_ROUND_REFUSAL;
   const config = loadPickupConfig().reviews;
   if (!config) return 'Reviews are not enabled. Run lobstah setup reviews.';
   if (githubBlockedUntil(now)) return 'GitHub is temporarily unavailable. Try again when the review can be refreshed.';

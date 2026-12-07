@@ -275,7 +275,9 @@ one per distinct PR diff while your review request stands on GitHub. A
 re-request at the same head keeps the existing round and its draft. A new
 push that changes the PR diff opens a fresh round even without another
 request event, including after Skip or a posted review. Merging the base or
-rebasing with the same diff keeps the existing round. A changed diff
+rebasing with the same diff keeps the existing round, unless your review was
+posted and the request came back after it: then the new head opens a fresh
+round, except when a base-only re-approval answers it. A changed diff
 supersedes an open earlier round as `withdrawn`.
 The new round follows the repo's review mode and daily automatic limit.
 Diff comparisons run once per observed head and use the shared GitHub
@@ -314,7 +316,8 @@ the jobs lobstah starts on its own: a round you ask for (Draft on the
 glass's Reviews tab, or a redraft) always starts, and counts toward the
 day's total. `lobstah reviews redraft <key>` replaces a ready draft or retries a stale or
 failed round at the current head, on the next pick cycle, in any mode.
-After dismissing a review, `lobstah reviews redraft <key> --new` opens a fresh round.
+After dismissing a review, or once the head moved past a posted review,
+`lobstah reviews redraft <key> --new` opens a fresh round.
 
 **Staging and posting.** With `mode = "auto-draft"` or `publish = false` for an on-demand job, a
 fresh draft is staged on the PR as the identity's **pending review**:

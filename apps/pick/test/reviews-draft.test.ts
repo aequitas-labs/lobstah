@@ -118,6 +118,15 @@ describe('starting a review job', () => {
     expect(readReview(KEY)!.rounds[0]).toMatchObject({ state: 'dismissed', headSha: 'aaaaaaa1' });
   });
 
+  it('New review starts from a posted round only once the PR head moved', () => {
+    config('mode = "auto-draft"'); request();
+    const item = readReview(KEY)!; Object.assign(item.rounds[0]!, { state: 'posted', postedAt: new Date(NOW).toISOString() }); writeReview(item);
+    expect(requestNewReview(KEY, NOW, currentPr)).toContain('Only a skipped');
+    const moved: GhGraphql = () => ({ status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { state: 'OPEN', headRefOid: 'bbbbbbb2' } } } }) });
+    expect(requestNewReview(KEY, NOW, moved)).toBeUndefined();
+    expect(readReview(KEY)!.rounds.map(r => [r.state, r.headSha])).toEqual([['posted', 'aaaaaaa1'], ['drafting', 'bbbbbbb2']]);
+  });
+
   it('a repeated GitHub event updates a local request without replacing its id or history', () => {
     config('mode = "on-demand"'); request();
     const item = readReview(KEY)!;

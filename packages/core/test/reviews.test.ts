@@ -19,6 +19,8 @@ import {
   refreshReviewNotifications,
   markReviewSeen,
   acknowledgeReview,
+  newReviewRound,
+  NEW_ROUND_REFUSAL,
   reviewRoundDir,
   readRoundDraft,
   reviewBrief,
@@ -231,6 +233,57 @@ describe('review rounds', () => {
     expect(observeReviewRequest(next, T0 + 1).opened).toBe(false);
     expect(readReview(item.key)!.rounds).toHaveLength(1);
     expect(latestRound(readReview(item.key)!)).toMatchObject({ state, headSha: 'aaaaaaa1' });
+  });
+
+  it.each([
+    { requestedBy: 'github-actions', requestedAutomatically: true },
+    { requestedBy: 'chris', requestedAutomatically: false },
+  ])('opens a round when $requestedBy requests again after a posted review at a new head with the same diff', (requester) => {
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state: 'posted', verdict: 'request_changes', postedAt: new Date(T0).toISOString() });
+    writeReview(item);
+    const restacked = seen({ id: 'RRE_2', head: 'bbbbbbb2' });
+    Object.assign(restacked.pr, { diffId: item.rounds[0]!.diffId });
+    Object.assign(restacked.round, { requestedAt: new Date(T0 + 1000).toISOString(), ...requester });
+    expect(observeReviewRequest(restacked, T0 + 2000).opened).toBe(true);
+    expect(observeReviewRequest(restacked, T0 + 3000).opened).toBe(false);
+    const rounds = readReview(item.key)!.rounds;
+    expect(rounds.map((round) => [round.state, round.headSha])).toEqual([['posted', 'aaaaaaa1'], ['requested', 'bbbbbbb2']]);
+  });
+
+  it('opens a round for a re-request already folded into the posted round', () => {
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state: 'posted', postedAt: new Date(T0).toISOString(), requestEventId: 'RRE_2', requestedAt: new Date(T0 + 1000).toISOString() });
+    writeReview(item);
+    const restacked = seen({ id: 'RRE_2', head: 'bbbbbbb2' });
+    Object.assign(restacked.pr, { diffId: item.rounds[0]!.diffId });
+    restacked.round.requestedAt = new Date(T0 + 1000).toISOString();
+    expect(observeReviewRequest(restacked, T0 + 2000).opened).toBe(true);
+    const rounds = readReview(item.key)!.rounds;
+    expect(rounds).toHaveLength(2);
+    expect(new Set(rounds.map((round) => round.id)).size).toBe(2);
+  });
+
+  it('keeps a posted round for a re-request that a base-only re-approval answers', () => {
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state: 'posted', verdict: 'approve', postedAt: new Date(T0).toISOString() });
+    writeReview(item);
+    const merged = { ...seen({ id: 'RRE_2', head: 'bbbbbbb2' }), reapprovableBaseUpdate: true };
+    Object.assign(merged.pr, { diffId: item.rounds[0]!.diffId });
+    Object.assign(merged.round, { requestedAt: new Date(T0 + 1000).toISOString(), requestedBy: 'github-actions', requestedAutomatically: true });
+    expect(observeReviewRequest(merged, T0 + 2000).opened).toBe(false);
+    expect(latestRound(readReview(item.key)!)).toMatchObject({ state: 'posted', headSha: 'aaaaaaa1' });
+  });
+
+  it('starts a new round by hand from a posted review only after the head moved', () => {
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state: 'posted', postedAt: new Date(T0).toISOString() });
+    writeReview(item);
+    expect(newReviewRound(item.key, T0 + 1)).toBe(NEW_ROUND_REFUSAL);
+    writeReview({ ...readReview(item.key)!, pr: { ...item.pr, headSha: 'bbbbbbb2' } });
+    const next = newReviewRound(item.key, T0 + 2);
+    expect(typeof next).toBe('object');
+    expect(readReview(item.key)!.rounds.map((round) => [round.state, round.headSha])).toEqual([['posted', 'aaaaaaa1'], ['requested', 'bbbbbbb2']]);
   });
 
   it('waits for diff evidence and retries when it becomes available', () => {

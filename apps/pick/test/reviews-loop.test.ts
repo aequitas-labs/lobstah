@@ -100,6 +100,26 @@ describe('the reviews loop', () => {
     expect(latestRound(readReview(key)!)).toMatchObject({ state: 'posted', postedReviewId: '78' });
     expect(readReview(key)!.rounds[0]!.state).toBe('dismissed');
   });
+  it('drafts a new round when a bot re-requests after a posted review at a restacked head', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('diff --git a/code.ts b/code.ts\n--- a/code.ts\n+++ b/code.ts\n@@ -1 +1 @@\n-old\n+new\n')));
+    config();
+    const posted = Date.parse('2026-10-15T10:00:00Z');
+    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1 }], []), now: posted - 60_000 });
+    const key = 'review:acme/web#1';
+    const item = readReview(key)!;
+    Object.assign(latestRound(item)!, { state: 'posted', verdict: 'request_changes', postedAt: new Date(posted).toISOString() });
+    writeReview(item);
+    config('[repos.web.reviews]', 'mode = "auto-draft"', 'requestedAfter = "1970-01-01T00:00:00Z"');
+    const restacked: Pr = { number: 1, head: 'bbbbbbb2', automatic: true, requester: 'github-actions',
+      reviews: [{ id: 9, state: 'CHANGES_REQUESTED', head: 'aaaaaaa1', at: '2026-10-15T10:00:00Z' }],
+      requests: [{ id: 'RRE_1', at: '2026-10-15T09:00:00Z', to: ME }, { id: 'again', at: '2026-10-15T11:00:00Z', to: ME }] };
+    const now = Date.parse('2026-10-15T11:05:00Z');
+    await reviewsLoop(ME, tok, () => {}, { run: gh([restacked], []), now });
+    await reviewsLoop(ME, tok, () => {}, { run: gh([restacked], []), now: now + 31_000 });
+    const rounds = readReview(key)!.rounds;
+    expect(rounds.map((round) => [round.state, round.headSha])).toEqual([['posted', 'aaaaaaa1'], ['drafting', 'bbbbbbb2']]);
+    expect(pendingIds('chore')).toEqual([latestRound(readReview(key)!)!.dispatch]);
+  });
   it.each([
     { requester: 'codeclaw', automatic: true },
     { requester: 'maya', automatic: false },
