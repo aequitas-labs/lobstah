@@ -125,6 +125,13 @@ export interface GlassCardInput {
   seen?: WharfAck;
   terminal?: GlassCardTerminal;
 }
+export type GlassCardRef = Pick<GlassCardInput, 'family' | 'key'>;
+export interface BoatCardChanges {
+  base: string;
+  hash: string;
+  cards: GlassCardInput[];
+  ended: GlassCardRef[];
+}
 export interface GlassCard extends GlassCardInput {
   id: string;
   source: GlassCardSource;

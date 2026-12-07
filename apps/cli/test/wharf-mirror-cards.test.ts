@@ -94,13 +94,13 @@ it('a decision standing on a mirrored home goes to the mirror’s wharf on its o
   const { publishBoatCards } = await import('../src/wharf-cards.js');
   const t0 = Date.now();
   await publishBoatCards(t0);
-  expect(w.commands.filter((c) => c.path === 'cards')).toEqual([{ path: 'cards', body: { cards: [] } }]);
+  expect(w.commands.filter((c) => c.path === 'cards')).toEqual([{ path: 'cards', body: { cards: [], hash: expect.stringMatching(/^[0-9a-f]{64}$/) } }]);
   const d = ask();
   await publishBoatCards(t0 + CARDS_CHECK_MS);
-  const sent = w.commands.filter((c) => c.path === 'cards').at(-1)!.body.cards as Array<Record<string, unknown>>;
+  const sent = w.commands.filter((c) => c.path === 'cards/changes').at(-1)!.body.cards as Array<Record<string, unknown>>;
   expect(sent).toEqual([expect.objectContaining({ family: 'permission', key: d.key, grounds: 'home', stateHash: d.stateHash })]);
   expect(w.sockets).toHaveLength(1);
-  expect(w.http.filter((r) => r === 'POST cards')).toEqual([]);
+  expect(w.http.filter((r) => r.startsWith('POST cards'))).toEqual([]);
 });
 
 it('applies an answer from the wharf to a mirrored card once, when the wharf says one came', async () => {

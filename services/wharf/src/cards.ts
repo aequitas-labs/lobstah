@@ -1,6 +1,6 @@
 import { GLASS_CARD_FAMILIES } from '../../../packages/core/src/backend-model.js';
 import type {
-  CardAnswerReceipt, DispatchView, GlassCard, GlassCardAction, GlassCardFamily, GlassCardInput, GlassCardItem, GlassCardLink, GlassCardRelay, GlassCardSource, GlassCardTerminal,
+  BoatCardChanges, CardAnswerReceipt, DispatchView, GlassCard, GlassCardAction, GlassCardFamily, GlassCardInput, GlassCardItem, GlassCardLink, GlassCardRef, GlassCardRelay, GlassCardSource, GlassCardTerminal,
   GlassReviewEvent, WharfAck, WharfDocument, WharfHumanRequest,
 } from '../../../packages/core/src/backend-model.js';
 import { LEASE_MS, identifier, object, requireThat, text } from './protocol.js';
@@ -10,8 +10,10 @@ import type { CardChanges } from './card-changes.js';
 export const cardSchema = `
   CREATE TABLE IF NOT EXISTS cards (seq INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, family TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(source,family,key));
   CREATE TABLE IF NOT EXISTS card_answers (id TEXT PRIMARY KEY, card INTEGER NOT NULL, source TEXT NOT NULL, data TEXT NOT NULL, state TEXT, at TEXT);
-  CREATE TABLE IF NOT EXISTS card_sources (source TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS card_sources (source TEXT PRIMARY KEY, at INTEGER NOT NULL, hash TEXT);
   CREATE INDEX IF NOT EXISTS card_end ON cards(json_extract(data,'$.terminal.at'));
+  CREATE INDEX IF NOT EXISTS card_source_end ON cards(source, json_extract(data,'$.terminal.at'));
+  CREATE INDEX IF NOT EXISTS card_open ON cards(json_extract(data,'$.observedAt')) WHERE json_extract(data,'$.terminal.at') IS NULL;
 `;
 export const cardTables = ['cards', 'card_answers', 'card_sources'];
 export const ANSWER_RECEIPT_MS = 15 * 60_000;
@@ -35,6 +37,7 @@ export const MIRRORED_CARD_MS = 7 * 86400_000;
 export const LAPSED_CLOSE_MS = 60 * 60_000;
 const RESTATED_STEP_MS = 60 * 60_000;
 export const BOAT_CARDS_MAX = 100;
+const LISTED_CARDS_MAX = 200;
 const ONLINE_WITHIN_CLAIM_LEASE_MS = LEASE_MS;
 
 type Worker = { id: string; boatName: string; repoRemote: string; lastCheckIn: string; current: string | null; harness?: string };
@@ -253,6 +256,27 @@ export function boatCardInput(value: unknown): GlassCardInput {
   return card;
 }
 
+const CARD_SET_HASH = /^[0-9a-f]{64}$/;
+const cardSetHash = (value: unknown): string => {
+  const hash = text(value, 64); requireThat(CARD_SET_HASH.test(hash), 400, 'a card set hash is 64 hex digits'); return hash;
+};
+function boatCardRef(value: unknown): GlassCardRef {
+  const r = object(value);
+  requireThat(Object.keys(r).every((k) => k === 'family' || k === 'key'), 400, 'unexpected card field');
+  requireThat(GLASS_CARD_FAMILIES.includes(r.family as GlassCardFamily), 400, 'unknown card family');
+  return { family: r.family as GlassCardFamily, key: text(r.key, 300) };
+}
+export function boatCardChanges(value: unknown): BoatCardChanges {
+  const b = object(value);
+  requireThat(Object.keys(b).every((k) => ['base', 'hash', 'cards', 'ended'].includes(k)), 400, 'unexpected field');
+  requireThat(Array.isArray(b.cards) && b.cards.length <= BOAT_CARDS_MAX && Array.isArray(b.ended) && b.ended.length <= BOAT_CARDS_MAX, 400,
+    `at most ${BOAT_CARDS_MAX} changed and ${BOAT_CARDS_MAX} ended cards`);
+  const cards = b.cards.map(boatCardInput), ended = b.ended.map(boatCardRef);
+  const keys = [...cards, ...ended].map((c) => `${c.family}\n${c.key}`);
+  requireThat(new Set(keys).size === keys.length, 400, 'duplicate card');
+  return { base: cardSetHash(b.base), hash: cardSetHash(b.hash), cards, ended };
+}
+
 type CardRow = { seq: number; data: string };
 type StoredCardRow = CardRow & { family: string; key: string };
 export class CardStore {
@@ -301,6 +325,17 @@ export class CardStore {
     ];
     return this.reconcile('wharf', cards, stored, now);
   }
+  applyChanges(source: GlassCardSource, cards: ProjectedCard[], ended: GlassCardRef[], now: number): GlassCard[] {
+    const changed: GlassCard[] = [];
+    for (const card of cards) { const c = this.upsert(source, card, now); if (c) changed.push(c); }
+    for (const { family, key } of ended) {
+      const row = this.row(source, family, key);
+      const resolved = row && this.endUnstated(row, now);
+      if (resolved) changed.push(resolved);
+    }
+    this.sql.exec("DELETE FROM cards WHERE source=? AND json_extract(data,'$.terminal.at')<?", source, new Date(now - ENDED_CARD_MS).toISOString());
+    return changed;
+  }
   private reconcile(source: GlassCardSource, cards: ProjectedCard[], rows: StoredCardRow[], now: number): GlassCard[] {
     const changed: GlassCard[] = [];
     const stated = new Set(cards.map((c) => `${c.family}\n${c.key}`));
@@ -308,17 +343,21 @@ export class CardStore {
     for (const card of cards) { const c = this.write(source, card, now, stored.get(`${card.family}\n${card.key}`)); if (c) changed.push(c); }
     for (const [key, row] of stored) {
       if (stated.has(key)) continue;
-      const card = JSON.parse(row.data) as GlassCard;
-      if (card.terminal) {
-        if (now - Date.parse(card.terminal.at) > ENDED_CARD_MS || !Number.isFinite(Date.parse(card.terminal.at))) this.sql.exec('DELETE FROM cards WHERE seq=?', row.seq);
-        continue;
-      }
-      const ended: GlassCard = { ...card, stateHash: `${card.stateHash}:resolved`, revision: card.revision + 1, observedAt: new Date(now).toISOString(),
-        actions: [], terminal: { state: 'resolved', at: new Date(now).toISOString() } };
-      this.sql.exec('UPDATE cards SET data=? WHERE seq=?', JSON.stringify(ended), row.seq);
-      changed.push(ended);
+      const resolved = this.endUnstated(row, now);
+      if (resolved) changed.push(resolved);
     }
     return changed;
+  }
+  private endUnstated(row: CardRow, now: number): GlassCard | undefined {
+    const card = JSON.parse(row.data) as GlassCard;
+    if (card.terminal) {
+      if (now - Date.parse(card.terminal.at) > ENDED_CARD_MS || !Number.isFinite(Date.parse(card.terminal.at))) this.sql.exec('DELETE FROM cards WHERE seq=?', row.seq);
+      return undefined;
+    }
+    const ended: GlassCard = { ...card, stateHash: `${card.stateHash}:resolved`, revision: card.revision + 1, observedAt: new Date(now).toISOString(),
+      actions: [], terminal: { state: 'resolved', at: new Date(now).toISOString() } };
+    this.sql.exec('UPDATE cards SET data=? WHERE seq=?', JSON.stringify(ended), row.seq);
+    return ended;
   }
   setRelay(card: GlassCard, relay: GlassCardRelay): GlassCard {
     const changed: GlassCard = { ...card, relay };
@@ -332,8 +371,12 @@ export class CardStore {
   }
   list(now: number): GlassCard[] {
     const since = new Date(now - 86400_000).toISOString();
-    return this.sql.exec<CardRow>(`SELECT seq,data FROM cards WHERE json_extract(data,'$.terminal.at') IS NULL OR json_extract(data,'$.terminal.at')>=?
-      ORDER BY json_extract(data,'$.observedAt') DESC LIMIT 200`, since).toArray().map((r) => JSON.parse(r.data));
+    const open = this.sql.exec<CardRow>(`SELECT seq,data FROM cards INDEXED BY card_open WHERE json_extract(data,'$.terminal.at') IS NULL
+      ORDER BY json_extract(data,'$.observedAt') DESC LIMIT ?`, LISTED_CARDS_MAX).toArray();
+    const recentlyEnded = this.sql.exec<CardRow>(`SELECT seq,data FROM cards INDEXED BY card_end WHERE json_extract(data,'$.terminal.at')>=?
+      ORDER BY json_extract(data,'$.terminal.at') DESC LIMIT ?`, since, LISTED_CARDS_MAX).toArray();
+    return [...open, ...recentlyEnded].map((r) => JSON.parse(r.data) as GlassCard)
+      .sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, LISTED_CARDS_MAX);
   }
 }
 
@@ -403,6 +446,7 @@ export class Cards {
           forgotten.push(row.seq);
         }
       }
+      this.sql.exec('UPDATE card_sources SET hash=NULL WHERE source=? AND hash IS NOT NULL', source);
     }
     if (forgotten.length) this.hooks.forgotten?.(forgotten);
   }
@@ -458,12 +502,30 @@ export class Cards {
       requireThat(Array.isArray(b.cards) && b.cards.length <= BOAT_CARDS_MAX, 400, `at most ${BOAT_CARDS_MAX} cards`);
       const cards = b.cards.map(boatCardInput);
       requireThat(new Set(cards.map((x) => `${x.family}\n${x.key}`)).size === cards.length, 400, 'duplicate card');
+      const hash = b.hash === undefined ? null : cardSetHash(b.hash);
       const changed = this.store.replace(`boat:${actor.id}`, cards, now);
-      this.sql.exec('INSERT INTO card_sources VALUES (?,?) ON CONFLICT(source) DO UPDATE SET at=excluded.at WHERE excluded.at-card_sources.at>=?', `boat:${actor.id}`, now, RESTATED_STEP_MS);
+      this.noteRestated(`boat:${actor.id}`, hash, now);
       if (changed.length) this.hooks.changed(changed, now);
       return { status: 200, value: { changed: changed.length } };
     }
+    if (parts.length === 2 && parts[1] === 'changes' && c.method === 'POST') return this.boatChanges(c, actor, now);
     return undefined;
+  }
+  private boatChanges(c: Command, actor: Actor, now: number): { status: number; value: unknown } {
+    this.hooks.publish(actor); requireThat(actor.kind === 'boat', 403, 'boat credential required');
+    const source: GlassCardSource = `boat:${actor.id}`;
+    const changes = boatCardChanges(c.body);
+    const restated = this.sql.exec<{ hash: string | null }>('SELECT hash FROM card_sources WHERE source=?', source).toArray()[0];
+    requireThat(restated?.hash === changes.base, 409, 'restate every card');
+    const changed = changes.cards.length || changes.ended.length ? this.store.applyChanges(source, changes.cards, changes.ended, now) : [];
+    this.noteRestated(source, changes.hash, now);
+    if (changed.length) this.hooks.changed(changed, now);
+    return { status: 200, value: { changed: changed.length } };
+  }
+  private noteRestated(source: GlassCardSource, hash: string | null, now: number): void {
+    this.sql.exec(`INSERT INTO card_sources(source,at,hash) VALUES (?,?,?) ON CONFLICT(source) DO UPDATE SET
+      at=CASE WHEN excluded.at-card_sources.at>=?4 THEN excluded.at ELSE card_sources.at END, hash=excluded.hash
+      WHERE excluded.at-card_sources.at>=?4 OR card_sources.hash IS NOT excluded.hash`, source, now, hash, RESTATED_STEP_MS);
   }
   private boatAnswers(c: Command, actor: Actor, parts: string[], now: number): { status: number; value: unknown } {
     this.hooks.publish(actor); requireThat(actor.kind === 'boat', 403, 'boat credential required');

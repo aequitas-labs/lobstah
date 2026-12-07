@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { cardScopes, displayGrounds, listNotices, loadConfig, repoKey, standingDecisions, storageGrounds } from '@lobstah/core';
-import type { BackendScope, Config, DecisionMeta, GlassCardAction, GlassCardFamily, GlassCardInput, GlassCardLink, Notice, TendAttention } from '@lobstah/core';
+import { BackendError, cardScopes, displayGrounds, listNotices, loadConfig, repoKey, standingDecisions, storageGrounds } from '@lobstah/core';
+import type {
+  BackendScope, BoatCardChanges, Config, DecisionMeta, GlassCardAction, GlassCardFamily, GlassCardInput, GlassCardLink, GlassCardRef, Notice, TendAttention,
+} from '@lobstah/core';
 import { isHostedKey } from './hosted-view.js';
 import { applyWharfAnswers, boatAttention, draftedReview } from './wharf-answers.js';
 import type { DraftedReview } from './wharf-answers.js';
@@ -107,7 +109,34 @@ export function boatCards(cfg: Pick<Config, 'grounds' | 'wharves' | 'repos' | 'g
   return [...sets.values()];
 }
 
-const restated = new Map<string, { hash: string; at: number; retryAt: number }>();
+interface AcknowledgedCardSet { hash: string; cards: Map<string, { ref: GlassCardRef; json: string }> }
+const cardRef = (card: GlassCardRef) => `${card.family}\n${card.key}`;
+function acknowledged(hash: string, cards: GlassCardInput[]): AcknowledgedCardSet {
+  return { hash, cards: new Map(cards.map((card) => [cardRef(card), { ref: { family: card.family, key: card.key }, json: JSON.stringify(card) }])) };
+}
+export function cardChanges(acked: AcknowledgedCardSet, cards: GlassCardInput[], hash: string): BoatCardChanges {
+  const stated = new Set(cards.map(cardRef));
+  return {
+    base: acked.hash, hash,
+    cards: cards.filter((card) => acked.cards.get(cardRef(card))?.json !== JSON.stringify(card)),
+    ended: [...acked.cards].filter(([ref]) => !stated.has(ref)).map(([, card]) => card.ref),
+  };
+}
+type WharfScope = Extract<BackendScope, { kind: 'wharf' }>;
+const RESTATE_EVERY_CARD: number[] = [404, 409];
+async function restateCards(scope: WharfScope, acked: AcknowledgedCardSet | undefined, cards: GlassCardInput[], hash: string): Promise<void> {
+  if (acked) {
+    try {
+      await sendCommand(scope, 'cards/changes', cardChanges(acked, cards, hash), `cards-${randomUUID()}`);
+      return;
+    } catch (e) {
+      if (!(e instanceof BackendError && RESTATE_EVERY_CARD.includes(e.status))) throw e;
+    }
+  }
+  await sendCommand(scope, 'cards', { cards, hash }, `cards-${randomUUID()}`);
+}
+
+const restated = new Map<string, { acked?: AcknowledgedCardSet; at: number; retryAt: number }>();
 export const CARDS_RETRY_MS = 60_000;
 let checkedAt = 0;
 export async function publishBoatCards(now = Date.now(), log: (m: string) => void = () => {}): Promise<void> {
@@ -123,12 +152,12 @@ export async function publishBoatCards(now = Date.now(), log: (m: string) => voi
   for (const set of all.values()) {
     const hash = createHash('sha256').update(JSON.stringify(set.cards)).digest('hex');
     const last = restated.get(set.wharf);
-    if (last && (now < last.retryAt || (last.hash === hash && now - last.at < CARDS_RESTATE_MS))) continue;
+    if (last && (now < last.retryAt || (last.acked?.hash === hash && now - last.at < CARDS_RESTATE_MS))) continue;
     try {
-      await sendCommand(set.scope as Extract<BackendScope, { kind: 'wharf' }>, 'cards', { cards: set.cards }, `cards-${randomUUID()}`);
-      restated.set(set.wharf, { hash, at: now, retryAt: 0 });
+      await restateCards(set.scope as WharfScope, last?.acked, set.cards, hash);
+      restated.set(set.wharf, { acked: acknowledged(hash, set.cards), at: now, retryAt: 0 });
     } catch (e) {
-      restated.set(set.wharf, { hash: last?.hash ?? '', at: last?.at ?? 0, retryAt: now + CARDS_RETRY_MS });
+      restated.set(set.wharf, { acked: last?.acked, at: last?.at ?? 0, retryAt: now + CARDS_RETRY_MS });
       log(`wharf ${set.wharf} cards: ${e instanceof Error ? e.message : String(e)}`);
     }
   }

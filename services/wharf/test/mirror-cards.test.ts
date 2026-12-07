@@ -129,7 +129,8 @@ it('lists a mirrored card on the hosted deck once: from the snapshot, never agai
 it('a mirrored card unrestated for 7 days leaves Slack and the hosted deck, then its rows go; a wharf grounds’ card stays', async () => {
   const mac = await mirrorBoat(), fisher = await boat('fisher', ['work']);
   expect((await putSnapshot(mac.token)).status).toBe(200);
-  await call('cards', { cards: [ask] }, mac.token);
+  const stated = 'a'.repeat(64);
+  await call('cards', { cards: [ask], hash: stated }, mac.token);
   await call('cards', { cards: [{ ...ask, key: 'decision:away1', grounds: 'away', title: 'Allow: git push' }] }, fisher.token);
   await deliver();
   const [held] = await listed();
@@ -139,6 +140,7 @@ it('a mirrored card unrestated for 7 days leaves Slack and the hosted deck, then
   await age('card_sources', 60_000);
   expect(await runDurableObjectAlarm(env.ACCOUNTS.getByName('a'))).toBe(true);
   expect(await storeCard('decision:home1')).toMatchObject({ terminal: { state: 'expired' }, actions: [] });
+  expect((await call('cards/changes', { base: stated, hash: stated, cards: [], ended: [] }, mac.token)).status).toBe(409);
   await deliver();
   const closed = latest('Permission: Allow: wrangler deploy')!;
   expect(closed.method).toBe('chat.update');
