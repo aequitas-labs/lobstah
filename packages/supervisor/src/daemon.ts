@@ -435,8 +435,19 @@ function liftHold(log: (m: string) => void, text: string): void {
 
 export const DISK_HOLD_NOTICE_INTERVAL_MS = 30 * 60_000;
 
+function recoverCachesUnderPressure(cfg: Config, hooks: DaemonHooks, log: (m: string) => void): void {
+  const read = hooks.freeBytes ?? statfsFreeBytes;
+  if (!hooks.culler?.start) {
+    recoverTrapCaches(cfg, worktreesDir(), read, log);
+    return;
+  }
+  const threshold = Math.max(cfg.limits.cacheMinFreeGB ?? 0, cfg.limits.minFreeGB ?? 0) * GB;
+  try { if (threshold > 0 && read(worktreesDir()) < threshold) hooks.culler.start(log); }
+  catch { }
+}
+
 export function spaceGuard(cfg: Config, hooks: DaemonHooks, log: (m: string) => void): boolean {
-  recoverTrapCaches(cfg, worktreesDir(), hooks.freeBytes ?? statfsFreeBytes, log);
+  if (!hooks.culler?.start) recoverTrapCaches(cfg, worktreesDir(), hooks.freeBytes ?? statfsFreeBytes, log);
   const need = (cfg.limits.minFreeGB ?? 0) * GB;
   const cacheThreshold = (cfg.limits.cacheMinFreeGB ?? 0) * GB;
   if (!(need > 0)) {
@@ -605,7 +616,7 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
     slotUsage(lane).headless < (lane === 'work' ? cfg.limits.maxConcurrent : cfg.limits.choreConcurrent);
   const spaceToClaimHeadless = (['chore', 'work'] as Lane[]).some((lane) => hasHeadlessSlot(lane) && claimable(lane, skipFor(lane)))
     ? spaceGuard(cfg, hooks, log)
-    : (recoverTrapCaches(cfg, worktreesDir(), hooks.freeBytes ?? statfsFreeBytes, log),
+    : (recoverCachesUnderPressure(cfg, hooks, log),
       liftHold(log, 'free-space hold cleared: no headless slot has claimable work'), true);
 
   for (const lane of ['chore', 'work'] as Lane[]) {
