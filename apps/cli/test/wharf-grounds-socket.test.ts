@@ -159,7 +159,7 @@ it('reads card answers once, then only on the wharf’s nudge, and restates card
   let now = Date.now();
   await publishBoatCards(now);
   expect(w.http).toEqual(['GET cards/answers']);
-  expect(w.messages).toContainEqual(expect.objectContaining({ t: 'command', method: 'POST', path: 'cards', body: { cards: [] } }));
+  expect(w.messages).toContainEqual(expect.objectContaining({ t: 'command', method: 'POST', path: 'cards', body: { cards: [], hash: expect.stringMatching(/^[0-9a-f]{64}$/) } }));
   for (let i = 0; i < 5; i++) { now += 60_000; await publishBoatCards(now); }
   expect(w.http).toEqual(['GET cards/answers']);
   channel.due('answers', 'probe');

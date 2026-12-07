@@ -127,32 +127,70 @@ wharf = 'cloud'
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.resetModules(); delete process.env.LOBSTAH_HOME; delete process.env.LOBSTAH_TEST_CARDS_TOKEN; removeTempDir(home); });
 
-it('the daemon restates a changed set, an unchanged one only now and then, and waits a minute after a failure', async () => {
-  const posts: Array<{ url: string; key: string | null; body: { cards: unknown[] } }> = [];
-  let fail = false;
+type CardPost = { path: string; key: string | null; body: { cards: Array<{ key: string }>; ended?: unknown[]; base?: string; hash: string } };
+function wharfPosts(refusal: () => { path?: string; status: number } | undefined): CardPost[] {
+  const posts: CardPost[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const headers = new Headers(init.headers);
     expect(headers.get('Authorization')).toBe('Bearer b.person.boat.secretsecretsecret');
     if (url.endsWith('/cards/answers')) return Response.json([]);
-    posts.push({ url, key: headers.get('Idempotency-Key'), body: JSON.parse(String(init.body)) });
-    return fail ? Response.json({ error: 'route not found' }, { status: 404 }) : Response.json({ changed: 0 });
+    const post: CardPost = { path: url.slice('https://wharf.invalid/v1/accounts/person/'.length), key: headers.get('Idempotency-Key'), body: JSON.parse(String(init.body)) };
+    posts.push(post);
+    const refused = refusal();
+    return refused && (!refused.path || refused.path === post.path) ? Response.json({ error: 'refused' }, { status: refused.status }) : Response.json({ changed: 0 });
   }));
+  return posts;
+}
+
+it('the daemon states every card once, then only what changed, checks an unchanged set now and then, and waits a minute after a failure', async () => {
+  let refusal: { path?: string; status: number } | undefined;
+  const posts = wharfPosts(() => refusal);
   const { publishBoatCards } = await import('../src/wharf-cards.js');
+  const { postNotice, removeNotice } = await import('@lobstah/core');
   await publishBoatCards(NOW);
   expect(posts).toHaveLength(1);
-  expect(posts[0]).toMatchObject({ url: 'https://wharf.invalid/v1/accounts/person/cards', body: { cards: [] } });
+  expect(posts[0]).toMatchObject({ path: 'cards', body: { cards: [] } });
+  expect(posts[0]!.body.hash).toMatch(/^[0-9a-f]{64}$/);
   expect(posts[0]!.key).toMatch(/^cards-/);
   await publishBoatCards(NOW + 5_000); await publishBoatCards(NOW + 20_000);
   expect(posts).toHaveLength(1);
   await publishBoatCards(NOW + CARDS_RESTATE_MS + 1_000);
-  expect(posts).toHaveLength(2);
-  fail = true;
-  await publishBoatCards(NOW + 2 * CARDS_RESTATE_MS + 2_000);
-  await publishBoatCards(NOW + 2 * CARDS_RESTATE_MS + 20_000);
-  expect(posts).toHaveLength(3);
-  fail = false;
-  await publishBoatCards(NOW + 2 * CARDS_RESTATE_MS + 2_000 + CARDS_RETRY_MS + 15_000);
+  expect(posts[1]).toMatchObject({ path: 'cards/changes', body: { base: posts[0]!.body.hash, hash: posts[0]!.body.hash, cards: [], ended: [] } });
+  const first = postNotice({ kind: 'trap-stowed', text: 'trap stowed', repo: 'remote' })!;
+  postNotice({ kind: 'trap-stowed', text: 'trap stowed again', repo: 'remote' });
+  await publishBoatCards(NOW + CARDS_RESTATE_MS + 20_000);
+  expect(posts[2]).toMatchObject({ path: 'cards/changes', body: { base: posts[0]!.body.hash, ended: [] } });
+  expect(posts[2]!.body.cards).toHaveLength(2);
+  removeNotice(first.seq);
+  await publishBoatCards(NOW + CARDS_RESTATE_MS + 40_000);
+  expect(posts[3]).toMatchObject({ path: 'cards/changes', body: { base: posts[2]!.body.hash, cards: [], ended: [{ family: 'notice', key: `notice:${first.seq}` }] } });
   expect(posts).toHaveLength(4);
+  refusal = { status: 404 };
+  const failedAt = NOW + 2 * CARDS_RESTATE_MS + 41_000;
+  await publishBoatCards(failedAt);
+  expect(posts.slice(4).map((p) => p.path)).toEqual(['cards/changes', 'cards']);
+  await publishBoatCards(failedAt + 20_000);
+  expect(posts).toHaveLength(6);
+  refusal = undefined;
+  await publishBoatCards(failedAt + CARDS_RETRY_MS + 15_000);
+  expect(posts[6]).toMatchObject({ path: 'cards/changes', body: { base: posts[3]!.body.hash, cards: [], ended: [] } });
+});
+
+it('a wharf that lost track of the set, or has no changes route yet, is sent every card', async () => {
+  let refusal: { path?: string; status: number } | undefined;
+  const posts = wharfPosts(() => refusal);
+  const { publishBoatCards } = await import('../src/wharf-cards.js');
+  const { postNotice } = await import('@lobstah/core');
+  postNotice({ kind: 'trap-stowed', text: 'trap stowed', repo: 'remote' });
+  await publishBoatCards(NOW);
+  expect(posts[0]!.body.cards).toHaveLength(1);
+  for (const status of [409, 404]) {
+    refusal = { path: 'cards/changes', status };
+    postNotice({ kind: 'trap-stowed', text: `trap stowed ${status}`, repo: 'remote' });
+    const before = posts.length;
+    await publishBoatCards(NOW + (status === 409 ? 20_000 : 40_000));
+    expect(posts.slice(before).map((p) => [p.path, p.body.cards.length])).toEqual([['cards/changes', 1], ['cards', status === 409 ? 2 : 3]]);
+  }
 });
 
 it('with reviews on, a mirrored grounds’ drafted review is restated as its card', async () => {

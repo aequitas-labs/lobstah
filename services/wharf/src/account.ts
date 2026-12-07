@@ -290,15 +290,17 @@ export class Account extends DurableObject<Env> {
   async handle(command: string): Promise<string> { return JSON.stringify(await this.request(JSON.parse(command))); }
   async request(c: Command): Promise<StoredResult> {
     this.meter.begin(callLabel(c.method, c.path));
+    let result: StoredResult | undefined;
     try {
-      return c.path === 'boats' && c.method === 'POST' ? await this.issue(c)
+      result = c.path === 'boats' && c.method === 'POST' ? await this.issue(c)
         : c.path === 'claims' && c.method === 'POST' ? await this.claim(c) : await this.command(c);
+      return result;
     } catch (e) {
       if (e instanceof ApiError) return { status: e.status, value: { error: e.message } };
       throw e;
     } finally {
       if (c.method === 'POST' && /^threads\/[^/]+\/(seen|dismiss-notice)$/.test(c.path)) this.ctx.waitUntil(this.refreshThreadReaders());
-      if (!(c.method === 'GET' && (c.path === 'glass' || c.path === 'threads' || c.path.startsWith('threads/')))) await this.afterChange(isRenewal(c));
+      if (!(c.method === 'GET' && (c.path === 'glass' || c.path === 'threads' || c.path.startsWith('threads/'))) && !unchangedBoatCards(c, result)) await this.afterChange(isRenewal(c));
     }
   }
   private async refreshThreadReaders(): Promise<void> {
@@ -690,6 +692,7 @@ export class Account extends DurableObject<Env> {
       const actor = this.authenticate(c, hash, now); this.budget(now);
       this.authorize(c, actor);
       if (c.method === 'GET' && (c.path === 'glass' || c.path === 'threads' || c.path.startsWith('threads/'))) return this.execute(c, actor, now);
+      if (isBoatCardChanges(c)) return this.cards.execute(c, actor, now)!;
       const evented = this.newestSeq();
       const renewal = isRenewal(c);
       if (renewal) this.expireLeases(now); else this.expire(now);
@@ -1296,6 +1299,10 @@ const BOAT_CARDS = /^cards(\/answers\/[^/]+)?$/;
 const RENEWALS = /^(workers\/renew|helm\/renew|dispatches\/[^/]+\/heartbeat)$/;
 
 function isRenewal(c: { method: string; path: string }): boolean { return c.method === 'POST' && RENEWALS.test(c.path); }
+function isBoatCardChanges(c: { method: string; path: string }): boolean { return c.method === 'POST' && c.path === 'cards/changes'; }
+function unchangedBoatCards(c: Command, result: StoredResult | undefined): boolean {
+  return isBoatCardChanges(c) && result?.status === 200 && (result.value as { changed: number }).changed === 0;
+}
 
 function recordsIdempotency(c: Command): boolean {
   if (RENEWALS.test(c.path)) return false;

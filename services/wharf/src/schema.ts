@@ -1,4 +1,4 @@
-export const INDEXED_LOOKUPS_SCHEMA = 'indexed-lookups-3';
+export const INDEXED_LOOKUPS_SCHEMA = 'indexed-lookups-4';
 
 export function unseenThreadResponse(reader: string): string {
   const seenThrough = `$.readers.${JSON.stringify(reader)}.seenThrough`.replaceAll("'", "''");
@@ -26,6 +26,7 @@ export function migrateToIndexedLookups(sql: SqlStorage, threadReader: string): 
     sql.exec('ALTER TABLE card_answers ADD COLUMN at TEXT');
     sql.exec("UPDATE card_answers SET state=json_extract(data,'$.state'), at=json_extract(data,'$.at')");
   }
+  if (!hasColumn(sql, 'card_sources', 'hash')) sql.exec('ALTER TABLE card_sources ADD COLUMN hash TEXT');
   sql.exec(`
     CREATE INDEX IF NOT EXISTS card_answer_source ON card_answers(source, state, at);
     CREATE INDEX IF NOT EXISTS card_answer_state ON card_answers(state, at);
