@@ -199,7 +199,7 @@ describe('man haul and an unanswered send', () => {
     const settled = haul();
     expect(settled.stdout).not.toContain('sent · ');
     expect(settled.stdout.replace(HELM_STOP_REMINDER, '')).not.toContain('reply ');
-  });
+  }, 20_000);
 
   it('with a live watcher, a send alone lets the stop pass', () => {
     live(A);

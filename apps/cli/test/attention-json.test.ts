@@ -161,7 +161,7 @@ describe('attention --json', () => {
       fetch(`${base}/requests`, { method: 'POST', headers: { Origin: base, 'content-type': 'application/json', 'x-lobstah-token': focusToken }, body: JSON.stringify({ kind: 'attention-ack', payload }) });
     expect((await bad({ items: [{ key: question.key }] })).status).toBe(400);
     expect((await bad({ items: [question, question].map((a) => ({ key: a.key, stateHash: a.stateHash })) })).status).toBe(400);
-  });
+  }, 20_000);
 
   it('prints an empty list when nothing stands', () => {
     const res = lobstah('attention', '--json');

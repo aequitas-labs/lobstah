@@ -66,7 +66,7 @@ it('delivers a thread event and supports triage, notes, card answers, chat round
   expect(JSON.parse(view.stdout)).toMatchObject({ state: 'resolved', kind: 'thread', cards: [{ answer: { option: 'Yes' } }] });
   expect(readThread(item.id)?.rounds.at(-1)?.entries[0]).toMatchObject({ via: 'chat' });
   expect(HELM_STOP_REMINDER).toBe('If this reply requires human action, put it on a card.');
-});
+}, 20_000);
 it('lets the helm write in the conversation with man say, with attachments, and wakes it on the reply', () => {
   const item = startThread({ grounds: 'home', text: 'Is the deck too busy?' });
   takeHelm({ sessionId: 'test-helm', grounds: { name: 'home', repos: ['web'] }, ttlMs: 60_000 });

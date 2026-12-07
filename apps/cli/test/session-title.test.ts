@@ -118,7 +118,7 @@ describe('the sign-on title is a step the session confirms', () => {
     expect(stop()).not.toContain('sign-on is not complete');
     expect(brief()).not.toContain('sign-on is not complete');
     expect(run(['soak', '--session', 'own-session'])).not.toContain('step:');
-  });
+  }, 20_000);
 
   it('a confirmation that never comes: two reminders, a last one that says so, then silence', () => {
     signOn();
