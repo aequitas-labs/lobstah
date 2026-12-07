@@ -1,4 +1,4 @@
-export const INDEXED_LOOKUPS_SCHEMA = 'indexed-lookups-2';
+export const INDEXED_LOOKUPS_SCHEMA = 'indexed-lookups-3';
 
 export function unseenThreadResponse(reader: string): string {
   const seenThrough = `$.readers.${JSON.stringify(reader)}.seenThrough`.replaceAll("'", "''");
@@ -11,6 +11,8 @@ export function hasColumn(sql: SqlStorage, table: string, column: string): boole
 
 export function migrateToIndexedLookups(sql: SqlStorage, threadReader: string): void {
   sql.exec(`
+    CREATE INDEX IF NOT EXISTS slack_delivery_pending ON slack_deliveries(next_at) WHERE want>sent;
+    CREATE INDEX IF NOT EXISTS slack_repost_pending ON slack_reposts(next_at) WHERE want>sent;
     CREATE INDEX IF NOT EXISTS helm_thread_updated ON helm_threads(json_extract(data,'$.updatedAt'));
     CREATE INDEX IF NOT EXISTS helm_thread_unseen ON helm_threads(${unseenThreadResponse(threadReader)});
   `);

@@ -153,9 +153,9 @@ export class SlackOutbox {
       WHERE request=? AND key='update'`, want, seq, want, NEVER_UNTIL_RELINKED, now, request);
   }
   nextDue(): number | undefined {
-    const row = this.sql.exec<{ at: number | null }>(`SELECT min(at) AS at FROM (SELECT min(next_at) AS at FROM slack_deliveries WHERE want>sent AND next_at<>?
-      UNION ALL SELECT min(next_at) FROM slack_reposts WHERE want>sent AND next_at<>?)`, NEVER_UNTIL_RELINKED, NEVER_UNTIL_RELINKED).toArray()[0];
-    return row?.at ?? undefined;
+    const deadlines = ['slack_deliveries', 'slack_reposts'].flatMap((table) =>
+      this.sql.exec<{ at: number }>(`SELECT next_at AS at FROM ${table} WHERE want>sent AND next_at<? ORDER BY next_at LIMIT 1`, NEVER_UNTIL_RELINKED).toArray());
+    return deadlines.length ? Math.min(...deadlines.map(({ at }) => at)) : undefined;
   }
   due(now: number): boolean {
     return this.sql.exec('SELECT 1 FROM slack_deliveries WHERE want>sent AND next_at<=? UNION ALL SELECT 1 FROM slack_reposts WHERE want>sent AND next_at<=? LIMIT 1', now, now).toArray().length > 0;

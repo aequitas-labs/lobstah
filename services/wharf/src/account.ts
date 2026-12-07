@@ -21,7 +21,7 @@ import { RowMeter, callLabel } from './row-meter.js';
 import { Retention } from './retention.js';
 import type { StoredFile } from './retention.js';
 import { CardChangeLog, DISPATCH_WINDOW } from './card-changes.js';
-import { MIRROR_SNAPSHOT_MAX_JSON_BYTES } from '../../../packages/core/src/backend-model.js';
+import { MIRROR_HELM_SEAT_LEASE_MS, MIRROR_SNAPSHOT_MAX_JSON_BYTES } from '../../../packages/core/src/backend-model.js';
 import { ANSWER_INLINE_MAX_BYTES, MINIMUM_SOCKET_CLIENT, PING_TEXT, PONG_TEXT, SOCKET_EVENTS_PER_MESSAGE, WHARF_SOCKET_PROTOCOL, decodeFrame, encodeFrame, offersSocketProtocol, parseClientMessage } from '../../../packages/core/src/wharf-socket.js';
 import type { CallMessage, CommandMessage, NudgeMessage, ServerSocketMessage, SocketFrame } from '../../../packages/core/src/wharf-socket.js';
 
@@ -393,53 +393,12 @@ export class Account extends DurableObject<Env> {
   }
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS boats (id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
-      CREATE UNIQUE INDEX IF NOT EXISTS boat_name ON boats(name COLLATE NOCASE);
-      CREATE TABLE IF NOT EXISTS boat_permissions (boat TEXT PRIMARY KEY, permissions TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, boat TEXT NOT NULL, repo TEXT NOT NULL, seen INTEGER NOT NULL);
-      CREATE INDEX IF NOT EXISTS worker_repo ON workers(repo,seen);
-      CREATE INDEX IF NOT EXISTS worker_seen ON workers(seen);
-      CREATE INDEX IF NOT EXISTS worker_boat ON workers(boat,seen);
-      CREATE TABLE IF NOT EXISTS configured_workers (id TEXT PRIMARY KEY, boat TEXT NOT NULL, target TEXT NOT NULL, seen INTEGER NOT NULL);
-      CREATE INDEX IF NOT EXISTS configured_worker_seen ON configured_workers(seen);
-      CREATE INDEX IF NOT EXISTS configured_worker_boat ON configured_workers(boat,seen);
-      CREATE TABLE IF NOT EXISTS worker_nicknames (worker TEXT PRIMARY KEY, nickname TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS unservable (dispatch TEXT PRIMARY KEY, repo TEXT NOT NULL, note TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS dispatches (id TEXT PRIMARY KEY, data TEXT NOT NULL, state TEXT NOT NULL, worker TEXT, boat TEXT, epoch INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0, hash TEXT, nonce TEXT, parent TEXT);
-      CREATE INDEX IF NOT EXISTS dispatch_worker ON dispatches(worker, state);
-      CREATE INDEX IF NOT EXISTS dispatch_state ON dispatches(state, lease);
-      CREATE TABLE IF NOT EXISTS reports (seq INTEGER PRIMARY KEY AUTOINCREMENT, dispatch TEXT NOT NULL, data TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS report_dispatch ON reports(dispatch, seq);
-      CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, dispatch TEXT, at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS event_details (seq INTEGER PRIMARY KEY, note TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS idem (actor TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, at INTEGER, PRIMARY KEY(actor,key));
-      CREATE TABLE IF NOT EXISTS recoveries (id TEXT PRIMARY KEY, dispatch TEXT NOT NULL, epoch INTEGER NOT NULL, data TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS recovery_dispatch ON recoveries(dispatch);
-      CREATE TABLE IF NOT EXISTS claims (dispatch TEXT NOT NULL, epoch INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(dispatch,epoch));
-      CREATE TABLE IF NOT EXISTS catch_context (dispatch TEXT PRIMARY KEY, claim_helm INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS assistance_results (child TEXT PRIMARY KEY, parent TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS assistance_stops (child TEXT PRIMARY KEY);
-      CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, dispatch TEXT NOT NULL, text TEXT NOT NULL, received INTEGER NOT NULL DEFAULT 0);
-      CREATE INDEX IF NOT EXISTS message_dispatch ON messages(dispatch, received);
-      CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, dispatch TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0);
-      CREATE INDEX IF NOT EXISTS file_dispatch ON files(dispatch);
-      ${glassSchema}
-      ${mirrorSchema}
-    `);
-    ctx.storage.sql.exec('INSERT OR IGNORE INTO meta VALUES (?,?)', 'generation', crypto.randomUUID());
+    this.initializeSchema(ctx);
     this.meter = new RowMeter({ load: () => JSON.parse(this.get('rows-today') ?? 'null') ?? undefined, save: (day) => this.set('rows-today', JSON.stringify(day)) },
       (line) => console.log(JSON.stringify(line)));
     this.meter.watch(ctx.storage.sql);
     this.retention = new Retention(ctx.storage.sql, { idempotencyWindowMs: IDEM_WINDOW_MS, dropFiles: (files) => this.dropDispatchFiles(files) });
     this.cardChanges = new CardChangeLog(ctx.storage.sql);
-    if (!ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(idem)').toArray().some((c) => c.name === 'at')) ctx.storage.sql.exec('ALTER TABLE idem ADD COLUMN at INTEGER');
-    ctx.storage.sql.exec("DELETE FROM meta WHERE key IN ('budget','mirror-budget','mirror-watched','row-count')");
-    if (this.get('schema') !== INDEXED_LOOKUPS_SCHEMA) {
-      migrateToIndexedLookups(ctx.storage.sql, threadReader(ctx));
-      this.set('schema', INDEXED_LOOKUPS_SCHEMA);
-    }
     this.threads = new Threads(ctx.storage.sql, { person: () => threadReader(ctx), remindMs: () => (JSON.parse(this.get('helm') ?? 'null')?.remindSecs ?? DEFAULT_HELM_REMIND_SECS) * 1000, helm: (c, a, n) => this.helm(c, a, n), event: (k, d, note) => this.event(k, d, note) });
     this.glass = new GlassState(ctx.storage.sql, { threadGrounds: (threads) => [...new Set([...this.helmSeats().filter((seat) => seat.until > Date.now() && !seat.mirror && seat.grounds).map((seat) => seat.grounds!), ...threads.map(t => t.grounds)])], messageLimits: () => ({ maxBytes: Math.min(10 * 1024 * 1024, Number(this.env.MAX_FILE_BYTES)), maxFiles: 8, textMax: 20000, extensions: Object.keys(MESSAGE_FILE_TYPES) }), threads: (n) => this.threads.summaries(n), threadCheck: (id, g) => this.threads.checkCard(id, g), threadLink: (id, key, n) => this.threads.linkCard(id, key, n), helm: (c, a, n) => this.helm(c, a, n), read: (a) => this.requirePermission(a, 'read'), work: (a) => this.requirePermission(a, 'work'), event: (k, d, note) => this.event(k, d, note),
       startSlackThread: (grounds, text, now) => this.threads.start({ grounds, text }, 'slack', now).id,
@@ -501,6 +460,51 @@ export class Account extends DurableObject<Env> {
     this.mirrorState = new MirrorState(ctx.storage.sql, { read: (a) => this.requirePermission(a, 'read'), mirror: (a) => this.requirePermission(a, 'mirror') });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING_TEXT, PONG_TEXT));
     this.pushedSeq = this.newestSeq();
+  }
+  private initializeSchema(ctx: DurableObjectState): void {
+    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    if (this.get('schema') === INDEXED_LOOKUPS_SCHEMA) return;
+    ctx.storage.transactionSync(() => {
+      ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS boats (id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+        CREATE UNIQUE INDEX IF NOT EXISTS boat_name ON boats(name COLLATE NOCASE);
+        CREATE TABLE IF NOT EXISTS boat_permissions (boat TEXT PRIMARY KEY, permissions TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, boat TEXT NOT NULL, repo TEXT NOT NULL, seen INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS worker_repo ON workers(repo,seen);
+        CREATE INDEX IF NOT EXISTS worker_seen ON workers(seen);
+        CREATE INDEX IF NOT EXISTS worker_boat ON workers(boat,seen);
+        CREATE TABLE IF NOT EXISTS configured_workers (id TEXT PRIMARY KEY, boat TEXT NOT NULL, target TEXT NOT NULL, seen INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS configured_worker_seen ON configured_workers(seen);
+        CREATE INDEX IF NOT EXISTS configured_worker_boat ON configured_workers(boat,seen);
+        CREATE TABLE IF NOT EXISTS worker_nicknames (worker TEXT PRIMARY KEY, nickname TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS unservable (dispatch TEXT PRIMARY KEY, repo TEXT NOT NULL, note TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS dispatches (id TEXT PRIMARY KEY, data TEXT NOT NULL, state TEXT NOT NULL, worker TEXT, boat TEXT, epoch INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0, hash TEXT, nonce TEXT, parent TEXT);
+        CREATE INDEX IF NOT EXISTS dispatch_worker ON dispatches(worker, state);
+        CREATE INDEX IF NOT EXISTS dispatch_state ON dispatches(state, lease);
+        CREATE TABLE IF NOT EXISTS reports (seq INTEGER PRIMARY KEY AUTOINCREMENT, dispatch TEXT NOT NULL, data TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS report_dispatch ON reports(dispatch, seq);
+        CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, dispatch TEXT, at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS event_details (seq INTEGER PRIMARY KEY, note TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS idem (actor TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, at INTEGER, PRIMARY KEY(actor,key));
+        CREATE TABLE IF NOT EXISTS recoveries (id TEXT PRIMARY KEY, dispatch TEXT NOT NULL, epoch INTEGER NOT NULL, data TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS recovery_dispatch ON recoveries(dispatch);
+        CREATE TABLE IF NOT EXISTS claims (dispatch TEXT NOT NULL, epoch INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(dispatch,epoch));
+        CREATE TABLE IF NOT EXISTS catch_context (dispatch TEXT PRIMARY KEY, claim_helm INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS assistance_results (child TEXT PRIMARY KEY, parent TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS assistance_stops (child TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, dispatch TEXT NOT NULL, text TEXT NOT NULL, received INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS message_dispatch ON messages(dispatch, received);
+        CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, dispatch TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS file_dispatch ON files(dispatch);
+        ${glassSchema}
+        ${mirrorSchema}
+      `);
+      ctx.storage.sql.exec('INSERT OR IGNORE INTO meta VALUES (?,?)', 'generation', crypto.randomUUID());
+      if (!ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(idem)').toArray().some((c) => c.name === 'at')) ctx.storage.sql.exec('ALTER TABLE idem ADD COLUMN at INTEGER');
+      ctx.storage.sql.exec("DELETE FROM meta WHERE key IN ('budget','mirror-budget','mirror-watched','row-count')");
+      migrateToIndexedLookups(ctx.storage.sql, threadReader(ctx));
+      this.set('schema', INDEXED_LOOKUPS_SCHEMA);
+    });
   }
   private readonly budgets = new Map<'account' | 'mirror', { minute: number; count: number }>();
   private spend(which: 'account' | 'mirror', limitPerMinute: number, now: number, message: string) {
@@ -776,7 +780,7 @@ export class Account extends DurableObject<Env> {
           holder: { session: previous.session, ...(previous.boat ? { boat: previous.boat } : {}) } } };
       }
       const boat = actor.kind === 'boat' ? this.ctx.storage.sql.exec<{ name: string }>('SELECT name FROM boats WHERE id=?', actor.id).toArray()[0]?.name : undefined;
-      const h: HelmSeat = { session, actor: principal, until: now + HELM_SEAT_LEASE_MS, remindSecs: (b.remindSecs as number | undefined) ?? previous?.remindSecs ?? DEFAULT_HELM_REMIND_SECS,
+      const h: HelmSeat = { session, actor: principal, until: now + (mac ? MIRROR_HELM_SEAT_LEASE_MS : HELM_SEAT_LEASE_MS), remindSecs: (b.remindSecs as number | undefined) ?? previous?.remindSecs ?? DEFAULT_HELM_REMIND_SECS,
         ...(b.grounds === undefined ? {} : { grounds: identifier(b.grounds) }), ...(boat ? { boat } : {}), ...(mac ? { mirror: true as const } : {}) };
       this.set(this.helmKey(grounds), JSON.stringify(h));
       this.set('helm', JSON.stringify(h));

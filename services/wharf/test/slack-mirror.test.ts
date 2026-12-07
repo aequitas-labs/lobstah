@@ -6,6 +6,7 @@ import { mirrorTables } from '../src/mirror-state.js';
 import { sealToken } from '../src/slack-install.js';
 import type { OutboxDeps } from '../src/slack-outbox.js';
 import { authFixtures } from './auth-fixture.js';
+import { MIRROR_HELM_RENEW_MS, MIRROR_HELM_SEAT_LEASE_MS } from '../../../packages/core/src/backend-model.js';
 import type { MirrorHelmRequestPayload, WharfHumanRequest, WharfMirrorCall } from '../../../packages/core/src/backend-model.js';
 import { encodeFrame } from '../../../packages/core/src/wharf-socket.js';
 import type { ServerSocketMessage } from '../../../packages/core/src/wharf-socket.js';
@@ -118,7 +119,9 @@ it('hr-mac-seat: a Mac’s helm takes the seat over its mirror socket, and the s
   const started = Date.now();
   const b = await boatSocket(mac, 'home');
   expect(await seat()).toMatchObject({ session: MAC_SESSION, actor: `boat:${mac.id}`, boat: 'chriss-macbook-pro', grounds: 'home', mirror: true });
-  expect((await seat()).until).toBeGreaterThan(Date.now());
+  const remaining = (await seat()).until - Date.now();
+  expect(remaining).toBeGreaterThan(MIRROR_HELM_RENEW_MS + 4 * 60_000);
+  expect(remaining).toBeLessThanOrEqual(MIRROR_HELM_SEAT_LEASE_MS);
   expect(Date.now() - started).toBeLessThan(30_000);
   expect(await (await call('glass')).json()).toMatchObject({ helmLive: false });
   const taken = () => runInDurableObject(env.ACCOUNTS.getByName('a'), (_i: Account, state) => state.storage.sql.exec("SELECT seq FROM events WHERE kind='helm-taken'").toArray().length);

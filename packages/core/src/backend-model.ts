@@ -190,6 +190,8 @@ export interface PhonePairingRequest {
 export function phonePairingSignedText(pair: string, action: 'challenge' | 'register', registration?: unknown): string {
   return JSON.stringify(['lobstah-phone-pairing', pair, action, registration ?? null]);
 }
+export const MIRROR_HELM_RENEW_MS = 10 * 60_000;
+export const MIRROR_HELM_SEAT_LEASE_MS = 15 * 60_000;
 export const MIRROR_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 export const MIRROR_SNAPSHOT_MAX_JSON_BYTES = 16 * 1024 * 1024;
 export const MIRROR_READ_PATHS: readonly RegExp[] = [
