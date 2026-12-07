@@ -5,31 +5,59 @@ import { Window } from 'happy-dom';
 import { fixtureBackend, fixtureReport } from '../src/fixtures.js';
 import config from '../capacitor.config.js';
 
+function fixtureWindow(screen: string): Window {
+  const bundle = buildSync({
+    entryPoints: [fileURLToPath(new URL('../src/main.ts', import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    platform: 'browser',
+    loader: { '.png': 'dataurl', '.webp': 'dataurl' },
+  });
+  const window = new Window({
+    url: 'http://localhost/' + screen,
+    settings: {
+      enableJavaScriptEvaluation: true,
+      suppressInsecureJavaScriptEnvironmentWarning: true,
+      disableJavaScriptFileLoading: true,
+      disableCSSFileLoading: true,
+    },
+  });
+  window.eval(bundle.outputFiles[0]!.text);
+  return window;
+}
+
 describe('the bundled geometry fixture', () => {
   it('opens the standalone report from a cold launch', async () => {
-    const bundle = buildSync({
-      entryPoints: [fileURLToPath(new URL('../src/main.ts', import.meta.url))],
-      bundle: true,
-      write: false,
-      format: 'iife',
-      platform: 'browser',
-      loader: { '.png': 'dataurl', '.webp': 'dataurl' },
-    });
-    const window = new Window({
-      url: 'http://localhost/#fixture-report',
-      settings: {
-        enableJavaScriptEvaluation: true,
-        suppressInsecureJavaScriptEnvironmentWarning: true,
-        disableJavaScriptFileLoading: true,
-        disableCSSFileLoading: true,
-      },
-    });
+    const window = fixtureWindow('#fixture-report');
     try {
-      window.eval(bundle.outputFiles[0]!.text);
       await vi.waitFor(() => {
         expect(window.document.querySelector('main.reportview h1')?.textContent).toBe(fixtureReport.title);
         expect(window.document.querySelector('main.reportview')?.textContent).toContain('No sign-in or boat is connected');
       });
+    } finally {
+      await window.happyDOM.close();
+    }
+  });
+
+  it('navigates fixture screens without leaving fragment scrolling to the browser', async () => {
+    const window = fixtureWindow('#deck');
+    const click = (screen: string): void => {
+      const link = window.document.querySelector<HTMLAnchorElement>('.fixture-banner a[href="' + screen + '"]');
+      expect(link).not.toBeNull();
+      const event = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+      expect(link!.dispatchEvent(event)).toBe(false);
+      expect(window.location.hash).toBe(screen);
+    };
+    try {
+      click('#settings');
+      await vi.waitFor(() => expect(window.document.querySelector('#settings')?.textContent).toContain('Local fixture data'));
+      expect(window.history.scrollRestoration).toBe('manual');
+      click('#settings');
+      click('#fixture-report');
+      expect(window.document.querySelector('main.reportview h1')?.textContent).toBe(fixtureReport.title);
+      click('#deck');
+      await vi.waitFor(() => expect(window.document.querySelector('#deck')?.textContent).toContain('Check Deck and Configuration'));
     } finally {
       await window.happyDOM.close();
     }

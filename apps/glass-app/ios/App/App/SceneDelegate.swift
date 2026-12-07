@@ -31,10 +31,20 @@ final class GeometryViewController: CAPBridgeViewController {
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     override func capacitorDidLoad() {
-        webView?.allowsBackForwardNavigationGestures = true
+        webView?.allowsBackForwardNavigationGestures = false
         webView?.scrollView.contentInsetAdjustmentBehavior = .never
         webView?.isOpaque = false
         webView?.backgroundColor = UIColor(red: 14 / 255, green: 17 / 255, blue: 22 / 255, alpha: 1)
         webView?.scrollView.backgroundColor = webView?.backgroundColor
+        let fixtureBackGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(returnToPreviousFixtureScreen))
+        fixtureBackGesture.edges = .left
+        webView?.addGestureRecognizer(fixtureBackGesture)
+        webView?.scrollView.panGestureRecognizer.require(toFail: fixtureBackGesture)
+    }
+
+    @objc private func returnToPreviousFixtureScreen(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended,
+              gesture.translation(in: view).x > 80 || gesture.velocity(in: view).x > 500 else { return }
+        webView?.evaluateJavaScript("window.history.back()")
     }
 }

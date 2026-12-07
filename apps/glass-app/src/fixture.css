@@ -55,4 +55,5 @@ html[data-fixture-surface='reading'] body {
   max-width: 100%;
   padding: var(--space-2);
   font: inherit;
+  font-size: 16px;
 }

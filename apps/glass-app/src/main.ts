@@ -13,6 +13,7 @@ interface GeometryChromePlugin {
 
 const geometryChrome: GeometryChromePlugin = registerPlugin<GeometryChromePlugin>('GeometryChrome');
 let glass: GlassPage | undefined = startGlassPage(fixtureBackend, { banner: FixtureBanner, footer: 'Bundled geometry fixture' });
+history.scrollRestoration = 'manual';
 
 function FixtureBanner(): Children {
   return html`<aside class="fixture-banner" aria-label="Geometry fixture">
@@ -25,6 +26,7 @@ function FixtureBanner(): Children {
 async function updateSystemBars(reading: boolean): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   await SystemBars.setStyle({ style: SystemBarsStyle.Dark });
+  await SystemBars.show();
   if (Capacitor.getPlatform() === 'android') await geometryChrome.setReading({ reading });
 }
 
@@ -42,19 +44,29 @@ function showFixture(): void {
       html`<${FixtureBanner} /><${ReportShell} view=${{ state: 'ready', report: fixtureReport, text: fixtureReportText }} box=${null} />`,
       document.body,
     );
-    window.scrollTo(0, 0);
   } else if (!glass) {
     render(null, document.body);
     glass = startGlassPage(fixtureBackend, { banner: FixtureBanner, footer: 'Bundled geometry fixture' });
   }
+  window.scrollTo(0, 0);
+  requestAnimationFrame(() => window.scrollTo(0, 0));
 }
 
-document.addEventListener('click', (event: MouseEvent): void => {
-  const target: HTMLAnchorElement | null = (event.target as Element | null)?.closest('a') ?? null;
-  if (target?.getAttribute('href') === `/report/${fixtureReport.key}`) {
+document.addEventListener(
+  'click',
+  (event: MouseEvent): void => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button > 0) return;
+    const target: HTMLAnchorElement | null = (event.target as Element | null)?.closest('a') ?? null;
+    const href: string | null | undefined = target?.getAttribute('href');
+    const destination: string | undefined = href === `/report/${fixtureReport.key}` ? '#fixture-report' : (href ?? undefined);
+    if (destination !== '#deck' && destination !== '#settings' && destination !== '#fixture-report') return;
     event.preventDefault();
-    location.hash = '#fixture-report';
-  }
-});
+    event.stopPropagation();
+    if (location.hash === destination) return showFixture();
+    history.pushState(null, '', destination);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  },
+  true,
+);
 window.addEventListener('hashchange', showFixture);
 showFixture();
