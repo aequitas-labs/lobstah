@@ -82,7 +82,7 @@ interface Options {
 
 export async function reapproveBaseUpdate(item: ReviewItem, identity: string, opts: Options): Promise<void> {
   const round = latestRound(item);
-  if (!round || (round.wharf && !round.wharf.mine) || item.mutedAt || !item.pr.baseSha || !sha.test(item.pr.headSha) || githubBlockedUntil(opts.now)) return;
+  if (!round || round.state === 'returned' || (round.wharf && !round.wharf.mine) || item.mutedAt || !item.pr.baseSha || !sha.test(item.pr.headSha) || githubBlockedUntil(opts.now)) return;
   const cfg = loadConfig();
   const repoKey = item.pr.repoKey;
   const inGrounds = repoKey && Object.values(cfg.grounds).some(grounds => grounds.repos.includes(repoKey));

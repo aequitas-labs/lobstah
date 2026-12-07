@@ -52,7 +52,7 @@ import {
 import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
-import { dismissReviewRound, postReview, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview } from '../reviews-post.js';
+import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview } from '../reviews-post.js';
 import { claimReviewDocs, publishReviewDocs, reviewScope, runReviewRequests } from '../reviews-wharf.js';
 import type { ReviewWharfOptions } from '../reviews-wharf.js';
 import type { FetchLike } from '../reviews-post.js';
@@ -181,6 +181,7 @@ export async function reviewsLoop(
   await refreshReviewDrafts(gh, log);
   draftReviews(identity, log, now, undefined, { token, run: opts.run ?? runGraphql });
   if (!githubBlockedUntil(now)) await postOrStage(gh, log);
+  if (!githubBlockedUntil(now)) await postUnchangedNotices(gh, log);
   await refreshReviewDrafts(gh, log);
   for (const event of refreshReviewNotifications(now)) {
     const port = Number(process.env.LOBSTAH_GLASS_PORT ?? cfg.glass.port);
@@ -298,7 +299,7 @@ function teamRequestsIncluding(requests: Array<{ item: ReviewItem; member: strin
 
 function settleSubmittedReview(item: ReviewItem, reviews: SearchPr['reviews']): void {
   const round = latestRound(item);
-  if (!round || round.state === 'posted') return;
+  if (!round || round.state === 'posted' || round.state === 'returned') return;
   const submitted = (reviews?.nodes ?? []).filter((review) => review.commit?.oid === round.headSha &&
     Date.parse(review.submittedAt) >= Date.parse(round.requestedAt))
     .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).at(-1);
@@ -385,6 +386,15 @@ async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: nu
       const out = await stageReview(item.key, gh);
       log(out.staged ? `${item.key}: draft staged as your pending review (${out.reviewId})` : `${item.key}: not staged: ${reviewFailureLogText(out)}`);
     }
+  }
+}
+
+async function postUnchangedNotices(gh: { token: () => string; fetch?: FetchLike; now: number }, log: (m: string) => void): Promise<void> {
+  for (const item of listReviews()) {
+    const round = latestRound(item);
+    if (item.mutedAt || item.pr.state !== 'OPEN' || round?.state !== 'returned' || round.unchanged?.notice !== 'pending' || (round.wharf && !round.wharf.mine)) continue;
+    const out = await postUnchangedNotice(item.key, gh);
+    log(out.posted ? `${item.key}: no changes since the last review; said so on the PR (${out.reviewId})` : `${item.key}: no-changes notice not posted: ${reviewFailureLogText(out)}`);
   }
 }
 
@@ -788,7 +798,7 @@ export async function draftReviewOnDemand(key: string, now = Date.now()): Promis
 
 export function requestNewReview(key: string, now = Date.now(), run: GhGraphql = runGraphql): string | undefined {
   const item = readReview(key);
-  if (!item || !['dismissed', 'posted'].includes(latestRound(item)?.state ?? '')) return NEW_ROUND_REFUSAL;
+  if (!item || !['dismissed', 'posted', 'returned'].includes(latestRound(item)?.state ?? '')) return NEW_ROUND_REFUSAL;
   const config = loadPickupConfig().reviews;
   if (!config) return 'Reviews are not enabled. Run lobstah setup reviews.';
   if (githubBlockedUntil(now)) return 'GitHub is temporarily unavailable. Try again when the review can be refreshed.';

@@ -49,7 +49,7 @@ export function glassReviews(tools: Readonly<Record<string, string>> = {}): Glas
     const draft = ['drafted', 'stale'].includes(r.state) ? readRoundDraft(item.key, r.id) : undefined;
     const staleDraft: boolean = r.state === 'drafted' && r.headSha !== item.pr.headSha &&
       (!draft || 'error' in draft || !reviewDraftCoversHead(item, r, draft));
-    const requestRemoved = !!item.unseenAt && item.pr.state === 'OPEN' && r.state !== 'posted' && !r.reReview;
+    const requestRemoved = !!item.unseenAt && item.pr.state === 'OPEN' && !['posted', 'returned'].includes(r.state) && !r.reReview;
     const threadHistory = item.rounds.flatMap(round => round.threadResolutions ?? []).sort((a, b) => b.at.localeCompare(a.at));
     out.push({
       ...(stack ? { stack: { id: stack.id, title: stack.title, keys: stack.members.map(member => items.find(item => item.pr.url === member.url)!.key) } } : {}),

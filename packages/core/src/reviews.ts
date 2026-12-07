@@ -181,7 +181,7 @@ export function reviewSettings(cfg: ReviewsConfig, repoKey?: string, onDemand = 
   return { ...base, ...o, autoReapproveBaseOnly: o.autoReapproveBaseOnly ?? (['homebase', 'lobstah'].includes(repoKey ?? '') || base.autoReapproveBaseOnly), mode, publish, work, post: publish ? 'auto' : 'draft', limits: { ...base.limits, ...o.limits } };
 }
 
-export const REVIEW_ROUND_STATES = ['requested', 'drafting', 'drafted', 'stale', 'failed', 'posted', 'dismissed', 'withdrawn', 'merged', 'closed'] as const;
+export const REVIEW_ROUND_STATES = ['requested', 'drafting', 'drafted', 'stale', 'failed', 'posted', 'returned', 'dismissed', 'withdrawn', 'merged', 'closed'] as const;
 export type ReviewRoundState = (typeof REVIEW_ROUND_STATES)[number];
 
 export const REVIEW_VERDICTS = ['approve', 'comment', 'request_changes'] as const;
@@ -222,6 +222,8 @@ export interface ReviewCallFailure {
   cause: string;
 }
 
+export type UnchangedNotice = 'pending' | 'posted' | 'off';
+
 export interface ReviewRound {
   id: string;
   requestEventId?: string;
@@ -246,6 +248,7 @@ export interface ReviewRound {
   decisions?: ReviewDecision[];
   decisionAnswers?: ReviewDecisionAnswers;
   reReview?: { headSha: string; at: string };
+  unchanged?: { sinceHeadSha: string; notice: UnchangedNotice };
   autoReapprovals?: Array<{ headSha: string; approvedHeadSha: string; reviewId: string; at: string }>;
   needsYou?: boolean;
   seenAt?: string;
@@ -351,7 +354,7 @@ export function writeReview(item: ReviewItem): ReviewItem {
 function clearFinishedReviewNotifications(item: ReviewItem): boolean {
   let changed = false;
   for (const round of item.rounds) {
-    if ((round.state === 'drafted' || (round.reReview && round === latestRound(item) && !['merged', 'closed', 'withdrawn', 'dismissed'].includes(round.state))) && !['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
+    if ((round.state === 'drafted' || (round.reReview && round === latestRound(item) && !['merged', 'closed', 'withdrawn', 'dismissed', 'returned'].includes(round.state))) && !['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
     if (round.notification || round.needsYou !== undefined) changed = true;
     delete round.notification;
     delete round.needsYou;
@@ -452,6 +455,26 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     Object.assign(latest, seen.round, { id: latest.id, requestEventId: seen.round.id,
       headSha: seen.pr.headSha, baseSha: seen.pr.baseSha, diffId: seen.pr.diffId, changesObservedAt: at });
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
+  }
+  const restackAfterReview: boolean = requestedAgainAtNewHead && !seen.skip;
+  if (latest && restackAfterReview && (!latest.diffId || !seen.pr.diffId)) {
+    return { item: writeReview({ ...item, updatedAt: at }), opened: false };
+  }
+  if (latest && restackAfterReview && sameChanges) {
+    const posts: boolean = reviewSettings(loadConfig().reviews, seen.pr.repoKey).mode.startsWith('auto-');
+    item.rounds.push({
+      ...seen.round,
+      id: known ? `${seen.round.id}-${seen.pr.headSha}-${item.rounds.length + 1}` : seen.round.id,
+      requestEventId: seen.round.id,
+      headSha: seen.pr.headSha,
+      ...(seen.pr.baseSha ? { baseSha: seen.pr.baseSha } : {}),
+      diffId: latest.diffId,
+      state: 'returned',
+      unchanged: { sinceHeadSha: latest.headSha, notice: posts ? 'pending' : 'off' },
+      acknowledgedAt: at,
+    });
+    delete item.unseenAt;
+    return { item: writeReview({ ...item, updatedAt: at }), opened: true };
   }
   const refreshPending = !askedAgain && latest && latest.headSha !== seen.pr.headSha &&
     ['drafting', 'drafted', 'stale', 'failed', 'requested'].includes(latest.state) &&
@@ -730,7 +753,7 @@ export function newReviewRound(key: string, now = Date.now()): ReviewItem | stri
   if (!item || !previous) return 'This review is no longer available.';
   if (item.pr.state === 'MERGED' || item.pr.state === 'CLOSED') return 'This PR is closed. Reopen it before requesting a new review.';
   const postedBeforeHeadMoved: boolean = previous.state === 'posted' && previous.headSha !== item.pr.headSha;
-  if (previous.state !== 'dismissed' && !postedBeforeHeadMoved) return NEW_ROUND_REFUSAL;
+  if (!['dismissed', 'returned'].includes(previous.state) && !postedBeforeHeadMoved) return NEW_ROUND_REFUSAL;
   const at = new Date(now).toISOString();
   item.rounds.push({
     id: `local-${randomUUID()}`, requestEventId: previous.requestEventId ?? previous.id, localRequest: true,
