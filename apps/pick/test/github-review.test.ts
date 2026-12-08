@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { appendStatus, capturePrQuestions, claimNext, complete, enqueue, ensureLayout, laneDirs, pendingIds, queuedDescriptor, readDescriptor, unhandled } from '@lobstah/core';
+import { appendStatus, capturePrQuestions, claimNext, complete, enqueue, ensureLayout, laneDirs, pendingIds, queuedDescriptor, readDescriptor, reviewMarker, unchangedReviewMarker, unhandled } from '@lobstah/core';
 import { GithubSource, guardFeedback } from '../src/sources/github.js';
 import type { GithubConfig } from '../src/sources/github.js';
 import { lobstahWrote, markedNote, marker } from '../src/types.js';
@@ -470,6 +470,17 @@ describe('post-PR feedback pickup', () => {
       threads: [{ root: 46, path: 'src/race.ts', line: 7 }],
     }]);
     expect((await source().poll()).map((item) => item.key)).toEqual(['gh:o/r#pr17@rv96']);
+  });
+
+  it("the review tool's unchanged notice starts no round", async () => {
+    stubApi([{
+      number: 20, branch: `lobstah/${UUID}`,
+      reviews: [
+        { id: 100, login: IDENTITY, state: 'CHANGES_REQUESTED', body: `Handle the race.\n\n${reviewMarker('local-6')}`, at: '2026-09-21T10:00:00Z' },
+        { id: 101, login: IDENTITY, state: 'COMMENTED', body: `No changes since my review on aaaaaaa; my earlier comments still stand.\n\n${unchangedReviewMarker('local-7')}`, at: '2026-09-21T12:00:00Z' },
+      ],
+    }]);
+    expect((await source().poll()).map((item) => item.key)).toEqual(['gh:o/r#pr20@rv100']);
   });
 
   it('a review-tool review starts one round, and the next review starts the next round', async () => {
