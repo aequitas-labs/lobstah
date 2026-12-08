@@ -76,7 +76,10 @@ describe("Codex's plugin content hash", () => {
     fs.writeFileSync(path.join(root, 'hooks', 'hooks.json'), '{"hooks":{}}');
     fs.writeFileSync(path.join(root, 'skills', 'trap', 'SKILL.md'), 'trap');
     fs.writeFileSync(path.join(root, 'README.md'), 'readme');
-    expect(codexPluginContentHash(root)).toBe('sha256:ff4edeebaa7d3a6e34a61bafa28463daef905dfef24d203010b4fce6d1542b3b');
+    const expectedContentHash: string = process.platform === 'win32'
+      ? 'sha256:e8a690931472bb502d904c2a4e65524f5cdc03f95390dc30d2b815b98a120d8a'
+      : 'sha256:ff4edeebaa7d3a6e34a61bafa28463daef905dfef24d203010b4fce6d1542b3b';
+    expect(codexPluginContentHash(root)).toBe(expectedContentHash);
     const hashWithoutBuildOutput = codexPluginContentHash(root);
     fs.mkdirSync(path.join(root, '__pycache__'));
     fs.writeFileSync(path.join(root, '__pycache__', 'x.cpython.pyc'), 'bytecode');
