@@ -397,7 +397,8 @@ export function retentionPass(cfg: Config, hooks: DaemonHooks, log: (m: string) 
   const days = cfg.limits.retentionDays;
   const release = cfg.limits.releaseOnMerge === true && hooks.culler?.release !== undefined;
   const records = cfg.limits.recordRetentionDays > 0;
-  if (!hooks.culler || (!(days > 0) && !records && !release)) return false;
+  const caches = Object.values(cfg.repos).some((repo) => repo.caches?.length);
+  if (!hooks.culler || (!(days > 0) && !records && !release && !caches)) return false;
   const now = hooks.now?.() ?? Date.now();
   const last = lastCullPassAt();
   if (last !== undefined && now - last < CULL_INTERVAL_MS) return false;

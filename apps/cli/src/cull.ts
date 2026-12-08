@@ -1,3 +1,4 @@
+import { inspectRepoCaches, trimRepoCaches } from './repo-caches.js';
 import { archiveWorktree } from '@lobstah/core';
 import { configuredFolderOverlaps } from '@lobstah/core';
 import * as fs from 'node:fs';
@@ -603,6 +604,20 @@ function generatedOnly(item: CullItem): boolean {
 
 export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader = statfsFreeBytes, now = Date.now()): string {
   const lines: string[] = [];
+  const cfg = loadConfig();
+  let cacheTrimBytes = 0;
+  if (apply) trimRepoCaches(cfg, now, false, (message) => lines.push(message));
+  else {
+    const usages = inspectRepoCaches(cfg, now);
+    for (const repo of new Set(usages.map((usage) => usage.repo))) {
+      const caches = usages.filter((usage) => usage.repo === repo);
+      const bytes = caches.reduce((total, cache) => total + cache.bytes, 0);
+      const trimBytes = caches.filter((cache) => !cache.skipped).reduce((total, cache) => total + cache.trimBytes, 0);
+      cacheTrimBytes += trimBytes;
+      lines.push(`repo caches: ${repo}, ${bytes} bytes (${formatGB(bytes)}), ${trimBytes} bytes trimmable, ${caches.filter((cache) => cache.skipped).length} skipped`);
+      for (const cache of caches) if (cache.error) lines.push(`cache ${repo}: ${cache.error}`);
+    }
+  }
   if (apply) recoverTrapCaches(loadConfig(), worktreesDir(), freeBytes, (message) => lines.push(message));
   const plan = planCull(days, now, { measure: !apply, keepOpenPrs: true, recordRetentionDays: loadConfig().limits.recordRetentionDays });
   const removing = new Set(plan.filter((item) => item.kind === 'worktree').map((item) => item.id));
@@ -618,9 +633,9 @@ export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader
     if (reviewCaches.length > 0) lines.push(`review caches: ${formatGB(reviewCaches.reduce((bytes, cache) => bytes + cache.bytes, 0))} clearable in ${reviewCaches.length} checkout(s) waiting for review`);
     lines.push(toonTable('cull', plan.map((i) => ({ kind: i.kind, id: i.id, ageDays: i.ageDays, bytes: i.bytes })), ['kind', 'id', 'ageDays', 'bytes']));
     lines.push(...keptWorktreeSummary(new Set(plan.filter((item) => item.kind === 'worktree').map((item) => item.id))));
-    const total = plan.reduce((sum, item) => sum + item.bytes, rebuildBytes);
+    const total = plan.reduce((sum, item) => sum + item.bytes, rebuildBytes + cacheTrimBytes);
     lines.push(toonKV({ totalBytes: total, total: formatGB(total) }));
-    if (plan.length > 0 || rebuildOutput.length > 0) lines.push('dry run — pass --apply to remove');
+    if (plan.length > 0 || rebuildOutput.length > 0 || cacheTrimBytes > 0) lines.push('dry run — pass --apply to remove');
     return lines.join('\n');
   }
   lines.push(toonTable('cull', plan.map((i) => ({ kind: i.kind, id: i.id, ageDays: i.ageDays })), ['kind', 'id', 'ageDays']));
