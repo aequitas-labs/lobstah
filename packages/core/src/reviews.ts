@@ -65,6 +65,7 @@ export interface ReviewsConfig extends ReviewSettings {
   tokenEnv?: string;
   tokenFile?: string;
   enabled: boolean;
+  reReviewNotifications: boolean;
   repos: 'configured' | 'any';
   maxPerDay: number;
   perRepo: Record<string, Partial<ReviewSettings>>;
@@ -72,6 +73,7 @@ export interface ReviewsConfig extends ReviewSettings {
 
 export const DEFAULT_REVIEWS: ReviewsConfig = {
   enabled: false,
+  reReviewNotifications: true,
   mode: 'notify',
   requestedAfter: 'enabled',
   publish: false,
@@ -147,6 +149,8 @@ function parseSettings(raw: Record<string, unknown>, where: string): Partial<Rev
 export function parseReviews(raw: unknown, reposRaw: Record<string, Record<string, unknown>> = {}): ReviewsConfig {
   const r = (raw ?? {}) as Record<string, unknown>;
   if (typeof r !== 'object' || Array.isArray(r)) throw new Error('[reviews] must be a table');
+  if (r.reReviewNotifications !== undefined && typeof r.reReviewNotifications !== 'boolean')
+    throw new Error('[reviews].reReviewNotifications must be a boolean');
   const base = parseSettings(r, '[reviews]');
   const requestedMode = base.mode ?? 'notify';
   const publish = base.publish ?? (requestedMode === 'auto-review');
@@ -165,6 +169,7 @@ export function parseReviews(raw: unknown, reposRaw: Record<string, Record<strin
     ...Object.fromEntries(['identity', 'tokenCommand', 'tokenEnv', 'tokenFile'].filter((k) => r[k] !== undefined).map((k) => [k, String(r[k])])),
     limits: { ...DEFAULT_REVIEWS.limits, ...base.limits },
     enabled: r.enabled === undefined ? false : Boolean(r.enabled),
+    reReviewNotifications: r.reReviewNotifications ?? DEFAULT_REVIEWS.reReviewNotifications,
     repos: r.repos === undefined ? 'configured' : oneOf(r.repos, ['configured', 'any'] as const, '[reviews].repos'),
     maxPerDay: r.maxPerDay === undefined ? DEFAULT_REVIEWS.maxPerDay : nonNegative(r.maxPerDay, '[reviews].maxPerDay'),
     perRepo,
@@ -173,7 +178,7 @@ export function parseReviews(raw: unknown, reposRaw: Record<string, Record<strin
 
 export function reviewSettings(cfg: ReviewsConfig, repoKey?: string, onDemand = false): ReviewSettings {
   const o = (repoKey && cfg.perRepo[repoKey]) || {};
-  const { enabled: _e, mode: _mode, identity: _i, tokenCommand: _c, tokenEnv: _v, tokenFile: _f, repos: _r, maxPerDay: _m, perRepo: _p, ...base } = cfg;
+  const { enabled: _e, reReviewNotifications: _n, mode: _mode, identity: _i, tokenCommand: _c, tokenEnv: _v, tokenFile: _f, repos: _r, maxPerDay: _m, perRepo: _p, ...base } = cfg;
   const requestedMode = o.mode ?? cfg.mode;
   const publish = o.publish ?? (o.mode === 'auto-draft' ? false : o.mode === 'auto-review' ? true : cfg.publish);
   const mode = requestedMode.startsWith('auto-') ? (publish ? 'auto-review' : 'auto-draft') : requestedMode;
@@ -807,7 +812,7 @@ export function reviewStands(round: ReviewRound | undefined): boolean {
 export function reviewStateHash(item: ReviewItem): string {
   const r = latestRound(item);
   return createHash('sha1')
-    .update(`${item.key}\n${r?.id ?? ''}\n${r?.state ?? ''}\n${r?.headSha ?? ''}\n${r?.notificationGeneration ?? ''}\n`)
+    .update(`${item.key}\n${r?.id ?? ''}\n${r?.state ?? ''}\n${r?.headSha ?? ''}\n${r?.notificationGeneration ?? ''}\n${r?.reReview?.headSha ?? ''}`)
     .digest('hex')
     .slice(0, 16);
 }
@@ -829,11 +834,16 @@ export function acknowledgeReview(key: string, now = Date.now()): boolean {
   return true;
 }
 
+function isReReviewOnly(round: ReviewRound): boolean {
+  return !!round.reReview && !['drafted', 'failed'].includes(round.state);
+}
+
 export function reviewAttention(now: number, items: ReviewItem[] = listReviews()): TendAttention[] {
+  const reviews: ReviewsConfig = loadConfig().reviews;
   return items.flatMap(item => {
     const r = latestRound(item);
-    if (!r?.notification || r.wharf || ['dismissed', 'withdrawn'].includes(r.state) ||
-      (r.reReview && r.state !== 'drafted' && r.notification.kind !== 'published')) return [];
+    if (!r?.notification || r.wharf || ['dismissed', 'withdrawn'].includes(r.state)) return [];
+    if (!reviews.reReviewNotifications && isReReviewOnly(r) && r.notification.kind !== 'published') return [];
     return [{ kind: 'review' as const, key: item.key, stateHash: reviewStateHash(item), id: item.key,
       lane: 'chore' as const, verb: r.notification.kind, ageSecs: Math.max(0, Math.round((now - Date.parse(r.notification.at)) / 1000)),
       at: r.notification.at, standingSince: r.notification.at, note: r.notification.text,
@@ -847,21 +857,22 @@ export function refreshReviewNotifications(now = Date.now()): Array<{ key: strin
   for (const item of listReviews()) {
     if (clearFinishedReviewNotifications(item)) writeReview(item);
     const r = latestRound(item);
-    if (!r || (item.unseenAt && !r.reReview) || r.refresh || r.reason?.startsWith('stage failed') || r.wharf || r.state !== 'drafted' || ['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
-    const generation = `:${r.id}:${r.dispatch ?? ''}:${r.state}:${r.postedAt ?? r.draftedAt ?? r.headSha}`;
+    if (!r || (item.unseenAt && !r.reReview) || r.refresh || r.reason?.startsWith('stage failed') || r.wharf || (!r.reReview && r.state !== 'drafted') || ['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
+    if (!reviews.reReviewNotifications && isReReviewOnly(r)) continue;
+    const generation = `${r.reReview?.headSha ?? ''}:${r.id}:${r.dispatch ?? ''}:${r.state}:${r.postedAt ?? r.draftedAt ?? r.headSha}`;
     if (r.notificationGeneration === generation) continue;
     r.notificationGeneration = generation;
-    const completed = r.postedAt ?? r.draftedAt;
+    const completed = r.reReview?.at ?? r.postedAt ?? r.draftedAt;
     if (completed && r.acknowledgedAt && r.acknowledgedAt >= completed) {
       writeReview(item); continue;
     }
-    const needsYou = !reviewCanPublish(reviews, item.pr.repoKey, r, r.verdict);
+    const needsYou = !!r.reReview || r.state === 'drafted' && !reviewCanPublish(reviews, item.pr.repoKey, r, r.verdict);
     r.needsYou = needsYou;
     delete r.seenAt;
     const verdict = (r.verdict ?? 'comment').replace('_', ' ');
     const kind = needsYou ? 'needs-you' : 'draft-ready';
     const label = needsYou ? 'Draft ready (needs you)' : 'Draft ready';
-    r.notification = { kind, at: new Date(now).toISOString(), text: `${label}: ${prLabel(item.pr)} · ${verdict} · ${r.blocking?.length ?? 0} blocking` };
+    r.notification = { kind, at: new Date(now).toISOString(), text: r.reReview ? `Re-review needed: ${prLabel(item.pr)}` : `${label}: ${prLabel(item.pr)} · ${verdict} · ${r.blocking?.length ?? 0} blocking` };
     writeReview({ ...item, updatedAt: r.notification.at });
     events.push({ key: item.key, notification: r.notification, hash: reviewHash(item.key) });
   }

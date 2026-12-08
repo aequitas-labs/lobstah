@@ -388,7 +388,7 @@ export function reviewStatus(
   if (reviewUpdating(r)) return { word: r.state === 'stale' ? 'stale: re-drafting' : 'Updating', tone: 'dim' };
   const deliveryFailure = reviewDeliveryFailure(r);
   if (deliveryFailure) return { word: deliveryFailure.label, tone: 'bad' };
-  if (r.reReview && r.state === 'posted') return { word: 'Head moved', tone: 'dim' };
+  if (r.reReview) return { word: 're-review needed', tone: 'bad' };
   if (r.autoReapproved) return { word: 'automatically re-approved', tone: 'ok' };
   if (reviewState(r) === 'needs your call') return { word: 'needs your call', tone: 'bad' };
   if (r.state === 'drafted') return { word: 'Ready to post', tone: 'ok' };
@@ -402,8 +402,7 @@ export function reviewStatus(
 
 function reviewTone(r: GlassReview): CardTone {
   if (reviewUpdating(r)) return 'dim';
-  if (reviewDeliveryFailure(r)) return 'bad';
-  if (r.reReview && r.state === 'posted') return 'dim';
+  if (r.reReview || reviewDeliveryFailure(r)) return 'bad';
   if (r.state === 'posted' || r.state === 'returned') return 'ok';
   if (['dismissed', 'withdrawn', 'merged', 'closed'].includes(r.state)) return 'dim';
   if (unansweredReviewDecisions(r).length || r.needsYou || r.stands || r.state === 'failed') return 'bad';

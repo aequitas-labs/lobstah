@@ -28,7 +28,7 @@ import {
   withdrawUnseenReviews,
   writeReview,
 } from '../src/index.js';
-import type { ReviewRequestSeen } from '../src/index.js';
+import type { ReviewNotification, ReviewRequestSeen, ReviewRoundState } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 let home: string;
@@ -64,6 +64,13 @@ function seen(over: { id?: string; head?: string; number?: number; skip?: string
 }
 
 describe('[reviews] config', () => {
+  it('defaults re-review notifications on, accepts booleans and rejects other values', () => {
+    expect(parseReviews({}).reReviewNotifications).toBe(true);
+    expect(parseReviews({ reReviewNotifications: true }).reReviewNotifications).toBe(true);
+    expect(parseReviews({ reReviewNotifications: false }).reReviewNotifications).toBe(false);
+    expect(() => parseReviews({ reReviewNotifications: 'false' })).toThrow('[reviews].reReviewNotifications must be a boolean');
+  });
+
   it('resolves mode and publish overrides per repo, with global defaults and legacy auto posting', () => {
     const cfg = parseReviews({ mode: 'auto-review', autoPostApprove: 'auto-post' }, {
       web: { reviews: { mode: 'on-demand', publish: false, autoPostRequestChanges: 'auto-post' } },
@@ -332,30 +339,53 @@ describe('review rounds', () => {
 
 describe('review notifications', () => {
   const key = 'review:acme/web#7';
-  it('keeps a moved head quiet, including a cached re-review notification', () => {
+  it('silences re-review-only delivery when disabled, including existing notifications', () => {
+    const configFile: string = path.join(home, 'config.toml');
+    fs.writeFileSync(configFile, '[reviews]\nreReviewNotifications = false\n');
     const item = observeReviewRequest(seen(), T0).item;
     Object.assign(item.rounds[0]!, { state: 'posted', reReview: { headSha: 'bbbbbbb2', at: new Date(T0).toISOString() } });
     writeReview(item);
     expect(refreshReviewNotifications(T0 + 1)).toEqual([]);
     expect(reviewAttention(T0 + 1)).toEqual([]);
-    item.rounds[0]!.notification = { kind: 'needs-you', at: new Date(T0).toISOString(), text: 'Re-review needed: #7 Add the thing' };
-    writeReview(item);
-    expect(refreshReviewNotifications(T0 + 2)).toEqual([]);
-    expect(reviewAttention(T0 + 2)).toEqual([]);
+    expect(latestRound(readReview(key)!)?.reReview).toEqual(item.rounds[0]!.reReview);
+    fs.writeFileSync(configFile, '[reviews]\nreReviewNotifications = true\n');
+    expect(refreshReviewNotifications(T0 + 2)[0]?.notification.text).toContain('Re-review needed');
+    expect(reviewAttention(T0 + 2)).toHaveLength(1);
+    fs.writeFileSync(configFile, '[reviews]\nreReviewNotifications = false\n');
+    expect(refreshReviewNotifications(T0 + 3)).toEqual([]);
+    expect(reviewAttention(T0 + 3)).toEqual([]);
   });
 
-  it('notifies for a draft even when the head moved, without notifying again for re-review alone', () => {
+  it.each([true, false])('keeps draft notifications when reReviewNotifications is %s', (reReviewNotifications) => {
+    fs.writeFileSync(path.join(home, 'config.toml'), `[reviews]\nreReviewNotifications = ${reReviewNotifications}\n`);
     const item = observeReviewRequest(seen(), T0).item;
-    Object.assign(item.rounds[0]!, { state: 'drafted', verdict: 'approve', draftedAt: new Date(T0).toISOString(), reReview: { headSha: 'bbbbbbb2', at: new Date(T0).toISOString() } });
+    Object.assign(item.rounds[0]!, { state: 'drafted', verdict: 'approve', draftedAt: new Date(T0).toISOString() });
     writeReview(item);
-    expect(refreshReviewNotifications(T0 + 1)[0]?.notification).toMatchObject({ kind: 'needs-you', text: 'Draft ready (needs you): #7 Add the thing · approve · 0 blocking' });
+    expect(refreshReviewNotifications(T0 + 1)[0]?.notification.text).toContain('Draft ready');
     expect(reviewAttention(T0 + 1)).toHaveLength(1);
-    const draftAttentionHash: string = reviewAttention(T0 + 1)[0]!.stateHash;
-    const drafted = readReview(key)!;
-    drafted.rounds[0]!.reReview = { headSha: 'ccccccc3', at: new Date(T0 + 2).toISOString() };
-    writeReview(drafted);
-    expect(refreshReviewNotifications(T0 + 3)).toEqual([]);
-    expect(reviewAttention(T0 + 3)[0]!.stateHash).toBe(draftAttentionHash);
+  });
+
+  it.each<{ state: ReviewRoundState; kind: ReviewNotification['kind'] }>([
+    { state: 'drafted', kind: 'draft-ready' },
+    { state: 'drafted', kind: 'needs-you' },
+    { state: 'failed', kind: 'needs-you' },
+    { state: 'posted', kind: 'published' },
+  ])('keeps $state $kind attention alongside a moved head when re-review notifications are off', ({ state, kind }) => {
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nreReviewNotifications = false\n');
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state, reReview: { headSha: 'bbbbbbb2', at: new Date(T0).toISOString() } });
+    item.rounds[0]!.notification = { kind, at: new Date(T0).toISOString(), text: 'Review update' };
+    expect(reviewAttention(T0 + 1, [item])).toHaveLength(1);
+  });
+
+  it('preserves a published notification while suppressing re-review-only delivery', () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nreReviewNotifications = false\n');
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state: 'posted', reReview: { headSha: 'bbbbbbb2', at: new Date(T0).toISOString() } });
+    item.rounds[0]!.notification = { kind: 'published', at: new Date(T0).toISOString(), text: 'Review posted' };
+    writeReview(item);
+    expect(refreshReviewNotifications(T0 + 1)).toEqual([]);
+    expect(reviewAttention(T0 + 1)[0]?.verb).toBe('published');
   });
 
   it('requests are silent; draft ready notifies once and opening only marks seen', () => {

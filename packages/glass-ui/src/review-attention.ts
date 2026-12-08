@@ -36,9 +36,10 @@ export function reviewDeliveryFailure(review: Pick<GlassReview, 'state' | 'updat
 
 export function reviewUnreadReason(review: GlassReview): string | undefined {
   if (reviewUpdating(review) || review.mutedAt || review.requestRemoved || CLOSED_PR_STATES.includes(review.prState ?? '') ||
-      !OPEN_ROUND_STATES.includes(review.state)) return undefined;
-  const since = review.notification?.at ?? review.draftedAt ?? review.requestedAt;
+      (!review.reReview && !OPEN_ROUND_STATES.includes(review.state))) return undefined;
+  const since = review.reReview?.at ?? review.notification?.at ?? review.draftedAt ?? review.requestedAt;
   if ((review.seenAt && review.seenAt >= since) || (review.acknowledgedAt && review.acknowledgedAt >= since)) return undefined;
+  if (review.reReview) return 'Re-review needed';
   if (review.state === 'drafted' && unansweredReviewDecisions(review).length) return 'Needs your call';
   if (review.notification?.kind === 'published') return 'New posted review';
   if (review.notification) return 'New draft';
