@@ -38,6 +38,7 @@ import {
   worktreesDir,
   readTrapAnchor,
   inspectTrapWorktree,
+  classifyCheckoutChanges,
   cleanupModifiedFiles,
   removeGhostWorktree,
   foldCatches,
@@ -57,7 +58,8 @@ import type { CatchRef, FreeBytesReader, Lane } from '@lobstah/core';
 import { ackFile, ackItemExists, listAcks, removeAck } from './acks.js';
 import { mergedCullProofs, mergedWorktreeUnsafe } from './merged-worktree-safety.js';
 import { runServerCull, type ServerCullOptions } from './cull-servers.js';
-import type { ServerRuntime } from './cull-server-inventory.js';
+import { processWorkingDirectories, type ServerRuntime } from './cull-server-inventory.js';
+import { outputBytes, rebuildOutputDirs, stripRebuildOutput } from './rebuild-output.js';
 
 export interface CullItem {
   kind: 'done' | 'worktree' | 'state' | 'ack' | 'pr' | 'report' | 'decision' | 'withdrawn' | 'release';
@@ -539,24 +541,90 @@ export function keptWorktreeSummary(removing: ReadonlySet<string> = new Set()): 
   return [...groups].map(([reason, group]) => `${group.count} ${reason}, ${formatGB(group.bytes)}`);
 }
 
+export interface RebuildOutputItem {
+  id: string;
+  worktree: string;
+  targets: string[];
+  bytes: number;
+}
+
+function holdsProcess(dir: string, workingDirectories: readonly string[]): boolean {
+  let root: string;
+  try { root = fs.realpathSync.native(dir); } catch { return true; }
+  return workingDirectories.some((directory) => {
+    const relative = path.relative(root, directory);
+    return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  });
+}
+
+function idleRebuildOutput(id: string, worktree: string, owned: ReadonlySet<string>, workingDirectories: readonly string[]): string[] {
+  if (owned.has(id) || configuredFolderOverlaps(worktree) || holdsProcess(worktree, workingDirectories)) return [];
+  try { return rebuildOutputDirs(worktree); } catch { return []; }
+}
+
+function ownedWorktreeIds(): Set<string> {
+  return new Set([...trapWorktreeIds(worktreesDir()), ...worktreeUsage().live]);
+}
+
+export function planRebuildOutput(removing: ReadonlySet<string> = new Set(), measure = true, workingDirectories = processWorkingDirectories()): RebuildOutputItem[] {
+  if (!workingDirectories) return [];
+  const owned = ownedWorktreeIds();
+  return [...idsIn(worktreesDir())].flatMap((id) => {
+    const worktree = path.join(worktreesDir(), id);
+    if (removing.has(id)) return [];
+    const targets = idleRebuildOutput(id, worktree, owned, workingDirectories);
+    return targets.length ? [{ id, worktree, targets, bytes: measure ? outputBytes(targets) : 0 }] : [];
+  });
+}
+
+export function applyRebuildOutput(items: readonly RebuildOutputItem[], workingDirectories = processWorkingDirectories()): number {
+  if (!workingDirectories) return 0;
+  let stripped = 0;
+  for (const item of items) {
+    const lockId = `rebuild-${process.pid}-${item.id}`;
+    const locked = worktreeGitDir(item.worktree) !== undefined;
+    if (!locked || acquireWorktreeLock(item.worktree, lockId, 'work', 'warm')) continue;
+    try {
+      const targets = idleRebuildOutput(item.id, item.worktree, ownedWorktreeIds(), workingDirectories);
+      if (!targets.length) continue;
+      stripRebuildOutput(item.worktree, targets);
+      stripped++;
+    } finally {
+      releaseWorktreeLock(item.worktree, lockId);
+    }
+  }
+  return stripped;
+}
+
+function generatedOnly(item: CullItem): boolean {
+  try { return item.kind === 'worktree' && classifyCheckoutChanges(item.target).generated > 0; }
+  catch { return false; }
+}
+
 export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader = statfsFreeBytes, now = Date.now()): string {
   const lines: string[] = [];
   if (apply) recoverTrapCaches(loadConfig(), worktreesDir(), freeBytes, (message) => lines.push(message));
   const plan = planCull(days, now, { measure: !apply, keepOpenPrs: true, recordRetentionDays: loadConfig().limits.recordRetentionDays });
+  const removing = new Set(plan.filter((item) => item.kind === 'worktree').map((item) => item.id));
+  const rebuildOutput = planRebuildOutput(removing, !apply);
   if (!apply) {
+    const generated = plan.filter(generatedOnly);
+    if (generated.length > 0) lines.push(`generated-only changes: ${formatGB(generated.reduce((bytes, item) => bytes + item.bytes, 0))} cullable in ${generated.length} worktree(s); their patches are saved before removal`);
+    const rebuildBytes = rebuildOutput.reduce((bytes, item) => bytes + item.bytes, 0);
+    if (rebuildOutput.length > 0) lines.push(`rebuildable output: ${formatGB(rebuildBytes)} strippable in ${rebuildOutput.length} idle worktree(s)`);
     const caches = planTrapCaches();
     if (caches.length > 0) lines.push(`caches: ${formatGB(caches.reduce((bytes, cache) => bytes + cache.bytes, 0))} clearable in ${caches.length} idle trap(s)`);
     const reviewCaches = planReviewWaitCaches();
     if (reviewCaches.length > 0) lines.push(`review caches: ${formatGB(reviewCaches.reduce((bytes, cache) => bytes + cache.bytes, 0))} clearable in ${reviewCaches.length} checkout(s) waiting for review`);
     lines.push(toonTable('cull', plan.map((i) => ({ kind: i.kind, id: i.id, ageDays: i.ageDays, bytes: i.bytes })), ['kind', 'id', 'ageDays', 'bytes']));
     lines.push(...keptWorktreeSummary(new Set(plan.filter((item) => item.kind === 'worktree').map((item) => item.id))));
-    const total = plan.reduce((sum, item) => sum + item.bytes, 0);
+    const total = plan.reduce((sum, item) => sum + item.bytes, rebuildBytes);
     lines.push(toonKV({ totalBytes: total, total: formatGB(total) }));
-    if (plan.length > 0) lines.push('dry run — pass --apply to remove');
+    if (plan.length > 0 || rebuildOutput.length > 0) lines.push('dry run — pass --apply to remove');
     return lines.join('\n');
   }
   lines.push(toonTable('cull', plan.map((i) => ({ kind: i.kind, id: i.id, ageDays: i.ageDays })), ['kind', 'id', 'ageDays']));
-  if (plan.length === 0) return lines.join('\n');
+  if (plan.length === 0 && rebuildOutput.length === 0) return lines.join('\n');
   const read = (): number | undefined => {
     try {
       return freeBytes(worktreesDir());
@@ -566,9 +634,11 @@ export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader
   };
   const before = read();
   const applied = applyCull(plan);
+  const stripped = applyRebuildOutput(rebuildOutput);
   const after = read();
   const freed = before !== undefined && after !== undefined ? Math.max(0, after - before) : undefined;
-  lines.push(`applied: ${applied.length} removed` + (freed !== undefined ? `, ${formatGB(freed)} freed (free-space change on the worktrees volume)` : ''));
+  lines.push(`applied: ${applied.length} removed` + (stripped > 0 ? `, rebuildable output stripped from ${stripped} idle worktree(s)` : '') +
+    (freed !== undefined ? `, ${formatGB(freed)} freed (free-space change on the worktrees volume)` : ''));
   return lines.join('\n');
 }
 

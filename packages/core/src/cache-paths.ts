@@ -38,6 +38,21 @@ function segmentPattern(segment: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
+export function pathMatchesGlob(file: string, pattern: string): boolean {
+  const parts = pattern.split('/');
+  const names = file.split('/');
+  const match = (part: number, name: number): boolean => {
+    if (part === parts.length) return name === names.length;
+    if (parts[part] === '**') return match(part + 1, name) || (name < names.length && match(part, name + 1));
+    return name < names.length && segmentPattern(parts[part]!).test(names[name]!) && match(part + 1, name + 1);
+  };
+  return match(0, 0);
+}
+
+export function validDirectoryName(pattern: string): boolean {
+  return validCacheGlob(pattern) && !pattern.includes('/') && pattern !== '**';
+}
+
 export function cacheDirectories(root: string, patterns: readonly string[]): string[] {
   const matches = new Set<string>();
   const walk = (dir: string, parts: string[], index: number): void => {
