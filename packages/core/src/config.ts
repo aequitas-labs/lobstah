@@ -307,8 +307,13 @@ export interface GroundsConfig {
   wharf?: string;
 }
 
+export interface CodexConfig {
+  trustHooksOnUpgrade?: boolean;
+}
+
 export interface Config {
   cull?: { worktreeRoots: string[] };
+  codex?: CodexConfig;
   traps?: Record<string, ConfiguredTrapProfile>;
   repos: Record<string, RepoConfig>;
   harness: HarnessDefaults;
@@ -402,6 +407,15 @@ function parseAttentionKinds(raw: unknown): AttentionKind[] {
 
 export const CODEX_PLUGIN_HOOKS = ['skip', 'ask', 'trust'] as const;
 export type CodexPluginHooks = (typeof CODEX_PLUGIN_HOOKS)[number];
+
+function parseCodex(raw: unknown): CodexConfig {
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`[codex] must be a table in ${configPath()}`);
+  const { trustHooksOnUpgrade } = raw as { trustHooksOnUpgrade?: unknown };
+  if (trustHooksOnUpgrade === undefined) return {};
+  if (typeof trustHooksOnUpgrade !== 'boolean') throw new Error(`[codex].trustHooksOnUpgrade must be true or false in ${configPath()}`);
+  return { trustHooksOnUpgrade };
+}
 
 function parseSoak(raw: unknown): SoakConfig {
   const soak: SoakConfig = { ...DEFAULT_SOAK, ...((raw as Partial<SoakConfig>) ?? {}) };
@@ -661,6 +675,7 @@ export function loadConfig(): Config {
     limits: { ...DEFAULT_LIMITS, ...((raw.limits as Partial<LimitsConfig>) ?? {}) },
     cull: { worktreeRoots: (cull?.worktreeRoots as string[] | undefined) ?? [] },
     soak: parseSoak(raw.soak),
+    codex: parseCodex(raw.codex),
     heavy: parseHeavy(raw.heavy),
     helm,
     wait,

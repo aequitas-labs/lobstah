@@ -3789,6 +3789,7 @@ async function mainCli(): Promise<void> {
           }),
         );
         if (!hb) process.exitCode = 1;
+        await (await import('./codex-hook-autotrust.js')).promptTrustHooksOnUpgrade();
         break;
       }
       let hostedBroker: Awaited<ReturnType<typeof import('./wharf-trap-broker.js').startWharfBroker>> | undefined;
@@ -4220,6 +4221,7 @@ wallClockSecs      = 3600
         }),
       );
       console.log(toonHelp(['lobstah permissions apply   (add lobstah\'s auto-mode profile to your Claude Code settings; shows the diff and asks)']));
+      await (await import('./codex-hook-autotrust.js')).promptTrustHooksOnUpgrade();
       break;
     }
     case 'setup': {

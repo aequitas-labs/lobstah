@@ -91,6 +91,15 @@ trusted by launch flags that can't change while they run, so the helm gets
 one `codex-hooks-stale` notice naming them. `lobstah stow --wt <id>` and then
 `lobstah man throw <name>` resumes each with trust for the new plugin.
 
+With `[codex] trustHooksOnUpgrade = true`, the daemon does both steps for you.
+It writes the new trust for lobstah's own hooks into `~/.codex/config.toml`,
+after backing the file up to `config.toml.lobstah-backup`, and leaves every
+other entry as it was. It then re-throws each idle trap at once, and each busy
+trap when its catch ends. The notice comes only when auto-trust is off or a
+step fails. `lobstah init` and `lobstah daemon restart` ask once, in a
+terminal with Codex installed: "Trust lobstah's Codex hooks automatically
+after upgrades?"
+
 ### On Codex's shared server
 
 `man throw --remote-control` starts a Codex trap with `--remote unix://`, attached
