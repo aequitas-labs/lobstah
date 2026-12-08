@@ -74,28 +74,34 @@ export function queuedAt(id: string, lane: Lane): string | undefined {
 }
 
 export function claimNext(lane: Lane, skip?: (d: Descriptor) => boolean): string | null {
-  const dirs = laneDirs(lane);
   for (const id of pendingIds(lane)) {
     if (skip) {
       const d = queuedDescriptor(id, lane);
       if (!d || skip(d)) continue;
     }
-    const activeDir = path.join(dirs.active, id);
-    try {
-      fs.mkdirSync(activeDir);
-    } catch {
-      continue;
-    }
-    try {
-      fs.renameSync(path.join(dirs.queue, `${id}.json`), path.join(activeDir, 'descriptor.json'));
+    if (claimQueuedDispatch(id, lane)) {
       try { observeLocalCatch(id, lane, 'claim'); } catch { }
       return id;
-    } catch {
-      fs.rmdirSync(activeDir, { recursive: true });
-      continue;
     }
   }
   return null;
+}
+
+export function claimQueuedDispatch(id: string, lane: Lane): boolean {
+  const dirs = laneDirs(lane);
+  const activeDir = path.join(dirs.active, id);
+  try {
+    fs.mkdirSync(activeDir);
+  } catch {
+    return false;
+  }
+  try {
+    fs.renameSync(path.join(dirs.queue, `${id}.json`), path.join(activeDir, 'descriptor.json'));
+    return true;
+  } catch {
+    fs.rmdirSync(activeDir, { recursive: true });
+    return false;
+  }
 }
 
 export function requeue(id: string, lane: Lane, readdress?: (descriptor: Descriptor) => Descriptor): void {

@@ -1726,7 +1726,9 @@ async function mainCli(): Promise<void> {
       const titleClaim = verb === 'done' || verb === 'failed' ? readSessionClaim(id, lane) : undefined;
       const titleTrap = titleClaim?.by.startsWith('wt:') ? readTrap(titleClaim.by.slice(3)) : undefined;
       const asksPermission = permCommand !== undefined || permPath !== undefined;
-      const entry = appendStatus(id, lane, verb, runNote ? `${note ?? ''}${runNote}`.trim() : note, undefined, saysWaiting ? waiting : undefined, true, asksPermission);
+      const reportingSession = callerSession(opt('--session'));
+      const reporter = reportingSession ? trapBySession(reportingSession.id) : readTrap(trapIdAbove(process.cwd()) ?? '');
+      const entry = appendStatus(id, lane, verb, runNote ? `${note ?? ''}${runNote}`.trim() : note, undefined, saysWaiting ? waiting : undefined, true, asksPermission, reporter);
       const reportingTrap = readSessionClaim(id, lane)?.by;
       const releasedDevices = releaseDevicesOnReport(entry.verb, reportingTrap?.startsWith('wt:') ? reportingTrap.slice('wt:'.length) : undefined);
       if (prDone) console.log(`note: a trap doesn't park on its own PR; recorded done --pr ${prDone.prs.join(' --pr ')}. The PR's watch starts the next round on review feedback, a failing check or a merge.`);

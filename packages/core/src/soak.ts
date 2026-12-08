@@ -10,7 +10,7 @@ import { dropHeavyTickets, liveHeavyTickets } from './heavy.js';
 import { uniqueTempPath, atomicRenameSync, laneDirs, soakingDir } from './paths.js';
 import { linkMismatch, validSessionLink } from './session-link.js';
 import { validRemoteLink } from './remote-link.js';
-import { cancelRequested, claimNext, complete, queuedDescriptor, pendingIds, readDescriptor, requeue } from './queue.js';
+import { cancelRequested, claimNext, claimQueuedDispatch, complete, queuedDescriptor, pendingIds, readDescriptor, requeue } from './queue.js';
 import { appendStatus, readStatusLog } from './status.js';
 import { mergeEvidence } from './evidence.js';
 import { gitPushTargets, recordPush, resolvePushTargets } from './pushes.js';
@@ -29,7 +29,8 @@ import { readRoster, recordRosterDeparture, recordRosterSignOn } from './roster.
 import { readReservation } from './trap-start.js';
 import { loadConfig, DEFAULT_SOAK } from './config.js';
 import { clearFinishedTrapCaches, repoCachesConfigured } from './cache-cleanup.js';
-import { withDirLock } from './dir-lock.js';
+import { isLockBusy, withDirLock } from './dir-lock.js';
+import { observeLocalCatch } from './catch-context.js';
 import { withTrapCacheLock } from './cache-paths.js';
 import { sessionWorker } from './session-workers.js';
 import { workerLabel, workerMetadata } from './worker-metadata.js';
@@ -403,9 +404,9 @@ export function recentlySignedOff(trapId: string, graceMs: number, now = Date.no
   return s && now - (Date.parse(s.at) || 0) < graceMs ? s : undefined;
 }
 
-function withTrapLifecycleLock<T>(trapId: string, action: () => T): T {
+function withTrapLifecycleLock<T>(trapId: string, action: () => T, waitMs = 1000): T {
   return withDirLock(path.join(soakingDir(), `.${trapId}.lifecycle-lock`), action,
-    { staleMs: 30_000, waitMs: 1000, busy: () => new Error(`trap ${trapId} is updating; retry`) });
+    { staleMs: 30_000, waitMs, busy: () => new Error(`trap ${trapId} is updating; retry`) });
 }
 
 export function stowIdleTrap(trapId: string, sessionId: string, idle: (trap: TrapRegistration) => boolean, reason: string): TrapRegistration | undefined {
@@ -486,7 +487,44 @@ export function heartbeatTrap(
   trapId: string,
   opts: TrapHeartbeatOptions = {},
 ): TrapRegistration | undefined {
-  return withTrapLifecycleLock(trapId, () => writeTrapHeartbeat(trapId, opts));
+  const next = withTrapLifecycleLock(trapId, () => writeTrapHeartbeat(trapId, opts));
+  if (next?.claimed && !hasOpenCatch(next)) {
+    const lane = laneOf(next.claimed);
+    if (lane) recoverTrapClaim(next, next.claimed, lane);
+  }
+  return readTrap(trapId) ?? next;
+}
+
+export function recoverTrapClaim(reporter: Pick<TrapRegistration, 'trapId' | 'sessionId'>, id: string, lane: Lane, at = new Date().toISOString()): boolean {
+  try {
+    return withTrapLifecycleLock(reporter.trapId, () => {
+      const reg = readTrap(reporter.trapId);
+      if (!reg || reg.sessionId !== reporter.sessionId || reg.configured || reg.hostedCatch ||
+        (reg.claimed !== id && hasOpenCatch(reg))) return false;
+      const recover = (): boolean => {
+        const queued = queuedDescriptor(id, lane);
+        const descriptor = queued ?? readActiveDescriptorUnlessFinalized(id, lane);
+        const mine = `wt:${reg.trapId}`;
+        if (!descriptor || descriptor.for !== mine || descriptor.target || descriptor.repo !== reg.repo ||
+          (descriptor.harness && descriptor.harness !== reg.harness) || cancelRequested(id, lane)) return false;
+        const prior = readSessionClaim(id, lane);
+        if (prior && (prior.by !== mine || prior.sessionId !== reg.sessionId)) return false;
+        if (TERMINAL_VERBS.includes(readStatusLog(id, lane).at(-1)?.verb ?? 'working')) return false;
+        if (!queued && prior && reg.claimed === id) return true;
+        if (queued && !claimQueuedDispatch(id, lane)) return false;
+        const claim: SessionClaim = { by: mine, sessionId: reg.sessionId, harness: reg.harness, worktree: reg.worktree, at };
+        if (!prior) atomicWrite(claimPath(id, lane), JSON.stringify(claim, null, 2));
+        mergeEvidence(id, lane, { sessionId: reg.sessionId, harness: reg.harness, deliveredTo: mine, deliveredAt: prior?.at ?? at });
+        writeTrapHeartbeat(reg.trapId, { claimed: id });
+        try { observeLocalCatch(id, lane, 'claim'); } catch { }
+        return true;
+      };
+      return repoCachesConfigured(reg.repo) ? withTrapCacheLock(reg.trapId, recover, 0) : recover();
+    }, 0);
+  } catch (error) {
+    if (isLockBusy(error)) return false;
+    throw error;
+  }
 }
 
 function writeTrapHeartbeat(trapId: string, opts: TrapHeartbeatOptions): TrapRegistration | undefined {
@@ -981,9 +1019,13 @@ export function beatTrap(input: BeatInput): BeatResult {
   const now = input.now ?? Date.now();
   const sessionTrap = input.sessionId ? trapBySession(input.sessionId) : undefined;
   const trapId = sessionTrap?.configured ? sessionTrap.trapId : trapIdAbove(input.cwd) ?? sessionTrap?.trapId;
-  const reg = trapId !== undefined ? readTrap(trapId) : undefined;
+  let reg = trapId !== undefined ? readTrap(trapId) : undefined;
   if (!trapId || !reg) return { beat: false, reason: 'not-soaking' };
   if (input.sessionId && input.sessionId !== reg.sessionId) return { beat: false, reason: 'other-session' };
+  if (reg.claimed && !hasOpenCatch(reg)) {
+    const lane = laneOf(reg.claimed);
+    if (lane && recoverTrapClaim(reg, reg.claimed, lane)) reg = readTrap(trapId) ?? reg;
+  }
   if (hasOpenCatch(reg)) renewDesktopLease(reg);
   resumeTrapTurn(reg);
   recordCatchPushUnthrottled(reg, input, now);

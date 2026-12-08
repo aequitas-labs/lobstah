@@ -27,7 +27,7 @@ export function localBackend(reg: TrapRegistration): CoordinationBackend {
     },
     async heartbeat(id) { heartbeatTrap(reg.trapId, { claimed: id }); },
     async report(id, input) {
-      appendStatus(id, lane(id), input.verb, input.note, undefined, input, true);
+      appendStatus(id, lane(id), input.verb, input.note, undefined, input, true, false, reg);
       if (input.evidence?.prUrls || input.evidence?.commits) mergeEvidence(id, lane(id), {
         prUrls: input.evidence.prUrls, prUrl: input.evidence.prUrls?.[0], commits: input.evidence.commits,
       });

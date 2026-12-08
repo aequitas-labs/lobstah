@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { laneDirs } from './paths.js';
 import { activeIds, pendingIds, queuedAt, storedDescriptor, cancelRequested } from './queue.js';
-import { readSessionClaim, trapByAddress, trapRepoLabel, hasOpenCatch, listTraps, type TrapRegistration } from './soak.js';
+import { readSessionClaim, trapByAddress, trapRepoLabel, hasOpenCatch, listTraps, trapLastSeen, type TrapRegistration } from './soak.js';
 import { codexIdleWakeAt } from './codex-idle-recovery.js';
 import { idleWorkingTrap } from './trap-turn.js';
 import { readStatusLog } from './status.js';
@@ -78,6 +78,18 @@ function queueCapacity(d: Descriptor): string {
   if (d.for || d.target) return `trap:${queueTrap(d)?.trapId ?? d.for ?? JSON.stringify(d.target)}`;
   if (d.trapAny) return `traps:${d.repo}:${d.harness ?? 'any'}`;
   return 'headless';
+}
+
+function recentAddressedProgress(d: Descriptor, lane: Lane, since: string, now: number, thresholdSecs: number): boolean {
+  const trap = queueTrap(d);
+  if (!trap) return false;
+  const queuedMs = Date.parse(since);
+  const reportMs = readStatusLog(d.id, lane).reduce((latest, entry) =>
+    entry.reportedBy?.trapId === trap.trapId && entry.reportedBy.sessionId === trap.sessionId
+      ? Math.max(latest, Date.parse(entry.at) || 0) : latest, 0);
+  const heartbeatMs = trap.claimed === d.id ? trapLastSeen(trap) : 0;
+  const progressMs = Math.max(reportMs, heartbeatMs);
+  return progressMs >= queuedMs && now - progressMs < thresholdSecs * 1000;
 }
 
 function runnerIsDead(id: string, lane: Lane): boolean {
@@ -168,6 +180,7 @@ export function dispatchProgress(now = Date.now(), cfg: Config = loadConfig(), o
       if (!d || !since) continue;
       const ageSecs = (now - Date.parse(since)) / 1000;
       if (cfg.helm.queuedNoticeSecs <= 0 || ageSecs < cfg.helm.queuedNoticeSecs || queueRunningCount(d, lane) > 0) continue;
+      if (recentAddressedProgress(d, lane, since, now, cfg.helm.queuedNoticeSecs)) continue;
       const reason: string = dispatchQueueReason(d, lane, cfg, now);
       const remedy: string = lane === 'chore' ? 'Check or cancel the chore.' : 'Cancel and re-dispatch unaddressed, or cancel and re-address to another trap.';
       out.push({ id, lane, repo: d.repo, state: 'queued-too-long', since, ageSecs,
