@@ -70,6 +70,7 @@ interface FeedbackEvent {
   at: string;
   tag: string;
   own: boolean;
+  text: string;
   review?: GhReview;
 }
 
@@ -77,7 +78,12 @@ interface PrFeedback {
   tag: string;
   heldOnly: boolean;
   context: string;
+  personFeedback: string;
   reviewThreadId?: number;
+}
+
+function feedbackText(login: string, body: string | null, url?: string): string {
+  return `${login}${url ? ` (${url})` : ''}:\n${body?.trim() || '(No text.)'}`;
 }
 
 const REVIEW_FEEDBACK_SETTLE_MS = 30_000;
@@ -178,6 +184,7 @@ export class GithubSource implements Source, MergeSource {
         followUp: uuid,
         pr: { url: pr.html_url, headRefName: pr.head.ref, headSha: pr.head.sha, ...(feedback.reviewThreadId ? { reviewThreadId: feedback.reviewThreadId } : {}) },
         ...(feedback.heldOnly ? { heldOnly: true } : {}),
+        ...(feedback.personFeedback ? { personFeedback: feedback.personFeedback } : {}),
         brief: withBriefHooks(
           `Address the review feedback on ${pr.html_url} (branch ${pr.head.ref}). Check out that branch in this worktree, read the full review discussion with \`gh pr view ${pr.number} --comments\`, implement what the feedback asks, and push. Reply to review threads where a reply is warranted. ${markRepliesRule(uuid)} When the feedback is addressed, report status done.${feedback.context}`,
           loadConfig(),
@@ -211,23 +218,29 @@ export class GithubSource implements Source, MergeSource {
       const inline = comments.some((comment) => comment.pull_request_review_id === review.id &&
         ms(comment.created_at) <= ms(review.submitted_at) && isExternalComment(comment));
       const actionable = review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && ((review.body ?? '').trim() !== '' || inline));
-      if (actionable) events.push({ at: review.submitted_at, tag: `${SUBMITTED_REVIEW_TAG}${review.id}`, own: false, review });
+      if (actionable) events.push({ at: review.submitted_at, tag: `${SUBMITTED_REVIEW_TAG}${review.id}`, own: false, text: feedbackText(review.user.login, review.body), review });
     }
     for (const c of comments) {
       if (!isExternalComment(c)) continue;
       const review = c.pull_request_review_id == null ? undefined : byReview.get(c.pull_request_review_id);
       if (review && (!review.submitted_at || ms(c.created_at) <= ms(review.submitted_at))) continue;
-      events.push({ at: c.created_at, tag: `${INLINE_THREAD_COMMENT_TAG}${c.id}`, own: false,
+      events.push({ at: c.created_at, tag: `${INLINE_THREAD_COMMENT_TAG}${c.id}`, own: false, text: feedbackText(c.user.login, c.body, c.html_url),
         ...(review && !isWorker(review.user.login) && !lobstahWrote(review.body) &&
           ['CHANGES_REQUESTED', 'COMMENTED'].includes(review.state) ? { review } : {}),
       });
     }
     for (const c of conversation) {
       if (answers.has(`conversation:${c.id}`)) continue;
-      if (!lobstahWrote(c.body)) events.push({ at: c.created_at, tag: `${CONVERSATION_COMMENT_TAG}${c.id}`, own: isOwnIdentity(c.user.login) });
+      if (!lobstahWrote(c.body)) events.push({ at: c.created_at, tag: `${CONVERSATION_COMMENT_TAG}${c.id}`, own: isOwnIdentity(c.user.login), text: feedbackText(c.user.login, c.body, c.html_url) });
     }
-    const feedback = guardFeedback(events, runs);
-    if (!feedback) return undefined;
+    const guarded = guardFeedback(events, runs);
+    if (!guarded) return undefined;
+    const personFeedback: string = events
+      .filter((event) => ms(event.at) > latestRunStart(runs))
+      .sort((left, right) => ms(left.at) - ms(right.at))
+      .map((event) => event.text)
+      .join('\n\n');
+    const feedback = { ...guarded, personFeedback };
     const trigger = events.find((event) => event.tag === feedback.tag)!;
     if (trigger.tag.startsWith(CONVERSATION_COMMENT_TAG)) return { ...feedback, context: '' };
     if (Date.now() - ms(trigger.at) < REVIEW_FEEDBACK_SETTLE_MS) return undefined;
@@ -538,6 +551,8 @@ export class GithubSource implements Source, MergeSource {
 
 const ms = (iso: string): number => Date.parse(iso) || 0;
 
+const latestRunStart = (runs: readonly PrRun[]): number => Math.max(0, ...runs.map((run) => ms(run.start)));
+
 export function guardFeedback(
   events: ReadonlyArray<{ at: string; tag: string; own: boolean }>,
   runs: readonly PrRun[],
@@ -553,7 +568,7 @@ export function guardFeedback(
   counted.sort((a, b) => (a.at === b.at ? a.tag.localeCompare(b.tag) : ms(a.at) - ms(b.at)));
   const newest = counted.at(-1);
   if (!newest) return undefined;
-  const since = Math.max(0, ...runs.map((r) => ms(r.start)));
+  const since = latestRunStart(runs);
   const opening = counted.filter((e) => ms(e.at) > since);
   return { tag: newest.tag, heldOnly: opening.length > 0 && opening.every((e) => e.held) };
 }
