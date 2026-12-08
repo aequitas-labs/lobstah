@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -33,6 +33,7 @@ import { listAcks } from '../src/acks.js';
 import { askPermission } from '../src/grants-cli.js';
 import { glassDecisions } from '../src/decisions.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+import { POLL_REUSE_IDLE_MS } from '../src/glass-snapshot-thread.js';
 
 let home: string;
 let repoDir: string;
@@ -56,6 +57,7 @@ afterEach(async () => {
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
   removeTempDir(home);
   delete process.env.LOBSTAH_HOME;
+  vi.restoreAllMocks();
 });
 
 const trapRequest = (payload: unknown) => ({ kind: 'trap-request', payload });
@@ -290,6 +292,7 @@ describe('glass /requests', () => {
 
   it("start commands carry the ticket only to this machine's own page", async () => {
     const { reservation, ticket } = reserveTrap({ repo: 'web', harness: 'claude' });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + POLL_REUSE_IDLE_MS);
     expect(buildGlassSnapshot().traps.find((t) => t.trapId === reservation.trapId)?.starting?.commands).toBeUndefined();
     const own = (await (await fetch(`${base}/data`)).json()) as GlassSnapshot;
     const commands = own.traps.find((t) => t.trapId === reservation.trapId)?.starting?.commands;
@@ -423,6 +426,7 @@ describe('todo-schedule: set or move a todo time from the glass', () => {
 
   it('the snapshot carries the storage grounds name the route needs', async () => {
     addTodo(grounds, 'Retry');
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + POLL_REUSE_IDLE_MS);
     const snapshot = (await (await fetch(`${base}/data`)).json()) as GlassSnapshot;
     expect(snapshot.todos?.[0]).toMatchObject({ groundsKey: grounds, grounds: 'home' });
   });

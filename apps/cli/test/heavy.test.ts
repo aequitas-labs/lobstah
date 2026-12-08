@@ -275,15 +275,18 @@ describe('lobstah heavy', () => {
     it('kill -9 of a holder keeps the slot until its command ends', async () => {
       setRunningCap(1);
       const holding = path.join(home, 'holding');
-      const first = start(sleeper(3000, holding));
+      const release = path.join(home, 'release');
+      const first = start(`const fs=require('fs');fs.writeFileSync(${JSON.stringify(holding)},'');const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)}))clearInterval(timer)},25)`);
       await until(() => fs.existsSync(holding));
       await until(() => tickets()[0]?.group !== undefined);
       const nextRan = path.join(home, 'next');
       const next = start(`require('fs').writeFileSync(${JSON.stringify(nextRan)},'')`);
+      await until(() => next.output().includes('heavy: in line,'));
       first.child.kill('SIGKILL');
       await first.done;
       await new Promise((resolve) => setTimeout(resolve, 1000));
       expect(fs.existsSync(nextRan)).toBe(false);
+      fs.writeFileSync(release, '');
       expect(await next.done).toBe(0);
       expect(fs.existsSync(nextRan)).toBe(true);
     }, TEST_MS);

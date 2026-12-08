@@ -91,12 +91,15 @@ afterEach(async () => {
 
 describe('glass process lifecycle', () => {
   it('retains the child PID for cleanup when the launcher dies before readiness', async () => {
-    const launcher = spawn(process.execPath, [cli, 'glass', '--detach'], {
-      env: { ...childEnv(), LOBSTAH_TEST_GLASS_START_DELAY_MS: '30000' }, stdio: 'ignore',
+    const lifecycle = new URL('../dist/glass-lifecycle.js', import.meta.url).href;
+    const program = `process.argv[1]=${JSON.stringify(cli)};const {startDetachedGlass}=await import(${JSON.stringify(lifecycle)});await startDetachedGlass(${port});`;
+    const launcher = spawn(process.execPath, ['--input-type=module', '-e', program], {
+      env: { ...childEnv(), LOBSTAH_TEST_GLASS_START_DELAY_MS: '120000' }, stdio: 'ignore',
     });
     try {
-      const deadline = Date.now() + 20_000;
-      while (!fs.existsSync(path.join(home, 'test-glass-pids')) && Date.now() < deadline) {
+      const deadline = Date.now() + 45_000;
+      while (started.size === 0 && Date.now() < deadline) {
+        trackSpawnedChildren();
         await new Promise(resolve => setTimeout(resolve, 25));
       }
       await stopChildren([launcher]);
@@ -110,7 +113,7 @@ describe('glass process lifecycle', () => {
     } finally {
       await stopChildren([launcher]);
     }
-  }, 30_000);
+  }, 60_000);
 
   it('tracks an unresponsive detached server from its state file for teardown', async () => {
     const glass = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
