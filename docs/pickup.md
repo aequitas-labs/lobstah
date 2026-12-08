@@ -441,14 +441,10 @@ The loop's doctrine, in full:
   `UNSTABLE` means only non-required checks failed and GitHub itself would
   allow the merge. Re-implementing check-pass logic client-side is how you
   drift from the forge's own rules.
-- **Dedup by approval, not by PR.** A specific approval merges at most once.
-  A push that changes the PR's own change invalidates it and the gate waits for
-  a fresh one. The PR's own change is the `git patch-id --stable` of its diff
-  from the merge base: a clean rebase or base merge that leaves it equal keeps
-  the approval.
+- **Dedup by approval, not by PR.** A specific approval merges at most once; a
+  new push invalidates it and the gate waits for a fresh one.
   When an approval no longer covers the head, pickup re-requests review from
-  that approver once per push. A conflicting PR with a stale approval gets its
-  rebase chore first, so review is asked for only once the PR is conflict-free.
+  that approver once per push.
 - **Stacks merge into the default branch.** For ordinary branch stacks,
   pickup merges the bottom PR first. It then retargets the next PR to the
   default branch, merges that branch into the head with GitHub's
@@ -477,7 +473,7 @@ A PR behind its base splits deterministically:
 |---|---|
 | Behind, no conflict | Update the branch through the forge API, re-enter the gate next tick |
 | Stack transition, conflict or red check | Stop and report; wait for a normal resolution push |
-| Standalone PR, real conflict | Write a rebase chore, even when its approval is stale — resolve, push to the PR's branch, report `done` — then re-enter the gate, which re-requests stale review once per head |
+| Standalone PR, real conflict | Write a rebase chore — resolve, push to the PR's branch, report `done` — then re-enter the gate, which re-requests stale review once per head |
 
 Rebase chores go through the **chore lane** (`~/.lobstah/chores/`, defined in
 the [design's queue contract](design.md#queue-contract)), never the primary queue. Same descriptor schema,
