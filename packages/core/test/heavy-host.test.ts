@@ -163,11 +163,20 @@ describe('host CPU admission', () => {
 });
 
 describe('heavy history', () => {
+  let hostTicks: { busy: number; idle: number };
+  beforeEach(() => {
+    hostTicks = { busy: 1000, idle: 1000 };
+    vi.spyOn(os, 'cpus').mockImplementation(() => [
+      { model: '', speed: 0, times: { user: hostTicks.busy, nice: 0, sys: 0, irq: 0, idle: hostTicks.idle } },
+    ]);
+  });
+
   it('records wait, duration, exit and host CPU, and retains thirty days instead of a byte limit', () => {
     primeHeavyHost(home, now);
     const ticket = joinHeavyLine({ pid: process.pid, command: 'pnpm test', repo: 'r' }, now - 5000);
     primeHeavyHost(home, now);
     expect(checkHeavyLine(ticket.seq, now).kind).toBe('run');
+    hostTicks = { busy: 1300, idle: 1100 };
     const file = path.join(home, 'heavy', 'history.jsonl');
     const old = { command: 'old', joinedAt: '2026-10-01T00:00:00Z', endedAt: '2026-10-01T00:00:01Z' };
     const retained = { command: 'retained'.repeat(150_000), joinedAt: new Date(now - 86_400_000).toISOString(), endedAt: new Date(now - 86_400_000).toISOString() };
@@ -177,7 +186,17 @@ describe('heavy history', () => {
     expect(history).toHaveLength(2);
     expect(history[0]!.command).toBe(retained.command);
     expect(history[1]).toMatchObject({ command: 'pnpm test', waitMs: 5000, durationMs: 2000, exit: 4 });
-    expect(history[1]!.hostCpuBusyPercent).toEqual(expect.any(Number));
+    expect(history[1]!.hostCpuBusyPercent).toBe(75);
     expect(fs.readFileSync(file, 'utf8')).not.toContain('"command":"old"');
+  });
+
+  it('records no host CPU when the host ticks did not advance during the run', () => {
+    primeHeavyHost(home, now);
+    const ticket = joinHeavyLine({ pid: process.pid, command: 'pnpm test', repo: 'r' }, now);
+    expect(checkHeavyLine(ticket.seq, now).kind).toBe('run');
+    releaseHeavyTicket(ticket.seq, 0, now + 10);
+    const [run] = heavyHistory(now + 10);
+    expect(run).toMatchObject({ command: 'pnpm test', exit: 0 });
+    expect(run).not.toHaveProperty('hostCpuBusyPercent');
   });
 });
