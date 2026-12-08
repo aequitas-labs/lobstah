@@ -65,6 +65,12 @@ export function parseLsof(output: string): Map<number, string[]> {
   return fields;
 }
 
+export function processWorkingDirectories(): string[] | undefined {
+  if (process.platform === 'win32') return undefined;
+  try { return [...parseLsof(lsof(['-nP', '-d', 'cwd', '-Fpn'])).values()].flat(); }
+  catch { return undefined; }
+}
+
 export function parseServerProcesses(output: string, cwdOutput: string, listenerOutput: string): ServerProcess[] {
   const directories = parseLsof(cwdOutput);
   const listeners = parseLsof(listenerOutput);

@@ -8,7 +8,7 @@ import type { Descriptor, DispatchLimits } from './types.js';
 import { lobstahHome } from './paths.js';
 import { validReviewTool } from './pr-review.js';
 import { parseReviews } from './reviews.js';
-import { validCacheGlob } from './cache-paths.js';
+import { validCacheGlob, validDirectoryName } from './cache-paths.js';
 import { validIgnoreDirtyPath } from './cleanup-paths.js';
 import type { ReviewsConfig } from './reviews.js';
 
@@ -87,6 +87,8 @@ export interface RepoConfig {
   pickup?: boolean;
   scratch?: string[];
   ignoreDirty?: string[];
+  generated?: string[];
+  rebuildDirs?: string[];
   pushEarly?: boolean;
   draftPr?: boolean;
   checkpointOnStop?: boolean;
@@ -524,6 +526,8 @@ export const DEFAULT_LIMITS: LimitsConfig = {
   releaseOnMerge: false,
 };
 
+export const DEFAULT_REBUILD_DIRS: readonly string[] = ['node_modules', '.next', '.turbo', 'dist', '.gradle', '*DerivedData'];
+
 function safeDeletionGlobs(cacheDirs: unknown): cacheDirs is string[] {
   return Array.isArray(cacheDirs) && cacheDirs.every((glob) => typeof glob === 'string' && validCacheGlob(glob));
 }
@@ -604,6 +608,10 @@ export function loadConfig(): Config {
       throw new Error(`[repos.${key}].cacheDirs must be relative globs inside the worktree, without .. or absolute paths`);
     if (r.ignoreDirty !== undefined && (!Array.isArray(r.ignoreDirty) || r.ignoreDirty.some((file) => typeof file !== 'string' || !validIgnoreDirtyPath(file))))
       throw new Error(`[repos.${key}].ignoreDirty must be a list of repo-relative files or directories, without globs, .. or Git metadata`);
+    if (r.generated !== undefined && !safeDeletionGlobs(r.generated))
+      throw new Error(`[repos.${key}].generated must be relative globs inside the worktree, without .. or absolute paths`);
+    if (r.rebuildDirs !== undefined && (!Array.isArray(r.rebuildDirs) || r.rebuildDirs.some((name) => typeof name !== 'string' || !validDirectoryName(name))))
+      throw new Error(`[repos.${key}].rebuildDirs must be a list of directory names, without / or Git metadata`);
     if (r.traps !== undefined && (typeof r.traps !== 'number' || !Number.isSafeInteger(r.traps) || r.traps < 0)) {
       throw new Error(`[repos.${key}].traps must be a non-negative whole number`);
     }
@@ -621,6 +629,8 @@ export function loadConfig(): Config {
       pickup: r.pickup === undefined ? undefined : Boolean(r.pickup),
       scratch: Array.isArray(r.scratch) ? r.scratch.map(String) : undefined,
       ignoreDirty: r.ignoreDirty as string[] | undefined,
+      generated: r.generated as string[] | undefined,
+      rebuildDirs: r.rebuildDirs as string[] | undefined,
       pushEarly: r.pushEarly === undefined ? undefined : Boolean(r.pushEarly),
       draftPr: r.draftPr === undefined ? undefined : Boolean(r.draftPr),
       checkpointOnStop: r.checkpointOnStop === undefined ? undefined : Boolean(r.checkpointOnStop),

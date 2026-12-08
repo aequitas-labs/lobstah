@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { appendStatus, claimNext, complete, dispatchAttachmentsDir, enqueue, ensureLayout } from '@lobstah/core';
-import { applyCull, planCull, planPressureCull, removeWorktree } from '../src/cull.js';
+import { applyCull, applyRebuildOutput, planCull, planPressureCull, planRebuildOutput, removeWorktree, runCull } from '../src/cull.js';
 import { mergedWorktreeUnsafe } from '../src/merged-worktree-safety.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -181,6 +182,110 @@ describe('planCull', () => {
   });
 });
 
+
+function published(id: string, days: number, files: Record<string, string>): string {
+  const wt = orphan(id, days);
+  git(wt, 'branch', '--set-upstream-to=origin/main');
+  for (const [file, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(wt, file)), { recursive: true });
+    fs.writeFileSync(path.join(wt, file), content);
+  }
+  git(wt, 'add', '.');
+  git(wt, 'commit', '-qm', 'published files');
+  git(wt, 'push', '-q', 'origin', `HEAD:${id}`);
+  age(wt, days);
+  return wt;
+}
+
+describe('generated-only changes', () => {
+  const generatedFiles = { 'apps/design/lib/meta.generated.ts': 'v1', 'apps/design/public/prototypes/a/index.html': 'v1', 'src/app.ts': 'v1' };
+
+  beforeEach(() => {
+    published('generated-only', 30, generatedFiles);
+    fs.writeFileSync(path.join(home, 'config.toml'), `[repos.r]\npath = ${JSON.stringify(path.join(home, 'repo'))}\n` +
+      'generated = ["apps/design/lib/*.generated.ts", "apps/design/public/prototypes/**/*.html"]\n');
+  });
+
+  it('culls a worktree whose only changes are generated files and saves them as a patch', () => {
+    const wt = path.join(home, 'worktrees', 'generated-only');
+    fs.writeFileSync(path.join(wt, 'apps/design/lib/meta.generated.ts'), 'v2');
+    fs.writeFileSync(path.join(wt, 'apps/design/public/prototypes/a/index.html'), 'v2');
+    age(wt, 30);
+    const plan = planCull(3, Date.now(), { measure: false });
+    expect(plan.map((item) => item.id)).toEqual(['generated-only']);
+    expect(applyCull(plan).map((item) => item.id)).toEqual(['generated-only']);
+    expect(fs.existsSync(wt)).toBe(false);
+    const archives = path.join(home, 'repo', '.git', 'lobstah', 'archives', 'generated-only');
+    const [archive] = fs.readdirSync(archives);
+    const patch = fs.readFileSync(path.join(archives, archive!, 'changes.patch'), 'utf8');
+    expect(patch).toContain('+v2');
+    expect(patch).toContain('apps/design/lib/meta.generated.ts');
+    expect(patch).toContain('apps/design/public/prototypes/a/index.html');
+  });
+
+  it.each([
+    ['a real edit', 'src/app.ts'],
+    ['an untracked file matching a generated glob', 'apps/design/lib/new.generated.ts'],
+  ])('keeps a worktree with %s', (_label, file) => {
+    const wt = path.join(home, 'worktrees', 'generated-only');
+    fs.writeFileSync(path.join(wt, 'apps/design/lib/meta.generated.ts'), 'v2');
+    fs.writeFileSync(path.join(wt, file), 'keep this');
+    age(wt, 30);
+    expect(planCull(3, Date.now(), { measure: false })).toEqual([]);
+    expect(planPressureCull()).toEqual([]);
+    expect(fs.readFileSync(path.join(wt, file), 'utf8')).toBe('keep this');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('rebuildable output', () => {
+  function withOutput(id: string): string {
+    const wt = published(id, 0, { '.gitignore': 'node_modules/\n.next/\n.temp/\n', 'apps/web/page.ts': 'source' });
+    for (const file of ['node_modules/pkg/index.js', 'apps/web/.next/server.js', '.temp/RunhomeDerivedData/Build/app', '.temp/notes.md']) {
+      fs.mkdirSync(path.dirname(path.join(wt, file)), { recursive: true });
+      fs.writeFileSync(path.join(wt, file), Buffer.alloc(8192));
+    }
+    return wt;
+  }
+
+  it('strips ignored build output from an idle worktree and keeps the worktree', () => {
+    const wt = withOutput('idle-output');
+    const plan = planRebuildOutput(new Set(), true, []);
+    expect(plan.map((item) => item.id)).toEqual(['idle-output']);
+    expect(plan[0]!.targets.map((target) => path.relative(wt, target)).sort())
+      .toEqual([path.join('.temp', 'RunhomeDerivedData'), path.join('apps', 'web', '.next'), 'node_modules']);
+    expect(plan[0]!.bytes).toBeGreaterThanOrEqual(3 * 8192);
+    expect(runCull(14, false, () => 0)).toMatch(/rebuildable output: [\d.]+ GB strippable in 1 idle worktree\(s\)/);
+    expect(fs.existsSync(path.join(wt, 'node_modules'))).toBe(true);
+    expect(applyRebuildOutput(plan, [])).toBe(1);
+    for (const gone of ['node_modules', 'apps/web/.next', '.temp/RunhomeDerivedData']) expect(fs.existsSync(path.join(wt, gone))).toBe(false);
+    expect(fs.readFileSync(path.join(wt, 'apps/web/page.ts'), 'utf8')).toBe('source');
+    expect(fs.existsSync(path.join(wt, '.temp/notes.md'))).toBe(true);
+  });
+
+  it('never strips a worktree a process, live trap or active dispatch is using', async () => {
+    const busy = withOutput('busy-output');
+    const owned = withOutput('owned-output');
+    fs.mkdirSync(path.join(home, 'active', 'owned-output'));
+    const idlePlan = planRebuildOutput(new Set(), false, []);
+    expect(idlePlan.map((item) => item.id)).toEqual(['busy-output']);
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { cwd: path.join(busy, 'apps', 'web'), stdio: 'ignore' });
+    try {
+      expect(planRebuildOutput(new Set(), false)).toEqual([]);
+      expect(applyRebuildOutput(idlePlan)).toBe(0);
+      expect(fs.existsSync(path.join(busy, 'node_modules'))).toBe(true);
+    } finally {
+      const exited = once(child, 'exit');
+      child.kill();
+      await exited;
+    }
+    expect(planRebuildOutput(new Set(), false).map((item) => item.id)).toEqual(['busy-output']);
+    fs.mkdirSync(path.join(home, 'soaking'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'soaking', 'busy-trap.json'), JSON.stringify({ trapId: 'busy-trap', worktree: busy }));
+    expect(planRebuildOutput(new Set(), false, [])).toEqual([]);
+    expect(applyRebuildOutput(idlePlan, [])).toBe(0);
+    for (const wt of [busy, owned]) expect(fs.existsSync(path.join(wt, 'node_modules'))).toBe(true);
+  }, 20_000);
+});
 
 it('archives uncommitted work before culling a finished dispatch and keeps it if archiving fails', () => {
   for (const failed of [false, true]) {

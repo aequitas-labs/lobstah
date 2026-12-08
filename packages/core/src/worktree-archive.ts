@@ -110,6 +110,7 @@ export function archiveWorktree(dir: string, owner: string): WorktreeArchive {
     });
     fs.writeFileSync(path.join(temporary, 'objects.pack'), pack);
     fs.writeFileSync(path.join(temporary, 'index-info'), index);
+    fs.writeFileSync(path.join(temporary, 'changes.patch'), changes);
     const manifest: WorktreeArchiveManifest = { version: 1, head, files, present, worktree: dir };
     fs.writeFileSync(path.join(temporary, 'manifest.json'), JSON.stringify(manifest, null, 2));
     if (head !== git('rev-parse', '--verify', 'HEAD').trim() || status !== git('status', '--porcelain=v1', '-z', '--untracked-files=all') ||
