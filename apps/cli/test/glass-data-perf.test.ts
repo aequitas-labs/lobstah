@@ -11,6 +11,9 @@ import { buildGlassSnapshot } from '../src/glass.js';
 import { clearGitCache, livenessView } from '../src/liveness-view.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
+const built = fileURLToPath(new URL('../dist/glass.js', import.meta.url));
+const { serveGlass } = (await import(built)) as typeof import('../src/glass.js');
+
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-glass-perf-'));
@@ -93,8 +96,6 @@ describe('the built glass answers /data from its snapshot thread', () => {
   });
 
   it('serves the snapshot with the page token; concurrent requests share one build; GET / answers', async () => {
-    const built = fileURLToPath(new URL('../dist/glass.js', import.meta.url));
-    const { serveGlass } = (await import(built)) as typeof import('../src/glass.js');
     enqueue({ id: '22222222-0000-4000-8000-000000000002', repo: 'web', brief: 'b' });
     server = serveGlass(0);
     await new Promise<void>((resolve) => server!.once('listening', resolve));
