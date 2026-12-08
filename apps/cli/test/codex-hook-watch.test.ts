@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ensureLayout, listNotices, signOnTrap, type TrapRegistration } from '@lobstah/core';
-import { codexPluginFingerprint, createCodexHookWatch } from '../src/codex-hook-watch.js';
+import { appendStatus, claimBait, enqueue, ensureLayout, listNotices, listTraps, signOnTrap, stowTrap, type TrapRegistration } from '@lobstah/core';
+import type { LobstahHookTrustRefresh } from '../src/codex-hook-autotrust.js';
+import { codexPluginFingerprint, createCodexHookWatch, pendingCodexTrapRestarts } from '../src/codex-hook-watch.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 let home: string;
@@ -58,6 +59,103 @@ describe("when lobstah's Codex plugin changes", () => {
     expect(watch(later, () => {})).toBeUndefined();
   });
 
+  it('with auto-trust off, leaves TUI traps for a person to re-throw', async () => {
+    codexTrap('tui-trap');
+    let plugin = 'v1';
+    const restartTrap = vi.fn(async () => {});
+    const refreshLobstahTrust = vi.fn();
+    const watch = createCodexHookWatch({ fingerprint: () => plugin, refreshServerTrust: async () => {}, trustHooksOnUpgrade: () => false, refreshLobstahTrust, restartTrap });
+    const later = Date.now() + 60_000;
+    watch(later, () => {});
+    plugin = 'v2';
+    await watch(later, () => {});
+    expect(refreshLobstahTrust).not.toHaveBeenCalled();
+    expect(restartTrap).not.toHaveBeenCalled();
+    expect(stale()).toHaveLength(1);
+  });
+});
+
+describe("when lobstah's Codex plugin changes with auto-trust on", () => {
+  beforeEach(() => fs.writeFileSync(path.join(home, 'config.toml'), `[repos.web]\npath = ${JSON.stringify(home)}\n`));
+
+  function busy(name: string): string {
+    const trap = listTraps().find((t) => t.sessionId === `${name}-thread`)!;
+    enqueue({ id: `${name}-job`, repo: 'web', for: `wt:${trap.trapId}`, brief: 'work' });
+    claimBait(trap);
+    return trap.trapId;
+  }
+
+  function autoTrustWatch(restartTrap: (trap: TrapRegistration) => Promise<void>, refreshLobstahTrust = vi.fn((): LobstahHookTrustRefresh => ({ outcome: 'refreshed', hooks: 7, configFile: 'config.toml' }))) {
+    let plugin = 'v1';
+    const watch = createCodexHookWatch({ fingerprint: () => plugin, refreshServerTrust: async () => {}, trustHooksOnUpgrade: () => true, refreshLobstahTrust, restartTrap });
+    return { watch, refreshLobstahTrust, update: () => { plugin = 'v2'; } };
+  }
+
+  it('trusts the new hooks, re-throws idle TUI traps at once and a busy one once its catch ends, with no stale notice', async () => {
+    codexTrap('idle-trap');
+    codexTrap('busy-trap');
+    codexTrap('server-trap', { codexServer: true });
+    const busyTrapId = busy('busy-trap');
+    const restartTrap = vi.fn(async (_trap: TrapRegistration) => {});
+    const { watch, refreshLobstahTrust, update } = autoTrustWatch(restartTrap);
+    const later = Date.now() + 60_000;
+    watch(later, () => {});
+    update();
+    await watch(later, () => {});
+    expect(refreshLobstahTrust).toHaveBeenCalledTimes(1);
+    expect(stale()).toHaveLength(0);
+    expect(restartTrap.mock.calls.map(([trap]) => trap.sessionId)).toEqual(['idle-trap-thread']);
+    expect(Object.keys(pendingCodexTrapRestarts())).toEqual([busyTrapId]);
+    watch(later, () => {});
+    expect(restartTrap).toHaveBeenCalledTimes(1);
+    appendStatus('busy-trap-job', 'work', 'done', 'finished');
+    watch(later, () => {});
+    expect(restartTrap.mock.calls.map(([trap]) => trap.sessionId)).toEqual(['idle-trap-thread', 'busy-trap-thread']);
+    expect(pendingCodexTrapRestarts()).toEqual({});
+  });
+
+  it('drops a waiting restart once the trap signs off or comes back on the new plugin', async () => {
+    codexTrap('busy-trap');
+    const busyTrapId = busy('busy-trap');
+    const restartTrap = vi.fn(async () => {});
+    const { watch, update } = autoTrustWatch(restartTrap);
+    const later = Date.now() + 60_000;
+    watch(later, () => {});
+    update();
+    await watch(later, () => {});
+    expect(Object.keys(pendingCodexTrapRestarts())).toEqual([busyTrapId]);
+    stowTrap(busyTrapId, 'signed off');
+    watch(later, () => {});
+    expect(pendingCodexTrapRestarts()).toEqual({});
+    expect(restartTrap).not.toHaveBeenCalled();
+  });
+
+  it('tells the helm when a restart fails, so a person can re-throw that trap', async () => {
+    codexTrap('idle-trap');
+    const { watch, update } = autoTrustWatch(async () => { throw new Error('Codex process 42 is still running'); });
+    const later = Date.now() + 60_000;
+    const log: string[] = [];
+    watch(later, () => {});
+    update();
+    await watch(later, (line) => log.push(line));
+    await vi.waitFor(() => expect(stale()).toHaveLength(1));
+    expect(log.join('\n')).toContain('Codex process 42 is still running');
+  });
+
+  it('falls back to the stale notice when the trust rewrite fails', async () => {
+    codexTrap('idle-trap');
+    const restartTrap = vi.fn(async () => {});
+    const { watch, update } = autoTrustWatch(restartTrap, vi.fn((): LobstahHookTrustRefresh => { throw new Error('config.toml is not valid TOML'); }));
+    const later = Date.now() + 60_000;
+    watch(later, () => {});
+    update();
+    await watch(later, () => {});
+    expect(restartTrap).not.toHaveBeenCalled();
+    expect(stale()).toHaveLength(1);
+  });
+});
+
+describe("lobstah's Codex plugin fingerprint", () => {
   it("fingerprints the plugin's files, so any change to them shows", () => {
     const codexHome = path.join(home, 'codex');
     const root = path.join(codexHome, 'plugins', 'cache', 'lobstah', 'lobstah', '0.8.7');

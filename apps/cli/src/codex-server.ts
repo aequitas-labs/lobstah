@@ -103,7 +103,7 @@ export async function ensureCodexServer(): Promise<void> {
   if (!enabled.ok) throw new Error(`could not turn on remote control for Codex's shared server: ${enabled.detail}`);
 }
 
-export function setTomlTableFields(text: string, header: string, fields: Readonly<Record<string, string>>): string {
+export function setTomlTableFields(text: string, header: string, fields: Readonly<Record<string, string | boolean>>): string {
   const assignments = Object.entries(fields).map(([field, value]) => ({ field, line: `${field} = ${JSON.stringify(value)}` }));
   const lines = text.split('\n');
   const start = lines.findIndex((line) => line.trim() === `[${header}]`);

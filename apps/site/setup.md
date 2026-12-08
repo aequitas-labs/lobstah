@@ -137,6 +137,7 @@ key left out keeps its default. Keys at the top level go above the first
 | Should the computer notify you? With what command, and for which reports?         | `command` and `verbs` under `[hooks.notify]`                              | no command; verbs `["needs-decision", "blocked", "paused", "done", "failed"]`   |
 | Which app should open a pull request for review?                                  | `reviewTool` in `[repos.<key>]`                                           | `"github"`                                                                      |
 | What must run in a fresh worktree before work starts?                             | `setup` in `[repos.<key>]`                                                | what the scan found from the lockfile                                           |
+| Trust lobstah's Codex hooks automatically after upgrades? Ask only a Codex user.  | `trustHooksOnUpgrade` under `[codex]`                                     | unset: Codex asks again after each plugin update                                |
 
 Notes on the answers:
 
