@@ -5,7 +5,7 @@ import { loadConfig, markRepliesRule, withBriefHooks } from '@lobstah/core';
 import { MARKER, lobstahWrote, marker } from '../types.js';
 import type { AsyncMergeResult, MergeSource, PollContext, PrCandidate, PrRun, Source, TrackedItem, WorkItem } from '../types.js';
 import { prEvidenceIndex, prUrlKey } from '../pr-evidence.js';
-import { reviewDiffId } from '../reviews-diff.js';
+import { approvalPatchId, reviewDiffId } from '../reviews-diff.js';
 
 export interface GithubConfig {
   repo: string;
@@ -394,7 +394,7 @@ export class GithubSource implements Source, MergeSource {
     const cached = this.reviewDiffs.get(key);
     if (cached) return cached;
     const fingerprint = await reviewDiffId(this.cfg.repo, base, head,
-      { token: this.cfg.token, now: Date.now(), log: (_message: string): void => {} });
+      { token: this.cfg.token, now: Date.now(), log: (_message: string): void => {}, patchId: approvalPatchId });
     if (fingerprint) {
       if (this.reviewDiffs.size >= 200) this.reviewDiffs.clear();
       this.reviewDiffs.set(key, fingerprint);

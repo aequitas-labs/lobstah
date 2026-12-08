@@ -60,11 +60,13 @@ describe('a conflict repair brings the PR up to date by the PR kind', () => {
 });
 
 describe('a repair that changes the head of a reviewed PR', () => {
-  it('re-requests review from its current reviewers and parks on it, instead of done', () => {
+  it("re-requests review from its current reviewers only when the PR's own change differs", () => {
     for (const reviewed of [{ reviewDecision: 'APPROVED' }, { reviewDecision: 'CHANGES_REQUESTED' }, { review: { changesRequested: false, lastReviewAt: '2026-09-30T00:00:00Z' } }]) {
       for (const kind of ['conflict', 'checks', 'review'] as const) {
         const brief = repairBrief({ ...pr('main'), ...reviewed } as PrRecord, kind, { id: 'r1', trunk: 'main' });
         expect(brief).toContain('re-request review from its current reviewers');
+        expect(brief).toContain('git diff $(git merge-base origin/main HEAD) HEAD | git patch-id --stable');
+        expect(brief).toContain('If the patch-id is the same, the review still holds: do not ask for it again.');
         expect(brief).toContain('gh pr view 7 --repo acme/web --json reviews,reviewRequests');
         expect(brief).toContain('gh pr edit 7 --repo acme/web --add-reviewer');
         expect(brief).toContain('lobstah report r1 done "<note>" --pr https://github.com/acme/web/pull/7');
