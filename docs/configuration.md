@@ -298,27 +298,33 @@ tar -xzf ~/.lobstah/archive/<bundle>.tar.gz -C /tmp/lobstah-restore
 
 ## `[heavy]` — the machine's line for heavy commands (`lobstah heavy`)
 
-`lobstah heavy -- <command>` waits for a slot, runs the command, and frees the
-slot. One line covers every repo on the machine. Each process manages its own
-place in `~/.lobstah/heavy/`, so the line doesn't depend on the daemon. With no
-command, `lobstah heavy` shows the line.
+Wrap full suites, builds and pushes in `lobstah heavy -- <command>`;
+lobstah decides when they run. It admits a command when host CPU busy over the
+last 30 seconds is below the configured threshold and memory pressure is normal.
+Starts are at least 30 seconds apart. One line covers every repo on the machine.
+Each process manages its own place in `~/.lobstah/heavy/`, so the line doesn't
+depend on the daemon. A cold start collects 30 seconds of CPU samples first.
+With no command, `lobstah heavy` shows the line. `lobstah heavy --history` shows
+30 days of wait, duration and host CPU measurements; add `--json` for data.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `slots` | `"auto"` | Commands that run at once. `auto` is 1 below 14 cores, otherwise 2. Read on every check, so a change needs no restart. |
+| `cpuBusyPercent` | `70` | Host CPU busy threshold, measured from CPU ticks across all cores over 30 seconds. Admission waits while busy is at or above this percentage. |
+| `maxRunning` | `8` | Safety cap on commands still running, including commands past their time limit. |
 | `workers` | `"auto"` | Test workers per run, set as `VITEST_MAX_WORKERS`, `VITEST_MAX_FORKS` and `VITEST_MAX_THREADS` unless already set. `auto` is a third of the cores, at least 2. |
-| `holdLimitMins` | `45` | Active minutes a command keeps its slot. Past this it loses the slot and keeps running. Sleep doesn't count. |
+| `holdLimitMins` | `45` | Active minutes before a command raises an over-limit notice. It keeps running and counts against `maxRunning` until it ends. Sleep doesn't count. |
 | `lineNoticeMins` | `30` | How long the oldest waiter waits before a quiet notice. |
 
-Pushes queue with no change to how they're run. Soak, worktree creation and
-pool warm-up set a linked worktree's `core.hooksPath` to a shim in
-`~/.lobstah/heavy/hooks`, which runs the repo's real hook unchanged. Its
-`pre-push` takes a slot first, but only in a lobstah worktree, in an agent
-session, and when the repo has a real hook. A person's push never waits. This
+Soak, worktree creation and pool warm-up set a linked worktree's `core.hooksPath`
+to a shim in `~/.lobstah/heavy/hooks`, which runs the repo's real hook unchanged. Its
+`pre-push` waits for admission first, but only in a lobstah worktree, in an agent
+session, and when the repo has a real hook. A push already wrapped in
+`lobstah heavy` reuses its admission. A person's push never waits. This
 isn't applied on Windows.
 
-`[heavy.repos.<key>]` names pushes the repo's hook handles cheaply, so they take
-no slot. The hook still runs in full, so a wrong setting costs only some load.
+`[heavy.repos.<key>]` names pushes the repo's hook handles cheaply, so its shim
+can run them without waiting for admission. The hook still runs in full, so a
+wrong setting costs only some load.
 
 ```toml
 [heavy.repos.homebase]
@@ -331,14 +337,14 @@ A trap or worker on a dispatch that runs a known heavy command outside the line
 gets one line of context, once per dispatch for each command. It approves
 nothing and blocks nothing, and that run isn't queued.
 
-`lobstah heavy`, `man tend` and the glass show the line, and the load average
-beside it. Waiting doesn't count as needing attention. A long line is one quiet
-notice, `heavy-line-long`, once until the line empties. A command over its limit
+`lobstah heavy`, `man tend` and the glass show the line. The CLI shows CPU busy
+and memory pressure. Waiting doesn't count as needing attention. A long line is
+one quiet notice, `heavy-line-long`, once until the line empties. A command over its limit
 is one `heavy-over-limit` notice per ticket, which wakes the helm because
 something may be stuck. Joining, starting and finishing post nothing.
 
 The line never kills or fails a command. If the line itself fails, the command
-runs without a slot and prints one line. A waiter removed from the line because
+runs without admission and prints one line. A waiter removed from the line because
 its trap or dispatch stopped exits 75 having run nothing. `--bg` returns at once
 and posts the exit code, log path and last lines to the dispatch's inbox.
 

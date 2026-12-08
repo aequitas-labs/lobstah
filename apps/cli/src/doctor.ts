@@ -50,6 +50,19 @@ export interface DoctorRow {
   detail: string;
 }
 
+export function removedHeavySlotsRow(config: Record<string, unknown>, file: string): DoctorRow | undefined {
+  const heavy = config.heavy;
+  if (!heavy || typeof heavy !== 'object' || Array.isArray(heavy)) return undefined;
+  const removed = Object.hasOwn(heavy, 'slots') ? ['[heavy].slots'] : [];
+  const repos = (heavy as Record<string, unknown>).repos;
+  if (repos && typeof repos === 'object' && !Array.isArray(repos)) {
+    for (const [name, repo] of Object.entries(repos)) {
+      if (repo && typeof repo === 'object' && Object.hasOwn(repo, 'slots')) removed.push(`[heavy.repos.${name}].slots`);
+    }
+  }
+  return removed.length ? { check: 'heavy config', status: 'warn', detail: `Delete ${removed.join(', ')} from ${file}.` } : undefined;
+}
+
 const HEARTBEAT_STALE_MS = 90_000;
 
 function git(repoPath: string, ...args: string[]): { ok: boolean; out: string } {
@@ -313,6 +326,8 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
   }
 
   const cfg = loadConfig();
+  const removedHeavySlots = removedHeavySlotsRow(parsed, cfgFile);
+  if (removedHeavySlots) rows.push(removedHeavySlots);
   const mirror = mirrorRow(cfg, now);
   if (mirror) push(mirror.check, mirror.status, mirror.detail);
   const repoKeys = Object.keys(cfg.repos);

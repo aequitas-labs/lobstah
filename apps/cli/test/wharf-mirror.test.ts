@@ -14,6 +14,7 @@ import { MIRROR_IDLE_READ_MS, MIRROR_STALE_NOTICE_MS, MIRROR_WATCHED_READ_MS, Wh
 import type { LocalGlass, MirrorChannel, MirrorWharf } from '../src/wharf-mirror.js';
 import { readOtherBoats } from '../src/wharf-attention.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+import { POLL_REUSE_IDLE_MS } from '../src/glass-snapshot-thread.js';
 
 let home: string;
 let server: Server | undefined;
@@ -85,6 +86,7 @@ afterEach(async () => {
   removeTempDir(home);
   delete process.env.LOBSTAH_HOME;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('the snapshot', () => {
@@ -140,18 +142,22 @@ describe('the snapshot', () => {
     expect(listNotices().filter(notice => notice.kind === 'wharf-mirror-stale')).toHaveLength(2);
   });
 
-  it('sends the snapshot the moment a glass opens, within two seconds, then each change while it stays open', async () => {
+  it('sends the snapshot within two seconds of opening, then each change after the snapshot reuse window', async () => {
+    let snapshotNow = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => snapshotNow);
     const wharf = new FakeWharf();
     const m = mirror(wharf);
-    const started = Date.now();
+    const started = performance.now();
     await m.onWatch(true);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(performance.now() - started).toBeLessThan(2_000);
     expect(wharf.puts).toHaveLength(1);
     now += MIRROR_WATCHED_READ_MS;
+    snapshotNow += MIRROR_WATCHED_READ_MS;
     expect(await m.read()).toBe(MIRROR_WATCHED_READ_MS);
     expect(wharf.puts).toHaveLength(1);
     askDecision({ title: 'Ship the tray?', options: ['Yes', 'No'], askedBy: 'helm', maxBytes: 1_000_000 });
     now += MIRROR_WATCHED_READ_MS;
+    snapshotNow += POLL_REUSE_IDLE_MS;
     await m.read();
     expect(wharf.puts).toHaveLength(2);
     expect((wharf.puts[1]!.decisions as Array<{ key: string; title: string }>).map((d) => d.title)).toEqual(['Ship the tray?']);

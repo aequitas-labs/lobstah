@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -24,6 +24,7 @@ beforeEach(() => {
   ensureLayout();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   removeTempDir(home);
   delete process.env.LOBSTAH_HOME;
 });
@@ -121,6 +122,8 @@ describe('the /data endpoints', () => {
   });
 
   it('answers 304 while only heartbeats and ages tick, with the beats in a header, and 200 when anything else changes', async () => {
+    let clock = NOW;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
     let fleet: GlassFullSnapshot = bigFleet();
     server = serveGlass(0, { snapshot: () => fleet });
     const base = await listen(server);
@@ -132,6 +135,7 @@ describe('the /data endpoints', () => {
     expect(body.focusToken).toBeTruthy();
 
     fleet = structuredClone(fleet);
+    clock += 2000;
     fleet.now = new Date(NOW + 2000).toISOString();
     fleet.helms[0]!.heartbeatAt = new Date(NOW + 1000).toISOString();
     for (const a of fleet.attention) a.ageSecs += 2;
@@ -143,6 +147,7 @@ describe('the /data endpoints', () => {
     expect(beats.helms[fleet.helms[0]!.grounds]).toBe(fleet.helms[0]!.heartbeatAt);
 
     fleet = structuredClone(fleet);
+    clock += 4000;
     fleet.dispatches[0]!.note = 'a new note';
     const changed = await fetch(`${base}/data`, { headers: { 'if-none-match': etag } });
     expect(changed.status).toBe(200);
@@ -156,6 +161,30 @@ describe('the /data endpoints', () => {
     } finally {
       await new Promise((r) => other.close(r));
     }
+  });
+
+  it('reuses idle fallback snapshots across pages and invalidates them after a write', async () => {
+    let clock = NOW;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const fleet = bigFleet();
+    const snapshot = vi.fn(() => fleet);
+    server = serveGlass(0, { snapshot });
+    const base = await listen(server);
+    expect(snapshot).not.toHaveBeenCalled();
+    for (let poll = 0; poll < 30; poll++) {
+      await Promise.all(Array.from({ length: 3 }, () => fetch(`${base}/data`).then((response) => response.text())));
+      clock += 2000;
+    }
+    expect(snapshot.mock.calls.length).toBeLessThanOrEqual(9);
+    const builds = snapshot.mock.calls.length;
+    fleet.dispatches[0]!.note = 'updated';
+    await fetch(`${base}/api/presence`, { method: 'POST', body: '{}' });
+    await fetch(`${base}/data`).then((response) => response.text());
+    expect(snapshot).toHaveBeenCalledTimes(builds);
+    await fetch(`${base}/api/unknown`, { method: 'POST' }).then((response) => response.text());
+    const changed = await fetch(`${base}/data`).then((response) => response.json()) as GlassSnapshot;
+    expect(snapshot).toHaveBeenCalledTimes(builds + 1);
+    expect(changed.dispatches[0]!.note).toBe('updated');
   });
 
   it('pages older history, and refuses an unknown kind or path', async () => {

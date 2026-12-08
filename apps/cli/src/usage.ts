@@ -73,7 +73,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   focus: { flags: {}, positionals: '<trap>' },
   run: { flags: { '--hosted': {} }, positionals: 'passkey add', maxPositionals: 2 },
   tmux: { flags: {}, positionals: '[<repo>]', maxPositionals: 1 },
-  heavy: { flags: { '--bg': {}, '--json': {} }, positionals: '[-- <command>]' },
+  heavy: { flags: { '--bg': {}, '--json': {}, '--history': {} }, positionals: '[-- <command>]' },
   device: { subverbs: ['ls', 'claim', 'release'], flags: { '--session': { value: '<id>' } }, positionals: '[<name>]', maxPositionals: 2 },
   logs: { flags: { '--follow': {}, '--full': {} }, positionals: '<uuid>' },
   send: { flags: { '--compact': {}, '--session': { value: '<id>' }, '--attach': { value: '<file>', repeatable: true }, '--no-reply': {}, '--pr': { value: '<url|number>' }, '--for-decision': { value: '<key>' }, '--thread': { value: '<thread-id>' } }, positionals: '<uuid>|<trap-name>|wt:<trap> [<message...>]' },
@@ -355,8 +355,10 @@ focus requires macOS.`,
   run: `Run cards. passkey add --hosted lets a phone confirm Run on this Mac's cards from the hosted glass:
 after the macOS password dialog it opens the hosted glass's pairing page, where the phone makes a passkey.
 The link works once, for 5 minutes. This Mac must mirror to the wharf first (lobstah wharf login --mirror).`,
-  heavy: `The machine's one line for heavy commands, such as full test runs and builds.
-With no command, shows the line. With one, waits for a slot, runs it, then frees the slot.
+  heavy: `Wrap full suites, builds and pushes in lobstah heavy; lobstah decides when they run.
+Commands start when CPU busy is below [heavy].cpuBusyPercent (default 70) over 30 seconds
+and memory pressure is normal. Starts are 30 seconds apart, up to maxRunning (default 8).
+With no command, shows the line. --history shows 30 days of runs, wait, duration and host CPU.
 For a trap, --bg returns at once and posts the exit code and log to this dispatch's inbox.
 A headless run with --bg runs in the foreground, since its session ends with its turn.`,
   device: `The machine's fixed device pool from [devices.ios] and [devices.android]. ls shows each device and who holds it.
@@ -554,7 +556,7 @@ runs stow --quiet. The older commands stay as aliases. permission-request and
 grant-check allow a call a grant covers; permission-denied files a refused command as a card.`,
   __runner: `Internal: run one dispatch inside the compiled binary (the daemon re-execs
 itself with this verb). Not for direct use.`,
-  '__heavy-push': `Internal: the git hook shim's pre-push. Takes a heavy slot, then runs the repo's own hook.`,
+  '__heavy-push': `Internal: the git hook shim's pre-push. Waits for CPU and memory admission, then runs the repo's own hook.`,
   '__pool-warm': `Internal: one warm-up pass over a worktree pool (the daemon re-execs itself
 with this verb). Not for direct use.`,
 };

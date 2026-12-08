@@ -1,10 +1,11 @@
+import { checkWithIdleHost as checkHeavyLine } from '../../../test/heavy-host.js';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  checkHeavyLine, DEFAULT_HEAVY, dropHeavyTickets, formatHeavyView, HEAVY_WAITER_GRACE_MS, heavyDaemonPass, heavyDir, heavyGlassView, heavySlots, heavyView, heavyWorkerEnv,
+  DEFAULT_HEAVY, dropHeavyTickets, formatHeavyView, HEAVY_WAITER_GRACE_MS, heavyDaemonPass, heavyDir, heavyGlassView, heavyView, heavyWorkerEnv,
   heavyWorkers, joinHeavyLine, listNotices, loadConfig, ordinal, releaseHeavyTicket, setHeavyGroup, tickHeavyTicket,
 } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -34,10 +35,7 @@ function deadPid(): number {
 }
 
 describe('heavy limits', () => {
-  it('auto gives 1 slot below 14 cores and 2 from there, and a third of the cores as workers', () => {
-    expect(heavySlots(DEFAULT_HEAVY, 13)).toBe(1);
-    expect(heavySlots(DEFAULT_HEAVY, 14)).toBe(2);
-    expect(heavySlots({ ...DEFAULT_HEAVY, slots: 3 }, 4)).toBe(3);
+  it('uses a third of the cores as workers', () => {
     expect(heavyWorkers(DEFAULT_HEAVY, 14)).toBe(4);
     expect(heavyWorkers(DEFAULT_HEAVY, 4)).toBe(2);
     expect(heavyWorkers({ ...DEFAULT_HEAVY, workers: 6 }, 4)).toBe(6);
@@ -49,10 +47,10 @@ describe('heavy limits', () => {
   });
 
   it('reads [heavy] from the config and refuses nonsense', () => {
-    setConfig('[heavy]\nslots = 3\nholdLimitMins = 10\n');
-    expect(loadConfig().heavy).toMatchObject({ slots: 3, workers: 'auto', holdLimitMins: 10 });
-    setConfig('[heavy]\nslots = 0\n');
-    expect(() => loadConfig()).toThrow(/slots/);
+    setConfig('[heavy]\nmaxRunning = 3\nholdLimitMins = 10\n');
+    expect(loadConfig().heavy).toMatchObject({ maxRunning: 3, workers: 'auto', holdLimitMins: 10 });
+    setConfig('[heavy]\nmaxRunning = 0\n');
+    expect(() => loadConfig()).toThrow(/maxRunning/);
     setConfig('[heavy]\nholdLimitMins = "soon"\n');
     expect(() => loadConfig()).toThrow(/holdLimitMins/);
   });
@@ -60,7 +58,7 @@ describe('heavy limits', () => {
 
 describe('the line', () => {
   it('starts first in, first out, up to the limit', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join();
     const b = join();
     expect(checkHeavyLine(b.seq)).toMatchObject({ kind: 'wait', position: 2 });
@@ -71,30 +69,30 @@ describe('the line', () => {
   });
 
   it('reads the limit on every check, and holders already running carry on', () => {
-    setConfig('[heavy]\nslots = 2\n');
+    setConfig('[heavy]\nmaxRunning = 2\n');
     const a = join();
     const b = join();
     const c = join();
     expect(checkHeavyLine(a.seq).kind).toBe('run');
     expect(checkHeavyLine(b.seq).kind).toBe('run');
     expect(checkHeavyLine(c.seq).kind).toBe('wait');
-    setConfig('[heavy]\nslots = 3\n');
+    setConfig('[heavy]\nmaxRunning = 3\n');
     expect(checkHeavyLine(c.seq).kind).toBe('run');
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     expect(heavyView().running).toHaveLength(3);
   });
 
   it('keeps the last good limit while the config is mid-edit', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join();
     const b = join();
     expect(checkHeavyLine(a.seq).kind).toBe('run');
-    setConfig('[heavy\nslots = ');
+    setConfig('[heavy\nmaxRunning = ');
     expect(checkHeavyLine(b.seq).kind).toBe('wait');
   });
 
   it('clears a holder whose process died, once its group is gone too', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join();
     const b = join();
     expect(checkHeavyLine(a.seq).kind).toBe('run');
@@ -104,7 +102,7 @@ describe('the line', () => {
   });
 
   it('clears a ticket whose pid now belongs to a later process', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join();
     const b = join();
     expect(checkHeavyLine(a.seq).kind).toBe('run');
@@ -120,7 +118,7 @@ describe('the line', () => {
   });
 
   it.skipIf(process.platform === 'win32')('keeps the slot while a dead wrapper\'s command still runs', async () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join();
     const b = join();
     expect(checkHeavyLine(a.seq).kind).toBe('run');
@@ -143,7 +141,7 @@ describe('the line', () => {
   });
 
   it('skips a dead waiter, keeps its place for a retry from the same session, then forgets it', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const now = Date.now();
     const a = join({ session: 's1' });
     const b = join({ session: 's2' });
@@ -167,15 +165,15 @@ describe('the line', () => {
   });
 
   it('a waiter alive again is not skipped', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join();
     const b = join();
     editTicket(a.seq, { deadAt: Date.now() });
     expect(checkHeavyLine(b.seq)).toMatchObject({ kind: 'wait', position: 2 });
   });
 
-  it('frees the slot at the time limit and leaves the command running, counting active time only', () => {
-    setConfig('[heavy]\nslots = 1\nholdLimitMins = 1\n');
+  it('counts an over-limit command against the safety cap until it ends', () => {
+    setConfig('[heavy]\nmaxRunning = 1\nholdLimitMins = 1\n');
     const now = Date.now();
     const a = join();
     const b = join();
@@ -186,11 +184,13 @@ describe('the line', () => {
     expect(tickHeavyTicket(a.seq, now + 8 * 3600_000 + 30_000)).toBe(true);
     expect(tickHeavyTicket(a.seq, now + 8 * 3600_000 + 40_000)).toBe(false);
     expect(heavyView().over).toEqual([expect.objectContaining({ seq: a.seq })]);
+    expect(checkHeavyLine(b.seq, now + 8 * 3600_000 + 40_000).kind).toBe('wait');
+    releaseHeavyTicket(a.seq);
     expect(checkHeavyLine(b.seq, now + 8 * 3600_000 + 40_000).kind).toBe('run');
   });
 
-  it('drops a stopped owner\'s tickets: waiters run nothing, a running command loses its slot', () => {
-    setConfig('[heavy]\nslots = 1\n');
+  it('drops a stopped owner\'s waiters and retains running commands in the cap', () => {
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join({ trap: 't1' });
     const b = join({ trap: 't1', dispatch: 'd1' });
     const c = join({ trap: 't2' });
@@ -198,12 +198,14 @@ describe('the line', () => {
     expect(dropHeavyTickets({ trap: 't1' }, 'trap stowed')).toBe(2);
     expect(checkHeavyLine(b.seq)).toEqual({ kind: 'cancelled', reason: 'trap stowed' });
     expect(fs.existsSync(ticketPath(b.seq))).toBe(false);
+    expect(checkHeavyLine(c.seq).kind).toBe('wait');
+    releaseHeavyTicket(a.seq);
     expect(checkHeavyLine(c.seq).kind).toBe('run');
-    expect(heavyView().over).toEqual([expect.objectContaining({ seq: a.seq })]);
+    expect(heavyView().over).toEqual([]);
   });
 
   it('a corrupt ticket blocks no one', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join();
     fs.writeFileSync(path.join(heavyDir(), 'line', '0000000000.json'), '{nope');
     expect(checkHeavyLine(a.seq).kind).toBe('run');
@@ -246,7 +248,7 @@ describe('the daemon pass', () => {
   });
 
   it('posts one waking notice per ticket over its limit', () => {
-    setConfig('[heavy]\nslots = 1\nholdLimitMins = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\nholdLimitMins = 1\n');
     const now = Date.now();
     const a = join({ repo: 'homebase', label: 'fresh-cove' });
     expect(checkHeavyLine(a.seq, now).kind).toBe('run');
@@ -267,7 +269,7 @@ describe('the daemon pass', () => {
   });
 
   it('posts one quiet notice for a long line, until the line empties', () => {
-    setConfig('[heavy]\nslots = 1\nlineNoticeMins = 10\n');
+    setConfig('[heavy]\nmaxRunning = 1\nlineNoticeMins = 10\n');
     const now = Date.now();
     const a = join();
     const b = join();
@@ -287,20 +289,20 @@ describe('the daemon pass', () => {
 
 describe('the view', () => {
   it('shows who runs and who waits, in order', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join({ repo: 'homebase', label: 'fresh-cove' });
     join({ repo: 'lobstah', label: 'amber-gull', command: 'vitest run' });
     join({ repo: 'homebase', dispatch: '03e2d892-aaaa' });
     expect(checkHeavyLine(a.seq).kind).toBe('run');
-    const text = formatHeavyView({ ...heavyView(), load: 31 });
-    expect(text.split('\n')[0]).toBe('heavy: 1 of 1 running · 2 waiting · load 31');
+    const text = formatHeavyView({ ...heavyView(), cpuBusyPercent: 31 });
+    expect(text.split('\n')[0]).toBe('heavy: 1 of 1 running · 2 waiting · CPU 31% busy · memory normal');
     expect(text).toMatch(/running\s+homebase · fresh-cove\s+git push\s+0m/);
     expect(text).toMatch(/waiting\s+lobstah · amber-gull\s+vitest run\s+0m\s+1st/);
     expect(text).toMatch(/waiting\s+homebase · worker 03e2d892\s+git push\s+0m\s+2nd/);
   });
 
   it('gives the glass counts and each ticket\'s place', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join({ trap: 't1', dispatch: 'd1' });
     join({ trap: 't2' });
     join({ dispatch: 'd3' });
