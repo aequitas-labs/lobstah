@@ -2,7 +2,7 @@ import { dispatchPrLines, parsePrRef, routePrQuestionReply, syncDispatchPrQuesti
 import type { PrQuestionReply, PrQuestionTransport, PrRef } from '@lobstah/core';
 import type { Evidence, Verb } from '@lobstah/core';
 import { loadConfig, markRepliesRule, withBriefHooks } from '@lobstah/core';
-import { MARKER, lobstahWrote, marker } from '../types.js';
+import { MARKER, lobstahWrote, marker, reviewToolWrote } from '../types.js';
 import type { AsyncMergeResult, MergeSource, PollContext, PrCandidate, PrRun, Source, TrackedItem, WorkItem } from '../types.js';
 import { prEvidenceIndex, prUrlKey } from '../pr-evidence.js';
 import { approvalPatchId, reviewDiffId } from '../reviews-diff.js';
@@ -16,6 +16,7 @@ export interface GithubConfig {
   claimedLabel: string;
   issues?: boolean;
   prFeedback?: boolean;
+  feedbackBots?: string[];
 }
 
 const API = 'https://api.github.com';
@@ -29,9 +30,14 @@ interface GhIssue {
   pull_request?: unknown;
 }
 
+interface GhUser {
+  login: string;
+  type?: string;
+}
+
 interface GhReview {
   id: number;
-  user: { login: string };
+  user: GhUser;
   state: string;
   commit_id: string;
   submitted_at: string;
@@ -41,7 +47,7 @@ interface GhReview {
 interface GhComment {
   id: number;
   body: string;
-  user: { login: string; type?: string };
+  user: GhUser;
   created_at: string;
   html_url?: string;
   in_reply_to_id?: number;
@@ -212,9 +218,13 @@ export class GithubSource implements Source, MergeSource {
     }
     const comments = discussion.filter((comment) => !answers.has(`review:${comment.id}`));
     const byReview = new Map(reviews.map((review) => [review.id, review]));
-    const isExternalComment = (comment: GhReviewComment): boolean => !isWorker(comment.user.login) && !lobstahWrote(comment.body);
+    const feedbackBots = new Set<string>((this.cfg.feedbackBots ?? []).map((login) => login.toLowerCase()));
+    const isIgnoredBot = (user: GhUser): boolean => user.type === 'Bot' && !feedbackBots.has(user.login.toLowerCase());
+    const isReviewerFeedback = (user: GhUser, body: string | null): boolean =>
+      !lobstahWrote(body) && (reviewToolWrote(body) || (!isIgnoredBot(user) && !isWorker(user.login)));
+    const isExternalComment = (comment: GhReviewComment): boolean => isReviewerFeedback(comment.user, comment.body);
     for (const review of reviews) {
-      if (!review.submitted_at || isWorker(review.user.login) || lobstahWrote(review.body)) continue;
+      if (!review.submitted_at || !isReviewerFeedback(review.user, review.body)) continue;
       const inline = comments.some((comment) => comment.pull_request_review_id === review.id &&
         ms(comment.created_at) <= ms(review.submitted_at) && isExternalComment(comment));
       const actionable = review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && ((review.body ?? '').trim() !== '' || inline));
@@ -225,13 +235,13 @@ export class GithubSource implements Source, MergeSource {
       const review = c.pull_request_review_id == null ? undefined : byReview.get(c.pull_request_review_id);
       if (review && (!review.submitted_at || ms(c.created_at) <= ms(review.submitted_at))) continue;
       events.push({ at: c.created_at, tag: `${INLINE_THREAD_COMMENT_TAG}${c.id}`, own: false, text: feedbackText(c.user.login, c.body, c.html_url),
-        ...(review && !isWorker(review.user.login) && !lobstahWrote(review.body) &&
+        ...(review && isReviewerFeedback(review.user, review.body) &&
           ['CHANGES_REQUESTED', 'COMMENTED'].includes(review.state) ? { review } : {}),
       });
     }
     for (const c of conversation) {
       if (answers.has(`conversation:${c.id}`)) continue;
-      if (!lobstahWrote(c.body)) events.push({ at: c.created_at, tag: `${CONVERSATION_COMMENT_TAG}${c.id}`, own: isOwnIdentity(c.user.login), text: feedbackText(c.user.login, c.body, c.html_url) });
+      if (!lobstahWrote(c.body) && !isIgnoredBot(c.user)) events.push({ at: c.created_at, tag: `${CONVERSATION_COMMENT_TAG}${c.id}`, own: isOwnIdentity(c.user.login), text: feedbackText(c.user.login, c.body, c.html_url) });
     }
     const guarded = guardFeedback(events, runs);
     if (!guarded) return undefined;

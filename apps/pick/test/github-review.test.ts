@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { appendStatus, capturePrQuestions, claimNext, complete, enqueue, ensureLayout, laneDirs, pendingIds, readDescriptor, unhandled } from '@lobstah/core';
+import { appendStatus, capturePrQuestions, claimNext, complete, enqueue, ensureLayout, laneDirs, pendingIds, queuedDescriptor, readDescriptor, reviewMarker, unchangedReviewMarker, unhandled } from '@lobstah/core';
 import { GithubSource, guardFeedback } from '../src/sources/github.js';
 import type { GithubConfig } from '../src/sources/github.js';
 import { lobstahWrote, markedNote, marker } from '../src/types.js';
@@ -42,9 +42,9 @@ interface PrFixture {
   number: number;
   branch: string;
   author?: string;
-  reviews?: Array<{ id: number; login: string; state: string; sha?: string; body?: string; at: string }>;
-  reviewComments?: Array<{ id: number; login: string; body: string; at: string; reviewId?: number; replyTo?: number }>;
-  issueComments?: Array<{ id: number; login: string; body: string; at: string }>;
+  reviews?: Array<{ id: number; login: string; userType?: string; state: string; sha?: string; body?: string; at: string }>;
+  reviewComments?: Array<{ id: number; login: string; userType?: string; body: string; at: string; reviewId?: number; replyTo?: number }>;
+  issueComments?: Array<{ id: number; login: string; userType?: string; body: string; at: string }>;
   threads?: Array<{ root: number; path: string; line: number | null; originalLine?: number; resolved?: boolean }>;
 }
 
@@ -88,7 +88,7 @@ function stubApi(prs: PrFixture[]): void {
         if (m[1] === 'pulls' && m[3] === 'reviews') {
           body = (pr.reviews ?? []).slice(offset, offset + 100).map((r) => ({
             id: r.id,
-            user: { login: r.login },
+            user: { login: r.login, ...(r.userType ? { type: r.userType } : {}) },
             state: r.state,
             commit_id: r.sha ?? 'headsha',
             submitted_at: r.at,
@@ -97,7 +97,7 @@ function stubApi(prs: PrFixture[]): void {
         } else {
           const list = m[1] === 'pulls' ? pr.reviewComments : pr.issueComments;
           body = (list ?? []).slice(offset, offset + 100).map((c) => ({
-            id: c.id, node_id: `comment_${c.id}`, user: { login: c.login }, body: c.body, created_at: c.at,
+            id: c.id, node_id: `comment_${c.id}`, user: { login: c.login, ...(c.userType ? { type: c.userType } : {}) }, body: c.body, created_at: c.at,
             ...('reviewId' in c ? { pull_request_review_id: c.reviewId } : {}),
             ...('replyTo' in c ? { in_reply_to_id: c.replyTo } : {}),
           }));
@@ -438,6 +438,103 @@ describe('post-PR feedback pickup', () => {
     expect((await source().poll())[0]!.key).toBe('gh:o/r#pr8@ic60');
   });
 
+  it('a review posted through the review tool is feedback, whoever posts it', async () => {
+    stubApi([
+      {
+        number: 15, branch: `lobstah/${UUID}`,
+        reviews: [{ id: 93, login: IDENTITY, state: 'CHANGES_REQUESTED', body: 'Handle the race.\n\n<!-- lobstah:review local-1 -->', at: '2026-09-21T10:00:00Z' }],
+        reviewComments: [{ id: 45, login: IDENTITY, body: 'Lock here.\n\n<!-- lobstah:review local-1 -->', at: '2026-09-21T10:00:00Z', reviewId: 93 }],
+        threads: [{ root: 45, path: 'src/race.ts', line: 7 }],
+      },
+      {
+        number: 16, branch: `lobstah/${UUID}`,
+        reviews: [{ id: 94, login: 'chris', state: 'CHANGES_REQUESTED', body: 'Add a test.\n\n<!-- lobstah:review local-2 -->', at: '2026-09-21T10:00:00Z' }],
+      },
+    ]);
+    const items = await source().poll();
+    expect(items.map((item) => item.key)).toEqual(['gh:o/r#pr15@rv93', 'gh:o/r#pr16@rv94']);
+    expect(items[0]).toMatchObject({ pr: { reviewThreadId: 45 } });
+    expect(items[0]!.brief).toContain(`Review by ${IDENTITY} (CHANGES_REQUESTED):\nHandle the race.`);
+  });
+
+  it("the worker's marked replies on a review-tool review are not feedback", async () => {
+    stubApi([{
+      number: 17, branch: `lobstah/${UUID}`,
+      reviews: [{ id: 96, login: IDENTITY, state: 'CHANGES_REQUESTED', body: 'Handle the race.\n\n<!-- lobstah:review local-3 -->', at: '2026-09-21T10:00:00Z' }],
+      reviewComments: [
+        { id: 46, login: IDENTITY, body: 'Lock here.\n\n<!-- lobstah:review local-3 -->', at: '2026-09-21T10:00:00Z', reviewId: 96 },
+        { id: 47, login: IDENTITY, body: 'Locked.\n\n<!-- lobstah -->', at: '2026-09-21T11:00:00Z', replyTo: 46 },
+        { id: 48, login: IDENTITY, body: `Locked again.\n\n<!-- lobstah:${UUID} -->`, at: '2026-09-21T11:30:00Z', replyTo: 46 },
+      ],
+      issueComments: [{ id: 61, login: IDENTITY, body: 'Pushed the fix.\n\n<!-- lobstah -->', at: '2026-09-21T12:00:00Z' }],
+      threads: [{ root: 46, path: 'src/race.ts', line: 7 }],
+    }]);
+    expect((await source().poll()).map((item) => item.key)).toEqual(['gh:o/r#pr17@rv96']);
+  });
+
+  it("the review tool's unchanged notice starts no round", async () => {
+    stubApi([{
+      number: 20, branch: `lobstah/${UUID}`,
+      reviews: [
+        { id: 100, login: IDENTITY, state: 'CHANGES_REQUESTED', body: `Handle the race.\n\n${reviewMarker('local-6')}`, at: '2026-09-21T10:00:00Z' },
+        { id: 101, login: IDENTITY, state: 'COMMENTED', body: `No changes since my review on aaaaaaa; my earlier comments still stand.\n\n${unchangedReviewMarker('local-7')}`, at: '2026-09-21T12:00:00Z' },
+      ],
+    }]);
+    expect((await source().poll()).map((item) => item.key)).toEqual(['gh:o/r#pr20@rv100']);
+  });
+
+  it('a review-tool review starts one round, and the next review starts the next round', async () => {
+    const pr: PrFixture = {
+      number: 18, branch: `lobstah/${UUID}`,
+      reviews: [{ id: 97, login: IDENTITY, state: 'CHANGES_REQUESTED', body: 'Handle the race.\n\n<!-- lobstah:review local-4 -->', at: '2026-09-21T10:00:00Z' }],
+    };
+    stubApi([pr]);
+    const state = new PickupState();
+    await dispatchLoop(source(), state);
+    const first = state.get('gh:o/r#pr18@rv97')!;
+    expect(pendingIds('work')).toEqual([first.uuid]);
+    expect(claimNext('work')).toBe(first.uuid);
+    appendStatus(first.uuid, 'work', 'done', 'addressed');
+    complete(first.uuid, 'work');
+    pr.issueComments = [{ id: 62, login: IDENTITY, body: 'Fixed.\n\n<!-- lobstah -->', at: '2026-09-21T11:00:00Z' }];
+    await dispatchLoop(source(), state);
+    expect(pendingIds('work')).toEqual([]);
+    expect(state.entries()).toHaveLength(1);
+
+    pr.reviews!.push({ id: 98, login: IDENTITY, state: 'CHANGES_REQUESTED', body: 'Still racy.\n\n<!-- lobstah:review local-5 -->', at: '2026-09-21T12:00:00Z' });
+    await dispatchLoop(source(), state);
+    const second = state.get('gh:o/r#pr18@rv98')!;
+    expect(pendingIds('work')).toEqual([second.uuid]);
+    expect(queuedDescriptor(second.uuid, 'work')).toMatchObject({ followUp: first.uuid });
+  });
+
+  it('skips bot comments and reviews unless the bot is a listed feedback bot', async () => {
+    stubApi([{
+      number: 19, branch: `lobstah/${UUID}`,
+      reviews: [{ id: 99, login: 'github-actions[bot]', userType: 'Bot', state: 'CHANGES_REQUESTED', body: 'Submit Gate is red.', at: '2026-09-21T10:00:00Z' }],
+      issueComments: [{ id: 63, login: 'github-actions[bot]', userType: 'Bot', body: 'This PR needs approval.', at: '2026-09-21T11:00:00Z' }],
+    }]);
+    expect(await source().poll()).toEqual([]);
+    expect((await source({ feedbackBots: ['GitHub-Actions[bot]'] }).poll()).map((item) => item.key)).toEqual(['gh:o/r#pr19@ic63']);
+  });
+
+  it('a review-tool review from a bot account is feedback; its unchanged notice and untagged bot comments are not', async () => {
+    const codeclaw = 'base-research-codeclaw[bot]';
+    stubApi([{
+      number: 21, branch: `lobstah/${UUID}`,
+      reviews: [
+        { id: 102, login: codeclaw, userType: 'Bot', state: 'CHANGES_REQUESTED', body: `Handle the race.\n\n${reviewMarker('local-8')}`, at: '2026-09-21T10:00:00Z' },
+        { id: 103, login: codeclaw, userType: 'Bot', state: 'COMMENTED', body: `No changes since my review on aaaaaaa; my earlier comments still stand.\n\n${unchangedReviewMarker('local-9')}`, at: '2026-09-21T11:00:00Z' },
+      ],
+      reviewComments: [{ id: 49, login: codeclaw, userType: 'Bot', body: `Lock here.\n\n${reviewMarker('local-8')}`, at: '2026-09-21T10:00:00Z', reviewId: 102 }],
+      issueComments: [{ id: 64, login: 'github-actions[bot]', userType: 'Bot', body: 'This PR needs approval.', at: '2026-09-21T12:00:00Z' }],
+      threads: [{ root: 49, path: 'src/race.ts', line: 7 }],
+    }]);
+    const items = await source().poll();
+    expect(items.map((item) => item.key)).toEqual(['gh:o/r#pr21@rv102']);
+    expect(items[0]).toMatchObject({ pr: { reviewThreadId: 49 } });
+  });
+
   it('maps a non-lobstah branch through reported evidence', async () => {
     fs.writeFileSync(
       path.join(laneDirs('work').state, `${UUID}.evidence`),
@@ -510,8 +607,8 @@ describe('markers', () => {
   it('a marked note carries the dispatch marker when one backs it, else the hidden one', () => {
     expect(markedNote('rebase failed', UUID)).toBe(`[lobstah:${UUID}] rebase failed`);
     expect(markedNote('reset')).toBe('reset\n\n<!-- lobstah -->');
-    for (const body of [markedNote('x', UUID), markedNote('x'), 'ok <!-- lobstah:review r1 -->']) expect(lobstahWrote(body)).toBe(true);
-    for (const body of ['plain', '[lobstah:short]', '<!-- lobstahx -->', null, undefined]) expect(lobstahWrote(body)).toBe(false);
+    for (const body of [markedNote('x', UUID), markedNote('x'), 'ok <!-- lobstah:review r1 -->\n\n<!-- lobstah -->']) expect(lobstahWrote(body)).toBe(true);
+    for (const body of ['plain', '[lobstah:short]', '<!-- lobstahx -->', 'ok <!-- lobstah:review r1 -->', null, undefined]) expect(lobstahWrote(body)).toBe(false);
   });
 });
 

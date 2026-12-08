@@ -768,6 +768,10 @@ export function reviewMarker(roundId: string): string {
   return `<!-- lobstah:review ${roundId} -->`;
 }
 
+export function unchangedReviewMarker(roundId: string): string {
+  return `<!-- lobstah:review-unchanged ${roundId} -->`;
+}
+
 export function dismissReview(key: string, by: string, now = Date.now()): ReviewItem | string {
   const item = readReview(key);
   const r = item && latestRound(item);

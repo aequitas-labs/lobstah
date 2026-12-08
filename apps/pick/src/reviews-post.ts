@@ -15,6 +15,7 @@ import {
   redraftReview,
   reviewMarker,
   reviewRoundDir,
+  unchangedReviewMarker,
   writeReview,
   acknowledgeReview,
   reviewDecisionBody,
@@ -500,7 +501,7 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
 }
 
 export function unchangedNoticeBody(round: ReviewRound, sinceHeadSha: string): string {
-  return `No changes since my review on ${sinceHeadSha.slice(0, 7)}; my earlier comments still stand.\n\n${reviewMarker(round.id)}`;
+  return `No changes since my review on ${sinceHeadSha.slice(0, 7)}; my earlier comments still stand.\n\n${unchangedReviewMarker(round.id)}`;
 }
 
 export async function postUnchangedNotice(key: string, opts: Opts = {}): Promise<PostResult> {
@@ -521,8 +522,8 @@ export async function postUnchangedNotice(key: string, opts: Opts = {}): Promise
     return { posted: true, reviewId, by: 'auto' };
   };
   try {
-    const marker = reviewMarker(r.id);
-    const sent = (await listReviews(f, token, base)).find(review => review.state !== 'PENDING' && review.body?.includes(marker));
+    const marker = unchangedReviewMarker(r.id);
+    const sent =(await listReviews(f, token, base)).find(review => review.state !== 'PENDING' && review.body?.includes(marker));
     if (sent) return finish(String(sent.id));
     const posted = await github<{ id: number }>(f, token(), 'POST', base, { commit_id: r.headSha, event: 'COMMENT', body: unchangedNoticeBody(r, sinceHeadSha) });
     return finish(String(posted.id));
