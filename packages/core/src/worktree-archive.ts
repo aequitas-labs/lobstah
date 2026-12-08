@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { onlyGeneratedChanges } from './cleanup-worktree.js';
 
 export interface WorktreeArchive {
   saved: boolean;
@@ -61,16 +62,27 @@ export function archiveWorktree(dir: string, owner: string): WorktreeArchive {
     const common = git('rev-parse', '--path-format=absolute', '--git-common-dir').trim();
     const archiveLocation = path.relative(canonicalDirectory(dir), canonicalDirectory(common));
     if (!path.isAbsolute(archiveLocation) && archiveLocation !== '..' && !archiveLocation.startsWith(`..${path.sep}`)) return { saved: false };
-    const operation = OPERATION_FILES.slice(2).some((name) => fs.existsSync(path.join(own, name)));
+    const operation = OPERATION_FILES.slice(3).some((name) => fs.existsSync(path.join(own, name)));
     if (!operation && !status.split('\0').some((entry) => entry && entry !== '?? .lobstah-trap')) return { saved: true };
     const root = path.join(common, 'lobstah', 'archives', encodeURIComponent(owner).replace(/\./g, '%2E'));
     fs.mkdirSync(root, { recursive: true });
     const name = `${Date.now()}-${randomUUID()}`;
     temporary = path.join(root, `.${name}`);
     fs.mkdirSync(temporary, { mode: 0o700 });
+    const changes = git('diff', '--no-ext-diff', '--binary', 'HEAD');
+    fs.writeFileSync(path.join(temporary, 'changes.patch'), changes);
+    const keep = (): WorktreeArchive => {
+      const directory = path.join(root, name);
+      fs.renameSync(temporary!, directory);
+      temporary = undefined;
+      return { saved: true, directory };
+    };
+    if (!operation && onlyGeneratedChanges(dir, status)) {
+      const unchanged = status === git('status', '--porcelain=v1', '-z', '--untracked-files=all') && changes === git('diff', '--no-ext-diff', '--binary', 'HEAD');
+      return unchanged ? keep() : { saved: false };
+    }
     const head = git('rev-parse', '--verify', 'HEAD').trim();
     const index = git('ls-files', '--stage', '-z');
-    const changes = git('diff', '--no-ext-diff', '--binary', 'HEAD');
     const files = [...new Set(git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean))];
     const present: string[] = [];
     for (const file of files) {
@@ -110,17 +122,13 @@ export function archiveWorktree(dir: string, owner: string): WorktreeArchive {
     });
     fs.writeFileSync(path.join(temporary, 'objects.pack'), pack);
     fs.writeFileSync(path.join(temporary, 'index-info'), index);
-    fs.writeFileSync(path.join(temporary, 'changes.patch'), changes);
     const manifest: WorktreeArchiveManifest = { version: 1, head, files, present, worktree: dir };
     fs.writeFileSync(path.join(temporary, 'manifest.json'), JSON.stringify(manifest, null, 2));
     if (head !== git('rev-parse', '--verify', 'HEAD').trim() || status !== git('status', '--porcelain=v1', '-z', '--untracked-files=all') ||
         index !== git('ls-files', '--stage', '-z') || changes !== git('diff', '--no-ext-diff', '--binary', 'HEAD')) return { saved: false };
     if (!gitFiles.every((name) => matchesArchive(path.join(own, name), path.join(temporary!, 'git', name)))) return { saved: false };
     if (!present.every((file) => matchesArchive(path.join(dir, file), path.join(temporary!, 'files', file)))) return { saved: false };
-    const directory = path.join(root, name);
-    fs.renameSync(temporary, directory);
-    temporary = undefined;
-    return { saved: true, directory };
+    return keep();
   } catch {
     return { saved: false };
   } finally {

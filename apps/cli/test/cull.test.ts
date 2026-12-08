@@ -221,6 +221,7 @@ describe('generated-only changes', () => {
     expect(patch).toContain('+v2');
     expect(patch).toContain('apps/design/lib/meta.generated.ts');
     expect(patch).toContain('apps/design/public/prototypes/a/index.html');
+    expect(fs.readdirSync(path.join(archives, archive!))).toEqual(['changes.patch']);
   });
 
   it.each([
@@ -260,6 +261,23 @@ describe.skipIf(process.platform === 'win32')('rebuildable output', () => {
     for (const gone of ['node_modules', 'apps/web/.next', '.temp/RunhomeDerivedData']) expect(fs.existsSync(path.join(wt, gone))).toBe(false);
     expect(fs.readFileSync(path.join(wt, 'apps/web/page.ts'), 'utf8')).toBe('source');
     expect(fs.existsSync(path.join(wt, '.temp/notes.md'))).toBe(true);
+  });
+
+  it('never strips a directory that holds tracked files', () => {
+    const wt = published('tracked-dist', 0, { '.gitignore': 'dist/\n', 'src/index.ts': 'source' });
+    for (const file of ['fixtures/app/dist/index.js', 'packages/lib/dist/out.js']) {
+      fs.mkdirSync(path.dirname(path.join(wt, file)), { recursive: true });
+      fs.writeFileSync(path.join(wt, file), 'built');
+    }
+    git(wt, 'add', '-f', 'fixtures/app/dist/index.js');
+    git(wt, 'commit', '-qm', 'committed fixture output');
+    fs.writeFileSync(path.join(wt, 'fixtures/app/dist/extra.js'), 'built');
+    const plan = planRebuildOutput(new Set(), false, []);
+    expect(plan.flatMap((item) => item.targets.map((target) => path.relative(wt, target)))).toEqual([path.join('packages', 'lib', 'dist')]);
+    expect(applyRebuildOutput(plan, [])).toBe(1);
+    expect(fs.existsSync(path.join(wt, 'packages/lib/dist'))).toBe(false);
+    expect(fs.readFileSync(path.join(wt, 'fixtures/app/dist/index.js'), 'utf8')).toBe('built');
+    expect(git(wt, 'status', '--porcelain')).toBe('');
   });
 
   it('never strips a worktree a process, live trap or active dispatch is using', async () => {

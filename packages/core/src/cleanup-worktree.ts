@@ -27,17 +27,14 @@ export interface CheckoutChanges {
   generated: number;
 }
 
-export function classifyCheckoutChanges(dir: string): CheckoutChanges {
-  const repos = checkoutRepos(dir, (repo) => !!repo.ignoreDirty?.length || !!repo.generated?.length);
-  const roots = repos.flatMap((repo) => repo.ignoreDirty ?? []).map((root) => root.replace(/\/$/, ''));
-  const generatedGlobs = repos.flatMap((repo) => repo.generated ?? []);
-  const ignored = (file: string, untracked: boolean): boolean => {
-    const first = file.split('/')[0]!;
-    const tooling = untracked && (file === '.lobstah-trap' || first === '.ume' || first === '.playwright-cli' || first.startsWith('.temp'));
-    return tooling || roots.some((root) => file === root || file.startsWith(`${root}/`));
-  };
-  const records = git(dir, 'status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0');
-  const changes: CheckoutChanges = { modified: 0, generated: 0 };
+interface StatusEntry {
+  paths: string[];
+  untracked: boolean;
+}
+
+function statusEntries(status: string): StatusEntry[] {
+  const records = status.split('\0');
+  const entries: StatusEntry[] = [];
   for (let i = 0; i < records.length; i++) {
     const record = records[i]!;
     if (!record) continue;
@@ -48,12 +45,38 @@ export function classifyCheckoutChanges(dir: string): CheckoutChanges {
       if (!source) throw new Error('missing git rename source');
       paths.push(source);
     }
-    const untracked = record.startsWith('?? ');
+    entries.push({ paths, untracked: record.startsWith('?? ') });
+  }
+  return entries;
+}
+
+function generatedGlobs(repos: readonly RepoConfig[]): (file: string) => boolean {
+  const globs = repos.flatMap((repo) => repo.generated ?? []);
+  return (file) => globs.some((glob) => pathMatchesGlob(file, glob));
+}
+
+export function classifyCheckoutChanges(dir: string): CheckoutChanges {
+  const repos = checkoutRepos(dir, (repo) => !!repo.ignoreDirty?.length || !!repo.generated?.length);
+  const roots = repos.flatMap((repo) => repo.ignoreDirty ?? []).map((root) => root.replace(/\/$/, ''));
+  const isGenerated = generatedGlobs(repos);
+  const ignored = (file: string, untracked: boolean): boolean => {
+    const first = file.split('/')[0]!;
+    const tooling = untracked && (file === '.lobstah-trap' || first === '.ume' || first === '.playwright-cli' || first.startsWith('.temp'));
+    return tooling || roots.some((root) => file === root || file.startsWith(`${root}/`));
+  };
+  const changes: CheckoutChanges = { modified: 0, generated: 0 };
+  for (const { paths, untracked } of statusEntries(git(dir, 'status', '--porcelain=v1', '-z', '--untracked-files=all'))) {
     if (paths.every((file) => ignored(file, untracked))) continue;
-    if (!untracked && paths.every((file) => generatedGlobs.some((glob) => pathMatchesGlob(file, glob)))) changes.generated++;
+    if (!untracked && paths.every(isGenerated)) changes.generated++;
     else changes.modified++;
   }
   return changes;
+}
+
+export function onlyGeneratedChanges(dir: string, status: string): boolean {
+  const isGenerated = generatedGlobs(checkoutRepos(dir, (repo) => !!repo.generated?.length));
+  const entries = statusEntries(status).filter((entry) => !(entry.untracked && entry.paths[0] === '.lobstah-trap'));
+  return entries.length > 0 && entries.every((entry) => !entry.untracked && entry.paths.every(isGenerated));
 }
 
 export function cleanupModifiedFiles(dir: string): number {

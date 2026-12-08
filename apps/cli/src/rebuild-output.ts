@@ -24,14 +24,27 @@ export function rebuildOutputDirs(dir: string): string[] {
       if (entry.isDirectory()) consider(path.join(directory, entry.name));
     }
   };
-  const ignored = execFileSync('git', ['-C', dir, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024, timeout: 60_000,
-  }).split('\0').filter((entry) => entry.endsWith('/'));
-  for (const entry of ignored) {
+  const git = (args: string[], input?: string) => execFileSync('git', ['-C', dir, ...args], {
+    encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024, timeout: 60_000,
+  }).split('\0').filter(Boolean);
+  const directories = git(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']).filter((entry) => entry.endsWith('/'));
+  for (const entry of directories.filter((item) => !directories.some((parent) => parent !== item && item.startsWith(parent)))) {
     const directory = path.join(dir, entry.slice(0, -1));
     if (fs.lstatSync(directory).isDirectory()) consider(directory);
   }
-  return targets;
+  if (!targets.length) return [];
+  const relative = (target: string) => path.relative(dir, target).split(path.sep).join('/');
+  let ignored: Set<string>;
+  try { ignored = new Set(git(['check-ignore', '-z', '--stdin'], targets.map((target) => `${relative(target)}/\0`).join(''))); }
+  catch (error) {
+    if ((error as { status?: number }).status === 1) return [];
+    throw error;
+  }
+  const tracked = git(['ls-files', '-z', '--cached']);
+  return targets.filter((target) => {
+    const name = relative(target);
+    return ignored.has(`${name}/`) && !tracked.some((file) => file === name || file.startsWith(`${name}/`));
+  });
 }
 
 export function outputBytes(targets: readonly string[]): number {

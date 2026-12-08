@@ -66,6 +66,16 @@ it('recovers staged, unstaged, untracked and conflicted work after checkout remo
   expect(git(recovered, 'ls-files', '--unmerged').split('\n')).toHaveLength(3);
 });
 
+it('needs no archive for a clean checkout that only kept ORIG_HEAD from a finished reset', () => {
+  const checkout = path.join(root, 'checkout');
+  git(repo, 'worktree', 'add', '-qb', 'work', checkout);
+  git(checkout, 'commit', '-q', '--allow-empty', '-m', 'extra');
+  git(checkout, 'reset', '-q', '--hard', 'HEAD~1');
+  expect(fs.existsSync(path.join(git(checkout, 'rev-parse', '--absolute-git-dir'), 'ORIG_HEAD'))).toBe(true);
+  expect(archiveWorktree(checkout, 'clean')).toEqual({ saved: true });
+  expect(fs.existsSync(path.join(repo, '.git', 'lobstah', 'archives', 'clean'))).toBe(false);
+});
+
 it('keeps the checkout when its archive cannot be written', () => {
   const checkout = path.join(root, 'checkout');
   git(repo, 'worktree', 'add', '-qb', 'work', checkout);
