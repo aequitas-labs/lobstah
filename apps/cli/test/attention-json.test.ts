@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { addWatch, appendWatchEvents, appendStatus, claimNext, complete, enqueue, ensureLayout, executorPath, mergeEvidence, observeReviewRequest, readReview, refreshReviewNotifications, upsertPr, syncStackReadiness, writeReview } from '@lobstah/core';
 import { serveGlass } from '../src/glass.js';
 import { petRow, petStateFile, type PetState } from '../src/pet.js';
+import { buildTendReport } from '../src/tend.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -66,6 +67,31 @@ const withoutAge = (items: Item[]) => items.map(({ ageSecs: _age, ...rest }) => 
 
 describe('attention --json', () => {
   it.each([
+    { subscriptions: undefined, reReview: true },
+    { subscriptions: ['review'], reReview: false },
+    { subscriptions: ['review', 'review:rereview'], reReview: true },
+  ])('uses the same review subscriptions for pet, tend and glass ($subscriptions)', async ({ subscriptions, reReview }) => {
+    fs.writeFileSync(path.join(home, 'config.toml'), `${subscriptions ? `attentionKinds = ${JSON.stringify(subscriptions)}\n` : ''}[reviews]\nenabled = true\n`);
+    const at: string = new Date().toISOString();
+    for (const number of [7, 8, 9]) {
+      const item = observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number, url: `https://github.com/acme/web/pull/${number}`, title: `PR ${number}`, author: 'dana', headSha: 'aaaaaaa1' }, round: { id: `RRE_${number}`, requestedAt: at } }).item;
+      Object.assign(item.rounds[0]!, number === 7 ? { state: 'drafted', draftedAt: at } : { state: 'posted', reReview: { headSha: 'bbbbbbb2', at } });
+      writeReview(item);
+    }
+    refreshReviewNotifications();
+    const published = readReview('review:acme/web#9')!;
+    published.rounds[0]!.notification = { kind: 'published', at, text: 'Review posted' };
+    writeReview(published);
+    const pet = (JSON.parse(lobstah('attention', '--json').stdout) as { attention: Item[] }).attention;
+    expect(pet.map(item => item.kind).sort()).toEqual(reReview ? ['review', 'review', 'review:rereview'] : ['review', 'review']);
+    expect(withoutAge(buildTendReport().attention)).toEqual(withoutAge(pet));
+    server = serveGlass(0);
+    await new Promise<void>(resolve => server!.once('listening', resolve));
+    const data = await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/data`)).json() as { attention: Item[] };
+    expect(withoutAge(data.attention)).toEqual(withoutAge(pet));
+  });
+
+  it.each([
     ['linear', 'https://linear.review/acme/web/pull/9'],
     ['linear-app', 'linear://review/acme/web/pull/9'],
   ])('feeds the pet the %s destination while keeping the canonical PR identity', (tool, reviewUrl) => {
@@ -110,7 +136,7 @@ describe('attention --json', () => {
   });
 
   it('walks the same items as the glass’s lobs, review notifications included', async () => {
-    fs.appendFileSync(path.join(home, 'config.toml'), '\n[reviews]\nenabled = true\n');
+    fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["question", "pr:draft", "review"]\n[reviews]\nenabled = true\n');
     standingItems();
     observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 'Add the thing', author: 'dana', headSha: 'aaaaaaa1', repoKey: 'web' }, round: { id: 'RRE_7', requestedAt: new Date().toISOString() } });
     const review = readReview('review:acme/web#7')!;
@@ -125,12 +151,12 @@ describe('attention --json', () => {
     expect(withoutAge(data.attention)).toEqual(withoutAge(pet));
   });
 
-  it('acks a lob clicked on the glass for the pet too, and a pet click for the glass', async () => {
-    fs.appendFileSync(path.join(home, 'config.toml'), '\n[reviews]\nenabled = true\n');
+  it.each(['review', 'review:rereview'])('acks a $kind lob clicked on the glass for the pet too, and a pet click for the glass', async kind => {
+    fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["question", "pr:draft", "review", "review:rereview"]\n[reviews]\nenabled = true\n');
     standingItems();
     observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 'Add the thing', author: 'dana', headSha: 'aaaaaaa1', repoKey: 'web' }, round: { id: 'RRE_7', requestedAt: new Date().toISOString() } });
     const review = readReview('review:acme/web#7')!;
-    Object.assign(review.rounds[0]!, { state: 'drafted', verdict: 'comment', draftedAt: new Date().toISOString() });
+    Object.assign(review.rounds[0]!, kind === 'review' ? { state: 'drafted', verdict: 'comment', draftedAt: new Date().toISOString() } : { state: 'posted', reReview: { headSha: 'bbbbbbb2', at: new Date().toISOString() } });
     writeReview(review);
     refreshReviewNotifications();
     server = serveGlass(0);
@@ -146,13 +172,13 @@ describe('attention --json', () => {
         body: JSON.stringify({ kind: 'attention-ack', payload: { items: [{ key: item.key, stateHash: item.stateHash }] } }),
       });
     const walking = (items: Item[]) => items.filter((a) => !a.acked && !a.quiet).map((a) => a.kind).sort();
-    expect(walking(pet())).toEqual(['pr:draft', 'question', 'review']);
+    expect(walking(pet())).toEqual(['pr:draft', 'question', kind]);
     const question = pet().find((a) => a.kind === 'question')!;
     expect((await (await click({ ...question, stateHash: 'older' })).json()).acked).toEqual([]);
-    expect(walking(pet())).toEqual(['pr:draft', 'question', 'review']);
+    expect(walking(pet())).toEqual(['pr:draft', 'question', kind]);
     expect((await click(question)).status).toBe(200);
     expect(pet().find((a) => a.kind === 'question')?.acked).toMatchObject({ by: 'glass' });
-    expect((await click(pet().find((a) => a.kind === 'review')!)).status).toBe(200);
+    expect((await click(pet().find((a) => a.kind === kind)!)).status).toBe(200);
     expect(walking(pet())).toEqual(['pr:draft']);
     expect(lobstah('attention', 'ack', 'pr:acme/web#9', '--by', 'pet').status).toBe(0);
     expect(walking((await glass()).attention)).toEqual([]);

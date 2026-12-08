@@ -381,7 +381,7 @@ function parsePermissions(raw: unknown): PermissionsConfig {
   return out;
 }
 
-export const ATTENTION_KINDS = ['question', 'decision', 'landed', 'pr:draft', 'pr:review', 'pr:checks', 'pr:conflict', 'pr:ready', 'report', 'stack-ready', 'review', 'dispatch-progress'] as const;
+export const ATTENTION_KINDS = ['question', 'decision', 'landed', 'pr:draft', 'pr:review', 'pr:checks', 'pr:conflict', 'pr:ready', 'report', 'stack-ready', 'review', 'review:rereview', 'dispatch-progress'] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 export const DEFAULT_ATTENTION_KINDS: AttentionKind[] = ['question', 'decision', 'pr:ready', 'pr:review', 'pr:conflict', 'pr:checks'];
 
@@ -665,7 +665,7 @@ export function loadConfig(): Config {
     hooks: parseHooks(raw.hooks),
     remindSecs: raw.remindSecs !== undefined ? Number(raw.remindSecs) : undefined,
     readySettleSecs,
-    attentionKinds: parseAttentionKinds(raw.attentionKinds ?? ((raw.reviews as { enabled?: boolean } | undefined)?.enabled ? [...DEFAULT_ATTENTION_KINDS, 'review'] : undefined)),
+    attentionKinds: parseAttentionKinds(raw.attentionKinds ?? ((raw.reviews as { enabled?: boolean } | undefined)?.enabled ? [...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview'] : undefined)),
     reviews: withConfigPath(() => parseReviews(raw.reviews, reposRaw)),
     permissions: withConfigPath(() => parsePermissions(raw.permissions)),
   };

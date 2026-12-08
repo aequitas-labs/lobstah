@@ -14,7 +14,6 @@ import type { Config, GrantIntent, RunCard } from '@lobstah/core';
 import { selectRepoTrap } from '@lobstah/core';
 import {
   IdleWait,
-  reviewAttention,
   listReviews,
   latestRound,
   readRoundDraft,
@@ -2353,7 +2352,6 @@ async function mainCli(): Promise<void> {
       const sub = pos[0];
       const report = buildTendReport();
       const walking = walkingAttention(report, Date.now(), { boats: true });
-      if (loadConfig().reviews.enabled) report.attention.push(...reviewAttention(Date.now()));
       pruneStaleAcks(report.attention);
       if (sub === 'ack' || sub === 'unack') {
         const key = pos[1];

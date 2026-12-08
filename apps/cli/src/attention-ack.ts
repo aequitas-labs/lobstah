@@ -13,7 +13,7 @@ export interface WalkingAck {
 
 export async function ackWalkingItem(item: Pick<TendAttention, 'key' | 'kind' | 'stateHash'>, by: string): Promise<WalkingAck> {
   const { key, stateHash } = item;
-  if (item.kind === 'review') {
+  if (item.kind === 'review' || item.kind === 'review:rereview') {
     if (!acknowledgeReview(key)) throw new Error('no such review');
     return { key, stateHash, at: new Date().toISOString(), by };
   }

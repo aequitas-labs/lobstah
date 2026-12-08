@@ -184,6 +184,7 @@ export async function reviewsLoop(
   if (!githubBlockedUntil(now)) await postUnchangedNotices(gh, log);
   await refreshReviewDrafts(gh, log);
   for (const event of refreshReviewNotifications(now)) {
+    if (!cfg.attentionKinds.includes(event.kind)) continue;
     const port = Number(process.env.LOBSTAH_GLASS_PORT ?? cfg.glass.port);
     const url = `http://127.0.0.1:${port}/${event.hash}`;
     const notice = { key: event.key, text: event.notification.text, kind: event.notification.kind, url };

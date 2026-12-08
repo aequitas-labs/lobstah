@@ -44,6 +44,7 @@ it('writes a self-contained notify setup and installs pick after showing only en
   expect(install).toHaveBeenCalledOnce();
   expect(loadConfig().reviews).toMatchObject({ enabled: true, mode: 'notify', identity: 'chris', work: 'off', post: 'draft' });
   expect(loadConfig().attentionKinds).toContain('review');
+  expect(loadConfig().attentionKinds).toContain('review:rereview');
   expect(loadPickupConfig()).toMatchObject({ github: [], reviews: { identity: 'chris' } });
   expect(logs.join('\n')).toContain('review requests: chris, mode notify');
   expect(fs.readFileSync(path.join(home, 'config.toml'), 'utf8')).not.toContain('[pickup.github]');

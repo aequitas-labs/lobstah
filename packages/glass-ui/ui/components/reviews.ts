@@ -411,7 +411,7 @@ function reviewTone(r: GlassReview): CardTone {
 
 export function markReviewOpened(r: GlassReview): void {
   if (!reviewUnreadReason(r)) return;
-  const attention = getState().snapshot?.attention.find((a) => a.kind === 'review' && a.key === r.key);
+  const attention = getState().snapshot?.attention.find((a) => (a.kind === 'review' || a.kind === 'review:rereview') && a.key === r.key);
   if (attention && !attention.acked) hideLob(attention.key, attention.stateHash);
   else void reviewRequest('review-seen', { key: r.key });
 }

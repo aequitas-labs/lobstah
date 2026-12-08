@@ -12,7 +12,6 @@ import { GLASS_PAGE } from '../src/glass-page.generated.js';
 import { serveGlass } from '../src/glass.js';
 import { lobItems } from '../../../packages/glass-ui/src/glass-lobs.js';
 import { reviewSections, reviewStatus, reviewUpdating } from '../../../packages/glass-ui/ui/components/reviews.js';
-import { reviewUnreadReason } from '../../../packages/glass-ui/src/review-attention.js';
 import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, ago, emptyFleet } from './fixtures/glass-snapshots.js';
@@ -69,17 +68,6 @@ async function openCard(g: GlassDom, n: number) {
 }
 
 describe('the Reviews tab', () => {
-  it('keeps moved-head unread reasons when re-review notifications are off', () => {
-    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nreReviewNotifications = false\n');
-    const item = observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 't', author: 'dana', headSha: 'aaaaaaa1', state: 'OPEN' }, round: { id: 'round1', requestedAt: ago(60) } }).item;
-    Object.assign(item.rounds[0]!, { state: 'posted', reReview: { headSha: 'bbbbbbb2', at: ago(30) } });
-    writeReview(item);
-    expect(refreshReviewNotifications(NOW)).toEqual([]);
-    const moved: GlassReview = glassReviews()[0]!;
-    expect(reviewUnreadReason(moved)).toBe('Re-review needed');
-    expect(reviewStatus(moved).word).toBe('re-review needed');
-  });
-
   it.each(['cards', 'table'])('shows stale approval attention and automatic re-approval links in %s', async view => {
     const stale = review(7, { state: 'posted', verdict: 'approve', reReview: { headSha: 'bbbbbbb2', at: ago(30) }, stands: true });
     const automatic = review(8, { state: 'posted', verdict: 'approve', autoReapproved: true, stands: false, postedAt: ago(10), postedReviewUrl: 'https://github.com/acme/web/pull/8#pullrequestreview-20' });
@@ -653,12 +641,12 @@ describe('the Reviews tab', () => {
     expect(g.$$('#deck section h2').map((h) => h.textContent)).not.toContain('reviews →');
   });
 
-  it('a review lob opens the PR view without acknowledging it', () => {
+  it.each(['review', 'review:rereview'])('a %s lob opens the PR view without acknowledging it', (kind) => {
     const [lob] = lobItems(
-      [{ kind: 'review', key: 'review:acme/web#7', stateHash: 'h', id: 'review:acme/web#7', lane: 'chore', verb: 'drafted', note: 'acme/web#7 pr 7', prUrl: 'https://github.com/acme/web/pull/7', reviewUrl: 'https://app.graphite.com/github/pr/acme/web/7' }],
+      [{ kind, key: 'review:acme/web#7', stateHash: 'h', id: 'review:acme/web#7', lane: 'chore', verb: 'drafted', note: 'acme/web#7 pr 7', prUrl: 'https://github.com/acme/web/pull/7', reviewUrl: 'https://app.graphite.com/github/pr/acme/web/7' }],
       { lobs: true },
     );
-    expect(lob).toMatchObject({ key: 'review:review:acme/web#7', label: 'review request', hash: '#pr/pr%3Aacme%2Fweb%237' });
+    expect(lob).toMatchObject({ key: `${kind}:review:acme/web#7`, label: 'review request', hash: '#pr/pr%3Aacme%2Fweb%237' });
   });
 });
 

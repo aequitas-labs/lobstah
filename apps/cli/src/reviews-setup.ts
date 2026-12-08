@@ -50,7 +50,7 @@ export function writeReviewMode(mode: string, identity?: string, opts: { repo?: 
           .map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
           .join('\n')}\n`;
       if (identity !== undefined) {
-        const kinds = Array.isArray(raw.attentionKinds) ? raw.attentionKinds.map(String) : [...DEFAULT_ATTENTION_KINDS];
+        const kinds = Array.isArray(raw.attentionKinds) ? raw.attentionKinds.map(String) : [...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview'];
         if (!kinds.includes('review')) kinds.push('review');
         const attention = `attentionKinds = ${JSON.stringify(kinds)}`;
         text =
