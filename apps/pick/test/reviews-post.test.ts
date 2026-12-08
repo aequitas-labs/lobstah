@@ -470,12 +470,13 @@ describe('posting from the reviews loop', () => {
   it.each([
     ['approve', 'autoPostApprove', 'APPROVE'],
     ['request_changes', 'autoPostRequestChanges', 'REQUEST_CHANGES'],
+    ['comment', 'autoPostComment', 'COMMENT'],
   ] as const)('auto-posts %s only when its setting is enabled', async (verdict, setting, event) => {
     config('draft');
     fs.appendFileSync(path.join(home, 'config.toml'), `\n[repos.web.reviews]\nmode = "auto-draft"\n${setting} = "auto-post"\n`);
     drafted();
     const item = readReview(KEY)!;
-    Object.assign(item.rounds[0]!, { autoPostApprove: 'ask', autoPostRequestChanges: 'ask', [setting]: 'auto-post' });
+    Object.assign(item.rounds[0]!, { autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'ask', [setting]: 'auto-post' });
     writeReview(item);
     const blocking = verdict === 'request_changes' ? [{ path: 'a.ts', line: 2, body: 'Race' }] : [];
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict, blocking }));
@@ -483,6 +484,21 @@ describe('posting from the reviews loop', () => {
     for (let i = 0; i < 2; i++) await reviewsLoop('chris', tok, () => {}, { run: search, fetch: github(calls) });
     expect(posts(calls).map((call) => call.body?.event)).toEqual([event]);
     expect(latestRound(readReview(KEY)!)).toMatchObject({ state: 'posted', by: 'auto', postedReviewId: '99' });
+  });
+
+  it('holds an approve draft for a person when only comment drafts auto-post', async () => {
+    config('draft');
+    fs.appendFileSync(path.join(home, 'config.toml'), '\n[repos.web.reviews]\nmode = "auto-draft"\nautoPostApprove = "ask"\nautoPostComment = "auto-post"\n');
+    drafted();
+    const item = readReview(KEY)!;
+    Object.assign(item.rounds[0]!, { autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'auto-post' });
+    writeReview(item);
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [] }));
+    const calls: Call[] = [];
+    for (let i = 0; i < 2; i++) await reviewsLoop('chris', tok, () => {}, { run: search, fetch: github(calls) });
+    expect(posts(calls).map((call) => call.body?.event)).toEqual([undefined]);
+    expect(latestRound(readReview(KEY)!)).toMatchObject({ needsYou: true });
+    expect(latestRound(readReview(KEY)!)?.state).not.toBe('posted');
   });
 
   it('refuses auto-post when the GitHub token is not the configured reviewer', async () => {

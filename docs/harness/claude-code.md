@@ -23,8 +23,9 @@ In Claude Code:
 ```
 
 Plugin versions track the CLI: plugin 0.5.10 goes with `lobstah` 0.5.10.
-After every `npm i -g lobstah`, run `/plugin update lobstah@lobstah`. A
-patch release can change a skill too. `lobstah doctor` shows a `plugin claude`
+`lobstah upgrade` updates both: the CLI, then the plugin with
+`claude plugin update lobstah@lobstah`. A patch release can change a skill
+too. Restart Claude Code to load the new plugin. `lobstah doctor` shows a `plugin claude`
 row, and the session-start brief says when the plugin is behind.
 
 ## What the plugin adds

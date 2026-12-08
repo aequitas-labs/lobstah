@@ -11,6 +11,8 @@ import { postNotice } from './notices.js';
 import { atomicRenameSync, lobstahHome, uniqueTempPath } from './paths.js';
 import type { Lane } from './types.js';
 import { wakeHeavyWait, wakeHeavyWaits } from './heavy-waits.js';
+import { cpuBusyPercent, heavyAdmissionAllowed, heavyHostView, hostCpuTicks, readHeavyAdmission, sampleHeavyHost, writeHeavyAdmission } from './heavy-host.js';
+import type { HeavyHostView, HostCpuTicks } from './heavy-host.js';
 
 export type HeavyState = 'waiting' | 'running' | 'over' | 'cancelled';
 
@@ -34,6 +36,7 @@ export interface HeavyTicket {
   seenAt: number;
   deadAt?: number;
   reason?: string;
+  hostCpuAtStart?: HostCpuTicks;
 }
 
 export type HeavyJoin = Pick<HeavyTicket, 'pid' | 'session' | 'dispatch' | 'lane' | 'trap' | 'label' | 'repo' | 'command' | 'log'>;
@@ -50,6 +53,9 @@ export interface HeavyRun {
   runningAt?: string;
   endedAt: string;
   exit?: number;
+  waitMs?: number;
+  durationMs?: number;
+  hostCpuBusyPercent?: number;
 }
 
 export type HeavyStep =
@@ -59,9 +65,8 @@ export type HeavyStep =
   | { kind: 'busy' }
   | { kind: 'lost' };
 
-export interface HeavyView {
+export interface HeavyView extends HeavyHostView {
   slots: number;
-  load: number;
   running: HeavyTicket[];
   over: HeavyTicket[];
   waiting: HeavyTicket[];
@@ -71,7 +76,7 @@ export const HEAVY_WAITER_GRACE_MS = 5 * 60_000;
 const ACTIVE_TICK_CAP_MS = 30_000;
 const UNVERIFIED_SEEN_MS = 30 * 60_000;
 const START_CACHE_MS = 20_000;
-const HISTORY_MAX_BYTES = 1024 * 1024;
+const HISTORY_KEEP_MS = 30 * 86_400_000;
 
 export const heavyDir = (): string => path.join(lobstahHome(), 'heavy');
 const lineDir = (): string => path.join(heavyDir(), 'line');
@@ -79,11 +84,6 @@ const ticketFile = (seq: number): string => path.join(lineDir(), `${String(seq).
 
 export function heavyCores(): number {
   return os.availableParallelism();
-}
-
-export function heavySlots(cfg: HeavyConfig, cores = heavyCores()): number {
-  if (cfg.slots !== 'auto') return cfg.slots;
-  return cores < 14 ? 1 : 2;
 }
 
 export function heavyWorkers(cfg: HeavyConfig, cores = heavyCores()): number {
@@ -198,18 +198,19 @@ function groupAlive(t: HeavyTicket): boolean {
 function recordRun(t: HeavyTicket, exit: number | undefined, now: number): void {
   try {
     const file = path.join(heavyDir(), 'history.jsonl');
+    const started = Date.parse(t.runningAt ?? t.joinedAt);
+    const hostCpu = t.hostCpuAtStart && cpuBusyPercent(t.hostCpuAtStart, hostCpuTicks());
     const line = JSON.stringify({
       seq: t.seq, repo: t.repo, command: t.command, trap: t.trap, dispatch: t.dispatch, lane: t.lane, log: t.log,
       joinedAt: t.joinedAt, runningAt: t.runningAt, endedAt: new Date(now).toISOString(),
       activeMs: t.activeMs, overLimit: t.state === 'over', ...(exit === undefined ? {} : { exit }),
+      waitMs: Math.max(0, started - Date.parse(t.joinedAt)), durationMs: Math.max(0, now - started),
+      ...(hostCpu === undefined ? {} : { hostCpuBusyPercent: hostCpu }),
     });
-    fs.appendFileSync(file, `${line}\n`);
-    if (fs.statSync(file).size > HISTORY_MAX_BYTES) {
-      const kept = fs.readFileSync(file, 'utf8').split('\n').slice(-2000).join('\n');
-      const tmp = uniqueTempPath(file);
-      fs.writeFileSync(tmp, kept);
-      atomicRenameSync(tmp, file);
-    }
+    const kept = heavyHistory(now).map(run => JSON.stringify(run));
+    const tmp = uniqueTempPath(file);
+    fs.writeFileSync(tmp, `${[...kept, line].join('\n')}\n`);
+    atomicRenameSync(tmp, file);
   } catch {
   }
 }
@@ -272,6 +273,7 @@ export function joinHeavyLine(input: HeavyJoin, now = Date.now()): HeavyTicket {
   const startedAt = heavyProcessStart(input.pid);
   return withLine(() => {
     const line = settle(settings().holdLimitMins * 60_000, now);
+    sampleHeavyHost(now);
     const sameOwner = (t: HeavyTicket) => (input.session !== undefined && t.session === input.session) || (input.trap !== undefined && t.trap === input.trap);
     const place = line.find((t) => t.state === 'waiting' && t.deadAt !== undefined && sameOwner(t) && t.repo === input.repo);
     const seqFile = path.join(heavyDir(), 'seq');
@@ -314,6 +316,7 @@ export function leaveHeavyLineUnslotted(seq: number, now = Date.now()): void {
       writeTicket({
         ...ticket, state: 'over', reason: UNSLOTTED_REASON,
         runningAt: new Date(now).toISOString(), seenAt: now, activeMs: 0,
+        hostCpuAtStart: hostCpuTicks(),
       });
     });
   } catch {
@@ -331,14 +334,18 @@ function stepInLine(seq: number, now: number): HeavyStep {
       removeTicket(seq);
       return { kind: 'cancelled', reason: me.reason ?? 'removed from the line' };
     }
-    const running = line.filter((t) => t.state === 'running');
-    const slots = heavySlots(cfg);
+    if (me.state === 'running' || me.state === 'over') return { kind: 'run', slot: 1, slots: cfg.maxRunning };
+    const running = line.filter((t) => t.state === 'running' || t.state === 'over');
+    const host = sampleHeavyHost(now);
+    const slots = cfg.maxRunning;
     const ahead = line.filter((t) => t.state === 'waiting' && t.deadAt === undefined && t.seq < seq);
-    if (ahead.length === 0 && running.length < slots) {
+    if (ahead.length === 0 && heavyAdmissionAllowed(host, now, running.length, cfg)) {
       me.state = 'running';
       me.runningAt = new Date(now).toISOString();
       me.seenAt = now;
       me.activeMs = 0;
+      me.hostCpuAtStart = hostCpuTicks();
+      writeHeavyAdmission({ ...host, lastAdmissionAt: now });
       writeTicket(me);
       return { kind: 'run', slot: running.length + 1, slots };
     }
@@ -427,6 +434,23 @@ export function recentHeavyRuns(): HeavyRun[] {
   return runs;
 }
 
+export function heavyHistory(now = Date.now()): HeavyRun[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(heavyDir(), 'history.jsonl'), 'utf8');
+  } catch {
+    return [];
+  }
+  return text.split('\n').flatMap(line => {
+    try {
+      const run = JSON.parse(line) as HeavyRun;
+      return typeof run.command === 'string' && Date.parse(run.endedAt) >= now - HISTORY_KEEP_MS ? [run] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export function lastHeavyRunEnd(match: { dispatch?: string; trap?: string }): number | undefined {
   const ends = recentHeavyRuns()
     .filter(run => (match.dispatch !== undefined && run.dispatch === match.dispatch) || (match.trap !== undefined && run.trap === match.trap))
@@ -436,13 +460,16 @@ export function lastHeavyRunEnd(match: { dispatch?: string; trap?: string }): nu
 
 export function heavyDaemonPass(now = Date.now()): void {
   const cfg = settings();
-  const line = withLine(() => settle(cfg.holdLimitMins * 60_000, now));
+  const line = withLine(() => {
+    sampleHeavyHost(now);
+    return settle(cfg.holdLimitMins * 60_000, now);
+  });
   wakeHeavyWaits(now);
   for (const t of line) {
     if (t.state !== 'over' || t.reason) continue;
     postNotice({
       kind: 'heavy-over-limit',
-      text: `${heavyWho(t)}: ${t.command} passed the ${cfg.holdLimitMins} minute limit. It lost its slot and keeps running.`,
+      text: `${heavyWho(t)}: ${t.command} passed the ${cfg.holdLimitMins} minute limit. It is still running.`,
       ...(t.dispatch ? { refId: t.dispatch } : {}),
       ...(t.repo ? { repo: t.repo } : {}),
       dedupeKey: `heavy-over-${t.seq}-${t.joinedAt}`,
@@ -475,7 +502,7 @@ export function heavyGlassView(now = Date.now(), cfg?: Config): GlassHeavy {
   });
   return {
     slots: view.slots,
-    running: view.running.length,
+    running: view.running.length + view.over.length,
     waiting: view.waiting.length,
     tickets: [
       ...view.running.map((t) => row(t, 'running', t.runningAt)),
@@ -489,8 +516,8 @@ export function heavyView(now = Date.now(), cfg?: Config): HeavyView {
   const line = readLine();
   const live = line.filter((t) => t.state === 'waiting' ? t.deadAt === undefined && ownerAlive(t, now) : t.state === 'cancelled' ? false : ownerAlive(t, now) || groupAlive(t));
   return {
-    slots: heavySlots(settings(cfg)),
-    load: os.loadavg()[0] ?? 0,
+    slots: settings(cfg).maxRunning,
+    ...heavyHostView(readHeavyAdmission(), now),
     running: live.filter((t) => t.state === 'running'),
     over: live.filter((t) => t.state === 'over'),
     waiting: live.filter((t) => t.state === 'waiting'),
@@ -523,7 +550,8 @@ export function formatHeavyView(view: HeavyView, now = Date.now()): string {
     ...view.over.map((t) => ({ state: 'over limit', t, since: t.runningAt, after: '' })),
     ...view.waiting.map((t, i) => ({ state: 'waiting', t, since: t.joinedAt, after: ordinal(i + 1) })),
   ];
-  const head = `heavy: ${view.running.length} of ${view.slots} running · ${view.waiting.length} waiting · load ${Math.round(view.load)}`;
+  const cpu = view.cpuBusyPercent === undefined ? 'collecting 30s of CPU' : `CPU ${Math.round(view.cpuBusyPercent)}% busy`;
+  const head = `heavy: ${view.running.length + view.over.length} of ${view.slots} running · ${view.waiting.length} waiting · ${cpu} · memory ${view.memoryPressure}`;
   if (rows.length === 0) return head;
   const width = (pick: (r: (typeof rows)[number]) => string) => Math.max(...rows.map((r) => pick(r).length));
   const stateW = width((r) => r.state);
@@ -532,4 +560,19 @@ export function formatHeavyView(view: HeavyView, now = Date.now()): string {
   const body = rows.map((r) =>
     `  ${r.state.padEnd(stateW)}  ${heavyWho(r.t).padEnd(whoW)}  ${r.t.command.padEnd(cmdW)}  ${minutes(r.since, now).padStart(4)}${r.after ? `   ${r.after}` : ''}`);
   return [head, ...body].join('\n');
+}
+
+export function formatHeavyHistory(runs: HeavyRun[]): string {
+  const rows = runs.map(run => ({
+    repo: run.repo ?? '—', command: run.command.replace(/\s+/g, ' '),
+    wait: run.waitMs === undefined ? '—' : `${(run.waitMs / 1000).toFixed(1)}s`,
+    duration: run.durationMs === undefined ? '—' : `${(run.durationMs / 1000).toFixed(1)}s`,
+    cpu: run.hostCpuBusyPercent === undefined ? '—' : `${run.hostCpuBusyPercent.toFixed(1)}%`,
+    ended: run.endedAt, exit: run.exit === undefined ? '—' : String(run.exit),
+  }));
+  const fields = ['repo', 'command', 'wait', 'duration', 'cpu', 'ended', 'exit'] as const;
+  const headings = ['Repo', 'Command', 'Wait', 'Duration', 'Host CPU', 'Ended', 'Exit'];
+  const widths = fields.map((field, i) => Math.max(headings[i]!.length, ...rows.map(row => row[field].length)));
+  const header = headings.map((heading, i) => heading.padEnd(widths[i]!)).join('  ');
+  return [header, ...rows.map(row => fields.map((field, i) => row[field].padEnd(widths[i]!)).join('  '))].join('\n');
 }

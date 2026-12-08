@@ -9,7 +9,7 @@ export function validCacheGlob(pattern: string): boolean {
     !pattern.split('/').some((part) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git');
 }
 
-export function withTrapCacheLock<T>(trapId: string, action: () => T): T {
+export function withTrapCacheLock<T>(trapId: string, action: () => T, waitMs = 5000): T {
   const reenteredFromClaimHoldingLock = heldCacheLocks.has(trapId);
   if (reenteredFromClaimHoldingLock) return action();
   const dir = path.join(lobstahHome(), 'cache-locks');
@@ -18,7 +18,7 @@ export function withTrapCacheLock<T>(trapId: string, action: () => T): T {
     heldCacheLocks.add(trapId);
     try { return action(); } finally { heldCacheLocks.delete(trapId); }
   }, {
-    staleMs: 5000, waitMs: 5000, busy: () => new Error(`trap ${trapId} cache cleanup is busy; try again`),
+    staleMs: 5000, waitMs, busy: () => new Error(`trap ${trapId} cache cleanup is busy; try again`),
   });
 }
 

@@ -186,18 +186,18 @@ codex workers run fully Node-free; claude workers still need the (Node-based)
 ### Upgrade
 
 ```bash
-npm i -g lobstah
-lobstah daemon restart        # waits for the new heartbeat; refused while
-                              # dispatches are active (--force overrides)
+lobstah upgrade               # --dry-run prints the plan first
 lobstah glass restart         # the glass service, or a detached glass
 lobstah pick restart          # only if you run pick as a service
 ```
 
-Then update the harness plugin: `/plugin update lobstah@lobstah` in Claude
-Code, or `codex plugin marketplace upgrade lobstah && codex plugin add
-lobstah@lobstah` in Codex. `lobstah daemon status` shows the running daemon's
-version, pid, and heartbeat age. `lobstah doctor` shows a warning when a
-plugin version differs from the CLI's.
+`lobstah upgrade` installs the latest CLI with the package manager that
+installed it, updates the lobstah plugin in Claude Code and Codex, and
+restarts the daemon. The restart is refused while headless dispatches are
+active; `--force` overrides. Restart Claude Code to load its new plugin.
+`lobstah daemon status` shows the running daemon's version, pid, and heartbeat
+age. `lobstah doctor` shows a warning when a plugin version differs from the
+CLI's.
 
 ## Watch, steer, take over 🔭
 

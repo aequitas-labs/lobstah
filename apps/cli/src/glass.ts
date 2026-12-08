@@ -98,6 +98,7 @@ import {
 } from '@lobstah/core';
 import type { AnswerSource, Attachment, ClaudeProcess, Descriptor, GlassDispatch, GlassFullSnapshot, GlassViewer, GlassMessage, GlassOlderKind, GlassReport, GlassTrap, Lane } from '@lobstah/core';
 import { ackWalkingItem } from './attention-ack.js';
+import { cachedDeviceViews } from './devices.js';
 import { compareByLastUpdate, dispatchUpdateTimes, lastRealUpdateMs } from './dispatch-order.js';
 import type { WalkingAck } from './attention-ack.js';
 import { reportAck, viewReport } from './report-file.js';
@@ -124,7 +125,7 @@ import { PrMergeRefused, cancelPrMerge, cancelStackMerge, prMergeMethod, request
 import { refreshMissingDispatchPrs } from './pr-watch.js';
 import { worktreeView } from './worktree-view.js';
 import { livenessView } from './liveness-view.js';
-import { startSnapshotThread } from './glass-snapshot-thread.js';
+import { pollReuse, startSnapshotThread } from './glass-snapshot-thread.js';
 import { briefTitle, olderPage, pollBody } from './glass-poll.js';
 import { GlassPresence, PAGE_ID_RE, showSecretMatches, validShowHash } from './glass-presence.js';
 import type { PollBody } from './glass-poll.js';
@@ -747,6 +748,13 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
         return undefined;
       }
     })(),
+    devices: (() => {
+      try {
+        return cachedDeviceViews(cfg.devices);
+      } catch {
+        return undefined;
+      }
+    })(),
     helms,
     traps,
     configuredTraps: configuredTrapViews(loadConfig()),
@@ -861,7 +869,12 @@ export function serveGlass(
   const presence = options.presence ?? new GlassPresence();
   const snapshot = options.snapshot ?? buildGlassSnapshot;
   const thread = options.snapshot ? undefined : startSnapshotThread();
-  const delivery = startSubmissionDelivery({ run: options.deliver, onSettled: () => thread?.invalidate() });
+  const fallbackReuse = pollReuse(() => Date.now());
+  const invalidate = () => {
+    fallbackReuse.clear();
+    thread?.invalidate();
+  };
+  const delivery = startSubmissionDelivery({ run: options.deliver, onSettled: invalidate });
   pruneSettledSubmissions();
   if (pendingSubmissions().length > 0) delivery.kick();
   const logged = new Set<string>();
@@ -1549,7 +1562,13 @@ export function serveGlass(
         res.writeHead(200, headers);
         res.end(p.body === '{}' ? `{${page}}` : `${p.body.slice(0, -1)},${page}}`);
       };
-      const onThisThread = () => send(glassPoll(local, snapshot));
+      const onThisThread = () => {
+        const cached = fallbackReuse.reused(local);
+        if (cached) return send(cached);
+        const poll = glassPoll(local, snapshot);
+        fallbackReuse.record(local, poll);
+        send(poll);
+      };
       if (!thread) return onThisThread();
       void thread.poll(local).then(send, () => {
         try {
@@ -1631,7 +1650,7 @@ export function serveGlass(
   };
   const server = http.createServer((req, res) => {
     const changesWhatPollsShow = req.method !== 'GET' && req.method !== 'HEAD' && req.url?.split('?')[0] !== '/api/presence';
-    if (changesWhatPollsShow) res.once('finish', () => thread?.invalidate());
+    if (changesWhatPollsShow) res.once('finish', invalidate);
     try {
       handle(req, res);
     } catch (e) {

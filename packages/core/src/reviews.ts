@@ -29,6 +29,7 @@ export interface ReviewSettings {
   autoReapproveBaseOnly: boolean;
   autoPostApprove: ReviewAutoPost;
   autoPostRequestChanges: ReviewAutoPost;
+  autoPostComment: ReviewAutoPost;
   work: ReviewWork;
   post: ReviewPost;
   harness?: string;
@@ -78,6 +79,7 @@ export const DEFAULT_REVIEWS: ReviewsConfig = {
   autoReapproveBaseOnly: false,
   autoPostApprove: 'ask',
   autoPostRequestChanges: 'ask',
+  autoPostComment: 'ask',
   repos: 'configured',
   work: 'off',
   post: 'draft',
@@ -121,6 +123,7 @@ function parseSettings(raw: Record<string, unknown>, where: string): Partial<Rev
   }
   if (raw.autoPostApprove !== undefined) out.autoPostApprove = oneOf(raw.autoPostApprove, REVIEW_AUTO_POST, `${where}.autoPostApprove`);
   if (raw.autoPostRequestChanges !== undefined) out.autoPostRequestChanges = oneOf(raw.autoPostRequestChanges, REVIEW_AUTO_POST, `${where}.autoPostRequestChanges`);
+  if (raw.autoPostComment !== undefined) out.autoPostComment = oneOf(raw.autoPostComment, REVIEW_AUTO_POST, `${where}.autoPostComment`);
   if (raw.work !== undefined) out.work = oneOf(raw.work, REVIEW_WORK, `${where}.work`);
   if (raw.requestedAfter !== undefined) {
     if (raw.requestedAfter !== 'enabled' && (typeof raw.requestedAfter !== 'string' || !Number.isFinite(Date.parse(raw.requestedAfter))))
@@ -240,6 +243,7 @@ export interface ReviewRound {
   publish?: boolean;
   autoPostApprove?: ReviewAutoPost;
   autoPostRequestChanges?: ReviewAutoPost;
+  autoPostComment?: ReviewAutoPost;
   onDemand?: boolean;
   byHand?: boolean;
   reviewerNotes?: string;
@@ -495,7 +499,7 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     state: 'requested',
     ...(refreshPending ? { refresh: { attempts: (latest.refresh?.attempts ?? 0) + 1, retryAt: at },
       manualPublishOnly: true, localRequest: true, draftOnly: true, publish: false,
-      autoPostApprove: 'ask' as const, autoPostRequestChanges: 'ask' as const,
+      autoPostApprove: 'ask' as const, autoPostRequestChanges: 'ask' as const, autoPostComment: 'ask' as const,
       ...((latest.staged ?? latest.pendingReview) ? { pendingReview: latest.staged ?? latest.pendingReview } : {}) } : {}),
     ...(latest && latest.headSha !== seen.pr.headSha ? { changesObservedAt: at } : {}),
     ...(seen.skip ? { reason: seen.skip } : {}),
@@ -877,11 +881,19 @@ export function refreshReviewNotifications(now = Date.now()): Array<{ key: strin
   return events;
 }
 
+type ReviewAutoPostSetting = 'autoPostApprove' | 'autoPostRequestChanges' | 'autoPostComment';
+const AUTO_POST_SETTING_FOR_VERDICT: Record<ReviewVerdict, ReviewAutoPostSetting> = {
+  approve: 'autoPostApprove',
+  request_changes: 'autoPostRequestChanges',
+  comment: 'autoPostComment',
+};
+
 export function reviewCanPublish(config: ReviewsConfig, repoKey: string | undefined, round: ReviewRound, verdict?: ReviewVerdict): boolean {
   if (round.manualPublishOnly || round.refresh || unansweredReviewDecisions(round).length) return false;
   const settings = reviewSettings(config, repoKey);
   const selected = verdict ?? round.verdict;
-  const configured = selected === 'approve' ? settings.autoPostApprove : selected === 'request_changes' ? settings.autoPostRequestChanges : 'ask';
-  const captured = selected === 'approve' ? round.autoPostApprove : selected === 'request_changes' ? round.autoPostRequestChanges : 'ask';
+  const setting: ReviewAutoPostSetting | undefined = selected && AUTO_POST_SETTING_FOR_VERDICT[selected];
+  const configured: ReviewAutoPost = setting ? settings[setting] : 'ask';
+  const captured: ReviewAutoPost | undefined = setting ? round[setting] : 'ask';
   return config.enabled && configured === 'auto-post' && captured === 'auto-post' && (settings.mode.startsWith('auto-') || (settings.mode === 'on-demand' && round.onDemand === true));
 }

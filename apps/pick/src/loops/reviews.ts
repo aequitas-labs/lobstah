@@ -358,7 +358,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
     const next = latestRound(fresh)!;
     Object.assign(next, { refresh: { attempts, retryAt: new Date(gh.now + delay).toISOString() },
       manualPublishOnly: true, localRequest: true, draftOnly: true, publish: false,
-      autoPostApprove: 'ask', autoPostRequestChanges: 'ask' });
+      autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'ask' });
     delete next.byHand;
     delete next.reReview;
     writeReview(fresh);
@@ -722,6 +722,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       r.draftOnly = repairing || !settings.publish;
       r.autoPostApprove = repairing ? 'ask' : settings.autoPostApprove;
       r.autoPostRequestChanges = repairing ? 'ask' : settings.autoPostRequestChanges;
+      r.autoPostComment = repairing ? 'ask' : settings.autoPostComment;
       delete r.reason;
       save();
       started++;

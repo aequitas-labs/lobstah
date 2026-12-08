@@ -73,7 +73,8 @@ export const COMMANDS: Record<string, CommandSpec> = {
   focus: { flags: {}, positionals: '<trap>' },
   run: { flags: { '--hosted': {} }, positionals: 'passkey add', maxPositionals: 2 },
   tmux: { flags: {}, positionals: '[<repo>]', maxPositionals: 1 },
-  heavy: { flags: { '--bg': {}, '--json': {} }, positionals: '[-- <command>]' },
+  heavy: { flags: { '--bg': {}, '--json': {}, '--history': {} }, positionals: '[-- <command>]' },
+  device: { subverbs: ['ls', 'claim', 'release'], flags: { '--session': { value: '<id>' } }, positionals: '[<name>]', maxPositionals: 2 },
   logs: { flags: { '--follow': {}, '--full': {} }, positionals: '<uuid>' },
   send: { flags: { '--compact': {}, '--session': { value: '<id>' }, '--attach': { value: '<file>', repeatable: true }, '--no-reply': {}, '--pr': { value: '<url|number>' }, '--for-decision': { value: '<key>' }, '--thread': { value: '<thread-id>' } }, positionals: '<uuid>|<trap-name>|wt:<trap> [<message...>]' },
   inbox: { flags: {}, positionals: '<uuid>' },
@@ -206,6 +207,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   daemon: { subverbs: ['install', 'uninstall', 'restart', 'status'], flags: { '--interval': { value: '<ms>' }, '--force': {} }, flagSubverbs: { '--force': ['restart'] } },
   pick: { subverbs: ['once', 'install', 'uninstall', 'restart'], flags: {} },
   doctor: { flags: {} },
+  upgrade: { flags: { '--dry-run': {}, '--force': {} }, maxPositionals: 0 },
   telemetry: { subverbs: ['status', 'enable', 'disable', 'show'], flags: { '--json': {} }, flagSubverbs: { '--json': ['status'] }, maxPositionals: 1 },
   glass: {
     subverbs: ['stop', 'status', 'install', 'uninstall', 'restart', 'show', 'deliver'],
@@ -353,10 +355,16 @@ focus requires macOS.`,
   run: `Run cards. passkey add --hosted lets a phone confirm Run on this Mac's cards from the hosted glass:
 after the macOS password dialog it opens the hosted glass's pairing page, where the phone makes a passkey.
 The link works once, for 5 minutes. This Mac must mirror to the wharf first (lobstah wharf login --mirror).`,
-  heavy: `The machine's one line for heavy commands, such as full test runs and builds.
-With no command, shows the line. With one, waits for a slot, runs it, then frees the slot.
+  heavy: `Wrap full suites, builds and pushes in lobstah heavy; lobstah decides when they run.
+Commands start when CPU busy is below [heavy].cpuBusyPercent (default 70) over 30 seconds
+and memory pressure is normal. Starts are 30 seconds apart, up to maxRunning (default 8).
+With no command, shows the line. --history shows 30 days of runs, wait, duration and host CPU.
 For a trap, --bg returns at once and posts the exit code and log to this dispatch's inbox.
 A headless run with --bg runs in the foreground, since its session ends with its turn.`,
+  device: `The machine's fixed device pool from [devices.ios] and [devices.android]. ls shows each device and who holds it.
+claim erases and boots an iOS simulator and leases it to this trap; a leased one is refused.
+An Android claim prints a -read-only emulator command and its adb serial; several traps may share one.
+release shuts the simulator down and drops the lease. A done, failed, paused or needs-decision report, and stow, release for the trap.`,
   tmux: `Open a new Terminal window on this Desktop with its own view of the trap
 session: it starts on that repo's window, or the first, and switches windows without
 moving other views. Closing the window ends the view, never a trap. Inside tmux or off
@@ -388,7 +396,7 @@ the same items and fields as man tend --json (the desktop pet reads it), less qu
 Dry run by default. --apply removes worktrees (--older-than defaults to 14 days) and archives records after [limits].recordRetentionDays (default 30) in ~/.lobstah/archive.
 Busy worktrees are kept. --idle-hours sets the external worktree edit window (default 12).
 [cull].worktreeRoots adds agent worktree parents. Servers receive SIGTERM, then SIGKILL after 5 seconds; containers receive docker stop.
-Disk previews measure targets; --apply reports free-space changes.
+Disk previews measure targets; --apply reports free-space changes. Simulators and AVDs outside [devices], older than 48 hours and not booted, are deleted too.
 Daemon disk cleanup uses [limits].retentionDays and [limits].releaseOnMerge.`,
   cancel: `Request cancellation. Claimed work winds down at the claimant's next check;
 unclaimed queue items finalize immediately with an audit record. With a
@@ -456,6 +464,11 @@ including warnings for issue and PR-feedback pickup, before loading its user ser
   doctor: `Check binaries, config, repos, harnesses, the daemon heartbeat, and the
 desktop pet (installed, running, whether its last read worked); exit 1 on
 failures.`,
+  upgrade: `Install the latest CLI with the package manager that installed it, update
+lobstah's Claude Code and Codex plugins, trust its Codex hooks again and
+restart idle Codex traps when [codex] trustHooksOnUpgrade is on (asks once in
+a terminal while unset), then restart the daemon. --dry-run prints the plan
+and changes nothing. --force restarts the daemon during headless dispatches.`,
   pet: `The desktop pet (macOS): attention questions crawl across the screen as
 the lobster, each with its question in a speech bubble; clicking one opens
 the helm. install builds it from its sources (swift build), stamps it with
@@ -543,7 +556,7 @@ runs stow --quiet. The older commands stay as aliases. permission-request and
 grant-check allow a call a grant covers; permission-denied files a refused command as a card.`,
   __runner: `Internal: run one dispatch inside the compiled binary (the daemon re-execs
 itself with this verb). Not for direct use.`,
-  '__heavy-push': `Internal: the git hook shim's pre-push. Takes a heavy slot, then runs the repo's own hook.`,
+  '__heavy-push': `Internal: the git hook shim's pre-push. Waits for CPU and memory admission, then runs the repo's own hook.`,
   '__pool-warm': `Internal: one warm-up pass over a worktree pool (the daemon re-execs itself
 with this verb). Not for direct use.`,
 };

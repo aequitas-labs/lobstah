@@ -10,6 +10,7 @@ import { stopChildren } from '../../../test/child-process.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 import { isLightPush } from '../src/heavy.js';
 
+const idleHost = fileURLToPath(new URL('../../../test/fixtures/idle-heavy-host.cjs', import.meta.url));
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const TEST_MS = 60_000;
 
@@ -28,7 +29,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 function pushEnv(extra: NodeJS.ProcessEnv = {}, withLobstah = true): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...process.env, LOBSTAH_HOME: home, PATH: `${withLobstah ? `${bin}${path.delimiter}` : ''}${process.env.PATH}` };
+  const out: NodeJS.ProcessEnv = { ...process.env, LOBSTAH_HOME: home, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(idleHost)}`, PATH: `${withLobstah ? `${bin}${path.delimiter}` : ''}${process.env.PATH}` };
   for (const k of ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'OPENCLAW_SHELL', 'LOBSTAH_HEAVY_TICKET', 'VITEST_MAX_WORKERS', 'VITEST_MAX_FORKS', 'VITEST_MAX_THREADS']) delete out[k];
   return { ...out, ...extra };
 }
@@ -156,7 +157,7 @@ describe.skipIf(process.platform === 'win32')('the push shim', () => {
   }, TEST_MS);
 
   it('a push under lobstah heavy takes one slot, not two', () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     installHook(RECORD_HOOK());
     const run = spawnSync(process.execPath, [cli, 'heavy', '--', 'git', 'push', 'origin', 'HEAD:refs/heads/topic'], { cwd: wt, env: pushEnv(AGENT), encoding: 'utf8', timeout: 45_000 });
     expect(run.status, run.stderr).toBe(0);
@@ -164,7 +165,7 @@ describe.skipIf(process.platform === 'win32')('the push shim', () => {
   }, TEST_MS);
 
   it('waits in line before the hook runs', async () => {
-    setConfig('[heavy]\nslots = 1\n');
+    setConfig('[heavy]\nmaxRunning = 1\n');
     installHook(RECORD_HOOK());
     const holding = path.join(root, 'holding');
     const release = path.join(root, 'release');

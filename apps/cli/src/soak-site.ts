@@ -27,14 +27,10 @@ export interface SoakSite {
 }
 
 export function inspectSoakSite(cwd: string, repos: Record<string, RepoConfig>): SoakSite | undefined {
-  const top = git(cwd, 'rev-parse', '--show-toplevel');
-  if (!top) return undefined;
-  const gitDir = git(cwd, 'rev-parse', '--git-dir');
-  const commonDir = git(cwd, 'rev-parse', '--git-common-dir');
-  if (!gitDir || !commonDir) return undefined;
-  const abs = (p: string) => (path.isAbsolute(p) ? p : path.join(cwd, p));
-  const primary = canon(abs(gitDir)) === canon(abs(commonDir));
-  const primaryRoot = canon(path.dirname(abs(commonDir)));
+  const [top, gitDir, commonDir] = git(cwd, 'rev-parse', '--show-toplevel', '--absolute-git-dir', '--path-format=absolute', '--git-common-dir')?.split(/\r?\n/) ?? [];
+  if (!top || !gitDir || !commonDir) return undefined;
+  const primary = canon(gitDir) === canon(commonDir);
+  const primaryRoot = canon(path.dirname(commonDir));
   const repoKey = Object.entries(repos).find(([, r]) => canon(r.path) === primaryRoot)?.[0];
   return { worktree: canon(top), primary, repoKey };
 }

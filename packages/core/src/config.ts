@@ -6,6 +6,7 @@ import { parse } from 'smol-toml';
 import { parseBackendLocation } from './backend.js';
 import type { Descriptor, DispatchLimits } from './types.js';
 import { lobstahHome } from './paths.js';
+import { parseDevicePool, type DevicePool } from './devices.js';
 import { validReviewTool } from './pr-review.js';
 import { parseReviews } from './reviews.js';
 import { validCacheGlob, validDirectoryName } from './cache-paths.js';
@@ -219,7 +220,8 @@ export interface LimitsConfig {
 }
 
 export interface HeavyConfig {
-  slots: number | 'auto';
+  cpuBusyPercent: number;
+  maxRunning: number;
   workers: number | 'auto';
   holdLimitMins: number;
   lineNoticeMins: number;
@@ -307,8 +309,13 @@ export interface GroundsConfig {
   wharf?: string;
 }
 
+export interface CodexConfig {
+  trustHooksOnUpgrade?: boolean;
+}
+
 export interface Config {
   cull?: { worktreeRoots: string[] };
+  codex?: CodexConfig;
   traps?: Record<string, ConfiguredTrapProfile>;
   repos: Record<string, RepoConfig>;
   harness: HarnessDefaults;
@@ -324,6 +331,7 @@ export interface Config {
   wharves?: Record<string, import('./backend-model.js').BackendLocation>;
   wharfRemoteAnswers?: Record<string, boolean>;
   pools: Record<string, PoolConfig>;
+  devices: DevicePool;
   hooks: HooksConfig;
   remindSecs?: number;
   readySettleSecs: number;
@@ -403,6 +411,15 @@ function parseAttentionKinds(raw: unknown): AttentionKind[] {
 export const CODEX_PLUGIN_HOOKS = ['skip', 'ask', 'trust'] as const;
 export type CodexPluginHooks = (typeof CODEX_PLUGIN_HOOKS)[number];
 
+function parseCodex(raw: unknown): CodexConfig {
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`[codex] must be a table in ${configPath()}`);
+  const { trustHooksOnUpgrade } = raw as { trustHooksOnUpgrade?: unknown };
+  if (trustHooksOnUpgrade === undefined) return {};
+  if (typeof trustHooksOnUpgrade !== 'boolean') throw new Error(`[codex].trustHooksOnUpgrade must be true or false in ${configPath()}`);
+  return { trustHooksOnUpgrade };
+}
+
 function parseSoak(raw: unknown): SoakConfig {
   const soak: SoakConfig = { ...DEFAULT_SOAK, ...((raw as Partial<SoakConfig>) ?? {}) };
   if (!Number.isInteger(soak.idleStowMins) || soak.idleStowMins < 0) throw new Error('soak.idleStowMins must be a nonnegative whole number');
@@ -426,14 +443,22 @@ function parseSoak(raw: unknown): SoakConfig {
   return soak;
 }
 
-export const DEFAULT_HEAVY: HeavyConfig = { slots: 'auto', workers: 'auto', holdLimitMins: 45, lineNoticeMins: 30, repos: {} };
+export const DEFAULT_HEAVY: HeavyConfig = { cpuBusyPercent: 70, maxRunning: 8, workers: 'auto', holdLimitMins: 45, lineNoticeMins: 30, repos: {} };
 
 function parseHeavy(raw: unknown): HeavyConfig {
   if (raw !== undefined && (!raw || typeof raw !== 'object' || Array.isArray(raw))) throw new Error(`[heavy] must be a table in ${configPath()}`);
-  const heavy: HeavyConfig = { ...DEFAULT_HEAVY, ...((raw as Partial<HeavyConfig>) ?? {}) };
-  for (const key of ['slots', 'workers'] as const) {
-    if (heavy[key] !== 'auto' && (!Number.isInteger(heavy[key]) || (heavy[key] as number) < 1)) throw new Error(`[heavy].${key} must be "auto" or a positive integer in ${configPath()}`);
-  }
+  const supplied = (raw ?? {}) as Partial<HeavyConfig>;
+  const heavy: HeavyConfig = {
+    cpuBusyPercent: supplied.cpuBusyPercent ?? DEFAULT_HEAVY.cpuBusyPercent,
+    maxRunning: supplied.maxRunning ?? DEFAULT_HEAVY.maxRunning,
+    workers: supplied.workers ?? DEFAULT_HEAVY.workers,
+    holdLimitMins: supplied.holdLimitMins ?? DEFAULT_HEAVY.holdLimitMins,
+    lineNoticeMins: supplied.lineNoticeMins ?? DEFAULT_HEAVY.lineNoticeMins,
+    repos: supplied.repos ?? {},
+  };
+  if (heavy.workers !== 'auto' && (!Number.isInteger(heavy.workers) || heavy.workers < 1)) throw new Error(`[heavy].workers must be "auto" or a positive integer in ${configPath()}`);
+  if (!Number.isInteger(heavy.maxRunning) || heavy.maxRunning < 1) throw new Error(`[heavy].maxRunning must be a positive integer in ${configPath()}`);
+  if (!Number.isFinite(heavy.cpuBusyPercent) || heavy.cpuBusyPercent <= 0 || heavy.cpuBusyPercent > 100) throw new Error(`[heavy].cpuBusyPercent must be greater than 0 and at most 100 in ${configPath()}`);
   for (const key of ['holdLimitMins', 'lineNoticeMins'] as const) {
     if (typeof heavy[key] !== 'number' || !Number.isFinite(heavy[key]) || heavy[key] <= 0) throw new Error(`[heavy].${key} must be a positive number in ${configPath()}`);
   }
@@ -661,6 +686,7 @@ export function loadConfig(): Config {
     limits: { ...DEFAULT_LIMITS, ...((raw.limits as Partial<LimitsConfig>) ?? {}) },
     cull: { worktreeRoots: (cull?.worktreeRoots as string[] | undefined) ?? [] },
     soak: parseSoak(raw.soak),
+    codex: parseCodex(raw.codex),
     heavy: parseHeavy(raw.heavy),
     helm,
     wait,
@@ -671,6 +697,7 @@ export function loadConfig(): Config {
     wharves,
     wharfRemoteAnswers,
     pools: parsePools(raw.pools, repos),
+    devices: parseDevicePool(raw.devices),
     traps: parseConfiguredTraps(raw.traps, grounds),
     hooks: parseHooks(raw.hooks),
     remindSecs: raw.remindSecs !== undefined ? Number(raw.remindSecs) : undefined,

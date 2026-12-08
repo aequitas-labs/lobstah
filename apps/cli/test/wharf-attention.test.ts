@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -14,6 +14,7 @@ import { WharfMirror, loopbackGlass } from '../src/wharf-mirror.js';
 import type { MirrorChannel, MirrorWharf } from '../src/wharf-mirror.js';
 import { otherBoatsAttention, otherBoatsPath, readOtherBoats, writeOtherBoats } from '../src/wharf-attention.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+import { POLL_REUSE_IDLE_MS } from '../src/glass-snapshot-thread.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 let home: string;
@@ -70,6 +71,7 @@ afterEach(async () => {
   server = wharfServer = undefined;
   removeTempDir(home);
   delete process.env.LOBSTAH_HOME;
+  vi.restoreAllMocks();
 });
 
 describe("the mirror sends this boat's list", () => {
@@ -83,6 +85,7 @@ describe("the mirror sends this boat's list", () => {
     expect(wharf.attentionSends[0]).toEqual([expect.objectContaining({ key: `work:${Q}`, kind: 'question', note: 'Which port?' })]);
     expect(wharf.attentionSends[0]![0]).not.toHaveProperty('ageSecs');
     appendStatus(Q, 'work', 'needs-decision', 'Which port, 80 or 443?');
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + POLL_REUSE_IDLE_MS);
     await m.read();
     expect(wharf.attentionSends).toHaveLength(2);
   });

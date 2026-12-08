@@ -1,10 +1,11 @@
+import { checkWithIdleHost as checkHeavyLine } from '../../../test/heavy-host.js';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DirLock } from '../src/dir-lock.js';
 import {
-  checkHeavyLine, heavyDir, heavyView, joinHeavyLine, leaveHeavyLineUnslotted, recentHeavyRuns, releaseHeavyTicket, tryDirLock,
+  heavyDir, heavyView, joinHeavyLine, leaveHeavyLineUnslotted, recentHeavyRuns, releaseHeavyTicket, tryDirLock,
 } from '../src/index.js';
 import type { HeavyTicket } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -23,7 +24,7 @@ const prior = process.env.LOBSTAH_HOME;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-heavy-fallback-'));
   process.env.LOBSTAH_HOME = home;
-  fs.writeFileSync(path.join(home, 'config.toml'), '[heavy]\nslots = 1\n');
+  fs.writeFileSync(path.join(home, 'config.toml'), '[heavy]\nmaxRunning = 1\n');
 });
 afterEach(() => {
   if (prior === undefined) delete process.env.LOBSTAH_HOME;
@@ -57,12 +58,14 @@ describe('a busy heavy line', () => {
 });
 
 describe('a run that falls back to no slot', () => {
-  it('leaves the line, so the next waiter gets the free slot', () => {
+  it('keeps a known unqueued command in the safety cap until it finishes', () => {
     const unslotted = join('pnpm test');
     const next = join('pnpm build');
     leaveHeavyLineUnslotted(unslotted.seq);
-    expect(checkHeavyLine(next.seq)).toEqual({ kind: 'run', slot: 1, slots: 1 });
+    expect(checkHeavyLine(next.seq).kind).toBe('wait');
     expect(heavyView().over).toEqual([expect.objectContaining({ seq: unslotted.seq, reason: 'ran without a slot' })]);
+    releaseHeavyTicket(unslotted.seq);
+    expect(checkHeavyLine(next.seq)).toEqual({ kind: 'run', slot: 1, slots: 1 });
   });
 
   it('is recorded in history like a slotted run when it ends', () => {

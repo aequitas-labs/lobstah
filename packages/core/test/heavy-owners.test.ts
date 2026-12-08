@@ -1,10 +1,11 @@
+import { checkWithIdleHost as checkHeavyLine } from '../../../test/heavy-host.js';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  checkHeavyLine, ensureLayout, heavyDir, heavyView, joinHeavyLine, laneDirs, liveHeavyTickets, requestCancel, signOnTrap, stowTrap, sweepGhostTraps,
+  ensureLayout, heavyDir, heavyView, joinHeavyLine, laneDirs, liveHeavyTickets, requestCancel, releaseHeavyTicket, signOnTrap, stowTrap, sweepGhostTraps,
   appendStatus,
 } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -15,7 +16,7 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-heavy-owners-'));
   process.env.LOBSTAH_HOME = home;
   ensureLayout();
-  fs.writeFileSync(path.join(home, 'config.toml'), '[heavy]\nslots = 1\n');
+  fs.writeFileSync(path.join(home, 'config.toml'), '[heavy]\nmaxRunning = 1\n');
 });
 afterEach(() => {
   if (prior === undefined) delete process.env.LOBSTAH_HOME;
@@ -35,7 +36,7 @@ function trap(): string {
 }
 
 describe('a ticket\'s owner', () => {
-  it('stowing a trap takes its waiters out of the line and frees its slot', () => {
+  it('stowing a trap removes waiters and keeps running commands in the cap', () => {
     const id = trap();
     const running = joinHeavyLine({ pid: process.pid, command: 'a', trap: id });
     const waiting = joinHeavyLine({ pid: process.pid, command: 'b', trap: id });
@@ -43,8 +44,10 @@ describe('a ticket\'s owner', () => {
     expect(checkHeavyLine(running.seq).kind).toBe('run');
     stowTrap(id);
     expect(checkHeavyLine(waiting.seq)).toEqual({ kind: 'cancelled', reason: 'its trap was stowed' });
-    expect(checkHeavyLine(other.seq).kind).toBe('run');
+    expect(checkHeavyLine(other.seq).kind).toBe('wait');
     expect(heavyView().over.map((t) => t.seq)).toEqual([running.seq]);
+    releaseHeavyTicket(running.seq);
+    expect(checkHeavyLine(other.seq).kind).toBe('run');
   });
 
   it('cancelling a dispatch takes its waiter out of the line', () => {

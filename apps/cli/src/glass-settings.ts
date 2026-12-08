@@ -144,7 +144,7 @@ function settingSections(cfg: Config, file: unknown): SettingsSection[] {
   }
   const sections = new Map<string, SettingRow[]>();
   for (const { key, title } of shown) {
-    let value = withFileOnlyValues(effective[key], fileTable[key]);
+    let value = key === 'heavy' ? effective[key] : withFileOnlyValues(effective[key], fileTable[key]);
     if (key === 'heavy' && isTable(value)) {
       const { repos: _shownWithRepos, ...rest } = value;
       value = rest;

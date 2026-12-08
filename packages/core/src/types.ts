@@ -71,6 +71,7 @@ export interface StatusEntry {
   link?: string;
   until?: string;
   reported?: true;
+  reportedBy?: { trapId: string; sessionId: string };
   permissionRequest?: true;
 }
 

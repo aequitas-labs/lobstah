@@ -1,6 +1,7 @@
 import { HarnessIcon } from './harness-icon.js';
 import { validDesktopStartLink } from '../../../core/src/desktop-start-link.js';
-import type { Grant } from '@lobstah/core';
+import type { DeviceView, Grant } from '@lobstah/core';
+import { getState } from '../store.js';
 import { GrantChip } from './session-grants.js';
 import type { GlassTrapView as GlassTrap } from '../../src/glass-diff.js';
 import type { SectionInputs } from '../../src/glass-diff.js';
@@ -128,6 +129,27 @@ function groupedTraps(traps: GlassTrap[], grouping: TrapGrouping, view: SectionI
     );
 }
 
+function deviceHolder(device: DeviceView): string {
+  if (!device.lease) return 'Free';
+  const holder = `Leased by ${device.lease.trap ?? 'a person'}`;
+  return device.lease.dispatch ? `${holder} for ${device.lease.dispatch.slice(0, 8)}` : holder;
+}
+
+export function Devices({ devices }: { devices: readonly DeviceView[] }): Children {
+  if (!devices.length) return null;
+  return html`<section class="trap-group" data-group="devices">
+    <h3>Devices <span class="dim">(${devices.length})</span></h3>
+    ${Table(
+      ['device', 'group', 'covers', 'state', 'booted'],
+      devices.map(
+        (device) =>
+          html`<tr key=${device.name}><td><b>${device.name}</b></td><td>${device.group === 'ios' ? 'iOS' : 'Android'}</td><td class="grow">${device.description}</td><td>${device.present ? deviceHolder(device) : html`<span class="bad">Not on this Mac</span>`}</td><td>${device.booted ? 'Booted' : '—'}</td></tr>`,
+      ),
+      'No devices',
+    )}
+  </section>`;
+}
+
 export function Traps({ inp, grants = [] }: { inp: SectionInputs['traps']; grants?: Grant[] }): Children {
   const list = inp.list.map((seat) => seat.x);
   const active = list.filter((trap) => !inactiveTrap(trap));
@@ -141,6 +163,7 @@ export function Traps({ inp, grants = [] }: { inp: SectionInputs['traps']; grant
     head,
     configured,
     active.length ? groupedTraps(active, grouping, inp.view, grants) : html`<div class="empty">No traps soaking</div>`,
+    html`<${Devices} devices=${getState().snapshot?.devices ?? []} />`,
     inactive.length > 0 &&
       html`<details class="trap-inactive"><summary>Stowed and ghosted (${inactive.length})</summary>${groupedTraps(inactive, grouping, inp.view, grants)}</details>`,
   ];

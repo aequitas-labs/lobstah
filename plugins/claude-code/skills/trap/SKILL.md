@@ -140,27 +140,35 @@ naming a dispatch id. Then:
 
 ## Heavy commands
 
-One line per machine keeps full test runs, builds and pushes from overloading
-it. A person's own pushes never wait.
+Wrap full suites, builds and pushes in `lobstah heavy -- <command>`;
+lobstah decides when they run. It uses host CPU over the last 30 seconds and
+memory pressure, starts at most one command every 30 seconds, and caps running
+commands at `[heavy].maxRunning` (default 8).
 
-- Run full test suites, full builds and Playwright as
-  `lobstah heavy -- <command>`. A focused test file or single-package build
-  doesn't need it. The exit code is the command's. If you forget, a one-line
-  reminder corrects you for next time.
+- The exit code is the command's. If you forget, a one-line reminder corrects
+  you for next time.
 - A full run's output is long, and reading all of it fills your context. You
   can hand the run to a subagent (the Agent tool) that runs it and returns only
   the failures: each failing test or step with its first error lines. A run
   longer than the shell timeout goes in the background with its output in a
   file; the subagent then reads that file.
-- `git push` queues on its own. Run it as a tracked background task, and report
-  `paused "Push in line" --waiting-on heavy`, then end your turn. The helm isn't
-  woken for this. The task's notification tells you when it finished: report `working` and carry on.
-- `lobstah heavy` shows the line. Over the time limit a command loses its slot
-  and keeps running, so a slow gate isn't a failure. Never use `--no-verify` to
-  skip the line.
-- A remote over SSH may drop an idle connection while a push waits inside the
-  hook. If it does, use `lobstah heavy -- git push`, which waits before git
-  starts.
+- Push with `lobstah heavy -- git push`. Run it as a tracked background task
+  and report `paused "Push in line" --waiting-on heavy`, then end your turn.
+  The task's notification tells you when it finishes: report `working` and carry on.
+- `lobstah heavy` shows the line. `lobstah heavy --history` shows the last
+  30 days of runs with wait, duration and host CPU. Add `--json` for data.
+  Never use `--no-verify` to skip the line.
+
+## Devices
+
+The machine keeps a fixed pool of iOS simulators and Android emulators.
+
+- Run `lobstah device ls`, pick a free device by its description, and run
+  `lobstah device claim <name>`. iOS prints the UDID of an erased, booted
+  simulator. Android prints the `emulator -read-only` command to start and its
+  adb serial.
+- Never create a simulator or AVD. If no device fits, report `needs-decision`.
+- Your done, failed, paused or needs-decision report releases your devices.
 
 ## Permissions
 
