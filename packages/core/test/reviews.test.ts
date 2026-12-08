@@ -332,6 +332,32 @@ describe('review rounds', () => {
 
 describe('review notifications', () => {
   const key = 'review:acme/web#7';
+  it('keeps a moved head quiet, including a cached re-review notification', () => {
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state: 'posted', reReview: { headSha: 'bbbbbbb2', at: new Date(T0).toISOString() } });
+    writeReview(item);
+    expect(refreshReviewNotifications(T0 + 1)).toEqual([]);
+    expect(reviewAttention(T0 + 1)).toEqual([]);
+    item.rounds[0]!.notification = { kind: 'needs-you', at: new Date(T0).toISOString(), text: 'Re-review needed: #7 Add the thing' };
+    writeReview(item);
+    expect(refreshReviewNotifications(T0 + 2)).toEqual([]);
+    expect(reviewAttention(T0 + 2)).toEqual([]);
+  });
+
+  it('notifies for a draft even when the head moved, without notifying again for re-review alone', () => {
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state: 'drafted', verdict: 'approve', draftedAt: new Date(T0).toISOString(), reReview: { headSha: 'bbbbbbb2', at: new Date(T0).toISOString() } });
+    writeReview(item);
+    expect(refreshReviewNotifications(T0 + 1)[0]?.notification).toMatchObject({ kind: 'needs-you', text: 'Draft ready (needs you): #7 Add the thing · approve · 0 blocking' });
+    expect(reviewAttention(T0 + 1)).toHaveLength(1);
+    const draftAttentionHash: string = reviewAttention(T0 + 1)[0]!.stateHash;
+    const drafted = readReview(key)!;
+    drafted.rounds[0]!.reReview = { headSha: 'ccccccc3', at: new Date(T0 + 2).toISOString() };
+    writeReview(drafted);
+    expect(refreshReviewNotifications(T0 + 3)).toEqual([]);
+    expect(reviewAttention(T0 + 3)[0]!.stateHash).toBe(draftAttentionHash);
+  });
+
   it('requests are silent; draft ready notifies once and opening only marks seen', () => {
     observeReviewRequest(seen(), T0);
     expect(refreshReviewNotifications(T0)).toEqual([]);

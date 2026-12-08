@@ -12,6 +12,7 @@ import { GLASS_PAGE } from '../src/glass-page.generated.js';
 import { serveGlass } from '../src/glass.js';
 import { lobItems } from '../../../packages/glass-ui/src/glass-lobs.js';
 import { reviewSections, reviewStatus, reviewUpdating } from '../../../packages/glass-ui/ui/components/reviews.js';
+import { reviewUnreadReason } from '../../../packages/glass-ui/src/review-attention.js';
 import { loadGlass } from './glass-dom.js';
 import type { GlassDom } from './glass-dom.js';
 import { NOW, ago, emptyFleet } from './fixtures/glass-snapshots.js';
@@ -68,16 +69,40 @@ async function openCard(g: GlassDom, n: number) {
 }
 
 describe('the Reviews tab', () => {
-  it.each(['cards', 'table'])('shows stale approval attention and automatic re-approval links in %s', async view => {
+  it('keeps a moved head read while preserving draft unread reasons', () => {
+    const moved = review(7, { state: 'posted', reReview: { headSha: 'bbbbbbb2', at: ago(30) }, seenAt: ago(60) });
+    expect(reviewUnreadReason(moved)).toBeUndefined();
+    expect(reviewUnreadReason({ ...moved, state: 'drafted', draftedAt: ago(120) })).toBeUndefined();
+    expect(reviewUnreadReason({ ...moved, state: 'drafted', draftedAt: ago(10) })).toBe('Draft ready');
+    expect(reviewUnreadReason({ ...moved, state: 'drafted', notification: { kind: 'needs-you', at: ago(10), text: 'Draft ready' } })).toBe('New draft');
+    expect(reviewStatus({ ...moved, state: 'drafted' }).word).toBe('Ready to post');
+    expect(reviewStatus({ ...moved, state: 'drafted', decisions: REVIEW_DECISIONS }).word).toBe('needs your call');
+  });
+
+  it.each<{ changes: Partial<GlassReview>; reason: string }>([
+    { changes: { state: 'drafted', notification: { kind: 'draft-ready', at: ago(10), text: 'Draft ready' } }, reason: 'New draft' },
+    { changes: { state: 'drafted' }, reason: 'Draft ready' },
+    { changes: { state: 'drafted', decisions: REVIEW_DECISIONS }, reason: 'Needs your call' },
+    { changes: { state: 'failed' }, reason: 'Draft failed' },
+    { changes: { state: 'requested' }, reason: 'Ready to draft' },
+    { changes: { state: 'drafted', notification: { kind: 'published', at: ago(10), text: 'Review posted' } }, reason: 'New posted review' },
+  ])('preserves $reason with or without a moved head', ({ changes, reason }) => {
+    const draft: GlassReview = review(7, changes);
+    expect(reviewUnreadReason(draft)).toBe(reason);
+    expect(reviewUnreadReason({ ...draft, reReview: { headSha: 'bbbbbbb2', at: ago(30) } })).toBe(reason);
+  });
+
+  it.each(['cards', 'table'])('shows moved heads quietly and automatic re-approval links in %s', async view => {
     const stale = review(7, { state: 'posted', verdict: 'approve', reReview: { headSha: 'bbbbbbb2', at: ago(30) }, stands: true });
     const automatic = review(8, { state: 'posted', verdict: 'approve', autoReapproved: true, stands: false, postedAt: ago(10), postedReviewUrl: 'https://github.com/acme/web/pull/8#pullrequestreview-20' });
     const g = await loadGlass(GLASS_PAGE, { ...fleet(), reviews: [stale, automatic] }, { now: NOW, hash: '#reviews', prefs: { view } }); open.push(g);
-    expect(g.$('#reviews [data-review="review:acme/web#7"]')?.textContent).toContain('re-review needed');
+    expect(g.$('#reviews [data-review="review:acme/web#7"]')?.textContent).toContain('Head moved');
+    expect(g.$('#reviews [data-review="review:acme/web#7"] [data-review-unread]')).toBeNull();
     expect(g.$('#reviews [data-review="review:acme/web#8"]')?.textContent).toContain('automatically re-approved');
     expect(g.$('#reviews a[href="https://github.com/acme/web/pull/8#pullrequestreview-20"]')).not.toBeNull();
-    expect(g.$('#tabs [data-tab="reviews"] .dbadge')?.textContent).toBe('1');
+    expect(g.$('#tabs [data-tab="reviews"] .dbadge')).toBeNull();
     await openCard(g, 7);
-    expect(g.$('.pr-view-chips')?.textContent).toContain('re-review needed');
+    expect(g.$('.pr-view-chips')?.textContent).toContain('Head moved');
   });
 
   it.each(['cards', 'table'])('excludes the live #2919 withdrawn notification and marks every counted %s item until opened', async view => {

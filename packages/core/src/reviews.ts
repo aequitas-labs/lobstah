@@ -807,7 +807,7 @@ export function reviewStands(round: ReviewRound | undefined): boolean {
 export function reviewStateHash(item: ReviewItem): string {
   const r = latestRound(item);
   return createHash('sha1')
-    .update(`${item.key}\n${r?.id ?? ''}\n${r?.state ?? ''}\n${r?.headSha ?? ''}\n${r?.notificationGeneration ?? ''}\n${r?.reReview?.headSha ?? ''}`)
+    .update(`${item.key}\n${r?.id ?? ''}\n${r?.state ?? ''}\n${r?.headSha ?? ''}\n${r?.notificationGeneration ?? ''}\n`)
     .digest('hex')
     .slice(0, 16);
 }
@@ -832,7 +832,8 @@ export function acknowledgeReview(key: string, now = Date.now()): boolean {
 export function reviewAttention(now: number, items: ReviewItem[] = listReviews()): TendAttention[] {
   return items.flatMap(item => {
     const r = latestRound(item);
-    if (!r?.notification || r.wharf || ['dismissed', 'withdrawn'].includes(r.state)) return [];
+    if (!r?.notification || r.wharf || ['dismissed', 'withdrawn'].includes(r.state) ||
+      (r.reReview && r.state !== 'drafted' && r.notification.kind !== 'published')) return [];
     return [{ kind: 'review' as const, key: item.key, stateHash: reviewStateHash(item), id: item.key,
       lane: 'chore' as const, verb: r.notification.kind, ageSecs: Math.max(0, Math.round((now - Date.parse(r.notification.at)) / 1000)),
       at: r.notification.at, standingSince: r.notification.at, note: r.notification.text,
@@ -846,21 +847,21 @@ export function refreshReviewNotifications(now = Date.now()): Array<{ key: strin
   for (const item of listReviews()) {
     if (clearFinishedReviewNotifications(item)) writeReview(item);
     const r = latestRound(item);
-    if (!r || (item.unseenAt && !r.reReview) || r.refresh || r.reason?.startsWith('stage failed') || r.wharf || (!r.reReview && r.state !== 'drafted') || ['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
-    const generation = `${r.reReview?.headSha ?? ''}:${r.id}:${r.dispatch ?? ''}:${r.state}:${r.postedAt ?? r.draftedAt ?? r.headSha}`;
+    if (!r || (item.unseenAt && !r.reReview) || r.refresh || r.reason?.startsWith('stage failed') || r.wharf || r.state !== 'drafted' || ['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
+    const generation = `:${r.id}:${r.dispatch ?? ''}:${r.state}:${r.postedAt ?? r.draftedAt ?? r.headSha}`;
     if (r.notificationGeneration === generation) continue;
     r.notificationGeneration = generation;
-    const completed = r.reReview?.at ?? r.postedAt ?? r.draftedAt;
+    const completed = r.postedAt ?? r.draftedAt;
     if (completed && r.acknowledgedAt && r.acknowledgedAt >= completed) {
       writeReview(item); continue;
     }
-    const needsYou = !!r.reReview || r.state === 'drafted' && !reviewCanPublish(reviews, item.pr.repoKey, r, r.verdict);
+    const needsYou = !reviewCanPublish(reviews, item.pr.repoKey, r, r.verdict);
     r.needsYou = needsYou;
     delete r.seenAt;
     const verdict = (r.verdict ?? 'comment').replace('_', ' ');
     const kind = needsYou ? 'needs-you' : 'draft-ready';
     const label = needsYou ? 'Draft ready (needs you)' : 'Draft ready';
-    r.notification = { kind, at: new Date(now).toISOString(), text: r.reReview ? `Re-review needed: ${prLabel(item.pr)}` : `${label}: ${prLabel(item.pr)} · ${verdict} · ${r.blocking?.length ?? 0} blocking` };
+    r.notification = { kind, at: new Date(now).toISOString(), text: `${label}: ${prLabel(item.pr)} · ${verdict} · ${r.blocking?.length ?? 0} blocking` };
     writeReview({ ...item, updatedAt: r.notification.at });
     events.push({ key: item.key, notification: r.notification, hash: reviewHash(item.key) });
   }
