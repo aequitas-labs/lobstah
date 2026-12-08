@@ -326,7 +326,6 @@ function writeHeartbeat(cfg: Config): void {
 
 export interface DaemonCuller {
   start?(log: (m: string) => void): boolean;
-  finished?(id: string, log: (m: string) => void): void;
   retention(days: number, now: number, log: (m: string) => void): number;
   release?(now: number, log: (m: string) => void): string[];
   pressure(enough: () => boolean, now: number, log: (m: string) => void): number;
@@ -367,10 +366,16 @@ export function poolPass(cfg: Config, hooks: DaemonHooks, log: (m: string) => vo
   return started;
 }
 
+export interface ChoreWorktreeHooks {
+  finished(id: string, log: (m: string) => void): void;
+  retry(log: (m: string) => void): void;
+}
+
 export interface DaemonHooks {
   prQuestions?: (now: number, log: (message: string) => void) => void;
   usageLimits?: (now: number, log: (message: string) => void) => void;
   culler?: DaemonCuller;
+  choreWorktrees?: ChoreWorktreeHooks;
   freeBytes?: FreeBytesReader;
   now?: () => number;
   spawnRunner?: typeof spawnRunner;
@@ -540,6 +545,8 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   } catch (err) {
     log(`todo firing: ${err instanceof Error ? err.message : String(err)}`);
   }
+  try { hooks.choreWorktrees?.retry(log); }
+  catch (err) { log(`chore worktrees: ${err instanceof Error ? err.message : String(err)}`); }
   try {
     hooks.runCleanup?.(hooks.now?.() ?? Date.now(), log);
   } catch (err) {
@@ -607,7 +614,7 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   for (const lane of ['chore', 'work'] as Lane[]) {
     for (const st of listActive(lane)) {
       reconcileOne(st, cfg, log, hooks.spawnRunner, inWedgeGraceAfterResume);
-      if (lane === 'chore' && fs.existsSync(path.join(laneDirs(lane).done, st.id))) hooks.culler?.finished?.(st.id, log);
+      if (lane === 'chore' && fs.existsSync(path.join(laneDirs(lane).done, st.id))) hooks.choreWorktrees?.finished(st.id, log);
     }
   }
   retentionPass(cfg, hooks, log);

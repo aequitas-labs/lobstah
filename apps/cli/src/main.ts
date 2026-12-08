@@ -264,6 +264,7 @@ import { telemetryCommand } from './telemetry.js';
 import { worktreeView } from './worktree-view.js';
 import { livenessView } from './liveness-view.js';
 import { backgroundCuller, runCullWorker } from './background-cull.js';
+import { createChoreWorktreeHooks } from './chore-worktrees.js';
 import { MANUAL } from './manual.js';
 import { decisionEventFields, decisionLine, decisionThreadNext, reusedTitleCard } from './decisions.js';
 import { staleThreadNoticeFields } from './thread-notices.js';
@@ -3835,6 +3836,7 @@ async function mainCli(): Promise<void> {
           trapPanes: createTrapPaneWatch(),
           trapStarts: createTrapDispatchScheduler(),
           culler: backgroundCuller,
+          choreWorktrees: createChoreWorktreeHooks(),
           prWatches: (now, log) => {
             syncPrWatches(now);
             observeWaitedPrs({ everySecs: pollSecs(), now });
