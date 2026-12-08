@@ -6,6 +6,7 @@ import { parse } from 'smol-toml';
 import { parseBackendLocation } from './backend.js';
 import type { Descriptor, DispatchLimits } from './types.js';
 import { lobstahHome } from './paths.js';
+import { parseDevicePool, type DevicePool } from './devices.js';
 import { validReviewTool } from './pr-review.js';
 import { parseReviews } from './reviews.js';
 import { validCacheGlob, validDirectoryName } from './cache-paths.js';
@@ -329,6 +330,7 @@ export interface Config {
   wharves?: Record<string, import('./backend-model.js').BackendLocation>;
   wharfRemoteAnswers?: Record<string, boolean>;
   pools: Record<string, PoolConfig>;
+  devices: DevicePool;
   hooks: HooksConfig;
   remindSecs?: number;
   readySettleSecs: number;
@@ -686,6 +688,7 @@ export function loadConfig(): Config {
     wharves,
     wharfRemoteAnswers,
     pools: parsePools(raw.pools, repos),
+    devices: parseDevicePool(raw.devices),
     traps: parseConfiguredTraps(raw.traps, grounds),
     hooks: parseHooks(raw.hooks),
     remindSecs: raw.remindSecs !== undefined ? Number(raw.remindSecs) : undefined,

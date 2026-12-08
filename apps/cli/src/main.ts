@@ -260,6 +260,7 @@ import { charter, HELM_REMINDER, HELM_STOP_REMINDER, helmChatRule } from './char
 import { buildBriefContext, titleReminder } from './brief.js';
 import { attentionKindLabel, answeredCardRows, buildTendReport, openCardRows, renderAnsweredCards, renderOpenCards, renderTend, poolRows, POOL_COLUMNS, walkingAttention } from './tend.js';
 import { runCullWithServers } from './cull.js';
+import { claimDevice, deviceViews, formatDeviceList, releaseDevice, releaseDevicesOnReport, releaseTrapDevices, runDeviceCull } from './devices.js';
 import { telemetryCommand } from './telemetry.js';
 import { worktreeView } from './worktree-view.js';
 import { livenessView } from './liveness-view.js';
@@ -404,7 +405,8 @@ work (humans and agents):
   prs [sync]                      list known PRs, or refresh due PR watches
   cull [--older-than <days>] [--idle-hours <hours>] [--apply]
                                   stop idle worktree servers and containers;
-                                  sweep aged catch, worktrees, and state.
+                                  sweep aged catch, worktrees, and state, and
+                                  simulators and AVDs outside [devices].
                                   Dry run by default (14 days).
   cancel <uuid>                   request cancellation
   watch [add <key> --check <cmd> [--for <uuid>] [--cursor <c>] [--every <s>]
@@ -565,6 +567,15 @@ heavy commands (one line per machine):
                                   The exit code is the command's. In a trap,
                                   --bg returns at once and posts the result to
                                   the inbox; headless, it runs in the foreground.
+
+devices (the machine's fixed simulator and emulator pool):
+  device [ls]                     each pooled device: group, description,
+                                  who holds it, booted, and whether it exists
+  device claim <name>             iOS: lease, erase and boot; prints the UDID.
+                                  Android: prints a -read-only emulator
+                                  command and its adb serial
+  device release [<name>]         shut down and drop the lease; reports and
+                                  stow release a trap's devices on their own
 
 soaking (interactive sessions volunteering as workers):
   soak [--session <id>] [--repo <key>] [--name <word-word>] [--link <url>] [--ticket <t>] [--one] [--harness claude|codex] [--wait [--timeout <s>]]
@@ -1159,6 +1170,42 @@ async function mainCli(): Promise<void> {
       });
       break;
     }
+    case 'device': {
+      const action = pos[0] ?? 'ls';
+      const pool = loadConfig().devices;
+      if (action === 'ls') {
+        console.log(formatDeviceList(deviceViews(pool)));
+        break;
+      }
+      const name = pos[1];
+      const caller = callerSession(opt('--session'));
+      const callerTrapId = trapIdAbove(process.cwd()) ?? (caller ? trapBySession(caller.id)?.trapId : undefined);
+      const callerTrap = callerTrapId ? readTrap(callerTrapId) : undefined;
+      if (action === 'claim') {
+        if (!name) throw new UsageError(`device claim requires a device name\n\n${usageFor('device')!}`);
+        const claim = claimDevice(pool, name, { trapId: callerTrap?.trapId, dispatchId: callerTrap?.claimed });
+        console.log(
+          toonKV(
+            claim.group === 'ios'
+              ? { device: claim.name, udid: claim.udid, state: 'erased and booted', release: 'your next done, failed, paused or needs-decision report releases it' }
+              : { device: claim.name, command: claim.command, serial: claim.serial, note: 'start the emulator with this command; -read-only lets other traps share the device' },
+          ),
+        );
+        break;
+      }
+      if (action === 'release') {
+        if (name) {
+          const lease = releaseDevice(pool, name);
+          console.log(toonKV({ device: name, released: lease ? 'shut down and lease dropped' : 'it was not leased' }));
+          break;
+        }
+        if (!callerTrap) throw new UsageError(`no trap here; name the device to release\n\n${usageFor('device')!}`);
+        const released = releaseTrapDevices(callerTrap.trapId);
+        console.log(toonKV({ trap: trapLabel(callerTrap), released: released.length ? released.join(', ') : 'none' }));
+        break;
+      }
+      throw new UsageError(`unknown device action "${action}"\n\n${usageFor('device')!}`);
+    }
     case 'heavy': {
       const { heavyCommand } = await import('./heavy.js');
       await heavyCommand(pos, { bg: has('--bg'), json: has('--json') });
@@ -1674,6 +1721,8 @@ async function mainCli(): Promise<void> {
       const titleTrap = titleClaim?.by.startsWith('wt:') ? readTrap(titleClaim.by.slice(3)) : undefined;
       const asksPermission = permCommand !== undefined || permPath !== undefined;
       const entry = appendStatus(id, lane, verb, runNote ? `${note ?? ''}${runNote}`.trim() : note, undefined, saysWaiting ? waiting : undefined, true, asksPermission);
+      const reportingTrap = readSessionClaim(id, lane)?.by;
+      const releasedDevices = releaseDevicesOnReport(entry.verb, reportingTrap?.startsWith('wt:') ? reportingTrap.slice('wt:'.length) : undefined);
       if (prDone) console.log(`note: a trap doesn't park on its own PR; recorded done --pr ${prDone.prs.join(' --pr ')}. The PR's watch starts the next round on review feedback, a failing check or a merge.`);
       if (verb === 'failed') recordPushFailure(id, lane, note);
       if (verb === 'done' && !configuredReport) {
@@ -1753,6 +1802,7 @@ async function mainCli(): Promise<void> {
           ...(prWatches.length ? { watch: prWatches.map((w) => w.key).join(', ') } : {}),
           ...(warnings.length ? { warning: warnings.join('; ') } : {}),
           ...(gatesNamed.length ? { humanGates: gatesNamed.join(', ') } : {}),
+          ...(releasedDevices.length ? { devicesReleased: releasedDevices.join(', ') } : {}),
           ...(filed ? { report: reportMarkdownPath(filed.key), reportKey: filed.key, reportTitle: filed.title } : {}),
         }),
       );
@@ -1982,6 +2032,7 @@ async function mainCli(): Promise<void> {
     }
     case 'cull': {
       console.log(await runCullWithServers(Number(opt('--older-than') ?? '14'), has('--apply'), { idleHours: Number(opt('--idle-hours') ?? '12') }));
+      console.log(runDeviceCull(loadConfig().devices, has('--apply')));
       break;
     }
     case 'man:manual': {
@@ -3668,6 +3719,7 @@ async function mainCli(): Promise<void> {
       const manned = readTrap(trapId);
       const listener = manned ? liveWatcher(manned.sessionId, 'trap', trapId) : undefined;
       const reg = stowTrap(trapId, own ? 'signed off' : 'stowed by the helm', sessionId);
+      releaseTrapDevices(trapId);
       if (reg?.window) await setTerminalTitle(reg.window, '');
       const harnessEnding: HarnessEnding | undefined =
         reg?.harness === 'codex' && reg.harnessProcess && !own && !sessionEnd ? await endHarnessProcess(reg.harnessProcess) : undefined;
