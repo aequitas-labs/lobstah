@@ -135,14 +135,17 @@ export function prReviewed(pr: Pick<PrRecord, 'reviewDecision' | 'review'>): boo
   return pr.reviewDecision === 'APPROVED' || pr.reviewDecision === 'CHANGES_REQUESTED' || pr.review?.lastReviewAt !== undefined || pr.review?.changesRequested === true;
 }
 
-export function rerequestReview(pr: { url: string; number?: number; repo?: string }, id = '<dispatch id>', reviewers: readonly string[] = []): string {
+export function rerequestReview(pr: { url: string; number?: number; repo?: string; baseRefName?: string }, id = '<dispatch id>', reviewers: readonly string[] = []): string {
   const n = pr.number !== undefined ? String(pr.number) : pr.url;
   const repo = pr.repo ? ` --repo ${pr.repo}` : '';
+  const base = `origin/${pr.baseRefName ?? "<the PR's base branch>"}`;
   const who = reviewers.length
     ? `its reviewers: \`gh pr edit ${n}${repo} --add-reviewer ${reviewers.join(',')}\``
     : `its current reviewers: list them with \`gh pr view ${n}${repo} --json reviews,reviewRequests\`, then \`gh pr edit ${n}${repo} --add-reviewer <login>,<login>\``;
   return (
-    `This PR had a review, and your push changes its head, which invalidates that review. After you push, re-request review from ${who}. ` +
+    `This PR had a review. Before you change anything, record the patch-id of the PR's own change: \`git diff $(git merge-base ${base} HEAD) HEAD | git patch-id --stable\`. ` +
+    `After you push, fetch ${base} and run the same command again. If the patch-id is the same, the review still holds: do not ask for it again. ` +
+    `If it differs, your push changed the PR's own change, which invalidates the review: re-request review from ${who}. ` +
     `Then report \`lobstah report ${id} done "<note>" --pr ${pr.url}\`: the PR's watch starts the next round when the review comes back.`
   );
 }

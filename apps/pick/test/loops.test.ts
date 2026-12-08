@@ -783,6 +783,30 @@ describe('merge loop', () => {
     expect(desc.brief).toContain('Never open a new PR.');
   });
 
+  it.each([
+    { rebasedChange: 'the same', approvalUnchanged: true, merged: [1], reviewRequests: [] },
+    { rebasedChange: 'a different', approvalUnchanged: false, merged: [], reviewRequests: [{ n: 1, reviewers: ['alice'] }] },
+  ])('a conflicting PR with a stale approval is rebased before review; $rebasedChange patch-id after the rebase', async ({ approvalUnchanged, merged, reviewRequests }) => {
+    const ms = new FakeMergeSource();
+    const listed = pr({ mergeableState: 'unknown', reviews: [{ id: 10, author: 'alice', state: 'APPROVED', sha: 'old' }] });
+    ms.candidates = [listed];
+    const fresh = ms.refresh.bind(ms);
+    ms.refresh = async (n: number) => n === 1 && listed.headSha === 'abc' ? { ...listed, mergeableState: 'dirty' } : fresh(n);
+    const st = new PickupState();
+    await mergeLoop(ms, policy, st);
+    const id = pendingIds('chore')[0]!;
+    expect(readMergeView()!.open[0]?.gate).toBe(`conflict-chore:${id}`);
+    expect(ms.reviewRequests).toEqual([]);
+    claimNext('chore');
+    appendStatus(id, 'chore', 'done', 'rebased');
+    listed.headSha = 'rebased-head';
+    listed.mergeableState = 'clean';
+    listed.reviews = [{ id: 10, author: 'alice', state: 'APPROVED', sha: 'old', unchanged: approvalUnchanged }];
+    await mergeLoop(ms, policy, st);
+    expect(ms.merged).toEqual(merged);
+    expect(ms.reviewRequests).toEqual(reviewRequests);
+  });
+
   it('a standalone PR (based on trunk) merges its base in; a stacked PR rebases onto its base', async () => {
     fs.writeFileSync(path.join(home, 'config.toml'), '[repos.demo]\npath = "/d"\ntrunk = "main"\n');
     const ms = new FakeMergeSource();
