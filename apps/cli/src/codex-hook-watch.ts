@@ -159,7 +159,7 @@ async function refreshServerTrust(trap: TrapRegistration): Promise<void> {
   trustForCodexServer(trap.worktree, trap.trapId, await listCodexHooks(trap.worktree));
 }
 
-async function restartOnNewPlugin(trap: TrapRegistration): Promise<void> {
+export async function restartOnNewPlugin(trap: TrapRegistration): Promise<void> {
   stowTrap(trap.trapId, "restarting on lobstah's updated Codex plugin");
   if (trap.harnessProcess && (await endHarnessProcess(trap.harnessProcess)) === 'survived') {
     throw new Error(`Codex process ${trap.harnessProcess.pid} is still running`);

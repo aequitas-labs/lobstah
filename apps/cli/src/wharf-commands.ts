@@ -34,7 +34,7 @@ export function commandScope(config: Config, grounds?: string, repo?: string): B
   return undefined;
 }
 type Options = { opt: (flag: string) => string | undefined; has: (flag: string) => boolean; values: (flag: string) => string[]; references?: DecisionReference[] };
-const GLOBAL = new Set(['goals', 'version', 'daemon', 'glass', 'pet', 'doctor', 'telemetry', 'init', 'repos', 'pick', 'man:manual', '__runner', '__pool-warm']);
+const GLOBAL = new Set(['goals', 'version', 'daemon', 'glass', 'pet', 'doctor', 'upgrade', 'telemetry', 'init', 'repos', 'pick', 'man:manual', '__runner', '__pool-warm']);
 const OVERVIEW = new Set(['ls', 'status', 'man:tend', 'man:report', 'prs', 'reports', 'stats', 'attention']);
 export async function wharfCommand(cmd: string | undefined, pos: string[], opts: Options, config: Config): Promise<boolean> {
   if (cmd === 'goals' && backendScopes(config).some((s) => readBrokerAgent(s.grounds))) throw new Error('a hosted trap cannot write helm goals');

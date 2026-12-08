@@ -207,6 +207,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   daemon: { subverbs: ['install', 'uninstall', 'restart', 'status'], flags: { '--interval': { value: '<ms>' }, '--force': {} }, flagSubverbs: { '--force': ['restart'] } },
   pick: { subverbs: ['once', 'install', 'uninstall', 'restart'], flags: {} },
   doctor: { flags: {} },
+  upgrade: { flags: { '--dry-run': {}, '--force': {} }, maxPositionals: 0 },
   telemetry: { subverbs: ['status', 'enable', 'disable', 'show'], flags: { '--json': {} }, flagSubverbs: { '--json': ['status'] }, maxPositionals: 1 },
   glass: {
     subverbs: ['stop', 'status', 'install', 'uninstall', 'restart', 'show', 'deliver'],
@@ -461,6 +462,11 @@ including warnings for issue and PR-feedback pickup, before loading its user ser
   doctor: `Check binaries, config, repos, harnesses, the daemon heartbeat, and the
 desktop pet (installed, running, whether its last read worked); exit 1 on
 failures.`,
+  upgrade: `Install the latest CLI with the package manager that installed it, update
+lobstah's Claude Code and Codex plugins, trust its Codex hooks again and
+restart idle Codex traps when [codex] trustHooksOnUpgrade is on (asks once in
+a terminal while unset), then restart the daemon. --dry-run prints the plan
+and changes nothing. --force restarts the daemon during headless dispatches.`,
   pet: `The desktop pet (macOS): attention questions crawl across the screen as
 the lobster, each with its question in a speech bubble; clicking one opens
 the helm. install builds it from its sources (swift build), stamps it with
