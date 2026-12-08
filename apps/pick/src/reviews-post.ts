@@ -554,7 +554,6 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   if (!['COMMENT', 'REQUEST_CHANGES', 'APPROVE'].includes(event)) return { posted: false, why: 'invalid review event' };
   const expected = draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT';
   if ((opts.by === 'glass' || opts.by === 'slack') && event !== expected) return { posted: false, why: 'the action does not match the draft verdict' };
-  if (opts.by === 'auto' && !['APPROVE', 'REQUEST_CHANGES'].includes(event)) return { posted: false, why: 'automatic posting is only available for approve and request-changes verdicts' };
   if (opts.by === 'auto' && event !== expected) return { posted: false, why: 'automatic posting must follow the draft verdict' };
   if (event === 'APPROVE' && (!['glass', 'slack', 'auto'].includes(opts.by) || draft.verdict !== 'approve' || draft.blocking.length)) return { posted: false, why: 'approval requires an approve verdict with no blocking findings' };
   if (event === 'REQUEST_CHANGES' && !draft.blocking.length) return { posted: false, why: 'request changes requires blocking findings' };

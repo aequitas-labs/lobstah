@@ -458,7 +458,7 @@ export interface GlassSnapshot {
   reviews?: GlassReview[];
   sessionGrants?: import('./grants.js').Grant[];
   standingGrants?: import('./grants.js').Grant[];
-  reviewSetup?: { enabled: boolean; mode: import('./reviews.js').ReviewMode; publish?: boolean; autoPostApprove?: import('./reviews.js').ReviewAutoPost; autoPostRequestChanges?: import('./reviews.js').ReviewAutoPost; perRepo?: Record<string, { mode: import('./reviews.js').ReviewMode; publish: boolean; autoPostApprove: import('./reviews.js').ReviewAutoPost; autoPostRequestChanges: import('./reviews.js').ReviewAutoPost; overridden: boolean }>; identity?: string; running: boolean };
+  reviewSetup?: { enabled: boolean; mode: import('./reviews.js').ReviewMode; publish?: boolean; autoPostApprove?: import('./reviews.js').ReviewAutoPost; autoPostRequestChanges?: import('./reviews.js').ReviewAutoPost; autoPostComment?: import('./reviews.js').ReviewAutoPost; perRepo?: Record<string, { mode: import('./reviews.js').ReviewMode; publish: boolean; autoPostApprove: import('./reviews.js').ReviewAutoPost; autoPostRequestChanges: import('./reviews.js').ReviewAutoPost; autoPostComment: import('./reviews.js').ReviewAutoPost; overridden: boolean }>; identity?: string; running: boolean };
   todos?: TodoView[];
   todoNote?: string;
   attentionKinds: string[];
