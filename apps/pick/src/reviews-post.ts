@@ -499,6 +499,41 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
   }
 }
 
+export function unchangedNoticeBody(round: ReviewRound, sinceHeadSha: string): string {
+  return `No changes since my review on ${sinceHeadSha.slice(0, 7)}; my earlier comments still stand.\n\n${reviewMarker(round.id)}`;
+}
+
+export async function postUnchangedNotice(key: string, opts: Opts = {}): Promise<PostResult> {
+  const c = context(key, opts);
+  if (typeof c === 'string') return { posted: false, why: c };
+  const { r, token, f, at, base } = c;
+  if (r.state !== 'returned' || r.unchanged?.notice !== 'pending') return { posted: false, why: `${key}: no notice is waiting to be posted` };
+  const sinceHeadSha: string = r.unchanged.sinceHeadSha;
+  const lock = claimOnceOnlyReceipt(key, r.id, 'unchanged.json', 'auto', at);
+  if (!lock) return { posted: false, why: `${key}: the notice is already being posted` };
+  const finish = (reviewId: string): PostResult => {
+    fs.writeFileSync(lock, JSON.stringify({ reviewId, by: 'auto', at }));
+    saveRound(key, r.id, (round) => {
+      Object.assign(round, { postedAt: at, postedReviewId: reviewId, postedEvent: 'COMMENT', by: 'auto' });
+      round.unchanged = { sinceHeadSha, notice: 'posted' };
+      delete round.lastFailure;
+    }, at);
+    return { posted: true, reviewId, by: 'auto' };
+  };
+  try {
+    const marker = reviewMarker(r.id);
+    const sent = (await listReviews(f, token, base)).find(review => review.state !== 'PENDING' && review.body?.includes(marker));
+    if (sent) return finish(String(sent.id));
+    const posted = await github<{ id: number }>(f, token(), 'POST', base, { commit_id: r.headSha, event: 'COMMENT', body: unchangedNoticeBody(r, sinceHeadSha) });
+    return finish(String(posted.id));
+  } catch (error) {
+    fs.rmSync(lock, { force: true });
+    const failure = callFailure(error, 'post', at);
+    if (failure) saveRound(key, r.id, (x) => { x.lastFailure = failure; }, at);
+    return { posted: false, why: error instanceof Error ? error.message : String(error), ...(failure ? { failure } : {}) };
+  }
+}
+
 export async function postReview(key: string, opts: Opts & { by: PostBy; stale?: boolean; event?: ReviewEvent; approveAnyway?: boolean }): Promise<PostResult> {
   if (opts.approveAnyway) return approveWithoutDraft(key, opts);
   const c = context(key, opts);

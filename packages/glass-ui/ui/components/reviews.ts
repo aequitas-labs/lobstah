@@ -394,6 +394,7 @@ export function reviewStatus(
   if (r.state === 'drafted') return { word: 'Ready to post', tone: 'ok' };
   if (r.state === 'posted')
     return { word: (r.verdict && POSTED[r.verdict]) || 'posted', tone: r.verdict === 'request_changes' ? 'warn' : 'ok' };
+  if (r.state === 'returned') return { word: 'no new changes', tone: 'ok' };
   if (r.state === 'failed') return { word: 'failed', tone: 'bad' };
   if (['dismissed', 'withdrawn', 'merged', 'closed'].includes(r.state)) return { word: r.state, tone: 'dim' };
   return { word: reviewState(r), tone: 'warn' };
@@ -402,7 +403,7 @@ export function reviewStatus(
 function reviewTone(r: GlassReview): CardTone {
   if (reviewUpdating(r)) return 'dim';
   if (r.reReview || reviewDeliveryFailure(r)) return 'bad';
-  if (r.state === 'posted') return 'ok';
+  if (r.state === 'posted' || r.state === 'returned') return 'ok';
   if (['dismissed', 'withdrawn', 'merged', 'closed'].includes(r.state)) return 'dim';
   if (unansweredReviewDecisions(r).length || r.needsYou || r.stands || r.state === 'failed') return 'bad';
   return 'warn';
@@ -588,7 +589,7 @@ export function reviewSections(reviews: readonly GlassReview[]): ReviewSection[]
   const urgency = (review: GlassReview): number => {
     if (review.requestRemoved) return 2;
     if (['MERGED', 'CLOSED'].includes(review.prState ?? '') || ['merged', 'closed'].includes(review.state)) return 2;
-    return review.state === 'posted' && !review.reReview ? 1 : 0;
+    return ['posted', 'returned'].includes(review.state) && !review.reReview ? 1 : 0;
   };
   const recent = (review: GlassReview): string => review.updatedAt ?? review.postedAt ?? review.requestedAt;
   const groups = reviewGroups(reviews).flatMap((group) => (group.stack ? [group] : group.reviews.map((review) => ({ reviews: [review] }))));

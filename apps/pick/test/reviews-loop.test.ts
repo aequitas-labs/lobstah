@@ -100,6 +100,61 @@ describe('the reviews loop', () => {
     expect(latestRound(readReview(key)!)).toMatchObject({ state: 'posted', postedReviewId: '78' });
     expect(readReview(key)!.rounds[0]!.state).toBe('dismissed');
   });
+  it.each(['same', 'changed'] as const)('a bot re-request after a posted review at a new head with the %s diff', async (diff) => {
+    const posts: Array<{ url: string; body: { commit_id: string; event: string; body: string } }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (url.includes('/compare/')) return new Response(`diff --git a/code.ts b/code.ts\n--- a/code.ts\n+++ b/code.ts\n@@ -1 +1 @@\n-old\n+${diff === 'same' ? 'new' : url.split('...').at(-1)}\n`);
+      if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(init.body!) }); return new Response(JSON.stringify({ id: 31 })); }
+      return new Response('[]');
+    }));
+    config();
+    const posted = Date.parse('2026-10-15T10:00:00Z');
+    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1 }], []), now: posted - 60_000 });
+    const key = 'review:acme/web#1';
+    const item = readReview(key)!;
+    Object.assign(latestRound(item)!, { state: 'posted', verdict: 'request_changes', postedAt: new Date(posted).toISOString() });
+    writeReview(item);
+    config('[repos.web.reviews]', 'mode = "auto-draft"', 'requestedAfter = "1970-01-01T00:00:00Z"');
+    const restacked: Pr = { number: 1, head: 'bbbbbbb2', automatic: true, requester: 'github-actions',
+      reviews: [{ id: 9, state: 'CHANGES_REQUESTED', head: 'aaaaaaa1', at: '2026-10-15T10:00:00Z' }],
+      requests: [{ id: 'RRE_1', at: '2026-10-15T09:00:00Z', to: ME }, { id: 'again', at: '2026-10-15T11:00:00Z', to: ME }] };
+    const now = Date.parse('2026-10-15T11:05:00Z');
+    await reviewsLoop(ME, tok, () => {}, { run: gh([restacked], []), now });
+    await reviewsLoop(ME, tok, () => {}, { run: gh([restacked], []), now: now + 31_000 });
+    const rounds = readReview(key)!.rounds;
+    if (diff === 'changed') {
+      expect(rounds.map((round) => [round.state, round.headSha])).toEqual([['posted', 'aaaaaaa1'], ['drafting', 'bbbbbbb2']]);
+      expect(pendingIds('chore')).toEqual([latestRound(readReview(key)!)!.dispatch]);
+      expect(posts).toEqual([]);
+      return;
+    }
+    expect(rounds.map((round) => [round.state, round.headSha])).toEqual([['posted', 'aaaaaaa1'], ['returned', 'bbbbbbb2']]);
+    expect(rounds[1]).toMatchObject({ unchanged: { sinceHeadSha: 'aaaaaaa1', notice: 'posted' }, postedReviewId: '31', postedEvent: 'COMMENT' });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.url).toBe('https://api.github.com/repos/acme/web/pulls/1/reviews');
+    expect(posts[0]!.body).toMatchObject({ commit_id: 'bbbbbbb2', event: 'COMMENT' });
+    expect(posts[0]!.body.body).toMatch(/^No changes since my review on aaaaaaa; my earlier comments still stand\.\n\n<!-- lobstah:review /);
+    expect(pendingIds('chore')).toEqual([]);
+  });
+
+  it('only marks a same-diff re-request returned in on-demand mode, posting nothing', async () => {
+    const posts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string }) => {
+      if (url.includes('/compare/')) return new Response('diff --git a/code.ts b/code.ts\n--- a/code.ts\n+++ b/code.ts\n@@ -1 +1 @@\n-old\n+new\n');
+      if (init?.method === 'POST') posts.push(url);
+      return new Response('[]');
+    }));
+    config('[repos.web.reviews]', 'mode = "on-demand"');
+    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1 }], []), now: Date.parse('2026-10-15T09:30:00Z') });
+    const key = 'review:acme/web#1';
+    const item = readReview(key)!;
+    Object.assign(latestRound(item)!, { state: 'posted', postedAt: '2026-10-15T10:00:00Z' });
+    writeReview(item);
+    const restacked: Pr = { number: 1, head: 'bbbbbbb2', requests: [{ id: 'again', at: '2026-10-15T11:00:00Z', to: ME }] };
+    await reviewsLoop(ME, tok, () => {}, { run: gh([restacked], []), now: Date.parse('2026-10-15T11:05:00Z') });
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'returned', unchanged: { notice: 'off' } });
+    expect(posts).toEqual([]);
+  });
   it.each([
     { requester: 'codeclaw', automatic: true },
     { requester: 'maya', automatic: false },

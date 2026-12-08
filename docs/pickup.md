@@ -275,7 +275,14 @@ one per distinct PR diff while your review request stands on GitHub. A
 re-request at the same head keeps the existing round and its draft. A new
 push that changes the PR diff opens a fresh round even without another
 request event, including after Skip or a posted review. Merging the base or
-rebasing with the same diff keeps the existing round. A changed diff
+rebasing with the same diff keeps the existing round. When your review was
+posted and the request comes back after it at a new head, a changed diff
+opens a fresh round that drafts. The same diff instead opens a `returned`
+round, which drafts nothing: in `auto-draft` and `auto-review` modes, pick
+posts a comment-only review on the new head, "No changes since my review on
+<short sha>; my earlier comments still stand." In other modes it only marks
+the round. The glass shows a returned round as handled, not unread. A
+base-only re-approval still answers an approved PR first. A changed diff
 supersedes an open earlier round as `withdrawn`.
 The new round follows the repo's review mode and daily automatic limit.
 Diff comparisons run once per observed head and use the shared GitHub
@@ -314,7 +321,8 @@ the jobs lobstah starts on its own: a round you ask for (Draft on the
 glass's Reviews tab, or a redraft) always starts, and counts toward the
 day's total. `lobstah reviews redraft <key>` replaces a ready draft or retries a stale or
 failed round at the current head, on the next pick cycle, in any mode.
-After dismissing a review, `lobstah reviews redraft <key> --new` opens a fresh round.
+After dismissing a review, after a returned round, or once the head moved past a posted review,
+`lobstah reviews redraft <key> --new` opens a fresh round.
 
 **Staging and posting.** With `mode = "auto-draft"` or `publish = false` for an on-demand job, a
 fresh draft is staged on the PR as the identity's **pending review**:
@@ -395,7 +403,7 @@ pending draft with its own token and marks the request done or refused. The
 wharf never calls GitHub.
 
 Round states: `requested`, `drafting`, `drafted`, `stale`, `failed`,
-`posted`, `dismissed`, `withdrawn`. The Reviews tab is the inbox; it shows a count, and no review cards appear on deck or tend. Requests are silent. Only a completed draft (“Draft ready: #7 · request changes · 2 blocking”), an approve verdict needing the person, or an automatically published review notifies through `[hooks.notify]` and the pet. Notifications deep-link to the Reviews row; wharf notification delivery comes later. Generic review-job done notifications are suppressed to avoid duplicates. `lobstah reviews` lists open items; `--all` adds the rest.
+`posted`, `returned`, `dismissed`, `withdrawn`. The Reviews tab is the inbox; it shows a count, and no review cards appear on deck or tend. Requests are silent. Only a completed draft (“Draft ready: #7 · request changes · 2 blocking”), an approve verdict needing the person, or an automatically published review notifies through `[hooks.notify]` and the pet. Notifications deep-link to the Reviews row; wharf notification delivery comes later. Generic review-job done notifications are suppressed to avoid duplicates. `lobstah reviews` lists open items; `--all` adds the rest.
 
 ## Merge loop
 

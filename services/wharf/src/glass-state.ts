@@ -64,7 +64,7 @@ export class GlassState {
     const m = object(value), pr = text(m.pr, 300);
     requireThat(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(pr), 400, 'review needs its pull request URL');
     const state = text(m.state, 20);
-    requireThat(['requested', 'drafting', 'drafted', 'stale', 'failed', 'posted', 'dismissed', 'withdrawn'].includes(state), 400, 'invalid review state');
+    requireThat(['requested', 'drafting', 'drafted', 'stale', 'failed', 'posted', 'returned', 'dismissed', 'withdrawn'].includes(state), 400, 'invalid review state');
     return { pr, round: identifier(m.round), state,
       ...(m.requestedBy !== undefined ? { requestedBy: text(m.requestedBy, 100) } : {}),
       ...(m.headSha !== undefined ? { headSha: text(m.headSha, 64) } : {}),

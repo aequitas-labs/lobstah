@@ -181,7 +181,7 @@ export function reviewSettings(cfg: ReviewsConfig, repoKey?: string, onDemand = 
   return { ...base, ...o, autoReapproveBaseOnly: o.autoReapproveBaseOnly ?? (['homebase', 'lobstah'].includes(repoKey ?? '') || base.autoReapproveBaseOnly), mode, publish, work, post: publish ? 'auto' : 'draft', limits: { ...base.limits, ...o.limits } };
 }
 
-export const REVIEW_ROUND_STATES = ['requested', 'drafting', 'drafted', 'stale', 'failed', 'posted', 'dismissed', 'withdrawn', 'merged', 'closed'] as const;
+export const REVIEW_ROUND_STATES = ['requested', 'drafting', 'drafted', 'stale', 'failed', 'posted', 'returned', 'dismissed', 'withdrawn', 'merged', 'closed'] as const;
 export type ReviewRoundState = (typeof REVIEW_ROUND_STATES)[number];
 
 export const REVIEW_VERDICTS = ['approve', 'comment', 'request_changes'] as const;
@@ -222,6 +222,8 @@ export interface ReviewCallFailure {
   cause: string;
 }
 
+export type UnchangedNotice = 'pending' | 'posted' | 'off';
+
 export interface ReviewRound {
   id: string;
   requestEventId?: string;
@@ -246,6 +248,7 @@ export interface ReviewRound {
   decisions?: ReviewDecision[];
   decisionAnswers?: ReviewDecisionAnswers;
   reReview?: { headSha: string; at: string };
+  unchanged?: { sinceHeadSha: string; notice: UnchangedNotice };
   autoReapprovals?: Array<{ headSha: string; approvedHeadSha: string; reviewId: string; at: string }>;
   needsYou?: boolean;
   seenAt?: string;
@@ -351,7 +354,7 @@ export function writeReview(item: ReviewItem): ReviewItem {
 function clearFinishedReviewNotifications(item: ReviewItem): boolean {
   let changed = false;
   for (const round of item.rounds) {
-    if ((round.state === 'drafted' || (round.reReview && round === latestRound(item) && !['merged', 'closed', 'withdrawn', 'dismissed'].includes(round.state))) && !['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
+    if ((round.state === 'drafted' || (round.reReview && round === latestRound(item) && !['merged', 'closed', 'withdrawn', 'dismissed', 'returned'].includes(round.state))) && !['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
     if (round.notification || round.needsYou !== undefined) changed = true;
     delete round.notification;
     delete round.needsYou;
@@ -406,6 +409,7 @@ export interface ReviewRequestSeen {
   round: Pick<ReviewRound, 'id' | 'requestedAt' | 'requestedBy' | 'requestedByName' | 'requestedByAvatarUrl' | 'requestedAutomatically' | 'humanRequester'>;
   skip?: string;
   previousDiff?: { headSha: string; diffId: string };
+  reapprovableBaseUpdate?: boolean;
 }
 
 export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()): { item: ReviewItem; opened: boolean } {
@@ -425,7 +429,10 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
   const authorAskedAgain = latest && !known && completedAt && Date.parse(seen.round.requestedAt) > Date.parse(completedAt) &&
     !seen.round.requestedAutomatically && !isReviewBot(seen.round.requestedBy) &&
     seen.round.requestedBy?.toLowerCase() === seen.pr.author.toLowerCase();
-  if (!authorAskedAgain && (latest?.headSha === seen.pr.headSha || (latest && sameChanges))) {
+  const requestedAgainAtNewHead: boolean = latest?.state === 'posted' && latest.postedAt !== undefined && latest.headSha !== seen.pr.headSha &&
+    Date.parse(seen.round.requestedAt) > Date.parse(latest.postedAt) && !seen.reapprovableBaseUpdate;
+  const askedAgain: boolean = !!authorAskedAgain || requestedAgainAtNewHead;
+  if (!askedAgain && (latest?.headSha === seen.pr.headSha || (latest && sameChanges))) {
     const human = [seen.round, latest].find((request) => request.humanRequester ||
       (request.requestedBy && !request.requestedAutomatically && !isReviewBot(request.requestedBy)));
     const humanRequester = human?.humanRequester ?? (human?.requestedBy
@@ -436,10 +443,10 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     const changed = JSON.stringify(prior) !== JSON.stringify({ ...item, updatedAt: prior!.updatedAt });
     return { item: changed ? writeReview({ ...item, updatedAt: at }) : prior!, opened: false };
   }
-  if (!authorAskedAgain && latest && (!latest.diffId || !seen.pr.diffId)) {
+  if (!askedAgain && latest && (!latest.diffId || !seen.pr.diffId)) {
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
   }
-  if (!authorAskedAgain && latest?.state === 'requested' && !latest.dispatch && latest.changesObservedAt) {
+  if (!askedAgain && latest?.state === 'requested' && !latest.dispatch && latest.changesObservedAt) {
     const reviewed = [...item.rounds.slice(0, -1)].reverse().find(candidate => candidate.draftedAt || candidate.postedAt);
     if (reviewed?.state === 'posted' && reviewed.diffId && reviewed.diffId === seen.pr.diffId) {
       item.rounds.pop();
@@ -449,7 +456,27 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
       headSha: seen.pr.headSha, baseSha: seen.pr.baseSha, diffId: seen.pr.diffId, changesObservedAt: at });
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
   }
-  const refreshPending = !authorAskedAgain && latest && latest.headSha !== seen.pr.headSha &&
+  const restackAfterReview: boolean = requestedAgainAtNewHead && !seen.skip;
+  if (latest && restackAfterReview && (!latest.diffId || !seen.pr.diffId)) {
+    return { item: writeReview({ ...item, updatedAt: at }), opened: false };
+  }
+  if (latest && restackAfterReview && sameChanges) {
+    const posts: boolean = reviewSettings(loadConfig().reviews, seen.pr.repoKey).mode.startsWith('auto-');
+    item.rounds.push({
+      ...seen.round,
+      id: known ? `${seen.round.id}-${seen.pr.headSha}-${item.rounds.length + 1}` : seen.round.id,
+      requestEventId: seen.round.id,
+      headSha: seen.pr.headSha,
+      ...(seen.pr.baseSha ? { baseSha: seen.pr.baseSha } : {}),
+      diffId: latest.diffId,
+      state: 'returned',
+      unchanged: { sinceHeadSha: latest.headSha, notice: posts ? 'pending' : 'off' },
+      acknowledgedAt: at,
+    });
+    delete item.unseenAt;
+    return { item: writeReview({ ...item, updatedAt: at }), opened: true };
+  }
+  const refreshPending = !askedAgain && latest && latest.headSha !== seen.pr.headSha &&
     ['drafting', 'drafted', 'stale', 'failed', 'requested'].includes(latest.state) &&
     (latest.staged || latest.draftedAt || latest.refresh || ['drafting', 'drafted', 'stale'].includes(latest.state));
   for (const r of item.rounds) {
@@ -718,12 +745,15 @@ export function redraftReview(key: string, now = Date.now(), reviewerNotes?: str
   return writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 }
 
+export const NEW_ROUND_REFUSAL = 'Only a skipped or dismissed review, or a posted review on a PR that changed since, can start a new round.';
+
 export function newReviewRound(key: string, now = Date.now()): ReviewItem | string {
   const item = readReview(key);
   const previous = item && latestRound(item);
   if (!item || !previous) return 'This review is no longer available.';
   if (item.pr.state === 'MERGED' || item.pr.state === 'CLOSED') return 'This PR is closed. Reopen it before requesting a new review.';
-  if (previous.state !== 'dismissed') return 'Only a skipped or dismissed review can start a new round.';
+  const postedBeforeHeadMoved: boolean = previous.state === 'posted' && previous.headSha !== item.pr.headSha;
+  if (!['dismissed', 'returned'].includes(previous.state) && !postedBeforeHeadMoved) return NEW_ROUND_REFUSAL;
   const at = new Date(now).toISOString();
   item.rounds.push({
     id: `local-${randomUUID()}`, requestEventId: previous.requestEventId ?? previous.id, localRequest: true,

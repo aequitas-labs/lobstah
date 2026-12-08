@@ -110,6 +110,23 @@ describe('base-only re-approval', () => {
     expect(latestRound(readReview(KEY)!).notification?.text).toContain('Re-review needed');
     expect(posts(original)).toHaveLength(0);
   });
+  it('re-approves a base-only update requested again after an approval, without returning or drafting a round', async () => {
+    const h = history();
+    const config = path.join(home, 'config.toml');
+    fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('path = "/w"', `path = ${JSON.stringify(repo.split(path.sep).join('/'))}`).replace('mode = "on-demand"', 'mode = "auto-draft"'));
+    item(h.approved, h.approved, h.base);
+    const review = { databaseId: 10, state: 'APPROVED', submittedAt: AT, commit: { oid: h.approved } };
+    const pr = { state: 'OPEN', number: 1, url: 'https://github.com/acme/web/pull/1', headRefOid: h.merged, baseRefOid: h.nextBase, isDraft: false,
+      repository: { nameWithOwner: 'acme/web' }, author: { login: 'dana' }, reviews: { nodes: [review] },
+      timelineItems: { nodes: [{ id: 'RRE_2', createdAt: '2026-11-17T20:30:00Z', actor: { login: 'bot', __typename: 'Bot' }, requestedReviewer: { __typename: 'User', login: 'chris' } }] } };
+    const original = remote(h.approved, h.merged, h.nextBase);
+    const f: FetchLike = (url, init) => url.includes('/compare/') ? Promise.resolve(new Response(git('diff', '--binary', url.split('/compare/')[1]!))) : original(url, init);
+    await reviewsLoop('chris', () => 'token', () => {}, { now: NOW, fetch: f,
+      run: ({ query }) => ({ status: 0, stdout: JSON.stringify({ data: query.includes('search(') ? { search: { issueCount: 1, nodes: [pr] } } : { pr0: { pullRequest: pr } } }) }) });
+    expect(readReview(KEY)!.rounds).toHaveLength(1);
+    expect(latestRound(readReview(KEY)!)).toMatchObject({ state: 'posted', by: 'auto re-approval', postedReviewId: '20' });
+    expect(posts(original).map(([, init]) => JSON.parse(init.body!).event)).toEqual(['APPROVE']);
+  });
   it('accepts a rebase onto the newer base', async () => {
     const h = history(); git('checkout', '-b', 'rebased', h.approved); git('rebase', '--onto', h.nextBase, h.parent);
     const f = await attempt(h.approved, git('rev-parse', 'HEAD'), h.nextBase);

@@ -1,7 +1,7 @@
 import type { GlassReview } from '@lobstah/core';
 import { unansweredReviewDecisions } from '@lobstah/core/dist/review-decisions.js';
 
-const FINISHED_ROUND_STATES: readonly string[] = ['posted', 'dismissed', 'withdrawn', 'merged', 'closed'];
+const FINISHED_ROUND_STATES: readonly string[] = ['posted', 'returned', 'dismissed', 'withdrawn', 'merged', 'closed'];
 const OPEN_ROUND_STATES: readonly string[] = ['requested', 'drafting', 'drafted', 'stale', 'failed'];
 const CLOSED_PR_STATES: readonly string[] = ['CLOSED', 'MERGED'];
 const MAX_SHORT_REASON_CHARS = 80;
