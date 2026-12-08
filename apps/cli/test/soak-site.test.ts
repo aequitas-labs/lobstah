@@ -48,6 +48,13 @@ describe('inspectSoakSite', () => {
     expect(site?.worktree).toBe(process.platform === 'win32' ? real.toLowerCase() : real);
   });
 
+  it.each(['primary', 'linked'])('resolves absolute paths from a nested directory in the %s checkout', (checkout) => {
+    const checkoutRoot = checkout === 'primary' ? primary : linked;
+    const nested = path.join(checkoutRoot, 'nested');
+    fs.mkdirSync(nested);
+    expect(inspectSoakSite(nested, repos())).toEqual(inspectSoakSite(checkoutRoot, repos()));
+  });
+
   it('an unconfigured repo yields no key; a non-repo yields nothing', () => {
     expect(inspectSoakSite(linked, {})?.repoKey).toBeUndefined();
     expect(inspectSoakSite(root, {})).toBeUndefined();
