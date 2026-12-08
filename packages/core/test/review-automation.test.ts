@@ -49,3 +49,14 @@ it('auto-posts only a captured verdict setting and respects the current mode', (
   expect(reviewCanPublish(parseReviews({ enabled: false, mode: 'auto-draft', autoPostApprove: 'auto-post' }), 'web', round)).toBe(false);
   expect(reviewCanPublish(parseReviews({ enabled: true, mode: 'auto-draft', autoPostApprove: 'auto-post', autoPostRequestChanges: 'auto-post' }), 'web', { ...round, autoPostApprove: 'ask' })).toBe(false);
 });
+
+it('auto-posts a comment draft only when autoPostComment is auto-post', () => {
+  const commentRound = { verdict: 'comment', autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'auto-post' } as Parameters<typeof reviewCanPublish>[2];
+  expect(reviewCanPublish(parseReviews({ enabled: true, mode: 'auto-draft', autoPostComment: 'auto-post' }), 'web', commentRound)).toBe(true);
+  expect(reviewCanPublish(parseReviews({ enabled: true, mode: 'auto-draft', autoPostApprove: 'auto-post', autoPostRequestChanges: 'auto-post' }), 'web', commentRound)).toBe(false);
+  expect(reviewCanPublish(parseReviews({ enabled: true, mode: 'auto-draft' }, { web: { reviews: { autoPostComment: 'auto-post' } } }), 'web', commentRound)).toBe(true);
+  expect(reviewCanPublish(parseReviews({ enabled: true, mode: 'auto-draft', autoPostComment: 'auto-post' }), 'web', { ...commentRound, autoPostComment: 'ask' })).toBe(false);
+  expect(reviewCanPublish(parseReviews({ enabled: true, mode: 'notify', autoPostComment: 'auto-post' }), 'web', commentRound)).toBe(false);
+  expect(reviewCanPublish(parseReviews({ enabled: true, mode: 'auto-draft', autoPostComment: 'auto-post' }), 'web', { ...commentRound, verdict: 'approve' })).toBe(false);
+  expect(() => parseReviews({ autoPostComment: 'always' })).toThrow('autoPostComment');
+});
