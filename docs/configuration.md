@@ -552,9 +552,10 @@ key reused as the routing key. Opt-in is per repo, never implied. With no repo o
 | `startLabel` | `lobstah` | Label + assignee + open = pickup. |
 | `claimedLabel` | `lobstah:claimed` | Applied on claim. |
 | `issues`, `feedback` | explicit opt-ins | Enable issue or PR-feedback pickup independently. Setting either makes unspecified loops off. Legacy configs with neither retain both loops on, with a doctor/pre-install warning. `prFeedback` remains an alias for `feedback`. |
+| `feedbackBots` | `[]` | Bot logins whose PR comments and reviews count as feedback. Comments and reviews from other bot accounts never start a feedback round. |
 
 `[pickup.github.overrides.<key>]` — multi-repo per-repo overrides:
-`startLabel`, `claimedLabel`, `issues`, `feedback`, and a nested `merge` table layered over
+`startLabel`, `claimedLabel`, `issues`, `feedback`, `feedbackBots`, and a nested `merge` table layered over
 `[pickup.github.merge]`.
 
 ### `[pickup.github.merge]` — off by default

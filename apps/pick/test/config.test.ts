@@ -171,6 +171,7 @@ approvers = ["alice"]
 
 [pickup.github.overrides.gadgets]
 startLabel = "bot-work"
+feedbackBots = ["review-bot[bot]"]
 
 [pickup.github.overrides.gadgets.merge]
 enabled = false
@@ -180,9 +181,11 @@ enabled = false
     const gadgets = cfg.github.find((g) => g.key === 'gadgets')!;
     expect(widgets.merge.enabled).toBe(true);
     expect(widgets.startLabel).toBe('lobstah');
+    expect(widgets.feedbackBots).toEqual([]);
     expect(gadgets.merge.enabled).toBe(false);
     expect(gadgets.merge.approvers).toEqual(['alice']);
     expect(gadgets.startLabel).toBe('bot-work');
+    expect(gadgets.feedbackBots).toEqual(['review-bot[bot]']);
   });
 
   it('explicit repo/key stays single-repo mode and ignores repo opt-ins', () => {

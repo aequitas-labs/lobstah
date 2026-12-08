@@ -124,11 +124,17 @@ export function loadPickupConfig(githubToken?: () => string): PickupConfig {
       if (typeof value !== 'boolean') throw new Error(`${label} must be a boolean`);
       return value;
     };
+    const logins = (value: unknown, label: string, fallback: string[] = []): string[] => {
+      if (value === undefined) return fallback;
+      if (!Array.isArray(value) || !value.every((login) => typeof login === 'string')) throw new Error(`${label} must be an array of GitHub logins`);
+      return value;
+    };
     const shared = {
       identity,
       token,
       issues: enabled(gh.issues, 'pickup.github.issues'),
       prFeedback: enabled(gh.feedback ?? gh.prFeedback, 'pickup.github.feedback'),
+      feedbackBots: logins(gh.feedbackBots, 'pickup.github.feedbackBots'),
       startLabel: String(gh.startLabel ?? 'lobstah'),
       claimedLabel: String(gh.claimedLabel ?? 'lobstah:claimed'),
     };
@@ -153,6 +159,7 @@ export function loadPickupConfig(githubToken?: () => string): PickupConfig {
           key,
           issues: enabled(o.issues, `pickup.github.overrides.${key}.issues`, shared.issues),
           prFeedback: enabled(o.feedback ?? o.prFeedback, `pickup.github.overrides.${key}.feedback`, shared.prFeedback),
+          feedbackBots: logins(o.feedbackBots, `pickup.github.overrides.${key}.feedbackBots`, shared.feedbackBots),
           startLabel: o.startLabel ? String(o.startLabel) : shared.startLabel,
           claimedLabel: o.claimedLabel ? String(o.claimedLabel) : shared.claimedLabel,
           merge: { ...mergeBase, ...((o.merge as Partial<MergePolicy>) ?? {}) },

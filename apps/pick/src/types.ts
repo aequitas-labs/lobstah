@@ -104,8 +104,17 @@ export function marker(uuid: string): string {
   return `[lobstah:${uuid}]`;
 }
 
+const REVIEW_TOOL_MARKER = /<!-- lobstah:review [^>]+ -->/;
+const HIDDEN_MARKERS = new RegExp(HIDDEN_MARKER.source, 'g');
+
+export function reviewToolWrote(body: string | null | undefined): boolean {
+  return !!body && REVIEW_TOOL_MARKER.test(body);
+}
+
 export function lobstahWrote(body: string | null | undefined): boolean {
-  return !!body && (MARKER.test(body) || HIDDEN_MARKER.test(body));
+  if (!body) return false;
+  const workerMarkers: string[] = [...body.matchAll(HIDDEN_MARKERS)].map(([found]) => found).filter((found) => !reviewToolWrote(found));
+  return MARKER.test(body) || workerMarkers.length > 0;
 }
 
 export function markedNote(text: string, uuid?: string): string {
