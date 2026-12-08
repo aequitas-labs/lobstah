@@ -74,6 +74,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   run: { flags: { '--hosted': {} }, positionals: 'passkey add', maxPositionals: 2 },
   tmux: { flags: {}, positionals: '[<repo>]', maxPositionals: 1 },
   heavy: { flags: { '--bg': {}, '--json': {} }, positionals: '[-- <command>]' },
+  device: { subverbs: ['ls', 'claim', 'release'], flags: { '--session': { value: '<id>' } }, positionals: '[<name>]', maxPositionals: 2 },
   logs: { flags: { '--follow': {}, '--full': {} }, positionals: '<uuid>' },
   send: { flags: { '--compact': {}, '--session': { value: '<id>' }, '--attach': { value: '<file>', repeatable: true }, '--no-reply': {}, '--pr': { value: '<url|number>' }, '--for-decision': { value: '<key>' }, '--thread': { value: '<thread-id>' } }, positionals: '<uuid>|<trap-name>|wt:<trap> [<message...>]' },
   inbox: { flags: {}, positionals: '<uuid>' },
@@ -357,6 +358,10 @@ The link works once, for 5 minutes. This Mac must mirror to the wharf first (lob
 With no command, shows the line. With one, waits for a slot, runs it, then frees the slot.
 For a trap, --bg returns at once and posts the exit code and log to this dispatch's inbox.
 A headless run with --bg runs in the foreground, since its session ends with its turn.`,
+  device: `The machine's fixed device pool from [devices.ios] and [devices.android]. ls shows each device and who holds it.
+claim erases and boots an iOS simulator and leases it to this trap; a leased one is refused.
+An Android claim prints a -read-only emulator command and its adb serial; several traps may share one.
+release shuts the simulator down and drops the lease. A done, failed, paused or needs-decision report, and stow, release for the trap.`,
   tmux: `Open a new Terminal window on this Desktop with its own view of the trap
 session: it starts on that repo's window, or the first, and switches windows without
 moving other views. Closing the window ends the view, never a trap. Inside tmux or off
@@ -388,7 +393,7 @@ the same items and fields as man tend --json (the desktop pet reads it), less qu
 Dry run by default. --apply removes worktrees (--older-than defaults to 14 days) and archives records after [limits].recordRetentionDays (default 30) in ~/.lobstah/archive.
 Busy worktrees are kept. --idle-hours sets the external worktree edit window (default 12).
 [cull].worktreeRoots adds agent worktree parents. Servers receive SIGTERM, then SIGKILL after 5 seconds; containers receive docker stop.
-Disk previews measure targets; --apply reports free-space changes.
+Disk previews measure targets; --apply reports free-space changes. Simulators and AVDs outside [devices], older than 48 hours and not booted, are deleted too.
 Daemon disk cleanup uses [limits].retentionDays and [limits].releaseOnMerge.`,
   cancel: `Request cancellation. Claimed work winds down at the claimant's next check;
 unclaimed queue items finalize immediately with an audit record. With a

@@ -162,6 +162,17 @@ it. A person's own pushes never wait.
   hook. If it does, use `lobstah heavy -- git push`, which waits before git
   starts.
 
+## Devices
+
+The machine keeps a fixed pool of iOS simulators and Android emulators.
+
+- Run `lobstah device ls`, pick a free device by its description, and run
+  `lobstah device claim <name>`. iOS prints the UDID of an erased, booted
+  simulator. Android prints the `emulator -read-only` command to start and its
+  adb serial.
+- Never create a simulator or AVD. If no device fits, report `needs-decision`.
+- Your done, failed, paused or needs-decision report releases your devices.
+
 ## Permissions
 
 Configured traps leave tool approval to the harness Auto reviewer; existing grants remain usable.

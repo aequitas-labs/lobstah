@@ -98,6 +98,7 @@ import {
 } from '@lobstah/core';
 import type { AnswerSource, Attachment, ClaudeProcess, Descriptor, GlassDispatch, GlassFullSnapshot, GlassViewer, GlassMessage, GlassOlderKind, GlassReport, GlassTrap, Lane } from '@lobstah/core';
 import { ackWalkingItem } from './attention-ack.js';
+import { cachedDeviceViews } from './devices.js';
 import { compareByLastUpdate, dispatchUpdateTimes, lastRealUpdateMs } from './dispatch-order.js';
 import type { WalkingAck } from './attention-ack.js';
 import { reportAck, viewReport } from './report-file.js';
@@ -743,6 +744,13 @@ function buildSnapshot(options: { local?: boolean }): GlassFullSnapshot {
     heavy: (() => {
       try {
         return heavyGlassView(Date.now(), cfg);
+      } catch {
+        return undefined;
+      }
+    })(),
+    devices: (() => {
+      try {
+        return cachedDeviceViews(cfg.devices);
       } catch {
         return undefined;
       }

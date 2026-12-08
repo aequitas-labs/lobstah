@@ -441,6 +441,7 @@ export interface GlassSnapshot {
   daemon?: { version?: string; heartbeat?: string };
   slots?: { headless: number; limit: number; traps: number; parked?: number };
   heavy?: GlassHeavy;
+  devices?: import('./devices.js').DeviceView[];
   helms: GlassHelm[];
   traps: GlassTrap[];
   configuredTraps?: import('./configured-trap-views.js').ConfiguredTrapView[];

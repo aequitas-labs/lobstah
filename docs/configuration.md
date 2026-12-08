@@ -507,6 +507,35 @@ of rotation and why, and which are still being made. Pool worktrees live
 outside `~/.lobstah/worktrees`: `lobstah cull`, the retention cull,
 `releaseOnMerge` and the free-space guard never remove them.
 
+## `[devices]` — the machine's simulator and emulator pool (`lobstah device`)
+
+```toml
+[devices.ios]
+"iPhone 17 Pro" = "iPhone 17 Pro, iOS 26.3"
+
+[devices.android]
+"bao_test" = "Pixel 5, API 35"
+```
+
+Each group maps a device name to a short description of what it covers.
+`[devices.ios]` names iPhone and watchOS simulators as `xcrun simctl list
+devices` shows them; `[devices.android]` names phone and Wear AVDs. Unset, the
+pool is empty.
+
+`lobstah device ls` shows each device, who holds it, whether it is booted, and
+whether it exists on this machine; the glass shows the same list under Traps.
+`lobstah device claim <name>` leases an iOS simulator to the calling trap
+(`~/.lobstah/devices/<name>.lease`), erases it and boots it, and prints its
+UDID; another trap's claim is refused until it is released. An Android claim
+takes no lease: it prints an `emulator -avd <name> -read-only` command and its
+adb serial, so several traps can share one AVD. `lobstah device release
+[<name>]` shuts the simulator down by UDID and drops the lease. A trap's
+`done`, `failed`, `paused` or `needs-decision` report, and `stow`, release its
+devices.
+
+`lobstah cull` lists simulators and AVDs that are not in the pool, older than
+48 hours, and not booted; `--apply` deletes them.
+
 ## `[pickup]` — tracker loops (`lobstah pick`)
 
 | Key | Default | Meaning |

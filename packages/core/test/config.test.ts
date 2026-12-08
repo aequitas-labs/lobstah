@@ -264,3 +264,31 @@ it('keeps records thirty days by default and accepts a separate configurable win
     expect(() => loadConfig()).toThrow('[limits].recordRetentionDays must be a non-negative number');
   }
 });
+
+describe('device pool', () => {
+  it('parses the iOS and Android groups as name = description', () => {
+    expect(loadConfig().devices).toEqual({ ios: {}, android: {} });
+    fs.writeFileSync(
+      path.join(home, 'config.toml'),
+      `[devices.ios]
+"iPhone 17 Pro" = "iPhone 17 Pro, iOS 26.3"
+"iPhone Air" = "iPhone Air, iOS 26.3"
+
+[devices.android]
+"bao_test" = "Pixel 5, API 35"
+"bao_wear" = "Wear OS, API 33"
+`,
+    );
+    expect(loadConfig().devices).toEqual({
+      ios: { 'iPhone 17 Pro': 'iPhone 17 Pro, iOS 26.3', 'iPhone Air': 'iPhone Air, iOS 26.3' },
+      android: { bao_test: 'Pixel 5, API 35', bao_wear: 'Wear OS, API 33' },
+    });
+  });
+
+  it('rejects unknown groups and non-string descriptions', () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), '[devices.windows]\n"Surface" = "Surface"\n');
+    expect(() => loadConfig()).toThrow('[devices.windows] is not a device group');
+    fs.writeFileSync(path.join(home, 'config.toml'), '[devices.ios]\n"iPhone 17" = 17\n');
+    expect(() => loadConfig()).toThrow('[devices.ios]."iPhone 17" must be a description string');
+  });
+});
