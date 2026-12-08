@@ -282,11 +282,14 @@ describe('lobstah heavy', () => {
       const nextRan = path.join(home, 'next');
       const next = start(`require('fs').writeFileSync(${JSON.stringify(nextRan)},'')`);
       await until(() => next.output().includes('heavy: in line,'));
-      first.child.kill('SIGKILL');
-      await first.done;
+      await new Promise<void>((resolve) => {
+        first.child.once('exit', () => resolve());
+        first.child.kill('SIGKILL');
+      });
       await new Promise((resolve) => setTimeout(resolve, 1000));
       expect(fs.existsSync(nextRan)).toBe(false);
       fs.writeFileSync(release, '');
+      await first.done;
       expect(await next.done).toBe(0);
       expect(fs.existsSync(nextRan)).toBe(true);
     }, TEST_MS);
