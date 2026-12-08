@@ -62,6 +62,7 @@ function stubApi(prs: PrFixture[]): void {
         html_url: `https://github.com/o/r/pull/${pr.number}`,
         user: { login: pr.author ?? IDENTITY },
         head: { ref: pr.branch, sha: 'headsha' },
+        base: { ref: 'main', repo: { default_branch: 'main' } },
         labels: [],
         assignees: [],
         draft: false,
@@ -108,6 +109,40 @@ function stubApi(prs: PrFixture[]): void {
 }
 
 describe('post-PR feedback pickup', () => {
+  it('skips a foreign lobstah dispatch for feedback and merge eligibility', async () => {
+    stubApi([{
+      number: 5, branch: `lobstah/${UUID}`, author: 'another-boat',
+      issueComments: [{ id: 90, login: 'approval-gate[bot]', body: 'run /submit', at: '2026-09-21T10:00:00Z' }],
+    }]);
+    const fetcher = vi.spyOn(globalThis, 'fetch');
+    const github = source();
+    expect(await github.poll()).toEqual([]);
+    expect(await github.mergeCandidates()).toMatchObject([{ number: 5, eligible: false }]);
+    expect(fetcher.mock.calls.every(([input]) => !/\/(pulls|issues)\/5\//.test(String(input)))).toBe(true);
+  });
+
+  it.each(['queued', 'active', 'done', 'evidence'] as const)('handles a worker PR backed by a %s dispatch', async (record) => {
+    if (record === 'evidence') {
+      fs.writeFileSync(path.join(laneDirs('work').state, `${UUID}.evidence`), JSON.stringify({ prUrl: 'https://github.com/o/r/pull/99' }));
+    } else {
+      enqueue({ id: UUID, repo: 'demo', brief: 'Work on the PR' });
+      if (record !== 'queued') claimNext('work');
+      if (record === 'done') complete(UUID, 'work');
+    }
+    stubApi([{
+      number: 5, branch: `lobstah/${UUID}`, author: 'worker',
+      issueComments: [{ id: 90, login: 'reviewer', body: 'Handle empty input.', at: '2026-09-21T10:00:00Z' }],
+    }]);
+    const github = source();
+    expect(await github.poll()).toMatchObject([{ followUp: UUID, key: 'gh:o/r#pr5@ic90' }]);
+    expect(await github.mergeCandidates()).toMatchObject([{ number: 5, eligible: true }]);
+  });
+
+  it('keeps an identity-authored PR eligible without a lobstah branch', async () => {
+    stubApi([{ number: 5, branch: 'fix/empty-input' }]);
+    expect(await source().mergeCandidates()).toMatchObject([{ number: 5, eligible: true }]);
+  });
+
   it('disabled issue and PR-feedback pickup makes no API call', async () => {
     const fetcher = vi.fn();
     vi.stubGlobal('fetch', fetcher);
@@ -233,6 +268,7 @@ describe('post-PR feedback pickup', () => {
   });
 
   it.each([IDENTITY.toUpperCase(), 'worker'])('ignores reviews and inline comments by %s', async (login) => {
+    enqueue({ id: UUID, repo: 'demo', brief: 'Work on the PR' });
     stubApi([{
       number: 6, branch: `lobstah/${UUID}`, author: 'worker',
       reviews: [{ id: 91, login, state: 'CHANGES_REQUESTED', at: '2026-09-21T10:00:00Z' }],
@@ -411,12 +447,14 @@ describe('post-PR feedback pickup', () => {
       {
         number: 9,
         branch: 'feat/session-branch',
+        author: 'worker',
         issueComments: [{ id: 70, login: 'chris', body: 'please split this commit', at: '2026-09-21T10:00:00Z' }],
       },
     ]);
     const items = await source().poll();
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ key: 'gh:o/r#pr9@ic70', followUp: UUID });
+    expect(await source().mergeCandidates()).toMatchObject([{ number: 9, eligible: true }]);
   });
 
   it('an unmapped PR, an APPROVED review, and a bodyless COMMENTED review are all quiet', async () => {

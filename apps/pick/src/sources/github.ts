@@ -164,8 +164,7 @@ export class GithubSource implements Source, MergeSource {
     const evidence = prEvidenceIndex();
     const pulls = await this.api<GhPull[]>('GET', `/repos/${this.cfg.repo}/pulls?state=open&per_page=50`);
     for (const pr of pulls) {
-      const m = /^lobstah\/([0-9a-f-]{36})$/.exec(pr.head.ref);
-      const uuid = m?.[1] ?? evidence.get(prUrlKey(pr.html_url));
+      const { dispatchId: uuid } = this.pullOwnership(pr, evidence);
       if (!uuid) continue;
       const subject = `gh:${this.cfg.repo}#pr${pr.number}`;
       const feedback = await this.latestFeedback(pr.number, pr.user.login, ctx?.runs(subject, uuid) ?? []);
@@ -390,8 +389,17 @@ export class GithubSource implements Source, MergeSource {
     return fingerprint;
   }
 
-  private async toCandidate(pr: GhPull): Promise<PrCandidate> {
-    const eligible = (pr.user.login === this.cfg.identity || pr.head.ref.startsWith('lobstah/')) && (!pr.head.repo?.full_name || pr.head.repo.full_name.toLowerCase() === this.cfg.repo.toLowerCase());
+  private pullOwnership(pr: GhPull, evidence: ReadonlyMap<string, string>): { owned: boolean; dispatchId: string | undefined } {
+    const branchDispatchId = /^lobstah\/([0-9a-f-]{36})$/.exec(pr.head.ref)?.[1];
+    const authoredByIdentity = pr.user.login === this.cfg.identity;
+    const dispatchId = branchDispatchId && (authoredByIdentity || laneOf(branchDispatchId) !== undefined || [...evidence.values()].includes(branchDispatchId))
+      ? branchDispatchId
+      : evidence.get(prUrlKey(pr.html_url));
+    return { owned: authoredByIdentity || dispatchId !== undefined, dispatchId };
+  }
+
+  private async toCandidate(pr: GhPull, evidence: ReadonlyMap<string, string> = prEvidenceIndex()): Promise<PrCandidate> {
+    const eligible = this.pullOwnership(pr, evidence).owned && (!pr.head.repo?.full_name || pr.head.repo.full_name.toLowerCase() === this.cfg.repo.toLowerCase());
     const reviews = eligible ? await this.latestReviews(pr.number) : [];
     const defaultBranch = pr.base?.repo?.default_branch ?? await (this.defaultBranchRead ??=
       this.api<{ default_branch: string }>('GET', `/repos/${this.cfg.repo}`).then((repository) => repository.default_branch));
@@ -431,7 +439,8 @@ export class GithubSource implements Source, MergeSource {
       pulls.push(...batch);
       if (batch.length < 100) break;
     }
-    return Promise.all(pulls.map((p) => this.toCandidate(p)));
+    const evidence = prEvidenceIndex();
+    return Promise.all(pulls.map((p) => this.toCandidate(p, evidence)));
   }
 
   async refresh(n: number): Promise<PrCandidate | undefined> {

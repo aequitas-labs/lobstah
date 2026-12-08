@@ -1,5 +1,10 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { ensureLayout } from '@lobstah/core';
 import { GithubSource } from '../src/sources/github.js';
+import { removeTempDir } from '../../../test/temp-dir.js';
 const source = (): GithubSource =>
   new GithubSource({ repo: 'o/r', key: 'demo', identity: 'bot', token: () => 'test', startLabel: 'start', claimedLabel: 'claimed' });
 const pr = {
@@ -32,7 +37,17 @@ const stub = (response: (call: Call) => { status?: number; body: unknown }): Cal
   });
   return calls;
 };
-afterEach(() => vi.unstubAllGlobals());
+let home: string;
+beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-ghstack-'));
+  process.env.LOBSTAH_HOME = home;
+  ensureLayout();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  removeTempDir(home);
+  delete process.env.LOBSTAH_HOME;
+});
 
 it('reads authoritative native stack membership and default branch, keeping foreign authors as boundaries', async () => {
   const calls = stub((call) => ({
