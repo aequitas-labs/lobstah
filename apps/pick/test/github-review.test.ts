@@ -518,6 +518,23 @@ describe('post-PR feedback pickup', () => {
     expect((await source({ feedbackBots: ['GitHub-Actions[bot]'] }).poll()).map((item) => item.key)).toEqual(['gh:o/r#pr19@ic63']);
   });
 
+  it('a review-tool review from a bot account is feedback; its unchanged notice and untagged bot comments are not', async () => {
+    const codeclaw = 'base-research-codeclaw[bot]';
+    stubApi([{
+      number: 21, branch: `lobstah/${UUID}`,
+      reviews: [
+        { id: 102, login: codeclaw, userType: 'Bot', state: 'CHANGES_REQUESTED', body: `Handle the race.\n\n${reviewMarker('local-8')}`, at: '2026-09-21T10:00:00Z' },
+        { id: 103, login: codeclaw, userType: 'Bot', state: 'COMMENTED', body: `No changes since my review on aaaaaaa; my earlier comments still stand.\n\n${unchangedReviewMarker('local-9')}`, at: '2026-09-21T11:00:00Z' },
+      ],
+      reviewComments: [{ id: 49, login: codeclaw, userType: 'Bot', body: `Lock here.\n\n${reviewMarker('local-8')}`, at: '2026-09-21T10:00:00Z', reviewId: 102 }],
+      issueComments: [{ id: 64, login: 'github-actions[bot]', userType: 'Bot', body: 'This PR needs approval.', at: '2026-09-21T12:00:00Z' }],
+      threads: [{ root: 49, path: 'src/race.ts', line: 7 }],
+    }]);
+    const items = await source().poll();
+    expect(items.map((item) => item.key)).toEqual(['gh:o/r#pr21@rv102']);
+    expect(items[0]).toMatchObject({ pr: { reviewThreadId: 49 } });
+  });
+
   it('maps a non-lobstah branch through reported evidence', async () => {
     fs.writeFileSync(
       path.join(laneDirs('work').state, `${UUID}.evidence`),

@@ -214,7 +214,7 @@ export class GithubSource implements Source, MergeSource {
     const feedbackBots = new Set<string>((this.cfg.feedbackBots ?? []).map((login) => login.toLowerCase()));
     const isIgnoredBot = (user: GhUser): boolean => user.type === 'Bot' && !feedbackBots.has(user.login.toLowerCase());
     const isReviewerFeedback = (user: GhUser, body: string | null): boolean =>
-      !isIgnoredBot(user) && !lobstahWrote(body) && (reviewToolWrote(body) || !isWorker(user.login));
+      !lobstahWrote(body) && (reviewToolWrote(body) || (!isIgnoredBot(user) && !isWorker(user.login)));
     const isExternalComment = (comment: GhReviewComment): boolean => isReviewerFeedback(comment.user, comment.body);
     for (const review of reviews) {
       if (!review.submitted_at || !isReviewerFeedback(review.user, review.body)) continue;
