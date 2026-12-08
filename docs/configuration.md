@@ -294,7 +294,7 @@ tar -xzf ~/.lobstah/archive/<bundle>.tar.gz -C /tmp/lobstah-restore
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `trustHooksOnUpgrade` | unset | `true` trusts lobstah's own Codex hooks again after its Codex plugin changes. The daemon updates only lobstah's entries in `~/.codex/config.toml`, after a backup beside it, and re-throws Codex traps in their own terminal: idle ones at once, busy ones when their catch ends. `false` leaves trust to you and sends the `codex-hooks-stale` notice. Unset, `lobstah init` and `lobstah daemon restart` ask once in a terminal. See [Codex](harness/codex.md). |
+| `trustHooksOnUpgrade` | unset | `true` trusts lobstah's own Codex hooks again after its Codex plugin changes. The daemon updates only lobstah's entries in `~/.codex/config.toml`, after a backup beside it, and re-throws Codex traps in their own terminal: idle ones at once, busy ones when their catch ends. `false` leaves trust to you and sends the `codex-hooks-stale` notice. Unset, `lobstah init`, `lobstah upgrade` and `lobstah daemon restart` ask once in a terminal. With it on, `lobstah upgrade` does this at once. See [Codex](harness/codex.md). |
 
 ## `[heavy]` — the machine's line for heavy commands (`lobstah heavy`)
 

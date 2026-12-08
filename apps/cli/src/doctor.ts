@@ -33,7 +33,7 @@ import { pickRunning } from './reviews-setup.js';
 import { keptWorktreeSummary, planPressureCull } from './cull.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
-import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, UPDATE_COMMAND, versionGap } from './plugin-version.js';
+import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, versionGap } from './plugin-version.js';
 import { glassPort, glassUrl, probeGlass } from './glass-lifecycle.js';
 import { serviceFile } from './service.js';
 import { liveRepairer, repairChores, waitingRepairs } from './pr-repair.js';
@@ -86,7 +86,7 @@ export function pluginRows(cliVersion: string, opts: { env?: NodeJS.ProcessEnv; 
         : {
             check,
             status: 'warn',
-            detail: `plugin v${p.version} is ${gap ? `a ${gap} version ` : ''}${drift === 'ahead' ? 'ahead of' : drift} CLI v${cliVersion} — ${drift === 'behind' ? UPDATE_COMMAND[harness] : 'update the CLI: npm i -g lobstah'} (${p.root})`,
+            detail: `plugin v${p.version} is ${gap ? `a ${gap} version ` : ''}${drift === 'ahead' ? 'ahead of' : drift} CLI v${cliVersion} — run \`lobstah upgrade\` (${p.root})`,
           },
     );
   }

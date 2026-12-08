@@ -610,6 +610,12 @@ setup:
                                   list configured repos, or detect + append one
   doctor                          check binaries, config, repos, harnesses, and
                                   the daemon heartbeat; exit 1 on failures
+  upgrade [--dry-run] [--force]   install the latest CLI with the package
+                                  manager that installed it, update the
+                                  Claude Code and Codex plugins, trust
+                                  lobstah's Codex hooks again if you chose to,
+                                  and restart the daemon; --dry-run prints
+                                  the plan
   version | --version             the installed lobstah version
   telemetry [status [--json] | enable | disable | show]
                                   anonymous daily catch counts (PRIVACY.md):
@@ -3990,6 +3996,15 @@ async function mainCli(): Promise<void> {
       const rows = await runDoctor();
       console.log(toonTable('doctor', rows as unknown as Array<Record<string, unknown>>, ['check', 'status', 'detail']));
       if (rows.some((r) => r.status === 'fail')) process.exitCode = 1;
+      break;
+    }
+    case 'upgrade': {
+      const { gatherUpgradeFacts, upgradeDeps, upgradeLobstah } = await import('./upgrade.js');
+      const scriptPath = process.argv[1] ?? '';
+      const facts = gatherUpgradeFacts({ scriptPath, cliVersion: lobstahVersion(), force: has('--force') });
+      const report = await upgradeLobstah(facts, { dryRun: has('--dry-run') }, upgradeDeps(scriptPath));
+      console.log(report.lines.join('\n'));
+      if (report.failed) process.exitCode = 1;
       break;
     }
     case 'repos': {
