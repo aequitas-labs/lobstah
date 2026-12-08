@@ -43,7 +43,7 @@ import {
 import type { ChainPr, Config, Descriptor, Lane, RepoConfig, RunnerInfo, Verb } from '@lobstah/core';
 import { loadAdapter } from '@lobstah/adapters';
 import type { Adapter, AdapterRun } from '@lobstah/adapters';
-import { allocate, chooseWorktree, claimPoolSlot, collectEvidence, prepareReuse, recoverWorktree, resetPoolWorktree, releaseReviewWorktree, worktreePath } from '@lobstah/worktree';
+import { allocate, chooseWorktree, claimPoolSlot, collectEvidence, prepareReuse, recoverWorktree, resetPoolWorktree, releaseChoreWorktree, worktreePath } from '@lobstah/worktree';
 import type { ChooseInput, ClaimPoolInput, PoolClaim, WorktreeChoice } from '@lobstah/worktree';
 import { buildPrompt } from './contract.js';
 import { drive, settle } from './drive.js';
@@ -133,7 +133,7 @@ export async function main(activeDir: string, lane: Lane, seams: Partial<RunnerD
   try {
     await runMain(activeDir, lane, seams);
   } finally {
-    await releaseReviewWorktree(path.basename(activeDir), lane, console.log);
+    await releaseChoreWorktree(path.basename(activeDir), lane, console.log);
   }
 }
 

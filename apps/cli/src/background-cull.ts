@@ -2,20 +2,17 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { COMPILED_BINARY, GB, laneDirs, loadConfig, lobstahHome, statfsFreeBytes, storedDescriptor, tryDirLock, worktreesDir, recoverTrapCaches } from '@lobstah/core';
+import { COMPILED_BINARY, GB, laneDirs, loadConfig, lobstahHome, statfsFreeBytes, tryDirLock, worktreesDir, recoverTrapCaches } from '@lobstah/core';
 import type { FreeBytesReader } from '@lobstah/core';
-import { releaseReviewWorktree } from '@lobstah/worktree';
+import { otherProcessWorkingDirectories, releaseChoreWorktree } from '@lobstah/worktree';
+import type { WorkingDirectoryLister } from '@lobstah/worktree';
 import { retentionPass } from '@lobstah/supervisor';
 import { cliCuller } from './auto-cull.js';
 
 let running: ChildProcess | undefined;
-let reviewPending = false;
 
-export function startBackgroundCull(log: (m: string) => void, reviewFinished = false): boolean {
-  if (running) {
-    reviewPending ||= reviewFinished;
-    return false;
-  }
+export function startBackgroundCull(log: (m: string) => void): boolean {
+  if (running) return false;
   let fd: number | undefined;
   try {
     const dir = path.join(lobstahHome(), 'logs');
@@ -25,10 +22,7 @@ export function startBackgroundCull(log: (m: string) => void, reviewFinished = f
     const child = spawn(process.execPath, args, { detached: true, stdio: ['ignore', fd, fd], env: process.env });
     running = child;
     child.once('error', (error) => { running = undefined; log(`cull worker: ${error.message}`); });
-    child.once('exit', () => {
-      running = undefined;
-      if (reviewPending) { reviewPending = false; startBackgroundCull(log); }
-    });
+    child.once('exit', () => { running = undefined; });
     child.unref();
     return true;
   } catch (error) {
@@ -43,7 +37,9 @@ export async function runCullWorker(now = Date.now(), log: (m: string) => void =
   const lock = tryDirLock(path.join(lobstahHome(), 'cull-worker.lock'), { staleMs: 1000 });
   if (!lock) return false;
   try {
-    for (const id of fs.readdirSync(laneDirs('chore').done)) await releaseReviewWorktree(id, 'chore', log);
+    let listed: ReturnType<WorkingDirectoryLister> | undefined;
+    const listOnce: WorkingDirectoryLister = () => (listed ??= otherProcessWorkingDirectories());
+    for (const id of fs.readdirSync(laneDirs('chore').done)) await releaseChoreWorktree(id, 'chore', log, listOnce);
     const cfg = loadConfig();
     recoverTrapCaches(cfg, worktreesDir(), freeBytes, log);
     const need = Math.max(cfg.limits.minFreeGB, cfg.limits.cacheMinFreeGB) * GB;
@@ -60,7 +56,4 @@ export async function runCullWorker(now = Date.now(), log: (m: string) => void =
 export const backgroundCuller = {
   ...cliCuller,
   start: startBackgroundCull,
-  finished(id: string, log: (m: string) => void) {
-    if (storedDescriptor(id, 'chore')?.readOnly) startBackgroundCull(log, true);
-  },
 };

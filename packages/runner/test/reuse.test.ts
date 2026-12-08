@@ -418,8 +418,8 @@ describe('a follow-up reuses its origin chain’s worktree', () => {
 
     expect(worker.seen[0]).toEqual({ cwd: worktreePath('repair'), head: prHead, branch: 'lobstah/repair' });
     expect(git(wt, 'rev-parse', 'HEAD')).toBe(prHead);
-    expect(fs.existsSync(worktreePath('repair'))).toBe(true);
-    expect(readEvidence('repair', 'chore')).toMatchObject({ worktree: worktreePath('repair'), prUrl: 'https://github.com/example/repo/pull/17' });
+    expect(fs.existsSync(worktreePath('repair'))).toBe(false);
+    expect(readEvidence('repair', 'chore')).toMatchObject({ worktree: worktreePath('repair'), prUrl: 'https://github.com/example/repo/pull/17', worktreeFreed: expect.any(String) });
   });
 
   it('a headless repair of headless-built work reuses the safe origin checkout', async () => {

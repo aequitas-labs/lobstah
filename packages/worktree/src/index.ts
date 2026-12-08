@@ -631,4 +631,7 @@ export async function removeIfSafe(dir: string, opts: { ignore?: string[]; branc
 }
 
 export * from './pool.js';
-export { releaseReviewWorktree } from './review-cleanup.js';
+export {
+  releaseChoreWorktree, releaseAwaitingChoreWorktrees, markChoreWorktreeForRelease, choreWorktreesAwaitingRelease, otherProcessWorkingDirectories,
+} from './chore-worktree.js';
+export type { ChoreWorktreeRelease, WorkingDirectoryLister } from './chore-worktree.js';

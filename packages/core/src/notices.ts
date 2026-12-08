@@ -56,6 +56,7 @@ export type NoticeKind =
   | 'disk-cleared'
   | 'caches-cleared'
   | 'worktree-released'
+  | 'chore-worktree-kept'
   | 'push-failed'
   | 'repair-stopped'
   | 'pool-out'
