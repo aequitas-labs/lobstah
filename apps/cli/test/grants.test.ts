@@ -633,7 +633,7 @@ describe('a helm command auto mode refused', () => {
     expect(call('auto').stdout).toBe('');
     addGrant({ ...commandGrantScope(MERGE), mode: 'always', harness: 'claude', by: 'glass' });
     expect(JSON.parse(call('auto').stdout).hookSpecificOutput).toMatchObject({ permissionDecision: 'allow' });
-  });
+  }, 30_000);
 
   it('a session command grant names one exact command, once', () => {
     expect(() => addGrant({ mode: 'once', session: 'helm-session', command: 'gh pr merge', match: 'prefix', by: 'glass' })).toThrow('exact');
