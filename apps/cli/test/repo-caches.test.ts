@@ -110,7 +110,7 @@ describe('repo cache limits', () => {
     cachedFile('custom', 2, 1, customTrap);
     cachedFile('main', 4, 9);
     cachedFile('trap', 8, 1, worktree);
-    expect(repoCacheCheckouts(repo).sort()).toEqual([fs.realpathSync(repo), fs.realpathSync(worktree), fs.realpathSync(customTrap)].sort());
+    expect(repoCacheCheckouts(repo).sort()).toEqual([fs.realpathSync.native(repo), fs.realpathSync.native(worktree), fs.realpathSync.native(customTrap)].sort());
     const usages = inspectRepoCaches(loadConfig(), now, []);
     expect(usages.map((usage) => usage.bytes).sort((a, b) => a - b)).toEqual([2, 4, 8]);
     expect(usages.reduce((total, usage) => total + usage.trimBytes, 0)).toBe(4);
