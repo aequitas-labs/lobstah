@@ -8,7 +8,7 @@ import { ageLabel } from './activity.js';
 import { recordCatch } from './stats.js';
 import { parsePrRef } from './pr.js';
 import { observeLocalCatch } from './catch-context.js';
-import { readSessionClaim, readTrap } from './soak.js';
+import { readSessionClaim, readTrap, recoverTrapClaim } from './soak.js';
 import { withTrapCacheLock } from './cache-paths.js';
 import { clearFinishedTrapCaches, repoCachesConfigured } from './cache-cleanup.js';
 import { wakeHeavyWait } from './heavy-waits.js';
@@ -85,11 +85,14 @@ export function appendStatus(
   waiting?: WaitingFields,
   reported = false,
   permissionRequest = false,
+  reporter?: StatusEntry['reportedBy'],
 ): StatusEntry {
   if (!isVerb(verb)) {
     throw new Error(`invalid status verb "${verb}" — must be one of: ${VERBS.join(', ')}`);
   }
   const extra = waiting ? waitingFields(verb, waiting) : {};
+  const reportingTrap = reporter && readTrap(reporter.trapId)?.sessionId === reporter.sessionId
+    ? { trapId: reporter.trapId, sessionId: reporter.sessionId } : undefined;
   const personQuestion = verb === 'needs-decision' || verb === 'blocked';
   const previousQuestion = personQuestion && at === undefined
     ? readStatusLog(id, lane).reduce((latest, status) => status.verb === 'needs-decision' || status.verb === 'blocked' ? Math.max(latest, Date.parse(status.at) || 0) : latest, 0)
@@ -100,6 +103,7 @@ export function appendStatus(
     ...(note ? { note } : {}),
     ...extra,
     ...(reported ? { reported: true as const } : {}),
+    ...(reported && reportingTrap ? { reportedBy: reportingTrap } : {}),
     ...(permissionRequest ? { permissionRequest: true as const } : {}),
   };
   if (verb === 'done') {
@@ -111,6 +115,7 @@ export function appendStatus(
   const write = (): void => { fs.appendFileSync(statusPath(id, lane), `${JSON.stringify(entry)}\n`); };
   if (trap && repoCachesConfigured(trap.repo)) withTrapCacheLock(trap.trapId, write);
   else write();
+  if (reported && reportingTrap && !TERMINAL_VERBS.includes(verb)) recoverTrapClaim(reportingTrap, id, lane, entry.at);
   if (entry.verb === 'paused' && entry.waitingOn === 'heavy') {
     try { wakeHeavyWait(id, lane); } catch { }
   }

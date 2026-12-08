@@ -441,6 +441,7 @@ export interface GlassSnapshot {
   daemon?: { version?: string; heartbeat?: string };
   slots?: { headless: number; limit: number; traps: number; parked?: number };
   heavy?: GlassHeavy;
+  devices?: import('./devices.js').DeviceView[];
   helms: GlassHelm[];
   traps: GlassTrap[];
   configuredTraps?: import('./configured-trap-views.js').ConfiguredTrapView[];
@@ -458,7 +459,7 @@ export interface GlassSnapshot {
   reviews?: GlassReview[];
   sessionGrants?: import('./grants.js').Grant[];
   standingGrants?: import('./grants.js').Grant[];
-  reviewSetup?: { enabled: boolean; mode: import('./reviews.js').ReviewMode; publish?: boolean; autoPostApprove?: import('./reviews.js').ReviewAutoPost; autoPostRequestChanges?: import('./reviews.js').ReviewAutoPost; perRepo?: Record<string, { mode: import('./reviews.js').ReviewMode; publish: boolean; autoPostApprove: import('./reviews.js').ReviewAutoPost; autoPostRequestChanges: import('./reviews.js').ReviewAutoPost; overridden: boolean }>; identity?: string; running: boolean };
+  reviewSetup?: { enabled: boolean; mode: import('./reviews.js').ReviewMode; publish?: boolean; autoPostApprove?: import('./reviews.js').ReviewAutoPost; autoPostRequestChanges?: import('./reviews.js').ReviewAutoPost; autoPostComment?: import('./reviews.js').ReviewAutoPost; perRepo?: Record<string, { mode: import('./reviews.js').ReviewMode; publish: boolean; autoPostApprove: import('./reviews.js').ReviewAutoPost; autoPostRequestChanges: import('./reviews.js').ReviewAutoPost; autoPostComment: import('./reviews.js').ReviewAutoPost; overridden: boolean }>; identity?: string; running: boolean };
   todos?: TodoView[];
   todoNote?: string;
   attentionKinds: string[];

@@ -47,7 +47,7 @@ path = "${repoDir.replace(/\\/g, '/')}"
 trunk = "main"
 
 [heavy]
-slots = 3
+maxRunning = 3
 
 [heavy.repos.web]
 lightRefs = ["refs/heads/docs/*"]
@@ -166,10 +166,20 @@ describe('the effective config', () => {
     const helm = section(page, 'Helm');
     expect(row(helm, 'reportSecs')).toEqual({ key: 'reportSecs', value: '1234', source: 'config' });
     expect(row(helm, 'ttlSecs')?.source).toBe('default');
-    expect(row(section(page, 'Heavy'), 'slots')).toEqual({ key: 'slots', value: '3', source: 'config' });
+    expect(row(section(page, 'Heavy'), 'maxRunning')).toEqual({ key: 'maxRunning', value: '3', source: 'config' });
     expect(row(section(page, 'Heavy'), 'workers')).toMatchObject({ value: 'auto', source: 'default' });
     expect(row(section(page, 'Attention kinds'), 'attentionKinds')).toEqual({ key: 'attentionKinds', value: 'question, pr:ready', source: 'config' });
     expect(row(section(page, 'Attention timing'), 'readySettleSecs')).toEqual({ key: 'readySettleSecs', value: '30', source: 'config' });
+  });
+
+  it('does not display removed global or per-repo heavy slot settings', () => {
+    fs.appendFileSync(path.join(home, 'config.toml'), '\n[heavy.repos.auth-api]\nslots = 2\n');
+    const file = path.join(home, 'config.toml');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('maxRunning = 3', 'maxRunning = 3\nslots = 9'));
+    const page = glassSettings();
+    expect(row(section(page, 'Heavy'), 'slots')).toBeUndefined();
+    expect(page.repos.flatMap(repo => repo.rows).some(setting => setting.key === 'heavy.slots')).toBe(false);
+    expect(row(section(page, 'Heavy'), 'maxRunning')?.value).toBe('3');
   });
 
   it('with no config file, every value is a default', () => {

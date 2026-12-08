@@ -95,23 +95,23 @@ describe('doctor: plugin rows', () => {
     expect(claude!.detail).toContain('v0.5.2 matches CLI v0.5.2');
   });
 
-  it('patch behind → warn with the update command, never "matches"', () => {
+  it('patch behind → warn pointing at lobstah upgrade, never "matches"', () => {
     const [claude] = pluginRows('0.5.10', { home: claudeHome('0.5.9'), env: noHarnessEnv });
     expect(claude).toMatchObject({ check: 'plugin claude', status: 'warn' });
-    expect(claude!.detail).toContain('plugin v0.5.9 is a patch version behind CLI v0.5.10 — /plugin update lobstah@lobstah');
+    expect(claude!.detail).toContain('plugin v0.5.9 is a patch version behind CLI v0.5.10 — run `lobstah upgrade`');
     expect(claude!.detail).not.toContain('matches');
   });
 
-  it('patch ahead → warn, suggesting a CLI update', () => {
+  it('patch ahead → warn pointing at lobstah upgrade', () => {
     const [claude] = pluginRows('0.5.9', { home: claudeHome('0.5.10'), env: noHarnessEnv });
     expect(claude).toMatchObject({ status: 'warn' });
-    expect(claude!.detail).toContain('plugin v0.5.10 is a patch version ahead of CLI v0.5.9 — update the CLI: npm i -g lobstah');
+    expect(claude!.detail).toContain('plugin v0.5.10 is a patch version ahead of CLI v0.5.9 — run `lobstah upgrade`');
   });
 
-  it('minor behind → warn (today\'s severity), naming both versions and the update command', () => {
+  it('minor behind → warn (today\'s severity), naming both versions and lobstah upgrade', () => {
     const [claude] = pluginRows('0.5.0', { home: claudeHome('0.1.0'), env: noHarnessEnv });
     expect(claude).toMatchObject({ check: 'plugin claude', status: 'warn' });
-    expect(claude!.detail).toContain('plugin v0.1.0 is a minor version behind CLI v0.5.0 — /plugin update lobstah@lobstah');
+    expect(claude!.detail).toContain('plugin v0.1.0 is a minor version behind CLI v0.5.0 — run `lobstah upgrade`');
   });
 
   it('absent → skip, for both harnesses', () => {

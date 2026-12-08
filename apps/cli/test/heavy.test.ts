@@ -11,6 +11,7 @@ import { removeTempDir } from '../../../test/temp-dir.js';
 import { windowsCommand } from '../src/heavy.js';
 import { liveWatcher } from '../src/watchers.js';
 
+const idleHost = fileURLToPath(new URL('../../../test/fixtures/idle-heavy-host.cjs', import.meta.url));
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const unix = process.platform !== 'win32';
 const TEST_MS = 60_000;
@@ -20,7 +21,7 @@ let priorHome: string | undefined;
 const children: ChildProcess[] = [];
 
 function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...process.env, LOBSTAH_HOME: home, ...extra };
+  const out: NodeJS.ProcessEnv = { ...process.env, LOBSTAH_HOME: home, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(idleHost)}`, ...extra };
   delete out.CLAUDE_CODE_SESSION_ID;
   delete out.LOBSTAH_HEAVY_TICKET;
   for (const k of ['VITEST_MAX_WORKERS', 'VITEST_MAX_FORKS', 'VITEST_MAX_THREADS']) delete out[k];
@@ -51,7 +52,7 @@ const tickets = () => {
     ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { seq: number; state: string; pid: number; group?: number })
     : [];
 };
-const setSlots = (n: number) => fs.writeFileSync(path.join(home, 'config.toml'), `[heavy]\nslots = ${n}\n`);
+const setRunningCap = (n: number) => fs.writeFileSync(path.join(home, 'config.toml'), `[heavy]\nmaxRunning = ${n}\n`);
 const sleeper = (ms: number, file?: string) => `${file ? `require('fs').writeFileSync(${JSON.stringify(file)},'');` : ''}setTimeout(()=>{},${ms})`;
 
 function claimHeavyTrap(): { id: string; session: string; worktree: string } {
@@ -103,8 +104,22 @@ describe('starting a command on Windows', () => {
 });
 
 describe('lobstah heavy', () => {
+  it('shows thirty days of history as a table or JSON without joining the line', () => {
+    fs.mkdirSync(path.join(home, 'heavy'));
+    const recent = { command: 'pnpm test', repo: 'r', joinedAt: new Date().toISOString(), endedAt: new Date().toISOString(), waitMs: 500, durationMs: 1000, hostCpuBusyPercent: 42, exit: 0 };
+    fs.writeFileSync(path.join(home, 'heavy', 'history.jsonl'), `${JSON.stringify(recent)}\n`);
+    const run = (...args: string[]) => spawnSync(process.execPath, [cli, 'heavy', '--history', ...args], { env: env(), cwd: home, encoding: 'utf8' });
+    const table = run();
+    expect(table.status, table.stderr).toBe(0);
+    expect(table.stdout).toContain('Host CPU');
+    expect(table.stdout).toContain('42.0%');
+    expect(table.stdout).toContain('0.5s');
+    expect(JSON.parse(run('--json').stdout)).toEqual([recent]);
+    expect(tickets()).toEqual([]);
+  }, TEST_MS);
+
   it('a foreground run wakes its paused trap through the real park and retains its output', async () => {
-    setSlots(1);
+    setRunningCap(1);
     const { id, session, worktree } = claimHeavyTrap();
     const holding = path.join(home, 'holding');
     const release = path.join(home, 'release');
@@ -132,7 +147,7 @@ describe('lobstah heavy', () => {
   }, TEST_MS);
 
   it('a background holder and the daemon share one completion receipt for a heavy pause', async () => {
-    setSlots(1);
+    setRunningCap(1);
     const { id, worktree } = claimHeavyTrap();
     const holding = path.join(home, 'holding');
     const release = path.join(home, 'release');
@@ -154,7 +169,7 @@ describe('lobstah heavy', () => {
   }, TEST_MS);
 
   it('passes through the exit code, gives the worker limits, and shows an empty line', () => {
-    setSlots(1);
+    setRunningCap(1);
     const run = spawnSync(process.execPath, [cli, 'heavy', '--', process.execPath, '-e', "console.log(process.env.VITEST_MAX_FORKS, process.env.VITEST_MAX_THREADS, process.env.VITEST_MAX_WORKERS, Boolean(process.env.LOBSTAH_HEAVY_TICKET)); process.exit(7)"], { env: env(), cwd: home, encoding: 'utf8' });
     expect(run.status).toBe(7);
     const n = Math.max(2, Math.floor(os.availableParallelism() / 3));
@@ -162,11 +177,11 @@ describe('lobstah heavy', () => {
     expect(run.stderr).toContain('heavy: running, slot 1 of 1');
     expect(tickets()).toEqual([]);
     const view = spawnSync(process.execPath, [cli, 'heavy'], { env: env(), cwd: home, encoding: 'utf8' });
-    expect(view.stdout).toMatch(/^heavy: 0 of 1 running · 0 waiting · load \d+/);
+    expect(view.stdout).toMatch(/^heavy: 0 of 1 running · 0 waiting · CPU \d+% busy · memory normal/);
   }, TEST_MS);
 
   it('never runs more than the limit, and every parallel start runs', async () => {
-    setSlots(2);
+    setRunningCap(2);
     const log = path.join(home, 'log');
     const script = `const fs=require('fs');fs.appendFileSync(${JSON.stringify(log)},'+\\n');setTimeout(()=>{fs.appendFileSync(${JSON.stringify(log)},'-\\n')},300)`;
     const runs = Array.from({ length: 6 }, () => start(script));
@@ -185,7 +200,7 @@ describe('lobstah heavy', () => {
   }, TEST_MS);
 
   it('a nested heavy takes no second slot', () => {
-    setSlots(1);
+    setRunningCap(1);
     const run = spawnSync(process.execPath, [cli, 'heavy', '--', process.execPath, cli, 'heavy', '--', process.execPath, '-e', "console.log('inner')"], { env: env(), cwd: home, encoding: 'utf8', timeout: 20_000 });
     expect(run.status).toBe(0);
     expect(run.stdout.trim()).toBe('inner');
@@ -207,7 +222,7 @@ describe('lobstah heavy', () => {
   }, TEST_MS);
 
   it('man tend shows the line while anything is in it, and only then', async () => {
-    setSlots(1);
+    setRunningCap(1);
     const tend = () => spawnSync(process.execPath, [cli, 'man', 'tend'], { env: env(), cwd: home, encoding: 'utf8' }).stdout;
     expect(tend()).not.toContain('heavy:');
     const holding = path.join(home, 'holding');
@@ -221,7 +236,7 @@ describe('lobstah heavy', () => {
   }, TEST_MS);
 
   it('a cancelled waiter exits having run nothing', async () => {
-    setSlots(1);
+    setRunningCap(1);
     const { id, worktree } = claimHeavyTrap();
     const marker = path.join(home, 'ran');
     const holding = path.join(home, 'holding');
@@ -240,7 +255,7 @@ describe('lobstah heavy', () => {
 
   describe.skipIf(!unix)('with processes killed', () => {
     it('keeps a verbose owned command and its output alive after the holder is killed', async () => {
-      setSlots(1);
+      setRunningCap(1);
       const { id, worktree } = claimHeavyTrap();
       const holding = path.join(home, 'holding');
       const completed = path.join(home, 'completed');
@@ -258,23 +273,29 @@ describe('lobstah heavy', () => {
     }, TEST_MS);
 
     it('kill -9 of a holder keeps the slot until its command ends', async () => {
-      setSlots(1);
+      setRunningCap(1);
       const holding = path.join(home, 'holding');
-      const first = start(sleeper(3000, holding));
+      const release = path.join(home, 'release');
+      const first = start(`const fs=require('fs');fs.writeFileSync(${JSON.stringify(holding)},'');const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)}))clearInterval(timer)},25)`);
       await until(() => fs.existsSync(holding));
       await until(() => tickets()[0]?.group !== undefined);
       const nextRan = path.join(home, 'next');
       const next = start(`require('fs').writeFileSync(${JSON.stringify(nextRan)},'')`);
-      first.child.kill('SIGKILL');
-      await first.done;
+      await until(() => next.output().includes('heavy: in line,'));
+      await new Promise<void>((resolve) => {
+        first.child.once('exit', () => resolve());
+        first.child.kill('SIGKILL');
+      });
       await new Promise((resolve) => setTimeout(resolve, 1000));
       expect(fs.existsSync(nextRan)).toBe(false);
+      fs.writeFileSync(release, '');
+      await first.done;
       expect(await next.done).toBe(0);
       expect(fs.existsSync(nextRan)).toBe(true);
     }, TEST_MS);
 
     it('kill -9 of a waiter lets the next one by, and a retry from that session takes its place back', async () => {
-      setSlots(1);
+      setRunningCap(1);
       const holding = path.join(home, 'holding');
       const first = start(sleeper(30_000, holding));
       await until(() => fs.existsSync(holding));
@@ -295,7 +316,7 @@ describe('lobstah heavy', () => {
     }, TEST_MS);
 
     it('passes SIGTERM on to the command and reports its death', async () => {
-      setSlots(1);
+      setRunningCap(1);
       const holding = path.join(home, 'holding');
       const first = start(sleeper(30_000, holding));
       await until(() => fs.existsSync(holding));

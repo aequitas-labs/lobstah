@@ -1,8 +1,9 @@
+import { checkWithIdleHost as checkHeavyLine } from '../../../test/heavy-host.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appendStatus, beatTrap, checkHeavyLine, claimNext, dispatchProgress, enqueue, ensureLayout, idleWorkingTrap,
+import { appendStatus, beatTrap, claimNext, dispatchProgress, enqueue, ensureLayout, idleWorkingTrap,
   joinHeavyLine, laneDirs, releaseHeavyTicket, listNotices, loadConfig, noticeDispatchProgress, noticeStands, recordCodexIdleWake, trapWorkingStop, unseenNotices, resumeTrapTurn } from '../src/index.js';
 import type { TrapRegistration } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';

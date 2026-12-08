@@ -22,9 +22,10 @@ codex plugin add lobstah@lobstah
 
 These are the commands verified from a Codex session (see the
 [appendix](#appendix-verified-from-a-codex-session)). Plugin versions track
-the CLI: plugin 0.5.10 goes with `lobstah` 0.5.10. After every
-`npm i -g lobstah` (a patch release can change a skill too), run
-`codex plugin marketplace upgrade lobstah && codex plugin add lobstah@lobstah`.
+the CLI: plugin 0.5.10 goes with `lobstah` 0.5.10. Upgrade both with
+`lobstah upgrade`, which runs
+`codex plugin marketplace upgrade lobstah && codex plugin add lobstah@lobstah`
+after installing the CLI (a patch release can change a skill too).
 `lobstah doctor` shows a `plugin codex` row, and the session-start brief
 says when the plugin is behind.
 
@@ -90,6 +91,15 @@ trust in `~/.codex/config.toml`, which the server re-reads. Other traps were
 trusted by launch flags that can't change while they run, so the helm gets
 one `codex-hooks-stale` notice naming them. `lobstah stow --wt <id>` and then
 `lobstah man throw <name>` resumes each with trust for the new plugin.
+
+With `[codex] trustHooksOnUpgrade = true`, the daemon does both steps for you.
+It writes the new trust for lobstah's own hooks into `~/.codex/config.toml`,
+after backing the file up to `config.toml.lobstah-backup`, and leaves every
+other entry as it was. It then re-throws each idle trap at once, and each busy
+trap when its catch ends. The notice comes only when auto-trust is off or a
+step fails. `lobstah init`, `lobstah upgrade` and `lobstah daemon restart` ask once, in a
+terminal with Codex installed: "Trust lobstah's Codex hooks automatically
+after upgrades?"
 
 ### On Codex's shared server
 

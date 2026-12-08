@@ -291,29 +291,41 @@ tar -xzf ~/.lobstah/archive/<bundle>.tar.gz -C /tmp/lobstah-restore
 | `terminal` | unset | The terminal app a thrown trap opens in: `terminal` (Terminal.app) or `iterm` (iTerm2). A trap's roster profile (`man roster set <trap> --terminal`) overrides it. Unset, `man throw` uses the app the trap last signed on from, else Terminal.app. `man throw` opens the trap's session there through AppleScript (macOS only); the app needs Automation permission for the terminal that runs `man throw`. |
 | `pausedTtlSecs` | `86400` (24 hours) | A trap whose catch last reported `paused` is kept out of the ghost sweep this long after the report. `report paused --until <iso|duration>` sets the expiry instead. After it, the sweep removes the trap as usual, and the notice says the pause expired. |
 
+## `[codex]` — lobstah's Codex plugin
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `trustHooksOnUpgrade` | unset | `true` trusts lobstah's own Codex hooks again after its Codex plugin changes. The daemon updates only lobstah's entries in `~/.codex/config.toml`, after a backup beside it, and re-throws Codex traps in their own terminal: idle ones at once, busy ones when their catch ends. `false` leaves trust to you and sends the `codex-hooks-stale` notice. Unset, `lobstah init`, `lobstah upgrade` and `lobstah daemon restart` ask once in a terminal. With it on, `lobstah upgrade` does this at once. See [Codex](harness/codex.md). |
+
 ## `[heavy]` — the machine's line for heavy commands (`lobstah heavy`)
 
-`lobstah heavy -- <command>` waits for a slot, runs the command, and frees the
-slot. One line covers every repo on the machine. Each process manages its own
-place in `~/.lobstah/heavy/`, so the line doesn't depend on the daemon. With no
-command, `lobstah heavy` shows the line.
+Wrap full suites, builds and pushes in `lobstah heavy -- <command>`;
+lobstah decides when they run. It admits a command when host CPU busy over the
+last 30 seconds is below the configured threshold and memory pressure is normal.
+Starts are at least 30 seconds apart. One line covers every repo on the machine.
+Each process manages its own place in `~/.lobstah/heavy/`, so the line doesn't
+depend on the daemon. A cold start collects 30 seconds of CPU samples first.
+With no command, `lobstah heavy` shows the line. `lobstah heavy --history` shows
+30 days of wait, duration and host CPU measurements; add `--json` for data.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `slots` | `"auto"` | Commands that run at once. `auto` is 1 below 14 cores, otherwise 2. Read on every check, so a change needs no restart. |
+| `cpuBusyPercent` | `70` | Host CPU busy threshold, measured from CPU ticks across all cores over 30 seconds. Admission waits while busy is at or above this percentage. |
+| `maxRunning` | `8` | Safety cap on commands still running, including commands past their time limit. |
 | `workers` | `"auto"` | Test workers per run, set as `VITEST_MAX_WORKERS`, `VITEST_MAX_FORKS` and `VITEST_MAX_THREADS` unless already set. `auto` is a third of the cores, at least 2. |
-| `holdLimitMins` | `45` | Active minutes a command keeps its slot. Past this it loses the slot and keeps running. Sleep doesn't count. |
+| `holdLimitMins` | `45` | Active minutes before a command raises an over-limit notice. It keeps running and counts against `maxRunning` until it ends. Sleep doesn't count. |
 | `lineNoticeMins` | `30` | How long the oldest waiter waits before a quiet notice. |
 
-Pushes queue with no change to how they're run. Soak, worktree creation and
-pool warm-up set a linked worktree's `core.hooksPath` to a shim in
-`~/.lobstah/heavy/hooks`, which runs the repo's real hook unchanged. Its
-`pre-push` takes a slot first, but only in a lobstah worktree, in an agent
-session, and when the repo has a real hook. A person's push never waits. This
+Soak, worktree creation and pool warm-up set a linked worktree's `core.hooksPath`
+to a shim in `~/.lobstah/heavy/hooks`, which runs the repo's real hook unchanged. Its
+`pre-push` waits for admission first, but only in a lobstah worktree, in an agent
+session, and when the repo has a real hook. A push already wrapped in
+`lobstah heavy` reuses its admission. A person's push never waits. This
 isn't applied on Windows.
 
-`[heavy.repos.<key>]` names pushes the repo's hook handles cheaply, so they take
-no slot. The hook still runs in full, so a wrong setting costs only some load.
+`[heavy.repos.<key>]` names pushes the repo's hook handles cheaply, so its shim
+can run them without waiting for admission. The hook still runs in full, so a
+wrong setting costs only some load.
 
 ```toml
 [heavy.repos.homebase]
@@ -326,14 +338,14 @@ A trap or worker on a dispatch that runs a known heavy command outside the line
 gets one line of context, once per dispatch for each command. It approves
 nothing and blocks nothing, and that run isn't queued.
 
-`lobstah heavy`, `man tend` and the glass show the line, and the load average
-beside it. Waiting doesn't count as needing attention. A long line is one quiet
-notice, `heavy-line-long`, once until the line empties. A command over its limit
+`lobstah heavy`, `man tend` and the glass show the line. The CLI shows CPU busy
+and memory pressure. Waiting doesn't count as needing attention. A long line is
+one quiet notice, `heavy-line-long`, once until the line empties. A command over its limit
 is one `heavy-over-limit` notice per ticket, which wakes the helm because
 something may be stuck. Joining, starting and finishing post nothing.
 
 The line never kills or fails a command. If the line itself fails, the command
-runs without a slot and prints one line. A waiter removed from the line because
+runs without admission and prints one line. A waiter removed from the line because
 its trap or dispatch stopped exits 75 having run nothing. `--bg` returns at once
 and posts the exit code, log path and last lines to the dispatch's inbox.
 
@@ -508,6 +520,35 @@ of rotation and why, and which are still being made. Pool worktrees live
 outside `~/.lobstah/worktrees`: `lobstah cull`, the retention cull,
 `releaseOnMerge` and the free-space guard never remove them.
 
+## `[devices]` — the machine's simulator and emulator pool (`lobstah device`)
+
+```toml
+[devices.ios]
+"iPhone 17 Pro" = "iPhone 17 Pro, iOS 26.3"
+
+[devices.android]
+"bao_test" = "Pixel 5, API 35"
+```
+
+Each group maps a device name to a short description of what it covers.
+`[devices.ios]` names iPhone and watchOS simulators as `xcrun simctl list
+devices` shows them; `[devices.android]` names phone and Wear AVDs. Unset, the
+pool is empty.
+
+`lobstah device ls` shows each device, who holds it, whether it is booted, and
+whether it exists on this machine; the glass shows the same list under Traps.
+`lobstah device claim <name>` leases an iOS simulator to the calling trap
+(`~/.lobstah/devices/<name>.lease`), erases it and boots it, and prints its
+UDID; another trap's claim is refused until it is released. An Android claim
+takes no lease: it prints an `emulator -avd <name> -read-only` command and its
+adb serial, so several traps can share one AVD. `lobstah device release
+[<name>]` shuts the simulator down by UDID and drops the lease. A trap's
+`done`, `failed`, `paused` or `needs-decision` report, and `stow`, release its
+devices.
+
+`lobstah cull` lists simulators and AVDs that are not in the pool, older than
+48 hours, and not booted; `--apply` deletes them.
+
 ## `[pickup]` — tracker loops (`lobstah pick`)
 
 | Key | Default | Meaning |
@@ -590,6 +631,7 @@ as that identity, with its token source, independently of `[pickup.github]`. Ide
 | `autoReapproveBaseOnly` | `true` for repo keys `homebase` and `lobstah`; `false` elsewhere | Under `[repos.<key>.reviews]`, re-approve the configured identity’s latest approval after a verified base merge or rebase, including stacked changes now in base. Requires an open, non-draft PR in configured grounds, unchanged PR content, and no newer feedback. Other pushes show “re-review needed” in Reviews. Set `false` to require re-review for all pushes. |
 | `autoPostApprove` | `"ask"` | `"ask"`: wait for a person to post an approve draft; `"auto-post"`: post it automatically when the configured reviewer identity matches the GitHub token. |
 | `autoPostRequestChanges` | `"ask"` | `"ask"`: wait for a person to post a request-changes draft; `"auto-post"`: post it automatically when the configured reviewer identity matches the GitHub token. |
+| `autoPostComment` | `"ask"` | `"ask"`: wait for a person to post a comment draft; `"auto-post"`: post it automatically when the configured reviewer identity matches the GitHub token. |
 | `identity` | `gh api user` | The reviewer login. |
 | `reviewRequestedIdentity` | `identity` | The login, or GitHub team as `"org/team-slug"`, whose review request opts a PR in. A PR stays in scope while that login or team is still requested, and `identity` still reads and posts the review. Use it when the reviewer can't be asked for a review itself, such as a GitHub App: `identity = "acme-review[bot]"` with `reviewRequestedIdentity = "acme/reviewers"` reviews every PR that asks the `acme/reviewers` team. Can be set per repo under `[repos.<key>.reviews]`. |
 | `tokenCommand`, `tokenFile`, `tokenEnv` | `gh auth token` | Token sources, using the same precedence as pickup. |

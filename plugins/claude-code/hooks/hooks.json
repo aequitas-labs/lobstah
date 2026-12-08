@@ -1,5 +1,5 @@
 {
-  "description": "Lobstah lifecycle and grant hooks. Session grants match one helm or trap session and a time-limited tool scope. Legacy command/path grants remain trap-only. PreToolUse and PermissionRequest consult the ledger; PermissionDenied files a helm command auto mode refused as a glass card; Claude Code also loads the tool.check mod. Expired or revoked grants do not match. Harness deny rules and organization limits still apply.",
+  "description": "lobstah's hooks brief each session on the fleet, report liveness, park a trap until work arrives, sign a trap off when its session ends, answer permission requests from grants you approved, and turn a helm command auto mode denied into a card in the glass. Expired or revoked grants do not match. Harness deny rules and organization limits still apply.",
   "modules": [
     "./grants.mjs"
   ],
@@ -10,6 +10,7 @@
           {
             "type": "command",
             "command": "lobstah hook session-start",
+            "statusMessage": "lobstah: brief the session on the fleet",
             "timeout": 10
           }
         ]
@@ -21,6 +22,7 @@
           {
             "type": "command",
             "command": "lobstah hook user-prompt-submit",
+            "statusMessage": "lobstah: note your prompt and add helm context",
             "timeout": 5
           }
         ]
@@ -32,6 +34,7 @@
           {
             "type": "command",
             "command": "lobstah hook post-tool-use",
+            "statusMessage": "lobstah: report liveness after a tool runs",
             "timeout": 5
           }
         ]
@@ -43,6 +46,7 @@
           {
             "type": "command",
             "command": "lobstah hook post-tool-use",
+            "statusMessage": "lobstah: report liveness after a tool runs",
             "timeout": 5
           }
         ]
@@ -54,6 +58,7 @@
           {
             "type": "command",
             "command": "lobstah hook post-tool-use",
+            "statusMessage": "lobstah: report liveness after a tool runs",
             "timeout": 5
           }
         ]
@@ -65,6 +70,7 @@
           {
             "type": "command",
             "command": "lobstah hook permission-request",
+            "statusMessage": "lobstah: answer a permission request from your grants",
             "timeout": 10
           }
         ]
@@ -76,6 +82,7 @@
           {
             "type": "command",
             "command": "lobstah hook stop",
+            "statusMessage": "lobstah: park and wait for the fleet",
             "timeout": 14500
           }
         ]
@@ -87,6 +94,7 @@
           {
             "type": "command",
             "command": "lobstah hook session-end",
+            "statusMessage": "lobstah: sign the trap off as the session ends",
             "timeout": 10
           }
         ]
@@ -98,6 +106,7 @@
           {
             "type": "command",
             "command": "lobstah hook permission-denied",
+            "statusMessage": "lobstah: send a denied helm command to the glass",
             "timeout": 10
           }
         ]
@@ -109,6 +118,7 @@
           {
             "type": "command",
             "command": "lobstah hook pre-tool-use",
+            "statusMessage": "lobstah: allow a tool call your grants cover",
             "timeout": 10
           }
         ]

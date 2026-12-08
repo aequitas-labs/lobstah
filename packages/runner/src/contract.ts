@@ -21,9 +21,9 @@ export function buildPrompt(brief: string, opts: { id: string; nudge?: string; a
       `\`lobstah report ${opts.id} paused "<note>" --waiting-on ${WAITING_ON.filter((w) => w !== 'heavy').join('|')} --link <url>\`. Report \`working\` when you resume. ` +
       `A turn that ends on \`paused\` ends your session and stops its background work. The same session resumes when an operator message arrives, ` +
       `the \`--until\` time passes, or the PR you wait on ends; a merged PR finishes the dispatch as done.`,
-    `Run full test suites, full builds and Playwright as \`lobstah heavy -- <command>\`: one line per machine keeps them from overloading it. A focused test file or single-package build doesn't need it. ` +
+    `Wrap full suites, builds and pushes in \`lobstah heavy -- <command>\`; lobstah decides when they run. ` +
       `Run it in the foreground, never with \`--bg\`: your session ends with your turn, before a \`--bg\` result reaches your inbox. ` +
-      `A \`git push\` waits in that line on its own, so run it in the background and end your turn with no report: you are woken when it finishes.`,
+      `The line admits one command every 30 seconds when host CPU and memory pressure allow it. \`lobstah heavy --history\` shows past runs.`,
     opts.existingPr
       ? `Commit your work with clear messages. This chain already has PR ${opts.existingPr.url}. The runner does not push or open another PR. ` +
         `${pushRule(opts.existingPr.headRefName, opts.id)} ` +

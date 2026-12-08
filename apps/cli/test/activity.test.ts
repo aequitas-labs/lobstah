@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { claimBait, enqueue, ensureLayout, readActivity, readBeat, readTrap, signOnTrap, writeActivity } from '@lobstah/core';
+import { activeIds, claimBait, enqueue, ensureLayout, pendingIds, readActivity, readBeat, readSessionClaim, readTrap, signOnTrap, writeActivity } from '@lobstah/core';
 import type { TrapRegistration } from '@lobstah/core';
 import { buildGlassSnapshot } from '../src/glass.js';
 import { buildTendReport, renderTend } from '../src/tend.js';
@@ -89,6 +89,23 @@ describe('lobstah soak beat', () => {
     expect(res.status).toBe(0);
     expect(res.stdout).toBe('');
     expect(fs.readFileSync(path.join(home, 'logs', 'beat.log'), 'utf8')).toMatch(/\S/);
+  });
+});
+
+describe('progress after a missed claim hook', () => {
+  it.each([false, true])('claims addressed work when reporting with an explicit session: %s', (explicitSession) => {
+    const worktree = path.join(home, 'wt');
+    fs.mkdirSync(worktree);
+    const signed = signOnTrap({ sessionId: 'codex-worker', harness: 'codex', repo: 'web', worktree, cwd: worktree, ttlMs: 60_000 });
+    if ('held' in signed) throw new Error('unexpected hold');
+    enqueue({ id, repo: 'web', brief: 'trap work', for: `wt:${signed.ok.trapId}` });
+    const sessionArgs = explicitSession ? ['--session', signed.ok.sessionId] : [];
+    const res = lobstah(['report', id, 'working', 'implementing the brief', ...sessionArgs], { cwd: explicitSession ? home : worktree });
+    expect(res.status, res.stderr).toBe(0);
+    expect(pendingIds('work')).toEqual([]);
+    expect(activeIds('work')).toEqual([id]);
+    expect(readSessionClaim(id, 'work')).toMatchObject({ by: `wt:${signed.ok.trapId}`, sessionId: signed.ok.sessionId });
+    expect(readTrap(signed.ok.trapId)?.claimed).toBe(id);
   });
 });
 

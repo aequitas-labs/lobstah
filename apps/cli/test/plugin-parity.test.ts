@@ -30,7 +30,6 @@ function sharedHooks(raw: string): HookFile['hooks'] {
   for (const [event, groups] of Object.entries(parsed.hooks)) {
     for (const group of groups) {
       for (const hook of group.hooks) {
-        if (event === 'SessionStart' || event === 'Stop') delete hook.statusMessage;
         if (event === 'SessionEnd') delete (hook as Partial<Hook>).timeout;
       }
     }
@@ -143,5 +142,13 @@ describe('plugin contracts (claude-code ↔ codex)', () => {
     expect(codex).toEqual(shared);
     expect(PostToolUseFailure).toEqual(claude.PostToolUse);
     expect(PostToolBatch).toEqual(claude.PostToolUse);
+  });
+
+  it.each(['claude-code', 'codex'])('every %s hook carries a lobstah title, shown in Codex /hooks and while it runs', (plugin) => {
+    const file = JSON.parse(read(`plugins/${plugin}/hooks/hooks.json`)) as HookFile;
+    expect(file.description).toMatch(/^lobstah's hooks /);
+    for (const [event, groups] of Object.entries(file.hooks)) {
+      for (const hook of groups.flatMap((group) => group.hooks)) expect(hook.statusMessage, event).toMatch(/^lobstah: \S/);
+    }
   });
 });

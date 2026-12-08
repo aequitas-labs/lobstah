@@ -34,7 +34,7 @@ import { pickRunning } from './reviews-setup.js';
 import { keptWorktreeSummary, planPressureCull } from './cull.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
-import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, UPDATE_COMMAND, versionGap } from './plugin-version.js';
+import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, versionGap } from './plugin-version.js';
 import { glassPort, glassUrl, probeGlass } from './glass-lifecycle.js';
 import { serviceFile } from './service.js';
 import { liveRepairer, repairChores, waitingRepairs } from './pr-repair.js';
@@ -49,6 +49,19 @@ export interface DoctorRow {
   check: string;
   status: 'ok' | 'warn' | 'fail' | 'skip';
   detail: string;
+}
+
+export function removedHeavySlotsRow(config: Record<string, unknown>, file: string): DoctorRow | undefined {
+  const heavy = config.heavy;
+  if (!heavy || typeof heavy !== 'object' || Array.isArray(heavy)) return undefined;
+  const removed = Object.hasOwn(heavy, 'slots') ? ['[heavy].slots'] : [];
+  const repos = (heavy as Record<string, unknown>).repos;
+  if (repos && typeof repos === 'object' && !Array.isArray(repos)) {
+    for (const [name, repo] of Object.entries(repos)) {
+      if (repo && typeof repo === 'object' && Object.hasOwn(repo, 'slots')) removed.push(`[heavy.repos.${name}].slots`);
+    }
+  }
+  return removed.length ? { check: 'heavy config', status: 'warn', detail: `Delete ${removed.join(', ')} from ${file}.` } : undefined;
 }
 
 const HEARTBEAT_STALE_MS = 90_000;
@@ -87,7 +100,7 @@ export function pluginRows(cliVersion: string, opts: { env?: NodeJS.ProcessEnv; 
         : {
             check,
             status: 'warn',
-            detail: `plugin v${p.version} is ${gap ? `a ${gap} version ` : ''}${drift === 'ahead' ? 'ahead of' : drift} CLI v${cliVersion} — ${drift === 'behind' ? UPDATE_COMMAND[harness] : 'update the CLI: npm i -g lobstah'} (${p.root})`,
+            detail: `plugin v${p.version} is ${gap ? `a ${gap} version ` : ''}${drift === 'ahead' ? 'ahead of' : drift} CLI v${cliVersion} — run \`lobstah upgrade\` (${p.root})`,
           },
     );
   }
@@ -314,6 +327,8 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
   }
 
   const cfg = loadConfig();
+  const removedHeavySlots = removedHeavySlotsRow(parsed, cfgFile);
+  if (removedHeavySlots) rows.push(removedHeavySlots);
   const mirror = mirrorRow(cfg, now);
   if (mirror) push(mirror.check, mirror.status, mirror.detail);
   const repoKeys = Object.keys(cfg.repos);
