@@ -11,6 +11,7 @@ export interface WorkItem {
   brief: string;
   followUp?: string;
   heldOnly?: boolean;
+  personFeedback?: string;
 }
 
 export interface PrRun {

@@ -8,6 +8,7 @@ export interface MapEntry {
   kind: 'issue' | 'review';
   createdAt: string;
   heldOnly?: boolean;
+  deliveredAsAnswer?: boolean;
   lastReported?: Verb;
   reportedPrs?: string;
   lastInboundAt?: string;

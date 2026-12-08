@@ -44,7 +44,7 @@ export async function reportLoop(
   const failures: string[] = [];
   for (const [key, entry] of state.entries()) {
     if (!source.owns(key)) continue;
-    if (entry.released) continue;
+    if (entry.released || entry.deliveredAsAnswer) continue;
     try {
       const lane = dispatchLane(entry.uuid);
       if (!lane) continue;

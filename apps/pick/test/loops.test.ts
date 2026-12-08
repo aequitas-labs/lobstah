@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { appendStatus, claimNext, enqueue, ensureLayout, mergeEvidence, pendingIds, readDescriptor, signOnTrap, slotUsage, statusPath } from '@lobstah/core';
+import { answeredAt, appendStatus, claimNext, enqueue, ensureLayout, laneDirs, mergeEvidence, pendingIds, queuedDescriptor, readDescriptor, readStatusLog, signOnTrap, slotUsage, statusPath, unhandled } from '@lobstah/core';
 import type { Evidence, Verb } from '@lobstah/core';
 import { PickupState } from '../src/state.js';
 import { dispatchLoop } from '../src/loops/dispatch.js';
@@ -182,6 +182,66 @@ describe('dispatch loop', () => {
     await dispatchLoop(src, st, (m) => logs.push(m));
     expect(st.get('fake:pr7@e2')).toBeUndefined();
     expect(logs).toContain('fake:pr7@e2: a prior round is still in flight — holding');
+  });
+
+  describe('a round held on needs-decision', () => {
+    const impl = '11111111-1111-1111-1111-111111111111';
+    const answer = 'chrishsu (https://github.com/o/r/pull/9#issuecomment-1):\nUse the existing table.';
+
+    async function askingRound(src: FakeSource, st: PickupState): Promise<{ round: string; questionAt: string }> {
+      enqueue({ id: impl, repo: 'demo', brief: 'implement it' }, 'work');
+      expect(claimNext('work')).toBe(impl);
+      appendStatus(impl, 'work', 'done');
+      src.items = [{ ...item('fake:pr9@e1', 'review', impl), subject: 'fake:pr9' }];
+      await dispatchLoop(src, st);
+      const round = st.get('fake:pr9@e1')!.uuid;
+      expect(claimNext('work')).toBe(round);
+      appendStatus(round, 'work', 'needs-decision', 'Which table should this use?');
+      const questionAt = JSON.parse(fs.readFileSync(statusPath(round, 'work'), 'utf8').trim().split('\n').at(-1)!).at;
+      src.items = [{ ...item('fake:pr9@e2', 'review', impl), subject: 'fake:pr9', personFeedback: answer }];
+      return { round, questionAt };
+    }
+
+    it('delivers a new PR comment to the waiting worker as its answer, once', async () => {
+      const src = new FakeSource();
+      const st = new PickupState();
+      const { round, questionAt } = await askingRound(src, st);
+      const logs: string[] = [];
+      await dispatchLoop(src, st, (m) => logs.push(m));
+      expect(answeredAt(round, 'work', questionAt)).toBeDefined();
+      expect(unhandled(round, 'work').map((message) => message.text)).toEqual([expect.stringContaining('Use the existing table.')]);
+      expect(st.get('fake:pr9@e2')).toMatchObject({ uuid: round, deliveredAsAnswer: true });
+      expect(pendingIds('work')).toHaveLength(0);
+      expect(logs).toContain(`fake:pr9@e2: delivered as the answer to ${round}'s question`);
+      await dispatchLoop(src, st);
+      expect(unhandled(round, 'work')).toHaveLength(1);
+    });
+
+    it('closes the round and starts a fresh one with the answer when the worker can no longer take it', async () => {
+      const src = new FakeSource();
+      const st = new PickupState();
+      const { round } = await askingRound(src, st);
+      fs.writeFileSync(path.join(laneDirs('work').active, round, 'cancel'), '');
+      await dispatchLoop(src, st);
+      expect(readStatusLog(round, 'work').at(-1)?.verb).toBe('failed');
+      expect(unhandled(round, 'work')).toHaveLength(0);
+      const fresh = st.get('fake:pr9@e2')!.uuid;
+      const descriptor = queuedDescriptor(fresh, 'work');
+      expect(descriptor?.followUp).toBe(round);
+      expect(descriptor?.brief).toContain('Use the existing table.');
+    });
+
+    it('still holds a new PR comment while the worker is working', async () => {
+      const src = new FakeSource();
+      const st = new PickupState();
+      const { round } = await askingRound(src, st);
+      appendStatus(round, 'work', 'working', 'back on it');
+      const logs: string[] = [];
+      await dispatchLoop(src, st, (m) => logs.push(m));
+      expect(st.get('fake:pr9@e2')).toBeUndefined();
+      expect(unhandled(round, 'work')).toHaveLength(0);
+      expect(logs).toContain('fake:pr9@e2: a prior round is still in flight — holding');
+    });
   });
 
   it('a held-only round is recorded, and the next poll sees every run on the PR', async () => {
