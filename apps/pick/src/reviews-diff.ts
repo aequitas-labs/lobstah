@@ -14,14 +14,23 @@ function withoutBaseContext(fileDiff: string): string {
   return `${fileDiff.slice(0, firstHunk)}@@ -1,${removed} +1,${added} @@\n${lines.join('\n')}\n`;
 }
 
+function gitPatchId(changes: string, mode: '--verbatim' | '--stable'): string | undefined {
+  const result = spawnSync('git', ['patch-id', mode], { input: changes, encoding: 'utf8', timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
+  if (result.status !== 0) return undefined;
+  return /^([a-f0-9]{40,64}) [a-f0-9]{40,64}\s*$/.exec(result.stdout)?.[1];
+}
+
 export function reviewPatchId(diff: string): string | undefined {
   if (!diff) return EMPTY_DIFF_ID;
   if (!diff.startsWith('diff --git ')) return undefined;
-  const changes = diff.split(/(?=^diff --git )/m).map(withoutBaseContext).join('');
-  const result = spawnSync('git', ['patch-id', '--verbatim'], { input: changes, encoding: 'utf8', timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
-  if (result.status !== 0) return undefined;
-  const match = /^([a-f0-9]{40,64}) [a-f0-9]{40,64}\s*$/.exec(result.stdout);
-  return match ? `${CONTEXT_FREE_DIFF_ID_PREFIX}${match[1]}` : undefined;
+  const patchId = gitPatchId(diff.split(/(?=^diff --git )/m).map(withoutBaseContext).join(''), '--verbatim');
+  return patchId ? `${CONTEXT_FREE_DIFF_ID_PREFIX}${patchId}` : undefined;
+}
+
+export function approvalPatchId(diff: string): string | undefined {
+  if (!diff) return EMPTY_DIFF_ID;
+  if (!diff.startsWith('diff --git ')) return undefined;
+  return gitPatchId(diff, '--stable');
 }
 
 export function currentReviewDiffId(id: string | undefined): string | undefined {
@@ -29,7 +38,7 @@ export function currentReviewDiffId(id: string | undefined): string | undefined 
 }
 
 export async function reviewDiffId(repo: string, base: string, head: string,
-  opts: { token: () => string; fetch?: FetchLike; now: number; log: (message: string) => void }): Promise<string | undefined> {
+  opts: { token: () => string; fetch?: FetchLike; now: number; log: (message: string) => void; patchId?: (diff: string) => string | undefined }): Promise<string | undefined> {
   if (githubBlockedUntil(opts.now)) return undefined;
   const f: FetchLike = opts.fetch ?? ((url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(90_000) }));
   try {
@@ -44,7 +53,7 @@ export async function reviewDiffId(repo: string, base: string, head: string,
       recordGitHubRateLimit(opts.now, retry > 0 ? opts.now + retry * 1000 : undefined);
     }
     if (!response.ok) throw new Error(`GitHub diff returned ${response.status}`);
-    const id = reviewPatchId(await response.text());
+    const id = (opts.patchId ?? reviewPatchId)(await response.text());
     if (!id) throw new Error('GitHub diff could not be fingerprinted');
     return id;
   } catch (error) {

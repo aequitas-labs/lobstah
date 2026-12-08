@@ -47,14 +47,14 @@ function commit(file: string, contents: string): string {
   return git('rev-parse', 'HEAD');
 }
 
-function history() {
+function history(baseEditLine: string = 'line 22') {
   const original = Array.from({ length: 50 }, (_, index) => `line ${index}`).join('\n') + '\n';
   const base = commit('code.txt', original);
   git('checkout', '-b', 'topic');
   const changed = original.replace('line 25', 'real PR change');
   const head = commit('code.txt', changed);
   git('checkout', 'main');
-  const nextBase = commit('code.txt', 'new base line\n' + original.replace('line 22', 'base context changed'));
+  const nextBase = commit('code.txt', 'new base line\n' + original.replace(baseEditLine, 'base context changed'));
   git('checkout', 'topic');
   git('merge', '--no-ff', 'main', '-m', 'Merge main');
   const merged = git('rev-parse', 'HEAD');
@@ -109,9 +109,10 @@ describe('review diffs', () => {
     expect(latestRound(readReview(KEY)!)).toMatchObject({ state: 'requested', headSha: h.real });
   });
 
-  it.each(['base-merge', 'own-change', 'comparison-failure'] as const)('preserves approvals only with verified matching PR changes: %s', async kind => {
-    const h = history();
-    const current = kind === 'own-change' ? h.real : h.merged;
+  it.each(['base-merge', 'clean-rebase', 'base-context', 'own-change', 'comparison-failure'] as const)('preserves approvals only with an equal stable patch-id: %s', async kind => {
+    const h = history(kind === 'base-context' ? 'line 22' : 'line 5');
+    const current = kind === 'own-change' ? h.real : kind === 'clean-rebase' ? h.rebased : h.merged;
+    const kept = kind === 'base-merge' || kind === 'clean-rebase';
     const comparisons: string[] = [];
     vi.stubGlobal('fetch', async (url: string) => {
       if (url.includes('/compare/')) {
@@ -128,9 +129,9 @@ describe('review diffs', () => {
     const github = new GithubSource({ repo: 'acme/web', key: 'web', identity: 'dana', token: () => 'token', startLabel: 'start', claimedLabel: 'claimed' });
     const candidate = (await github.refresh(1))!;
     const policy = { enabled: true, approvers: ['chris'], assigneeApproves: false, restrictedLabels: [], method: 'merge' };
-    expect(qualifiedApproval(policy, candidate)?.id).toBe(kind === 'base-merge' ? 10 : undefined);
-    expect(staleApprovals(policy, candidate)).toEqual(kind === 'base-merge' ? [] : ['chris']);
-    if (kind === 'base-merge') {
+    expect(qualifiedApproval(policy, candidate)?.id).toBe(kept ? 10 : undefined);
+    expect(staleApprovals(policy, candidate)).toEqual(kept ? [] : ['chris']);
+    if (kept) {
       await github.refresh(1);
       expect(comparisons).toHaveLength(2);
     }

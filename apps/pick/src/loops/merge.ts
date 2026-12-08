@@ -98,6 +98,23 @@ export async function mergeLoop(
     }
     observe(pr, 'stale-approval');
   };
+  const writeRebaseChore = (pr: PrCandidate, prKey: string): void => {
+    const uuid = randomUUID();
+    enqueue(
+      {
+        id: uuid,
+        repo: ms.repoKey(),
+        brief: withBriefHooks(rebaseBrief(pr, uuid, loadConfig().repos[ms.repoKey()]?.trunk), loadConfig(), ms.repoKey(), 'rebase'),
+        pr: { url: pr.url, headRefName: pr.headRef, headSha: pr.headSha },
+      },
+      'chore',
+    );
+    state.setRebase(prKey, uuid);
+    log(`${prKey}: real conflict — wrote rebase chore ${uuid}`);
+    observe(pr, `conflict-chore:${uuid}`);
+  };
+  const withMergeState = async (pr: PrCandidate): Promise<PrCandidate | undefined> =>
+    pr.mergeableState === 'dirty' || staleApprovals(policy, pr).length === 0 ? pr : await ms.refresh(pr.number);
 
   const candidates = await ms.mergeCandidates();
   const stack = await prepareStackMerges(ms, candidates, policy, state, (pr) => {
@@ -133,15 +150,21 @@ export async function mergeLoop(
       state.clearRebase(prKey);
     }
 
+    const stackMember = stack.members.has(candidate.number);
     const provisional = qualifiedApproval(policy, candidate);
-    if (!provisional || state.approvalConsumed(approvalDedupKey(candidate, provisional))) {
-      if (!provisional) await holdForApproval(candidate, prKey);
-      else observe(candidate, 'waiting-approval');
+    if (!provisional) {
+      const current = stackMember ? candidate : await withMergeState(candidate);
+      if (!current) continue;
+      if (!stackMember && current.eligible !== false && current.mergeableState === 'dirty') writeRebaseChore(current, prKey);
+      else await holdForApproval(current, prKey);
+      continue;
+    }
+    if (state.approvalConsumed(approvalDedupKey(candidate, provisional))) {
+      observe(candidate, 'waiting-approval');
       continue;
     }
 
     const retryKey = `${prKey}:merge:${candidate.headSha}`;
-    const stackMember = stack.members.has(candidate.number);
     if (stackMember && !stackAttemptReady(state, retryKey, log)) {
       observe(candidate, 'stack-retry'); continue;
     }
@@ -192,22 +215,9 @@ export async function mergeLoop(
           log(`${prKey}: behind base, updated branch — gate re-enters next tick`);
           observe(pr, 'behind-updated');
           break;
-        case 'dirty': {
-          const uuid = randomUUID();
-          enqueue(
-            {
-              id: uuid,
-              repo: ms.repoKey(),
-              brief: withBriefHooks(rebaseBrief(pr, uuid, loadConfig().repos[ms.repoKey()]?.trunk), loadConfig(), ms.repoKey(), 'rebase'),
-              pr: { url: pr.url, headRefName: pr.headRef, headSha: pr.headSha },
-            },
-            'chore',
-          );
-          state.setRebase(prKey, uuid);
-          log(`${prKey}: real conflict — wrote rebase chore ${uuid}`);
-          observe(pr, `conflict-chore:${uuid}`);
+        case 'dirty':
+          writeRebaseChore(pr, prKey);
           break;
-        }
         default: {
           const child = stack.children.get(pr.number);
           if (child) state.setStackAdvance(`${ms.name}#${child.number}`, { parent: pr.number, from: pr.headRef });
