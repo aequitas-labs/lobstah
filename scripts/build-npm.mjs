@@ -13,6 +13,7 @@ const common = [
   ...external.map((e) => `--external:${e}`),
 ];
 execFileSync('npx', ['esbuild', 'apps/cli/src/main.ts', ...common, `--outfile=${out}/dist/main.js`], { cwd: root, stdio: 'inherit' });
+execFileSync('npx', ['esbuild', 'apps/cli/src/glass-snapshot-worker.ts', ...common, `--outfile=${out}/dist/glass-snapshot-worker.js`], { cwd: root, stdio: 'inherit' });
 execFileSync('npx', ['esbuild', 'packages/runner/src/index.ts', ...common, `--outfile=${out}/dist/runner.js`], { cwd: root, stdio: 'inherit' });
 execFileSync('npx', ['esbuild', 'apps/cli/src/wharf-trap-runner.ts', ...common, `--outfile=${out}/dist/wharf-trap-runner.js`], { cwd: root, stdio: 'inherit' });
 

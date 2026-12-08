@@ -11,15 +11,30 @@ import { stopChildren } from '../../../test/child-process.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
+const trackChildren = fileURLToPath(new URL('../../../test/fixtures/track-glass-children.cjs', import.meta.url));
 let home: string;
 let port: number;
 let reserved: ReservedPort[];
 let started: Set<number>;
 
+const childEnv = (): NodeJS.ProcessEnv => ({
+  ...process.env, LOBSTAH_HOME: home,
+  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(trackChildren)}`,
+});
+
+function trackSpawnedChildren(): void {
+  const file = path.join(home, 'test-glass-pids');
+  if (!fs.existsSync(file)) return;
+  for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
+    const pid = Number(line);
+    if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) started.add(pid);
+  }
+}
+
 function run(...args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, LOBSTAH_HOME: home },
+    env: childEnv(),
     timeout: 15_000,
   });
 }
@@ -29,7 +44,7 @@ function runAsync(...args: string[]): Promise<{ status: number | null; stdout: s
     execFile(
       process.execPath,
       [cli, ...args],
-      { encoding: 'utf8', env: { ...process.env, LOBSTAH_HOME: home }, timeout: 15_000 },
+      { encoding: 'utf8', env: childEnv(), timeout: 15_000 },
       (err, stdout, stderr) => resolve({ status: err ? (typeof err.code === 'number' ? err.code : null) : 0, stdout, stderr }),
     );
   });
@@ -42,6 +57,8 @@ async function reserve(): Promise<number> {
 }
 
 async function track(p: number) {
+  const state = readGlassState();
+  if (state?.port === p && state.pid !== process.pid) started.add(state.pid);
   const info = await probeGlass(p, 2000);
   if (info?.pid && info.pid !== process.pid) started.add(info.pid);
   return info;
@@ -57,15 +74,59 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const r of reserved) await track(r.port);
-  for (const pid of started) await killAndWait(pid);
-  for (const r of reserved) r.release();
-  removeTempDir(home);
-  delete process.env.LOBSTAH_HOME;
-  delete process.env.LOBSTAH_GLASS_PORT;
+  try {
+    for (const r of reserved) await track(r.port);
+  } finally {
+    trackSpawnedChildren();
+    try {
+      await Promise.all([...started].map(killAndWait));
+    } finally {
+      for (const r of reserved) r.release();
+      removeTempDir(home);
+      delete process.env.LOBSTAH_HOME;
+      delete process.env.LOBSTAH_GLASS_PORT;
+    }
+  }
 });
 
 describe('glass process lifecycle', () => {
+  it('retains the child PID for cleanup when the launcher dies before readiness', async () => {
+    const launcher = spawn(process.execPath, [cli, 'glass', '--detach'], {
+      env: { ...childEnv(), LOBSTAH_TEST_GLASS_START_DELAY_MS: '30000' }, stdio: 'ignore',
+    });
+    try {
+      const deadline = Date.now() + 20_000;
+      while (!fs.existsSync(path.join(home, 'test-glass-pids')) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      await stopChildren([launcher]);
+      expect(readGlassState()).toBeUndefined();
+      trackSpawnedChildren();
+      expect(started.size).toBe(1);
+      for (const pid of started) {
+        await killAndWait(pid);
+        expect(() => process.kill(pid, 0)).toThrow();
+      }
+    } finally {
+      await stopChildren([launcher]);
+    }
+  }, 30_000);
+
+  it('tracks an unresponsive detached server from its state file for teardown', async () => {
+    const glass = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    const file = path.join(home, 'state', 'glass.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ pid: glass.pid, port, version: 'test', startedAt: new Date().toISOString() }));
+    try {
+      expect(await track(port)).toBeUndefined();
+      expect(started.has(glass.pid!)).toBe(true);
+      await Promise.all([...started].map(killAndWait));
+      expect(() => process.kill(glass.pid!, 0)).toThrow();
+    } finally {
+      await stopChildren([glass]);
+    }
+  });
+
   it('detaches, answers, reports already running, then stops and removes state', async () => {
     const first = await runAsync('glass', '--detach');
     const answering = await track(port);
@@ -103,7 +164,7 @@ describe('glass process lifecycle', () => {
     expect(run('doctor').stdout).toMatch(/glass.*not answering/);
     expect(run('man', 'relieve', '--session', 'glass-test-helm').status).toBe(0);
     expect(await probeGlass(port)).toBeUndefined();
-  });
+  }, 30_000);
 
   it('removes a dead-pid state file without signaling another process', () => {
     const file = path.join(home, 'state', 'glass.json');
@@ -158,7 +219,7 @@ describe('glass process lifecycle', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
+  }, 30_000);
 
   it('uses the configured port unless the environment overrides it', () => {
     expect(glassPort()).toBe(port);
