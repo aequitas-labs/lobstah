@@ -561,7 +561,7 @@ workers (dispatched agents; injected into every brief):
                                   (or --attach-dir, a folder under it).
 
 heavy commands (one line per machine):
-  heavy [--bg] [--json] [-- <command>]
+  heavy [--bg] [--history] [--json] [-- <command>]
                                   with no command, show the line. With one,
                                   wait for a slot, run it, and free the slot.
                                   The exit code is the command's. In a trap,
@@ -1214,7 +1214,7 @@ async function mainCli(): Promise<void> {
     }
     case 'heavy': {
       const { heavyCommand } = await import('./heavy.js');
-      await heavyCommand(pos, { bg: has('--bg'), json: has('--json') });
+      await heavyCommand(pos, { bg: has('--bg'), json: has('--json'), history: has('--history') });
       break;
     }
     case 'grants': {

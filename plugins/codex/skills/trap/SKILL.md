@@ -133,29 +133,24 @@ naming a dispatch id. Then:
 
 ## Heavy commands
 
-One line per machine keeps full test runs, builds and pushes from overloading
-it. A person's own pushes never wait.
+Wrap full suites, builds and pushes in `lobstah heavy -- <command>`;
+lobstah decides when they run. It uses host CPU over the last 30 seconds and
+memory pressure, starts at most one command every 30 seconds, and caps running
+commands at `[heavy].maxRunning` (default 8).
 
-- Run full test suites, full builds and Playwright as
-  `lobstah heavy -- <command>`. A focused test file or single-package build
-  doesn't need it. The exit code is the command's. If you forget, a one-line
-  reminder corrects you for next time.
+- The exit code is the command's. If you forget, a one-line reminder corrects
+  you for next time.
 - A full run's output is long, and reading all of it fills your context. You
   can hand the run to a subagent (`spawn_agent`, then `wait_agent`) that runs
   it and returns only the failures: each failing test or step with its first
   error lines. Subagents need Codex's `multi_agent` feature, on by default
   (`codex features list`).
-- Push with `lobstah heavy --bg -- git push origin <branch>`. It returns at
-  once, and a detached holder waits its turn, runs the push, and posts the exit
-  code, log path and last lines to your dispatch's inbox. Report
-  `paused "Push in line" --waiting-on heavy`, then end your turn. The Stop
-  hook delivers that message; hookless sessions use `lobstah soak --wait`. The helm isn't
-  woken for this. Report `working` when it arrives and carry on.
-- A plain `git push` still queues, but ending your turn gives you no word of
-  when it finished. Poll it to its end, or use `--bg`.
-- `lobstah heavy` shows the line. Over the time limit a command loses its slot
-  and keeps running, so a slow gate isn't a failure. Never use `--no-verify` to
-  skip the line.
+- Push with `lobstah heavy --bg -- git push origin <branch>`. The result
+  reaches your dispatch's inbox. Report `paused "Push in line" --waiting-on heavy`
+  and end your turn; report `working` when the result arrives and carry on.
+- `lobstah heavy` shows the line. `lobstah heavy --history` shows the last
+  30 days of runs with wait, duration and host CPU. Add `--json` for data.
+  Never use `--no-verify` to skip the line.
 
 ## Devices
 

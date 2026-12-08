@@ -5,7 +5,7 @@ import os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
-  checkHeavyLine, COMPILED_BINARY, formatHeavyView, heavyDir, heavyRunningText, heavyView, heavyWorkerEnv, heavyWorkers,
+  checkHeavyLine, COMPILED_BINARY, formatHeavyHistory, formatHeavyView, heavyDir, heavyHistory, heavyRunningText, heavyView, heavyWorkerEnv, heavyWorkers,
   joinHeavyLine, laneDirs, leaveHeavyLineUnslotted, laneOf, loadConfig, ordinal, readTrap, readStatusLog, readWorktreeLock, releaseHeavyTicket,
   sendTrapMessage, sendMessageOnce, heavyResultDeliveryId, heavyResultText, setHeavyGroup, tickHeavyTicket, toonKV, trapIdAbove,
 } from '@lobstah/core';
@@ -185,7 +185,7 @@ export async function runInLine(
     try { log = createLog(); } catch (error) { say(`could not retain output: ${error instanceof Error ? error.message : String(error)}`); }
   }
   try {
-    seq = joinHeavyLine({ ...who, ...(log ? { log } : {}), pid: process.pid, command: opts.label ?? commandLabel(argv) }).seq;
+    seq = joinHeavyLine({ ...who, ...(log ? { log } : {}), pid: process.pid, command: opts.label ?? argv.join(' ') }).seq;
   } catch (err) {
     return unqueued(err);
   }
@@ -270,7 +270,7 @@ export async function runInLine(
       },
       onTick: () => {
         try {
-          if (tickHeavyTicket(seq)) say('past the time limit: this keeps running, without a slot');
+          if (tickHeavyTicket(seq)) say('past the time limit: this is still running');
         } catch {
         }
       },
@@ -392,7 +392,13 @@ function runsHeadless(who: Pick<HeavyJoin, 'dispatch' | 'trap'>): boolean {
   return who.dispatch !== undefined && who.trap === undefined;
 }
 
-export async function heavyCommand(argv: string[], opts: { bg?: boolean; json?: boolean }): Promise<void> {
+export async function heavyCommand(argv: string[], opts: { bg?: boolean; json?: boolean; history?: boolean }): Promise<void> {
+  if (opts.history) {
+    if (argv.length || opts.bg) throw new Error('heavy --history cannot run a command');
+    const history = heavyHistory();
+    console.log(opts.json ? JSON.stringify(history, null, 2) : formatHeavyHistory(history));
+    return;
+  }
   if (process.env[RELAY_ENV]) {
     const view = heavyView();
     const seq = Number(process.env[TICKET_ENV]);
