@@ -841,8 +841,7 @@ function bucketOf(uuid: string): TendDispatch['bucket'] | undefined {
 
 export function walkingAttention(report: TendReport, now: number = Date.now(), opts: { boats?: boolean } = {}): TendAttention[] {
   const cfg = loadConfig();
-  const reviews = cfg.reviews.enabled ? reviewAttention(now) : [];
-  const own = [...report.attention, ...reviews].filter((a) => !a.held);
+  const own = report.attention.filter((a) => !a.held);
   return opts.boats ? [...own, ...otherBoatsAttention(cfg, own, now)] : own;
 }
 
@@ -1035,6 +1034,7 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     { readySettleSecs: cfg.readySettleSecs, now },
   ).stacks.filter((s) => s.open);
   attention.push(...landedAttention(cfg, now), ...prAttention(now, observed, cfg), ...reportAttention(now), ...decisionAttention(now), ...hostedAttention(cfg, now).filter(a => a.kind !== 'review'));
+  if (cfg.reviews.enabled) attention.push(...reviewAttention(now));
   attention.push(...dispatchProgress(now, cfg).map((p): TendAttention => ({
     kind: 'dispatch-progress', key: `progress:${p.lane}:${p.id}`, stateHash: p.stateHash,
     id: p.id, lane: p.lane, verb: p.state, ageSecs: p.ageSecs, at: p.since,

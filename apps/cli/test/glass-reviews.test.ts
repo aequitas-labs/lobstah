@@ -641,12 +641,12 @@ describe('the Reviews tab', () => {
     expect(g.$$('#deck section h2').map((h) => h.textContent)).not.toContain('reviews →');
   });
 
-  it('a review lob opens the PR view without acknowledging it', () => {
+  it.each(['review', 'review:rereview'])('a %s lob opens the PR view without acknowledging it', (kind) => {
     const [lob] = lobItems(
-      [{ kind: 'review', key: 'review:acme/web#7', stateHash: 'h', id: 'review:acme/web#7', lane: 'chore', verb: 'drafted', note: 'acme/web#7 pr 7', prUrl: 'https://github.com/acme/web/pull/7', reviewUrl: 'https://app.graphite.com/github/pr/acme/web/7' }],
+      [{ kind, key: 'review:acme/web#7', stateHash: 'h', id: 'review:acme/web#7', lane: 'chore', verb: 'drafted', note: 'acme/web#7 pr 7', prUrl: 'https://github.com/acme/web/pull/7', reviewUrl: 'https://app.graphite.com/github/pr/acme/web/7' }],
       { lobs: true },
     );
-    expect(lob).toMatchObject({ key: 'review:review:acme/web#7', label: 'review request', hash: '#pr/pr%3Aacme%2Fweb%237' });
+    expect(lob).toMatchObject({ key: `${kind}:review:acme/web#7`, label: 'review request', hash: '#pr/pr%3Aacme%2Fweb%237' });
   });
 });
 

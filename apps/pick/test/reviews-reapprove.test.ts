@@ -92,10 +92,16 @@ describe('base-only re-approval', () => {
     git('checkout', 'topic'); git('merge', '--no-ff', 'main', '-m', 'Merge main');
     expect(posts(await attempt(approved, git('rev-parse', 'HEAD'), nextBase))).toHaveLength(1);
   });
-  it.each([false, true])('the poll shows re-review needed without adding a round (missing request: %s)', async missing => {
+  it.each([
+    { missing: false, subscribed: true },
+    { missing: true, subscribed: true },
+    { missing: false, subscribed: false },
+    { missing: true, subscribed: false },
+  ])('the poll respects the re-review subscription ($subscribed) without adding a round (missing request: $missing)', async ({ missing, subscribed }) => {
     const h = history();
     const config = path.join(home, 'config.toml');
     fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('path = "/w"', `path = ${JSON.stringify(repo.split(path.sep).join('/'))}`));
+    if (!subscribed) fs.writeFileSync(config, `attentionKinds = ["review"]\n${fs.readFileSync(config, 'utf8')}`);
     item(h.approved, h.approved, h.base);
     const review = { databaseId: 10, state: 'APPROVED', submittedAt: AT, commit: { oid: h.approved } };
     const pr = { state: 'OPEN', number: 1, url: 'https://github.com/acme/web/pull/1', headRefOid: h.merged, baseRefOid: h.nextBase, isDraft: false,
@@ -103,11 +109,13 @@ describe('base-only re-approval', () => {
       timelineItems: { nodes: [{ id: 'RRE_2', createdAt: '2026-11-17T20:30:00Z', actor: { login: 'bot', __typename: 'Bot' }, requestedReviewer: { __typename: 'User', login: 'chris' } }] } };
     const original = remote(h.approved, h.merged, h.nextBase, { comments: true });
     const f: FetchLike = (url, init) => url.includes('/compare/') ? Promise.resolve(new Response(git('diff', '--binary', url.split('/compare/')[1]!))) : original(url, init);
-    await reviewsLoop('chris', () => 'token', () => {}, { now: NOW, fetch: f,
+    const notify = vi.fn();
+    await reviewsLoop('chris', () => 'token', () => {}, { now: NOW, fetch: f, notify,
       run: ({ query }) => ({ status: 0, stdout: JSON.stringify({ data: query.includes('search(') ? { search: { issueCount: missing ? 0 : 1, nodes: missing ? [] : [pr] } } : { pr0: { pullRequest: pr } } }) }) });
     expect(readReview(KEY)!.rounds).toHaveLength(1);
     expect(latestRound(readReview(KEY)!).reReview?.headSha).toBe(h.merged);
     expect(latestRound(readReview(KEY)!).notification?.text).toContain('Re-review needed');
+    expect(notify).toHaveBeenCalledTimes(subscribed ? 1 : 0);
     expect(posts(original)).toHaveLength(0);
   });
   it('re-approves a base-only update requested again after an approval, without returning or drafting a round', async () => {

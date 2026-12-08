@@ -48,6 +48,7 @@ export function lobItems(att: LobAttention[], opts: LobOptions): LobItem[] {
     watch: 'watch',
     report: 'report',
     review: 'review request',
+    'review:rereview': 'review request',
   };
   const hidden = opts.hidden ?? {};
   let items: LobItem[] = att
@@ -60,9 +61,10 @@ export function lobItems(att: LobAttention[], opts: LobOptions): LobItem[] {
       if (x.kind === 'decision' && x.key) return { key: 'decision:' + x.key, text: x.note || x.verb, label, hash: decisionHash(x.key), ...hide };
       if ((x.kind ?? 'question') === 'question' && x.key)
         return { key: 'question:' + x.key, text: x.note || x.verb, label, hash: decisionHash(x.key), ...hide };
-      if ((x.kind === 'review' || x.kind === 'pr:draft') && x.key && x.prUrl) {
+      const review: boolean = x.kind === 'review' || x.kind === 'review:rereview';
+      if ((review || x.kind === 'pr:draft') && x.key && x.prUrl) {
         const key = x.key.replace(/^review:/, 'pr:');
-        return { key: x.kind + ':' + x.key, text: x.note || x.verb, label, hash: prHash(key), ...(x.kind === 'review' ? hide : {}) };
+        return { key: x.kind + ':' + x.key, text: x.note || x.verb, label, hash: prHash(key), ...(review ? hide : {}) };
       }
       if (x.kind === 'report' && x.key) return { key: 'report:' + x.key, text: x.note || x.verb, label, href: reportPageUrl(x.key), ...hide };
       return typeof x.kind === 'string' && (x.kind.startsWith('pr:') || x.kind === 'stack-ready') && x.prUrl

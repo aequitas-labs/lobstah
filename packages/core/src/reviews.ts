@@ -833,20 +833,26 @@ export function acknowledgeReview(key: string, now = Date.now()): boolean {
   return true;
 }
 
+export type ReviewAttentionKind = 'review' | 'review:rereview';
+
+function reviewAttentionKind(round: ReviewRound): ReviewAttentionKind {
+  return round.reReview && !['drafted', 'failed'].includes(round.state) && round.notification?.kind !== 'published' ? 'review:rereview' : 'review';
+}
+
 export function reviewAttention(now: number, items: ReviewItem[] = listReviews()): TendAttention[] {
   return items.flatMap(item => {
     const r = latestRound(item);
     if (!r?.notification || r.wharf || ['dismissed', 'withdrawn'].includes(r.state)) return [];
-    return [{ kind: 'review' as const, key: item.key, stateHash: reviewStateHash(item), id: item.key,
+    return [{ kind: reviewAttentionKind(r), key: item.key, stateHash: reviewStateHash(item), id: item.key,
       lane: 'chore' as const, verb: r.notification.kind, ageSecs: Math.max(0, Math.round((now - Date.parse(r.notification.at)) / 1000)),
       at: r.notification.at, standingSince: r.notification.at, note: r.notification.text,
       ...(item.pr.repoKey ? { repo: item.pr.repoKey } : {}), prUrl: item.pr.url, number: item.pr.number, headSha: r.headSha }];
   });
 }
 
-export function refreshReviewNotifications(now = Date.now()): Array<{ key: string; notification: ReviewNotification; hash: string }> {
+export function refreshReviewNotifications(now = Date.now()): Array<{ key: string; kind: ReviewAttentionKind; notification: ReviewNotification; hash: string }> {
   const reviews = loadConfig().reviews;
-  const events: Array<{ key: string; notification: ReviewNotification; hash: string }> = [];
+  const events: Array<{ key: string; kind: ReviewAttentionKind; notification: ReviewNotification; hash: string }> = [];
   for (const item of listReviews()) {
     if (clearFinishedReviewNotifications(item)) writeReview(item);
     const r = latestRound(item);
@@ -866,7 +872,7 @@ export function refreshReviewNotifications(now = Date.now()): Array<{ key: strin
     const label = needsYou ? 'Draft ready (needs you)' : 'Draft ready';
     r.notification = { kind, at: new Date(now).toISOString(), text: r.reReview ? `Re-review needed: ${prLabel(item.pr)}` : `${label}: ${prLabel(item.pr)} · ${verdict} · ${r.blocking?.length ?? 0} blocking` };
     writeReview({ ...item, updatedAt: r.notification.at });
-    events.push({ key: item.key, notification: r.notification, hash: reviewHash(item.key) });
+    events.push({ key: item.key, kind: reviewAttentionKind(r), notification: r.notification, hash: reviewHash(item.key) });
   }
   return events;
 }

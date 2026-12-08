@@ -109,8 +109,12 @@ describe('[reviews] config', () => {
 
   it('review is an attention kind, and an opt-in one', () => {
     expect(DEFAULT_ATTENTION_KINDS).not.toContain('review');
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\n');
+    expect(loadConfig().attentionKinds).toEqual([...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview']);
     fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["review"]\n');
     expect(loadConfig().attentionKinds).toEqual(['review']);
+    fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["unknown"]\n');
+    expect(() => loadConfig()).toThrow(/unknown kind "unknown".*valid kinds:.*review:rereview/);
   });
 });
 
@@ -332,6 +336,22 @@ describe('review rounds', () => {
 
 describe('review notifications', () => {
   const key = 'review:acme/web#7';
+  it('classifies re-review-only notices separately from draft and published notices', () => {
+    const item = observeReviewRequest(seen(), T0).item;
+    Object.assign(item.rounds[0]!, { state: 'posted', reReview: { headSha: 'bbbbbbb2', at: new Date(T0).toISOString() } });
+    writeReview(item);
+    expect(refreshReviewNotifications(T0 + 1)[0]?.kind).toBe('review:rereview');
+    expect(reviewAttention(T0 + 1)[0]?.kind).toBe('review:rereview');
+    for (const state of ['drafted', 'failed'] as const) {
+      item.rounds[0]!.state = state;
+      item.rounds[0]!.notification = { kind: 'needs-you', at: new Date(T0).toISOString(), text: 'Draft ready' };
+      expect(reviewAttention(T0 + 1, [item])[0]?.kind).toBe('review');
+    }
+    item.rounds[0]!.state = 'posted';
+    item.rounds[0]!.notification = { kind: 'published', at: new Date(T0).toISOString(), text: 'Review posted' };
+    expect(reviewAttention(T0 + 1, [item])[0]?.kind).toBe('review');
+  });
+
   it('requests are silent; draft ready notifies once and opening only marks seen', () => {
     observeReviewRequest(seen(), T0);
     expect(refreshReviewNotifications(T0)).toEqual([]);

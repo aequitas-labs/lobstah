@@ -19,7 +19,7 @@ export interface BoatCardSet {
 }
 
 const FAMILY: Record<string, GlassCardFamily> = {
-  question: 'question', decision: 'decision', landed: 'landed', report: 'report', review: 'review',
+  question: 'question', decision: 'decision', landed: 'landed', report: 'report', review: 'review', 'review:rereview': 'review',
   'stack-ready': 'stack', watch: 'notice', 'dispatch-progress': 'dispatch',
 };
 const iso = (value: string | undefined, now: number) => {
