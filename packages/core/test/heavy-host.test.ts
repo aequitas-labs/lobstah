@@ -92,6 +92,34 @@ describe('host CPU admission', () => {
     expect(memoryPressure('linux')).toBe('critical');
   });
 
+  it('gates Windows work using CPU ticks and the free-memory fallback', () => {
+    let userMs = 0, idleMs = 0, freeBytes = 200;
+    vi.spyOn(os, 'cpus').mockImplementation(() => Array.from({ length: 2 }, () => ({
+      model: 'Windows CPU', speed: 0, times: { user: userMs, nice: 0, sys: 0, irq: 0, idle: idleMs },
+    })));
+    vi.spyOn(os, 'freemem').mockImplementation(() => freeBytes);
+    vi.spyOn(os, 'totalmem').mockReturnValue(1000);
+    const before = hostCpuTicks();
+    const windowsState = (): HeavyAdmissionState => ({ samples: [
+      { ...before, at: now - 30_000, memoryPressure: 'normal' },
+      { ...hostCpuTicks(), at: now, memoryPressure: memoryPressure('win32') },
+    ] });
+    userMs = 100;
+    idleMs = 400;
+    expect(heavyHostView(windowsState(), now)).toEqual({ cpuBusyPercent: 20, memoryPressure: 'normal' });
+    expect(heavyAdmissionAllowed(windowsState(), now, 0, DEFAULT_HEAVY)).toBe(true);
+    freeBytes = 99;
+    expect(memoryPressure('win32')).toBe('warning');
+    expect(heavyAdmissionAllowed(windowsState(), now, 0, DEFAULT_HEAVY)).toBe(false);
+    freeBytes = 49;
+    expect(memoryPressure('win32')).toBe('critical');
+    expect(heavyAdmissionAllowed(windowsState(), now, 0, DEFAULT_HEAVY)).toBe(false);
+    freeBytes = 200;
+    userMs = 400;
+    idleMs = 100;
+    expect(heavyAdmissionAllowed(windowsState(), now, 0, DEFAULT_HEAVY)).toBe(false);
+  });
+
   it('persists the shared admission clock even when the preceding command has finished', () => {
     primeHeavyHost(home, now);
     const a = joinHeavyLine({ pid: process.pid, command: 'first' }, now);
@@ -114,13 +142,23 @@ describe('host CPU admission', () => {
     expect(sampleHeavyHost(now).samples).toHaveLength(1);
   });
 
-  it('validates the CPU threshold and safety cap, and ignores the old slot setting', () => {
-    fs.writeFileSync(path.join(home, 'config.toml'), '[heavy]\nslots = 1\n');
+  it('validates the CPU threshold and safety cap', () => {
     expect(loadConfig().heavy).toMatchObject({ cpuBusyPercent: 70, maxRunning: 8 });
     for (const config of ['cpuBusyPercent = 0', 'cpuBusyPercent = 101', 'cpuBusyPercent = "high"', 'maxRunning = 0', 'maxRunning = 1.5']) {
       fs.writeFileSync(path.join(home, 'config.toml'), `[heavy]\n${config}\n`);
       expect(() => loadConfig()).toThrow();
     }
+  });
+
+  it('excludes removed global and per-repo slot fields from the effective config', () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), '[heavy]\nslots = 0\nmaxRunning = 4\nworkers = 3\n[heavy.repos.r]\nslots = 0\n');
+    const heavy = loadConfig().heavy;
+    expect(heavy).not.toHaveProperty('slots');
+    expect(heavy.repos.r).not.toHaveProperty('slots');
+    expect(heavy).toMatchObject({ maxRunning: 4, workers: 3 });
+    primeHeavyHost(home, now);
+    const ticket = joinHeavyLine({ pid: process.pid, command: 'pnpm test', repo: 'r' }, now);
+    expect(checkHeavyLine(ticket.seq, now).kind).toBe('run');
   });
 });
 

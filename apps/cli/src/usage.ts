@@ -556,7 +556,7 @@ runs stow --quiet. The older commands stay as aliases. permission-request and
 grant-check allow a call a grant covers; permission-denied files a refused command as a card.`,
   __runner: `Internal: run one dispatch inside the compiled binary (the daemon re-execs
 itself with this verb). Not for direct use.`,
-  '__heavy-push': `Internal: the git hook shim's pre-push. Takes a heavy slot, then runs the repo's own hook.`,
+  '__heavy-push': `Internal: the git hook shim's pre-push. Waits for CPU and memory admission, then runs the repo's own hook.`,
   '__pool-warm': `Internal: one warm-up pass over a worktree pool (the daemon re-execs itself
 with this verb). Not for direct use.`,
 };

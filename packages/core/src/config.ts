@@ -447,7 +447,15 @@ export const DEFAULT_HEAVY: HeavyConfig = { cpuBusyPercent: 70, maxRunning: 8, w
 
 function parseHeavy(raw: unknown): HeavyConfig {
   if (raw !== undefined && (!raw || typeof raw !== 'object' || Array.isArray(raw))) throw new Error(`[heavy] must be a table in ${configPath()}`);
-  const heavy: HeavyConfig = { ...DEFAULT_HEAVY, ...((raw as Partial<HeavyConfig>) ?? {}) };
+  const supplied = (raw ?? {}) as Partial<HeavyConfig>;
+  const heavy: HeavyConfig = {
+    cpuBusyPercent: supplied.cpuBusyPercent ?? DEFAULT_HEAVY.cpuBusyPercent,
+    maxRunning: supplied.maxRunning ?? DEFAULT_HEAVY.maxRunning,
+    workers: supplied.workers ?? DEFAULT_HEAVY.workers,
+    holdLimitMins: supplied.holdLimitMins ?? DEFAULT_HEAVY.holdLimitMins,
+    lineNoticeMins: supplied.lineNoticeMins ?? DEFAULT_HEAVY.lineNoticeMins,
+    repos: supplied.repos ?? {},
+  };
   if (heavy.workers !== 'auto' && (!Number.isInteger(heavy.workers) || heavy.workers < 1)) throw new Error(`[heavy].workers must be "auto" or a positive integer in ${configPath()}`);
   if (!Number.isInteger(heavy.maxRunning) || heavy.maxRunning < 1) throw new Error(`[heavy].maxRunning must be a positive integer in ${configPath()}`);
   if (!Number.isFinite(heavy.cpuBusyPercent) || heavy.cpuBusyPercent <= 0 || heavy.cpuBusyPercent > 100) throw new Error(`[heavy].cpuBusyPercent must be greater than 0 and at most 100 in ${configPath()}`);
