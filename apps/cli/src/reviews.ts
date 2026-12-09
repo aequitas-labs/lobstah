@@ -15,6 +15,8 @@ export function reviewRows(all: boolean = false): Array<Record<string, string>> 
       author: item.pr.author,
       requestedBy: reviewAsker(item, r).login,
       state: r.state,
+      attempts: String(r.attempts ?? 0),
+      retryAt: r.retryAt ?? '',
       requestedAt: r.requestedAt,
       reason: r.reason ?? '',
       ...(r.staged ? { stagedReviewUrl: `${item.pr.url}#pullrequestreview-${r.staged.reviewId}` } : {}),
@@ -54,6 +56,8 @@ export function glassReviews(tools: Readonly<Record<string, string>> = {}): Glas
     out.push({
       ...(stack ? { stack: { id: stack.id, title: stack.title, keys: stack.members.map(member => items.find(item => item.pr.url === member.url)!.key) } } : {}),
       updatedAt: item.updatedAt,
+      attempts: r.attempts,
+      retryAt: r.retryAt,
       ...(r.refresh || staleDraft ? { updating: true } : {}),
       reReview: r.reReview, autoReapproved: r.autoReapprovals?.at(-1)?.headSha === item.pr.headSha,
       roundId: r.id, decisions: r.decisions, decisionAnswers: r.decisionAnswers,

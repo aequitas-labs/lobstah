@@ -68,6 +68,29 @@ async function openCard(g: GlassDom, n: number) {
 }
 
 describe('the Reviews tab', () => {
+  it.each(['cards', 'table', 'detail'])('shows retry timing and offers Retry now and Cancel retry in %s', async view => {
+    const requests: Array<{ kind: string }> = [];
+    const g = await loadGlass(GLASS_PAGE, { ...fleet(), reviews: [review(7, { state: 'failed', mode: 'auto-review', attempts: 2, retryAt: ago(-120_000) })] }, {
+      now: NOW, hash: '#reviews', prefs: { view: view === 'table' ? 'table' : 'cards' },
+      post: (_url, init) => { requests.push(JSON.parse(init.body)); return { status: 200, body: { ok: true } }; },
+    }); open.push(g);
+    const scope = view === 'detail' ? await openCard(g, 7) : g.$('#reviews')!;
+    expect(scope.textContent).toContain('Attempt 2');
+    expect(scope.textContent).toContain('Retry at');
+    expect(scope.textContent).toContain('Waiting to retry');
+    const retry = [...scope.querySelectorAll('button')].find(button => button.textContent?.includes('Retry now'))!;
+    expect(retry).toBeDefined();
+    (retry as unknown as HTMLElement).click(); await g.settle();
+    expect(requests).toContainEqual(expect.objectContaining({ kind: 'review-draft' }));
+    if (view !== 'table') {
+      const menu = scope.querySelector('[aria-haspopup="menu"]') as unknown as HTMLElement;
+      menu.click(); await g.settle();
+    }
+    const cancel = [...g.document.querySelectorAll('button')].find(button => button.textContent?.includes('Cancel retry'));
+    expect(cancel).toBeDefined();
+    (cancel as unknown as HTMLElement).click(); await g.settle();
+    expect(requests).toContainEqual(expect.objectContaining({ kind: 'review-skip' }));
+  });
   it.each(['cards', 'table'])('shows stale approval attention and automatic re-approval links in %s', async view => {
     const stale = review(7, { state: 'posted', verdict: 'approve', reReview: { headSha: 'bbbbbbb2', at: ago(30) }, stands: true });
     const automatic = review(8, { state: 'posted', verdict: 'approve', autoReapproved: true, stands: false, postedAt: ago(10), postedReviewUrl: 'https://github.com/acme/web/pull/8#pullrequestreview-20' });

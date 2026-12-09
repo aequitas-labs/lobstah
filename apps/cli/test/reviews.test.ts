@@ -43,6 +43,14 @@ describe('review attention in tend', () => {
 });
 
 describe('lobstah reviews', () => {
+  it('shows attempts and the next retry in terminal and glass data', () => {
+    request(7);
+    const item = readReview('review:acme/web#7')!;
+    Object.assign(latestRound(item)!, { state: 'failed', attempts: 2, retryAt: '2026-12-09T15:00:00.000Z' });
+    writeReview(item);
+    expect(reviewRows()).toMatchObject([{ attempts: '2', retryAt: '2026-12-09T15:00:00.000Z' }]);
+    expect(glassReviews()).toMatchObject([{ attempts: 2, retryAt: '2026-12-09T15:00:00.000Z' }]);
+  });
   it('keeps the original draft visible in CLI and glass after a human re-requests the same head', () => {
     request(7);
     const key = 'review:acme/web#7';

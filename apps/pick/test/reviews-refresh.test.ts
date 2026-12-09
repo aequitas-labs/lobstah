@@ -82,10 +82,12 @@ it('automatically redrafts staging failures with persisted backoff and no attent
   draftReviews('chris', () => {}, NOW + 29_999); expect(pendingIds('chore')).toEqual([]);
   expect(refreshReviewNotifications(NOW)).toEqual([]);
   draftReviews('chris', () => {}, NOW + 30_000); expect(pendingIds('chore')).toHaveLength(1);
-  const failed = readReview(KEY)!; latestRound(failed)!.state = 'failed';
-  const id = claimNext('chore')!; appendStatus(id, 'chore', 'failed', 'draft failed'); complete(id, 'chore'); writeReview(failed);
+  const id = claimNext('chore')!; appendStatus(id, 'chore', 'failed', 'draft failed'); complete(id, 'chore');
+  draftReviews('chris', () => {}, NOW + 31_000);
   await refreshReviewDrafts({ now: NOW + 31_000 });
-  expect(round().refresh).toMatchObject({ attempts: 2, retryAt: new Date(NOW + 91_000).toISOString() });
+  expect(round()).toMatchObject({ state: 'drafting', attempts: 2, manualPublishOnly: true });
+  expect(round().retryAt).toBeUndefined();
+  expect(round().refresh).toMatchObject({ attempts: 1 });
 });
 
 it.each(['muted', 'closed', 'dismissed'])('does not repair a %s review', async state => {

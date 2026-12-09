@@ -64,6 +64,14 @@ function seen(over: { id?: string; head?: string; number?: number; skip?: string
 }
 
 describe('[reviews] config', () => {
+  it('defaults retries and validates overrides', () => {
+    expect(parseReviews({})).toMatchObject({ maxRetries: 3, retryBackoffSecs: 120 });
+    const cfg = parseReviews({ maxRetries: 0, retryBackoffSecs: 5 }, { web: { reviews: { maxRetries: 2, retryBackoffSecs: 10 } } });
+    expect(reviewSettings(cfg)).toMatchObject({ maxRetries: 0, retryBackoffSecs: 5 });
+    expect(reviewSettings(cfg, 'web')).toMatchObject({ maxRetries: 2, retryBackoffSecs: 10 });
+    for (const maxRetries of [-1, 0.5, '3', Infinity]) expect(() => parseReviews({ maxRetries })).toThrow('maxRetries');
+    for (const retryBackoffSecs of [-1, '120', Infinity]) expect(() => parseReviews({ retryBackoffSecs })).toThrow('retryBackoffSecs');
+  });
   it('resolves mode and publish overrides per repo, with global defaults and legacy auto posting', () => {
     const cfg = parseReviews({ mode: 'auto-review', autoPostApprove: 'auto-post' }, {
       web: { reviews: { mode: 'on-demand', publish: false, autoPostRequestChanges: 'auto-post' } },
