@@ -71,6 +71,23 @@ describe('host CPU admission', () => {
     expect(heavyHostView({ samples }, now).cpuBusyPercent).toBeCloseTo(100 * 200 / 300);
   });
 
+  it('keeps the window when another process sampled while this caller waited for the line', () => {
+    primeHeavyHost(home, now);
+    const nowBeforeTheLock = now - 5000;
+    const primed = readHeavyAdmission();
+    expect(sampleHeavyHost(nowBeforeTheLock)).toEqual(primed);
+    expect(heavyHostView(primed, nowBeforeTheLock)).toEqual({ cpuBusyPercent: 20, memoryPressure: 'normal' });
+    const ticket = joinHeavyLine({ pid: process.pid, command: 'pnpm test' }, nowBeforeTheLock);
+    expect(checkHeavyLine(ticket.seq, nowBeforeTheLock).kind).toBe('run');
+  });
+
+  it('starts the window over when the clock moved back by more than the window', () => {
+    primeHeavyHost(home, now);
+    const clockMovedBack = now - 30_001;
+    expect(sampleHeavyHost(clockMovedBack).samples).toHaveLength(1);
+    expect(heavyAdmissionAllowed(readHeavyAdmission(), clockMovedBack, 0, DEFAULT_HEAVY)).toBe(false);
+  });
+
   it('blocks Linux memory reclaim pressure and low available memory', () => {
     const read = fs.readFileSync;
     let available = 2000;

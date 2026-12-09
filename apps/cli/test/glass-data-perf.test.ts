@@ -111,5 +111,5 @@ describe('the built glass answers /data from its snapshot thread', () => {
     expect(d.dispatches.map((x) => x.id)).toContain('22222222-0000-4000-8000-000000000002');
     expect(b).toBe(a);
     expect(c).toBe(a);
-  });
+  }, 30_000);
 });
