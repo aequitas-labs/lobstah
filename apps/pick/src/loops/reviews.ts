@@ -46,6 +46,10 @@ import {
   newReviewRound,
   NEW_ROUND_REFUSAL,
   fixedReviewThreads,
+  threadsToRecheck,
+  confirmedResolvedThreads,
+  unaddressedResolvedThreads,
+  sameGithubLogin,
   reviewOptInFor,
   sameReviewOptIn,
 } from '@lobstah/core';
@@ -181,6 +185,7 @@ export async function reviewsLoop(
   await refreshReviewDrafts(gh, log);
   draftReviews(identity, log, now, undefined, { token, run: opts.run ?? runGraphql });
   if (!githubBlockedUntil(now)) await postOrStage(gh, log);
+  if (!githubBlockedUntil(now)) reopenUnaddressedThreads(identity, { token, run: opts.run ?? runGraphql }, now, log);
   if (!githubBlockedUntil(now)) await postUnchangedNotices(gh, log);
   await refreshReviewDrafts(gh, log);
   for (const event of refreshReviewNotifications(now)) {
@@ -433,10 +438,49 @@ function reviewQueryResult<T>(request: { query: string; variables: Record<string
 }
 
 const THREAD_CHECK = `query($id: ID!) { rateLimit { cost } node(id: $id) { ... on PullRequestReviewThread {
-  isResolved pullRequest { number repository { nameWithOwner } } comments(first: 1) { nodes { author { login } } } } } }`;
+  isResolved resolvedBy { login } pullRequest { number repository { nameWithOwner } } comments(first: 1) { nodes { author { login } } } } } }`;
 const RESOLVE_THREAD = 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }';
-interface ThreadCheck { node?: { isResolved?: boolean; pullRequest?: { number: number; repository: { nameWithOwner: string } };
+const UNRESOLVE_THREAD = 'mutation($id: ID!) { unresolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }';
+interface ThreadCheck { node?: { isResolved?: boolean; resolvedBy?: { login: string } | null; pullRequest?: { number: number; repository: { nameWithOwner: string } };
   comments?: { nodes: Array<{ author: { login: string } | null }> } } | null }
+
+export function reopenUnaddressedThreads(identity: string, github: { token: () => string; run: GhGraphql }, now: number, log: (m: string) => void): void {
+  const at = new Date(now).toISOString();
+  for (const item of listReviews()) {
+    if (item.pr.state === 'MERGED' || item.pr.state === 'CLOSED') continue;
+    for (const round of item.rounds) {
+      if (round.state !== 'posted' || !round.resolvedThreads?.length || (round.wharf && !round.wharf.mine)) continue;
+      const draft = readRoundDraft(item.key, round.id);
+      if ('error' in draft) continue;
+      const handled = new Set((round.threadReopenings ?? []).map(entry => entry.id));
+      const pending = unaddressedResolvedThreads(round, draft.threads, identity).filter(thread => !handled.has(thread.id));
+      if (!pending.length) continue;
+      for (const thread of pending) {
+        if (githubBlockedUntil(now)) break;
+        const failed = reopenThread(item, thread.id, identity, github, now, log);
+        if (githubBlockedUntil(now)) break;
+        (round.threadReopenings ??= []).push({ ...thread, at, ...(failed ? { failed } : {}) });
+        log(`${item.key}: ${failed ? `could not reopen ${thread.url}: ${failed}` : `reopened ${thread.url}: ${thread.reason}`}`);
+      }
+      writeReview(item);
+    }
+  }
+}
+
+function reopenThread(item: ReviewItem, id: string, identity: string, github: { token: () => string; run: GhGraphql }, now: number,
+  log: (m: string) => void): string | undefined {
+  const check = reviewQueryResult<ThreadCheck>({ query: THREAD_CHECK, variables: { id } }, github.token, github.run, now, log, 'thread check');
+  if (!('data' in check)) return check.why;
+  const node = check.data.node;
+  if (!node?.pullRequest) return 'the thread is gone';
+  if (node.pullRequest.number !== item.pr.number || node.pullRequest.repository.nameWithOwner.toLowerCase() !== `${item.pr.owner}/${item.pr.repo}`.toLowerCase())
+    return 'the thread is not on this PR';
+  if (!sameGithubLogin(node.comments?.nodes[0]?.author?.login ?? '', identity)) return 'someone else opened the thread';
+  if (!node.isResolved) return undefined;
+  if (node.resolvedBy && sameGithubLogin(node.resolvedBy.login, identity)) return `${identity} resolved the thread`;
+  const reopened = reviewQueryResult<unknown>({ query: UNRESOLVE_THREAD, variables: { id } }, github.token, github.run, now, log, 'unresolve thread');
+  return 'data' in reopened ? undefined : reopened.why;
+}
 
 export function resolveFixedThreads(item: ReviewItem, round: ReviewRound, calls: readonly ReviewThreadCall[], identity: string,
   github: { token: () => string; run: GhGraphql }, now: number, log: (m: string) => void): void {
@@ -477,13 +521,14 @@ interface GitHubReviewThread {
   line: number | null;
   isResolved: boolean;
   isOutdated: boolean;
+  resolvedBy?: { login: string } | null;
   comments: ReviewConnection<ThreadComment>;
 }
 interface ReviewThreadsResponse { repository?: { pullRequest?: { reviewThreads: ReviewConnection<GitHubReviewThread> } } }
 
-export function readOpenReviewThreads(item: ReviewItem, token: () => string, run: GhGraphql, now: number,
-  log: (message: string) => void): ReviewThread[] | undefined {
-  const threads: ReviewThread[] = [];
+export function readReviewThreads(item: ReviewItem, token: () => string, run: GhGraphql, now: number,
+  log: (message: string) => void): { open: ReviewThread[]; resolved: ReviewThread[] } | undefined {
+  const threads = { open: [] as ReviewThread[], resolved: [] as ReviewThread[] };
   const commentFields = 'pageInfo { hasNextPage endCursor } nodes { author { login } body url }';
   let cursor: string | null = null;
   const visited = new Set<string>();
@@ -491,14 +536,13 @@ export function readOpenReviewThreads(item: ReviewItem, token: () => string, run
     if (githubBlockedUntil(now)) return undefined;
     const data: ReviewThreadsResponse | undefined = reviewQuery<ReviewThreadsResponse>({
       query: `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) { rateLimit { cost } repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
-        reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { id path line isResolved isOutdated comments(first: 100) { ${commentFields} } } }
+        reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { id path line isResolved isOutdated resolvedBy { login } comments(first: 100) { ${commentFields} } } }
       } } }`,
       variables: { owner: item.pr.owner, repo: item.pr.repo, number: item.pr.number, cursor },
     }, token, run, now, log, 'review threads');
     const page: ReviewConnection<GitHubReviewThread> | undefined = data?.repository?.pullRequest?.reviewThreads;
     if (!page?.pageInfo || !Array.isArray(page.nodes)) return undefined;
     for (const thread of page.nodes) {
-      if (thread.isResolved) continue;
       let comments = thread.comments;
       const replies: ThreadComment[] = [];
       const replyCursors = new Set<string>();
@@ -516,8 +560,10 @@ export function readOpenReviewThreads(item: ReviewItem, token: () => string, run
         comments = next.node.comments;
       }
       if (!comments?.pageInfo || !Array.isArray(comments.nodes)) return undefined;
-      threads.push({ id: thread.id, path: thread.path, line: thread.line, isOutdated: thread.isOutdated,
-        comments: replies.map(comment => ({ author: comment.author?.login ?? 'deleted user', body: comment.body, url: comment.url })) });
+      const read: ReviewThread = { id: thread.id, path: thread.path, line: thread.line, isOutdated: thread.isOutdated,
+        comments: replies.map(comment => ({ author: comment.author?.login ?? 'deleted user', body: comment.body, url: comment.url })) };
+      if (thread.isResolved) threads.resolved.push({ ...read, resolvedBy: thread.resolvedBy?.login ?? 'deleted user' });
+      else threads.open.push(read);
     }
     if (!page.pageInfo.hasNextPage) return threads;
     cursor = page.pageInfo.endCursor;
@@ -711,8 +757,11 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
         }
         return;
       }
-      if (github && (item.rounds.length > 1 || r.previousReviews?.length))
-        r.openThreads = readOpenReviewThreads(item, github.token, github.run, now, log);
+      if (github && (item.rounds.length > 1 || r.previousReviews?.length)) {
+        const threads = readReviewThreads(item, github.token, github.run, now, log);
+        r.openThreads = threads?.open;
+        r.resolvedThreads = threadsToRecheck(threads?.resolved, identity, r.headSha, item.rounds.flatMap(round => round.confirmedThreads ?? []));
+      }
       if (retry && !reviewRetryIsCurrent(item, r, github, now, log)) { save(); return; }
       const outDir = reviewRoundDir(item.key, r.id);
       if (!outDir) return;
@@ -827,6 +876,10 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       r.decisionAnswers = carryReviewDecisionAnswers(draft.decisions, r.decisionAnswers);
       if (unansweredReviewDecisions(r).length) delete r.refresh;
       delete r.reason;
+      const confirmedAt = job.at ?? new Date(now).toISOString();
+      for (const id of confirmedResolvedThreads(r, draft.threads, identity))
+        if (!r.confirmedThreads?.some(entry => entry.id === id && entry.headSha === r.headSha))
+          (r.confirmedThreads ??= []).push({ id, headSha: r.headSha, at: confirmedAt });
       if (!reviewDraftCoversHead(item, r, draft)) Object.assign(r, { state: 'stale', reason: `the head moved to ${item.pr.headSha.slice(0, 7)} while the review was drafted` });
       else if (github && r.headSha === item.pr.headSha) resolveFixedThreads(item, r, draft.threads, identity, github, now, log);
     }

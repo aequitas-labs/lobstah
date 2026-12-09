@@ -11,7 +11,7 @@ import { carryReviewDecisionAnswers, isReviewDecisionAnswer, parseReviewDecision
 import type { ReviewDecision, ReviewDecisionAnswer, ReviewDecisionAnswers } from './review-decisions.js';
 export * from './review-decisions.js';
 import { ownReviewThreads, parseReviewThreadCalls } from './review-threads.js';
-import type { ReviewThreadCall, ReviewThreadResolution } from './review-threads.js';
+import type { ReviewThreadCall, ReviewThreadResolution, ThreadConfirmation } from './review-threads.js';
 export * from './review-threads.js';
 
 export const REVIEW_WORK = ['off', 'trap', 'headless'] as const;
@@ -217,6 +217,7 @@ export interface ReviewThread {
   line: number | null;
   isOutdated: boolean;
   comments: Array<{ author: string; body: string; url: string }>;
+  resolvedBy?: string;
 }
 export interface ReviewNotification { kind: 'draft-ready' | 'needs-you' | 'published'; at: string; text: string }
 
@@ -274,7 +275,10 @@ export interface ReviewRound {
   diffId?: string;
   previousReviews?: ReviewMemory[];
   openThreads?: ReviewThread[];
+  resolvedThreads?: ReviewThread[];
   threadResolutions?: ReviewThreadResolution[];
+  confirmedThreads?: ThreadConfirmation[];
+  threadReopenings?: ReviewThreadResolution[];
   changesObservedAt?: string;
   state: ReviewRoundState;
   dispatch?: string;
@@ -739,7 +743,10 @@ export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identi
     'In verdict.json, also write "decisions": [] when no calls are needed, or [{"id":"stable-question-id","question":"<one-line question for Chris>","options":[{"id":"option-a","label":"<short option>","consequence":"<one-line consequence>"},{"id":"option-b","label":"<short option>","consequence":"<one-line consequence>"}],"recommendation":"option-a"}]. Only real product or ownership calls that Chris must make belong here. Code findings stay in the body, comments, and blocking findings. Never bury these questions or option lists in the review body. Free-text answers are always allowed. Use stable question and option ids across redrafts; change an id if its meaning changes. A recommendation is not an answer. Decisions alone may use a comment verdict with an empty review.md.',
     ...(round.decisions?.length ? [`Previous calls (preserve ids for the same question and option meanings): ${JSON.stringify(round.decisions)}`] : []),
     ...(ownReviewThreads(round.openThreads, opts.identity).length ? [
-      `Threads ${opts.identity} opened that are still unresolved (ids): ${JSON.stringify(ownReviewThreads(round.openThreads, opts.identity).map(thread => thread.id))}. For each one, judge against this head whether its concern is fully addressed, partly addressed, or not addressed. In verdict.json, also write "threads": [{"id":"<thread id>","status":"addressed|partly|not","reason":"<one line>","reply":"<short reply>"}] with one entry per listed thread. Use addressed only when the concern is fully fixed at this head; lobstah resolves those threads as soon as this draft is done. For partly or not, the thread stays open: add a short reply only when it tells the author something new, otherwise omit reply. Never list any other thread.`,
+      `Threads ${opts.identity} opened that are still unresolved (ids): ${JSON.stringify(ownReviewThreads(round.openThreads, opts.identity).map(thread => thread.id))}. For each one, judge against this head whether its concern is fully addressed, partly addressed, or not addressed. In verdict.json, also write "threads": [{"id":"<thread id>","status":"addressed|partly|not","reason":"<one line>","reply":"<short reply>"}] with one entry per listed thread. Use addressed only when the concern is fully fixed at this head; lobstah resolves those threads as soon as this draft is done. For partly or not, the thread stays open: add a short reply only when it tells the author something new, otherwise omit reply. Never list a thread this brief does not name.`,
+    ] : []),
+    ...(round.resolvedThreads?.length ? [
+      `Threads ${opts.identity} opened that someone else resolved, with every reply, who resolved each one (resolvedBy), and its link (the first comment's url): ${JSON.stringify(round.resolvedThreads)}. Check each against the code at this head, not against the replies. In verdict.json "threads", add one entry per thread: {"id":"<thread id>","status":"addressed","reason":"<one line>"} when the code at this head addresses the comment, so the thread stays resolved with no reply; or {"id":"<thread id>","status":"not","reason":"<one line>","reply":"<what is still missing>"} when it does not. When this review is published, lobstah reopens each thread marked not, and the reply goes into the review. Never list a thread this brief does not name.`,
     ] : []),
     'Give each finding a stable findingId in comments.json and verdict.json blocking. If both entries describe the same problem, use the same findingId and write it only once if possible. Different problems on the same line need different ids. Write publishable review text; omit draft-only notices such as "Draft only; nothing was posted".',
     '7. Do not post, approve, request changes, comment on, push to, or edit the PR. If you cannot review it (too large, missing context), say so in review.md.',
@@ -760,6 +767,7 @@ export function redraftReview(key: string, now = Date.now(), reviewerNotes?: str
   const memory = reviewMemory(item, r);
   const notes = reviewerNotes?.trim();
   delete rest.openThreads;
+  delete rest.resolvedThreads;
   delete rest.retryAt;
   delete rest.attempts;
   item.rounds[item.rounds.length - 1] = { ...rest, ...(_s ? { pendingReview: _s } : {}), ...(memory ? { previousReviews: [...(r.previousReviews ?? []), memory] } : {}), ...(_a && !rest.draftStarts ? { draftStarts: [_a] } : {}), ...(notes ? { reviewerNotes: notes } : {}), state: 'requested', headSha: item.pr.headSha, baseSha: item.pr.baseSha, diffId: item.pr.diffId, byHand: true };
