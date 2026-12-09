@@ -181,6 +181,7 @@ export async function reviewsLoop(
     const found = await searchReviews(identity, token, log, opts.run ?? runGraphql, now, opts.fetch);
     if (found) await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
   }
+  await openAutomaticFollowupReviews(gh, log);
   if (wharf) await claimReviewDocs(log, w);
   await refreshReviewDrafts(gh, log);
   draftReviews(identity, log, now, undefined, { token, run: opts.run ?? runGraphql });
@@ -251,9 +252,10 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
       if (JSON.stringify(item.pr) !== JSON.stringify(observedPr)) writeReview({ ...item, pr: observedPr, updatedAt: new Date(gh.now).toISOString() });
       settleSubmittedReview(item, pr.reviews);
       const submitted = [...(pr.reviews?.nodes ?? [])].sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).at(-1);
-      if (pr.state === 'OPEN' && pr.headRefOid && pr.baseRefOid && submitted?.state === 'APPROVED' && submitted.commit?.oid !== pr.headRefOid) {
+      if (pr.state === 'OPEN' && pr.headRefOid && pr.baseRefOid && submitted?.commit?.oid && submitted.commit.oid !== pr.headRefOid) {
         const fresh = readReview(item.key)!;
-        fresh.pr = { ...fresh.pr, headSha: pr.headRefOid, baseSha: pr.baseRefOid, diffId: undefined, draft: pr.isDraft };
+        const diffId = fresh.pr.headSha === pr.headRefOid && fresh.pr.baseSha === pr.baseRefOid ? fresh.pr.diffId : undefined;
+        fresh.pr = { ...fresh.pr, headSha: pr.headRefOid, baseSha: pr.baseRefOid, diffId, draft: pr.isDraft };
         writeReview(fresh);
         await reapproveBaseUpdate(fresh, identity, { ...gh, log });
       }
@@ -276,6 +278,32 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
   }
   for (const key of withdrawUnseenReviews(asked, (item) => confirmed.has(item.key), gh.now))
     log(`${key}: review request gone; round ${latestRound(readReview(key)!)!.state}`);
+}
+
+async function openAutomaticFollowupReviews(gh: { token: () => string; fetch?: FetchLike; now: number }, log: (message: string) => void): Promise<void> {
+  const reviews = loadConfig().reviews;
+  for (const item of listReviews()) {
+    if (githubBlockedUntil(gh.now)) break;
+    const round = latestRound(item);
+    if (!round?.reReview || round.reReview.headSha !== item.pr.headSha || round.headSha === item.pr.headSha ||
+        item.mutedAt || item.pr.state !== 'OPEN' || item.pr.draft || !item.pr.baseSha || (round.wharf && !round.wharf.mine) ||
+        reviewSettings(reviews, item.pr.repoKey).mode !== 'auto-review') continue;
+    const repo = `${item.pr.owner}/${item.pr.repo}`;
+    const previousDiffId = currentReviewDiffId(round.diffId) ?? await reviewDiffId(repo, round.baseSha ?? item.pr.baseSha, round.headSha, { ...gh, log });
+    const diffId = currentReviewDiffId(item.pr.diffId) ?? await reviewDiffId(repo, item.pr.baseSha, item.pr.headSha, { ...gh, log });
+    if (!previousDiffId || !diffId || githubBlockedUntil(gh.now)) continue;
+    const followup = observeReviewRequest({
+      pr: { ...item.pr, diffId },
+      round: { id: `auto-review-${item.pr.headSha}`, requestedAt: new Date(gh.now).toISOString(), requestedAutomatically: true,
+        ...(round.humanRequester ? { humanRequester: round.humanRequester } : {}) },
+      previousDiff: { headSha: round.headSha, diffId: previousDiffId },
+      ...(round.reason?.startsWith('skipped:') ? { skip: round.reason } : {}),
+    }, gh.now);
+    if (followup.opened) {
+      latestRound(followup.item)!.localRequest = true;
+      writeReview(followup.item);
+    }
+  }
 }
 
 function teamRequestsIncluding(requests: Array<{ item: ReviewItem; member: string }>, gh: { token: () => string; now: number }, run: GhGraphql, log: (m: string) => void): string[] {
