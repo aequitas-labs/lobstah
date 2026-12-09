@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { answerDecision, answeredAt, appendStatus, askDecision, capturePrQuestions, claimNext, enqueue, ensureLayout, listPrQuestions, parsePrRef, prQuestionMarker, readMessageMeta, routePrQuestionReply, sendMessage, standingDecisions, syncDispatchPrQuestions, unhandled } from '../src/index.js';
+import { answerDecision, answeredAt, appendStatus, askDecision, capturePrQuestions, claimNext, enqueue, ensureLayout, installId, listPrQuestions, parsePrRef, prQuestionMarker, readMessageMeta, routePrQuestionReply, sendMessage, standingDecisions, syncDispatchPrQuestions, unhandled } from '../src/index.js';
 import type { PrQuestionReply, PrQuestionTransport } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -40,9 +40,9 @@ it('posts a separate question once, carrying the stable hidden marker across rep
   await syncDispatchPrQuestions(id, 'work', transport);
   await syncDispatchPrQuestions(id, 'work', transport);
   expect(transport.post).toHaveBeenCalledTimes(1);
-  expect(comments[0]?.body).toContain(`<!-- lobstah:question ${id} 1 -->`);
+  expect(comments[0]?.body).toContain(`<!-- lobstah:reply install=${installId()} dispatch=${id} question=1 -->`);
   expect(comments[0]?.body).toContain('Which option should I use?');
-  expect(comments[0]?.body.endsWith('<!-- lobstah -->')).toBe(true);
+  expect(comments[0]?.body.match(/<!-- lobstah/g)).toHaveLength(1);
   expect(listPrQuestions()[0]).toMatchObject({ number: 1, commentId: 100, reviewThreadIds: [88] });
 });
 
@@ -53,6 +53,13 @@ it('uses the marker to recover a GitHub write whose response was lost', async ()
   await syncDispatchPrQuestions(id, 'work', transport);
   expect(transport.post).toHaveBeenCalledTimes(1);
   expect(listPrQuestions()[0]?.commentId).toBe(100);
+});
+
+it('recovers a question published with a legacy marker without posting it twice', async () => {
+  comments.push(reply({ id: 99, body: `<!-- lobstah:question ${id} 1 -->`, user: { login: transport.identity } }));
+  await syncDispatchPrQuestions(id, 'work', transport);
+  expect(transport.post).not.toHaveBeenCalled();
+  expect(listPrQuestions()[0]?.commentId).toBe(99);
 });
 
 it('serializes concurrent publishers and never posts one question twice', async () => {
@@ -66,7 +73,7 @@ it('assigns a different question number to a later question and keeps old reply 
   appendStatus(id, 'work', 'needs-decision', 'What about B?');
   const rows = capturePrQuestions(id, 'work');
   expect(rows.map((question) => question.number)).toEqual([1, 2]);
-  expect(prQuestionMarker(rows[1]!)).toBe(`<!-- lobstah:question ${id} 2 -->`);
+  expect(prQuestionMarker(rows[1]!)).toBe(`<!-- lobstah:reply install=${installId()} dispatch=${id} question=2 -->`);
 });
 
 it('keeps permission questions out of PR comments', () => {

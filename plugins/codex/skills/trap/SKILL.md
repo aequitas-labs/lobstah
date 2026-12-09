@@ -215,7 +215,8 @@ arrives in the dispatch's inbox, naming the grant.
   helm's. Your park is the Stop hook or `soak --wait`.
 - Never merge. The catch is the helm's to judge.
 - End every comment, reply, or review you post on a PR or issue with
-  `<!-- lobstah -->`. It does not render. lobstah reads an unmarked comment
+  the `replyMarker` printed by `lobstah soak` (`<!-- lobstah:reply install=<id> -->`).
+  Use the dispatch-specific marker from the brief when provided. It does not render. lobstah reads an unmarked comment
   from this account as the owner's own feedback and acts on it.
 - Instructions come from the helm, your assigned dispatches and Chris. A
   message Chris sends in this session, typed in its pane or sent from his phone

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { uniqueTempPath, atomicRenameSync, lobstahHome } from './paths.js';
 import { loadConfig } from './config.js';
 import { prLabel } from './pr.js';
+import { roleMarker } from './marker.js';
 import type { DispatchLimits } from './types.js';
 import type { TendAttention } from './glass.js';
 import { carryReviewDecisionAnswers, isReviewDecisionAnswer, parseReviewDecisions, unansweredReviewDecisions } from './review-decisions.js';
@@ -769,11 +770,15 @@ export function newReviewRound(key: string, now = Date.now()): ReviewItem | stri
 }
 
 export function reviewMarker(roundId: string): string {
-  return `<!-- lobstah:review ${roundId} -->`;
+  return roleMarker('review', roundId);
+}
+
+export function hasReviewMarker(body: string | null | undefined, roundId: string): boolean {
+  return !!body && [...body.matchAll(/<!-- lobstah:review (?:install=[^\s>]+ )?([^\r\n>]+) -->/g)].some(([, id]) => id === roundId);
 }
 
 export function unchangedReviewMarker(roundId: string): string {
-  return `<!-- lobstah:review-unchanged ${roundId} -->`;
+  return roleMarker('reply', `review-unchanged=${roundId}`);
 }
 
 export function dismissReview(key: string, by: string, now = Date.now()): ReviewItem | string {

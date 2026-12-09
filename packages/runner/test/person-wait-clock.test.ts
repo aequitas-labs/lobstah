@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { answerDecision, askDecision, appendStatus, claimNext, enqueue, ensureLayout, parsePrRef, routePrQuestionReply, sendMessage, standingDecisions, syncDispatchPrQuestions, unhandled, workClockWaiting } from '@lobstah/core';
+import { answerDecision, askDecision, appendStatus, claimNext, enqueue, ensureLayout, parsePrRef, prQuestionMarker, routePrQuestionReply, sendMessage, standingDecisions, syncDispatchPrQuestions, unhandled, workClockWaiting } from '@lobstah/core';
 import type { PrQuestionTransport } from '@lobstah/core';
 import { attentionNow, captureWaitBaseline, freshWakeEvents } from '../../supervisor/src/notify.js';
 import { startWallClock } from '../src/wallclock.js';
@@ -52,7 +52,7 @@ it.each(['pr', 'send', 'glass'] as const)('a carded headless question pauses its
   await syncDispatchPrQuestions('clock', 'work', transport, pr);
   expect(transport.post).toHaveBeenCalledTimes(1);
   expect(posted.body).toContain('Which option?');
-  expect(posted.body).toContain('<!-- lobstah:question clock 1 -->');
+  expect(posted.body).toContain(prQuestionMarker({ dispatch: 'clock', number: 1 }));
   expect(freshWakeEvents(baseline)).toHaveLength(1);
   vi.advanceTimersByTime(60_000);
   expect(attentionNow(true, 1000)).toEqual([]);

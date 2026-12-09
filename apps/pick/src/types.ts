@@ -1,4 +1,4 @@
-import { HIDDEN_MARKER, hiddenMarker } from '@lobstah/core';
+import { HIDDEN_MARKER, hiddenMarker, installId, markerRole } from '@lobstah/core';
 import type { DescriptorPr, Evidence, Verb } from '@lobstah/core';
 
 export interface WorkItem {
@@ -100,22 +100,23 @@ export const DEFAULT_MERGE_POLICY: MergePolicy = {
   scope: 'own',
 };
 
-export const MARKER = /\[lobstah:([0-9a-f-]{36})\]/;
+export const MARKER = /(?:\[lobstah:|<!-- lobstah:reply install=[^\s>]+ dispatch=)([0-9a-f-]{36})(?:\]|(?: [^>]+)? -->)/;
 export function marker(uuid: string): string {
-  return `[lobstah:${uuid}]`;
+  return hiddenMarker(uuid);
 }
 
-const REVIEW_TOOL_MARKER = /<!-- lobstah:review [^>]+ -->/;
 const HIDDEN_MARKERS = new RegExp(HIDDEN_MARKER.source, 'g');
 
 export function reviewToolWrote(body: string | null | undefined): boolean {
-  return !!body && REVIEW_TOOL_MARKER.test(body);
+  return !!body && [...body.matchAll(HIDDEN_MARKERS)].some(([found]) => markerRole(found)?.role === 'review');
 }
 
 export function lobstahWrote(body: string | null | undefined): boolean {
   if (!body) return false;
-  const workerMarkers: string[] = [...body.matchAll(HIDDEN_MARKERS)].map(([found]) => found).filter((found) => !reviewToolWrote(found));
-  return MARKER.test(body) || workerMarkers.length > 0;
+  return /\[lobstah:[0-9a-f-]{36}\]/.test(body) || [...body.matchAll(HIDDEN_MARKERS)].some(([found]) => {
+    const parsed = markerRole(found);
+    return !parsed || (parsed.role === 'reply' && parsed.install === installId());
+  });
 }
 
 export function markedNote(text: string, uuid?: string): string {

@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { setImmediate as yieldToWorker } from 'node:timers/promises';
-import { ensureLayout, heartbeatTrap, listNotices, listTraps, queuedDescriptor, readEvidence, readTrap, readTrapAnchor, sweepGhostTraps, unhandledTrapMessages, type TrapRegistration } from '@lobstah/core';
+import { ensureLayout, hiddenMarker, heartbeatTrap, listNotices, listTraps, queuedDescriptor, readEvidence, readTrap, readTrapAnchor, sweepGhostTraps, unhandledTrapMessages, type TrapRegistration } from '@lobstah/core';
 import { planCull, planPressureCull, removeWorktree } from '../src/cull.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -107,6 +107,7 @@ describe('soak creates a worktree when the session has none', () => {
     expect(first.status, first.stderr).toBe(0);
     const reg = only();
     expect(kv(first.stdout, 'name')).toBe('amber-gull');
+    expect(kv(first.stdout, 'replyMarker')).toBe(hiddenMarker());
     expect(reg.name).toBe('amber-gull');
     expect(soak(primary).status).toBe(0);
     expect(only().name).toBe('amber-gull');

@@ -14,6 +14,7 @@ import type { Config, GrantIntent, RunCard } from '@lobstah/core';
 import { selectRepoTrap } from '@lobstah/core';
 import {
   IdleWait,
+  hiddenMarker,
   listReviews,
   latestRound,
   readRoundDraft,
@@ -3640,6 +3641,7 @@ async function mainCli(): Promise<void> {
           ...(harnessChanged ? { harnessChanged: `${harnessChanged} → ${reg.harness} (registration updated)` } : {}),
           repo: reg.repo ?? '(none configured — addressed work only)',
           worktree: reg.worktree,
+          replyMarker: hiddenMarker(),
           ...(made ? { created: true, branch: made.branch } : {}),
           ...(linkIgnored ? { link: `ignored — ${linkIgnored}` } : {}),
           ...(reservation ? { ticket: `redeemed — signed on as the reserved trap` } : {}),

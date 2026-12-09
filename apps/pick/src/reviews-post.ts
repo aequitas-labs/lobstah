@@ -14,6 +14,7 @@ import {
   recordGitHubResponse,
   redraftReview,
   reviewMarker,
+  hasReviewMarker,
   reviewRoundDir,
   unchangedReviewMarker,
   writeReview,
@@ -339,7 +340,7 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
   if (!lock) return { staged: false, why: `${key}: staging this round is already in flight or done` };
   try {
     const existing = await listReviews(f, token, base);
-    const prior = existing.find((x) => String(x.id) === r.pendingReview?.reviewId) ?? existing.find((x) => x.body?.includes(reviewMarker(r.id)));
+    const prior = existing.find((x) => String(x.id) === r.pendingReview?.reviewId) ?? existing.find((x) => hasReviewMarker(x.body, r.id));
     if (prior && prior.state !== 'PENDING') {
       markReviewPosted(key, r.id, { reviewId: String(prior.id), by: 'review tool', at });
       return { staged: false, why: `${key}: already sent (review ${prior.id})` };
@@ -478,7 +479,7 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
     const pendingIds = new Set([
       ...(r.staged ? [r.staged.reviewId] : []),
       ...(r.pendingReview ? [r.pendingReview.reviewId] : []),
-      ...existing.filter(review => review.state === 'PENDING' && review.body?.includes(reviewMarker(r.id))).map(review => String(review.id)),
+      ...existing.filter(review => review.state === 'PENDING' && hasReviewMarker(review.body, r.id)).map(review => String(review.id)),
     ]);
     for (const reviewId of pendingIds) {
       try {
@@ -574,7 +575,7 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   if (!lock) return { posted: false, why: `${key}: a post of this round is already in flight or done` };
   try {
     const existing = await github<Array<{ id: number; state?: string; body?: string | null }>>(f, token(), 'GET', `${base}?per_page=100`);
-    const prior = existing.find((x) => x.body?.includes(reviewMarker(r.id)) && x.state !== 'PENDING');
+    const prior = existing.find((x) => hasReviewMarker(x.body, r.id) && x.state !== 'PENDING');
     if (prior) {
       fs.writeFileSync(lock, JSON.stringify({ reviewId: String(prior.id), by: 'another boat', at }));
       markReviewPosted(key, r.id, { reviewId: String(prior.id), by: 'another boat', at });

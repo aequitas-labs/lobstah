@@ -13,6 +13,7 @@ import {
   enqueue,
   ensureLayout,
   gitPushTargets,
+  hiddenMarker,
   laneDirs,
   loadConfig,
   listNotices,
@@ -437,7 +438,7 @@ describe('the repair circuit breaker', () => {
     expect(body).toContain(`@${who}`);
     expect(body).toContain(`lobstah watch release ${key(1)}`);
     expect(body).toContain('by hand');
-    expect(body).toMatch(/<!-- lobstah -->$/);
+    expect(body.endsWith(hiddenMarker())).toBe(true);
   });
 
   it.each(['active', 'queued', 'same-branch'])('release cannot duplicate %s PR-bound work in another chain', (state) => {
