@@ -3,14 +3,15 @@ import { decisionDir, readDecision, readDecisionAnswer, readArchivedDecision } f
 import { readRecordArchive } from './record-archive.js';
 import { parsePrRef } from './pr.js';
 import { readPr } from './prs.js';
-import { storedDescriptor } from './queue.js';
+import { dispatchWasCancelled, storedDescriptor } from './queue.js';
 import { briefTitle } from './reports.js';
 import { readStatusLog } from './status.js';
 import { listTodos, staleTodos, todoOverdue } from './todos.js';
 import { laneOf } from './worktrees.js';
 import { loadConfig } from './config.js';
 import { storageGrounds } from './grounds-name.js';
-import type { HelmThread, ThreadTrackedItem } from './thread-model.js';
+import { DISPATCH_CANCELLED, type HelmThread, type ThreadTrackedItem } from './thread-model.js';
+import type { Lane, StatusEntry } from './types.js';
 
 const STALLED_VERBS = new Set(['failed', 'blocked', 'needs-decision']);
 
@@ -20,7 +21,16 @@ function unavailable(kind: 'dispatch' | 'card' | 'pr', ref: string, keys: string
   return { kind, ref, title, state: 'done', status: keys.some((key) => readRecordArchive(key)) ? 'archived' : 'removed' };
 }
 
-function dispatchItem(ref: string, text: string): ThreadTrackedItem {
+function dispatchCancelled(id: string, lane: Lane, last: StatusEntry | undefined): boolean {
+  return last?.verb === 'failed' && (dispatchWasCancelled(id, lane) || /^cancelled\b/.test(last.note ?? ''));
+}
+
+function settledByResolve(last: StatusEntry | undefined, cancelled: boolean, resolvedAt: string | undefined): boolean {
+  if (resolvedAt === undefined) return false;
+  return cancelled || (last?.verb === 'failed' && last.at <= resolvedAt);
+}
+
+function dispatchItem(ref: string, text: string, resolvedAt: string | undefined): ThreadTrackedItem {
   const id = ref.replace(/^(work|chore):/, '');
   const lane = laneOf(id);
   const href = `#dispatch/${encodeURIComponent(id)}`;
@@ -31,9 +41,11 @@ function dispatchItem(ref: string, text: string): ThreadTrackedItem {
     if (brief) title = briefTitle(brief);
   } catch {
   }
-  const verb = readStatusLog(id, lane).at(-1)?.verb;
-  const state = verb === 'done' ? 'done' : verb && STALLED_VERBS.has(verb) ? 'stalled' : 'open';
-  return { kind: 'dispatch', ref: id, title, state, status: verb ?? 'queued', href };
+  const last = readStatusLog(id, lane).at(-1);
+  const cancelled = dispatchCancelled(id, lane, last);
+  const status = cancelled ? DISPATCH_CANCELLED : last?.verb ?? 'queued';
+  const state = last?.verb === 'done' || settledByResolve(last, cancelled, resolvedAt) ? 'done' : last && STALLED_VERBS.has(last.verb) ? 'stalled' : 'open';
+  return { kind: 'dispatch', ref: id, title, state, status, href };
 }
 
 function cardItem(key: string): ThreadTrackedItem {
@@ -69,16 +81,17 @@ export function threadTrackedItems(item: HelmThread, opts: { now?: number; todoS
     seen.add(key);
     items.push(read());
   };
+  const resolvedAt = item.outcome?.kind === 'answered' || item.outcome?.kind === 'dropped' ? item.outcome.at : undefined;
   for (const round of item.rounds) {
     for (const entry of round.entries) {
       if ('card' in entry) add(`card:${entry.card}`, () => cardItem(entry.card));
-      else if ('link' in entry && entry.link === 'dispatched') add(`dispatch:${entry.ref.replace(/^(work|chore):/, '')}`, () => dispatchItem(entry.ref, entry.text));
+      else if ('link' in entry && entry.link === 'dispatched') add(`dispatch:${entry.ref.replace(/^(work|chore):/, '')}`, () => dispatchItem(entry.ref, entry.text, resolvedAt));
       else if ('link' in entry && entry.link === 'pr') add(`pr:${parsePrRef(entry.ref)?.key ?? entry.ref}`, () => prItem(entry.ref, entry.text));
     }
   }
   if (item.outcome?.kind === 'dispatched' && item.outcome.ref) {
     const ref = item.outcome.ref;
-    add(`dispatch:${ref.replace(/^(work|chore):/, '')}`, () => dispatchItem(ref, item.outcome!.note));
+    add(`dispatch:${ref.replace(/^(work|chore):/, '')}`, () => dispatchItem(ref, item.outcome!.note, resolvedAt));
   }
   let todos: ReturnType<typeof listTodos> = [], staleDays = opts.todoStaleDays ?? 3;
   try {
