@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   uniqueTempPath, atomicRenameSync,
+  hiddenMarker,
   branchOwnership,
   chainPr,
   enqueue,
@@ -238,7 +239,7 @@ export function alertRepairStopped(pr: PrRecord, run = spawnSync): boolean {
   const streak = pr.repairStreak?.stoppedHead !== undefined;
   const why = streak ? `after ${pr.repairStreak!.count} rounds without merge progress` : `at the per-commit limit (${pr.repair?.attempts ?? 0} of ${pr.repair?.maxAttempts ?? 2})`;
   const next = streak ? `Run \`lobstah watch release ${pr.key}\` to resume, or address the PR by hand.` : 'Address the PR by hand. Automatic repairs resume after a new commit or reviewer input.';
-  const body = `${[...new Set(logins)].map((login) => `@${login}`).join(' ')}: Automatic repairs stopped ${why}.\n\n${next}\n\n<!-- lobstah -->`;
+  const body = `${[...new Set(logins)].map((login) => `@${login}`).join(' ')}: Automatic repairs stopped ${why}.\n\n${next}\n\n${hiddenMarker()}`;
   const result = run('gh', ['api', `repos/${pr.repo}/issues/${ref.number}/comments`, '--method', 'POST', '--input', '-'], {
     encoding: 'utf8', timeout: 30_000, input: JSON.stringify({ body }),
   });

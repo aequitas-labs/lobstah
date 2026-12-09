@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { answerReviewDecision, cancelQueued, enqueue, claimNext, requestCancel, complete, ensureLayout, latestRound, muteReview, observeReviewRequest, readReview, reviewRoundDir, writeReview } from '@lobstah/core';
+import { answerReviewDecision, cancelQueued, enqueue, claimNext, requestCancel, complete, ensureLayout, latestRound, muteReview, observeReviewRequest, readReview, reviewMarker, reviewRoundDir, writeReview } from '@lobstah/core';
 import * as net from 'node:net';
 import { dismissReviewRound, fetchFailureCause, GITHUB_UNREACHABLE, postReview, redraftReviewRound, reviewFailureLogText, stageReview } from '../src/reviews-post.js';
 import type { FetchLike } from '../src/reviews-post.js';
@@ -16,6 +16,7 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-reviews-post-'));
   process.env.LOBSTAH_HOME = home;
   ensureLayout();
+  MARKER = reviewMarker('RRE_7');
   fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nmode = "auto-review"\n');
 });
 afterEach(() => {
@@ -24,7 +25,7 @@ afterEach(() => {
 });
 
 const KEY = 'review:acme/web#7';
-const MARKER = '<!-- lobstah:review RRE_7 -->';
+let MARKER: string;
 const tok = () => 'token';
 
 function drafted(state: 'drafted' | 'stale' = 'drafted'): void {
@@ -284,10 +285,10 @@ describe('postReview', () => {
     expect(fs.existsSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'posted.json'))).toBe(false);
   });
 
-  it('a review already carrying the round marker is recorded, not posted again', async () => {
+  it.each(['current', 'legacy', 'foreign'])('a review carrying a %s round marker is recorded, not posted again', async form => {
     drafted();
     const calls: Call[] = [];
-    const out = await postReview(KEY, { by: 'cli', token: tok, fetch: github(calls, [{ id: 41, body: `fine\n\n${MARKER}` }]) });
+    const out = await postReview(KEY, { by: 'cli', token: tok, fetch: github(calls, [{ id: 41, body: `fine\n\n${form === 'current' ? MARKER : form === 'foreign' ? '<!-- lobstah:review install=another-install RRE_7 -->' : '<!-- lobstah:review RRE_7 -->'}` }]) });
     expect(out).toEqual({ posted: true, reviewId: '41', by: 'another boat' });
     expect(posts(calls)).toEqual([]);
     expect(latestRound(readReview(KEY)!)!.state).toBe('posted');
@@ -710,7 +711,7 @@ describe('Approve anyway', () => {
     const calls: Call[] = [];
     expect(await postReview(KEY, { by: 'glass', approveAnyway: true, token: tok, fetch: github(calls, [], 200, 'bbbbbbb2') })).toMatchObject({ posted: true });
     expect(posts(calls)).toHaveLength(1);
-    expect(posts(calls)[0]!.body).toEqual({ commit_id: 'bbbbbbb2', event: 'APPROVE', body: '<!-- lobstah:review RRE_7-approve -->' });
+    expect(posts(calls)[0]!.body).toEqual({ commit_id: 'bbbbbbb2', event: 'APPROVE', body: reviewMarker('RRE_7-approve') });
     expect(latestRound(readReview(KEY)!)).toMatchObject({ state: 'posted', headSha: 'bbbbbbb2', verdict: 'approve', blocking: [], postedEvent: 'APPROVE', by: 'glass' });
   });
 

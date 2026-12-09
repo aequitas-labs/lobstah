@@ -9,6 +9,7 @@ import { parsePrRef, type PrRef } from './pr.js';
 import { answeredAt, commitQuestionAnswer } from './inbox.js';
 import { tryDirLock, withDirLock } from './dir-lock.js';
 import type { Lane } from './types.js';
+import { roleMarker } from './marker.js';
 
 export interface PrQuestion {
   dispatch: string;
@@ -45,7 +46,11 @@ export interface PrQuestionTransport {
 const questionFile = (id: string, lane: Lane): string => path.join(laneDirs(lane).state, `${id}.pr-questions.json`);
 
 export function prQuestionMarker(question: Pick<PrQuestion, 'dispatch' | 'number'>): string {
-  return `<!-- lobstah:question ${question.dispatch} ${question.number} -->`;
+  return roleMarker('reply', `dispatch=${question.dispatch} question=${question.number}`);
+}
+
+function hasQuestionMarker(body: string, question: Pick<PrQuestion, 'dispatch' | 'number'>): boolean {
+  return body.includes(prQuestionMarker(question)) || body.includes(`<!-- lobstah:question ${question.dispatch} ${question.number} -->`);
 }
 
 function readQuestions(id: string, lane: Lane): PrQuestion[] {
@@ -106,14 +111,14 @@ export function listPrQuestions(pr?: PrRef): PrQuestion[] {
 
 export function prQuestionBody(question: PrQuestion, answerAt?: string): string {
   return `${prQuestionMarker(question)}\nQuestion from lobstah (${question.dispatch}, question ${question.number}):\n\n${question.text}\n\n` +
-    (answerAt ? `Answered in lobstah at ${answerAt}.` : 'Reply by quoting this question or linking to this comment. You can also answer in glass.') + '\n\n<!-- lobstah -->';
+    (answerAt ? `Answered in lobstah at ${answerAt}.` : 'Reply by quoting this question or linking to this comment. You can also answer in glass.');
 }
 
 function questionReference(question: PrQuestion, reply: PrQuestionReply, kind: 'conversation' | 'review'): number {
   if (Date.parse(reply.created_at) < Date.parse(question.askedAt)) return 0;
   if (reply.id === question.commentId && kind === 'conversation') return 0;
   if (question.commentId && reply.body.includes(`#issuecomment-${question.commentId}`)) return 3;
-  if (reply.body.includes(prQuestionMarker(question))) return 3;
+  if (hasQuestionMarker(reply.body, question)) return 3;
   if (kind === 'review' && reply.in_reply_to_id !== undefined && question.reviewThreadIds.includes(reply.in_reply_to_id)) return 2;
   const quote = reply.body.split('\n').filter((line) => /^\s*>/.test(line)).map((line) => line.replace(/^\s*>\s?/, '')).join('\n').trim();
   const quoted = (question.text.trim().length > 0 && quote.includes(question.text.trim())) ||
@@ -152,7 +157,7 @@ export async function syncDispatchPrQuestions(id: string, lane: Lane, transport:
       const reviewComments = await transport.reviewComments(pr);
       for (const question of readQuestions(id, lane).filter((item) => item.pr.key === pr.key)) {
         if (!question.commentId) {
-          const found = comments.find((comment) => comment.body.includes(prQuestionMarker(question)) && comment.user.login.toLowerCase() === transport.identity.toLowerCase());
+          const found = comments.find((comment) => hasQuestionMarker(comment.body, question) && comment.user.login.toLowerCase() === transport.identity.toLowerCase());
           const posted = found ?? await transport.post(pr, prQuestionBody(question));
           question.commentId = posted.id; question.commentUrl = posted.html_url; saveQuestion(question);
         }

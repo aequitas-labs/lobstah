@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { appendStatus, capturePrQuestions, claimNext, complete, enqueue, ensureLayout, laneDirs, pendingIds, queuedDescriptor, readDescriptor, reviewMarker, unchangedReviewMarker, unhandled } from '@lobstah/core';
+import { appendStatus, capturePrQuestions, claimNext, complete, enqueue, ensureLayout, hiddenMarker, installId, laneDirs, pendingIds, queuedDescriptor, readDescriptor, reviewMarker, unchangedReviewMarker, unhandled } from '@lobstah/core';
 import { GithubSource, guardFeedback } from '../src/sources/github.js';
 import type { GithubConfig } from '../src/sources/github.js';
 import { lobstahWrote, markedNote, marker } from '../src/types.js';
@@ -391,7 +391,7 @@ describe('post-PR feedback pickup', () => {
   it('the review-feedback brief tells the worker to mark its replies', async () => {
     stubApi([{ number: 5, branch: `lobstah/${UUID}`, issueComments: [{ id: 53, login: 'chris', body: 'fix it', at: '2026-09-21T10:00:00Z' }] }]);
     const [item] = await source().poll();
-    expect(item!.brief).toContain(`End every comment or reply you post on the PR with \`<!-- lobstah:${UUID} -->\``);
+    expect(item!.brief).toContain(`End every comment or reply you post on the PR with \`${hiddenMarker(UUID)}\``);
   });
 
   it("the identity's own unmarked comment on its PR is feedback", async () => {
@@ -442,13 +442,13 @@ describe('post-PR feedback pickup', () => {
     stubApi([
       {
         number: 15, branch: `lobstah/${UUID}`,
-        reviews: [{ id: 93, login: IDENTITY, state: 'CHANGES_REQUESTED', body: 'Handle the race.\n\n<!-- lobstah:review local-1 -->', at: '2026-09-21T10:00:00Z' }],
-        reviewComments: [{ id: 45, login: IDENTITY, body: 'Lock here.\n\n<!-- lobstah:review local-1 -->', at: '2026-09-21T10:00:00Z', reviewId: 93 }],
+        reviews: [{ id: 93, login: IDENTITY, state: 'CHANGES_REQUESTED', body: `Handle the race.\n\n${reviewMarker('local-1')}`, at: '2026-09-21T10:00:00Z' }],
+        reviewComments: [{ id: 45, login: IDENTITY, body: `Lock here.\n\n${reviewMarker('local-1')}`, at: '2026-09-21T10:00:00Z', reviewId: 93 }],
         threads: [{ root: 45, path: 'src/race.ts', line: 7 }],
       },
       {
         number: 16, branch: `lobstah/${UUID}`,
-        reviews: [{ id: 94, login: 'chris', state: 'CHANGES_REQUESTED', body: 'Add a test.\n\n<!-- lobstah:review local-2 -->', at: '2026-09-21T10:00:00Z' }],
+        reviews: [{ id: 94, login: 'chris', state: 'CHANGES_REQUESTED', body: `Add a test.\n\n${reviewMarker('local-2')}`, at: '2026-09-21T10:00:00Z' }],
       },
     ]);
     const items = await source().poll();
@@ -460,9 +460,9 @@ describe('post-PR feedback pickup', () => {
   it("the worker's marked replies on a review-tool review are not feedback", async () => {
     stubApi([{
       number: 17, branch: `lobstah/${UUID}`,
-      reviews: [{ id: 96, login: IDENTITY, state: 'CHANGES_REQUESTED', body: 'Handle the race.\n\n<!-- lobstah:review local-3 -->', at: '2026-09-21T10:00:00Z' }],
+      reviews: [{ id: 96, login: IDENTITY, state: 'CHANGES_REQUESTED', body: `Handle the race.\n\n${reviewMarker('local-3')}`, at: '2026-09-21T10:00:00Z' }],
       reviewComments: [
-        { id: 46, login: IDENTITY, body: 'Lock here.\n\n<!-- lobstah:review local-3 -->', at: '2026-09-21T10:00:00Z', reviewId: 96 },
+        { id: 46, login: IDENTITY, body: `Lock here.\n\n${reviewMarker('local-3')}`, at: '2026-09-21T10:00:00Z', reviewId: 96 },
         { id: 47, login: IDENTITY, body: 'Locked.\n\n<!-- lobstah -->', at: '2026-09-21T11:00:00Z', replyTo: 46 },
         { id: 48, login: IDENTITY, body: `Locked again.\n\n<!-- lobstah:${UUID} -->`, at: '2026-09-21T11:30:00Z', replyTo: 46 },
       ],
@@ -486,7 +486,7 @@ describe('post-PR feedback pickup', () => {
   it('a review-tool review starts one round, and the next review starts the next round', async () => {
     const pr: PrFixture = {
       number: 18, branch: `lobstah/${UUID}`,
-      reviews: [{ id: 97, login: IDENTITY, state: 'CHANGES_REQUESTED', body: 'Handle the race.\n\n<!-- lobstah:review local-4 -->', at: '2026-09-21T10:00:00Z' }],
+      reviews: [{ id: 97, login: IDENTITY, state: 'CHANGES_REQUESTED', body: `Handle the race.\n\n${reviewMarker('local-4')}`, at: '2026-09-21T10:00:00Z' }],
     };
     stubApi([pr]);
     const state = new PickupState();
@@ -501,7 +501,7 @@ describe('post-PR feedback pickup', () => {
     expect(pendingIds('work')).toEqual([]);
     expect(state.entries()).toHaveLength(1);
 
-    pr.reviews!.push({ id: 98, login: IDENTITY, state: 'CHANGES_REQUESTED', body: 'Still racy.\n\n<!-- lobstah:review local-5 -->', at: '2026-09-21T12:00:00Z' });
+    pr.reviews!.push({ id: 98, login: IDENTITY, state: 'CHANGES_REQUESTED', body: `Still racy.\n\n${reviewMarker('local-5')}`, at: '2026-09-21T12:00:00Z' });
     await dispatchLoop(source(), state);
     const second = state.get('gh:o/r#pr18@rv98')!;
     expect(pendingIds('work')).toEqual([second.uuid]);
@@ -533,6 +533,43 @@ describe('post-PR feedback pickup', () => {
     const items = await source().poll();
     expect(items.map((item) => item.key)).toEqual(['gh:o/r#pr21@rv102']);
     expect(items[0]).toMatchObject({ pr: { reviewThreadId: 49 } });
+  });
+
+  it.each([
+    ['another install review', 'review', false, true],
+    ['this install review', 'review', true, true],
+    ['this install reply', 'reply', true, false],
+    ['another install reply', 'reply', false, true],
+    ['legacy dispatch', 'legacy', false, false],
+    ['legacy bracket', 'bracket', false, false],
+    ['legacy hidden', 'hidden', false, false],
+    ['legacy review', 'old-review', false, false],
+  ] as const)('%s handles COMMENTED and APPROVED reviews with inline comments', async (_name, role, local, actionable) => {
+    const install = local ? installId() : '22222222-2222-4222-8222-222222222222';
+    const tag = role === 'legacy' ? `<!-- lobstah:${UUID} -->` : role === 'bracket' ? `[lobstah:${UUID}]` :
+      role === 'hidden' ? '<!-- lobstah -->' : role === 'old-review' ? '<!-- lobstah:review old -->' :
+      `<!-- lobstah:${role} install=${install} ${role === 'reply' ? `dispatch=${UUID}` : 'round-1'} -->`;
+    const reviewer = role === 'review' ? { login: IDENTITY, userType: 'Bot' } : { login: 'reviewer' };
+    for (const state of ['APPROVED', 'COMMENTED']) {
+      const pr: PrFixture = {
+        number: 22, branch: `lobstah/${UUID}`,
+        reviews: [{ id: 104, ...reviewer, state, body: `Fix these.\n\n${tag}`, at: '2026-09-21T10:00:00Z' }],
+        reviewComments: Array.from({ length: 7 }, (_, i) => ({ id: 200 + i, ...reviewer, body: `Fix line ${i}.\n\n${tag}`, at: '2026-09-21T09:59:59Z', reviewId: 104 })),
+      };
+      stubApi([pr]);
+      const pickup = new PickupState();
+      await dispatchLoop(source(), pickup);
+      await dispatchLoop(source(), pickup);
+      const opensRound = state === 'COMMENTED' && actionable;
+      expect(pickup.entries()).toHaveLength(opensRound ? 1 : 0);
+      expect(pendingIds('work')).toHaveLength(opensRound ? 1 : 0);
+      if (opensRound) {
+        const id = claimNext('work')!;
+        expect(readDescriptor(id, 'work').brief).toContain('Fix these.');
+        appendStatus(id, 'work', 'done', 'addressed');
+        complete(id, 'work');
+      }
+    }
   });
 
   it('maps a non-lobstah branch through reported evidence', async () => {
@@ -605,10 +642,10 @@ describe('the active-round guard', () => {
 
 describe('markers', () => {
   it('a marked note carries the dispatch marker when one backs it, else the hidden one', () => {
-    expect(markedNote('rebase failed', UUID)).toBe(`[lobstah:${UUID}] rebase failed`);
-    expect(markedNote('reset')).toBe('reset\n\n<!-- lobstah -->');
-    for (const body of [markedNote('x', UUID), markedNote('x'), 'ok <!-- lobstah:review r1 -->\n\n<!-- lobstah -->']) expect(lobstahWrote(body)).toBe(true);
-    for (const body of ['plain', '[lobstah:short]', '<!-- lobstahx -->', 'ok <!-- lobstah:review r1 -->', null, undefined]) expect(lobstahWrote(body)).toBe(false);
+    expect(markedNote('rebase failed', UUID)).toBe(`${hiddenMarker(UUID)} rebase failed`);
+    expect(markedNote('reset')).toBe(`reset\n\n${hiddenMarker()}`);
+    for (const body of [markedNote('x', UUID), markedNote('x'), 'ok <!-- lobstah:review r1 -->\n\n<!-- lobstah -->', 'ok <!-- lobstah:review r1 -->']) expect(lobstahWrote(body)).toBe(true);
+    for (const body of ['plain', '[lobstah:short]', '<!-- lobstahx -->', null, undefined]) expect(lobstahWrote(body)).toBe(false);
   });
 });
 

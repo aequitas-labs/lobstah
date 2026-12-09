@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { answeredAt, appendStatus, claimNext, enqueue, ensureLayout, laneDirs, mergeEvidence, pendingIds, queuedDescriptor, readDescriptor, readStatusLog, signOnTrap, slotUsage, statusPath, unhandled } from '@lobstah/core';
+import { answeredAt, appendStatus, claimNext, enqueue, ensureLayout, hiddenMarker, laneDirs, mergeEvidence, pendingIds, queuedDescriptor, readDescriptor, readStatusLog, signOnTrap, slotUsage, statusPath, unhandled } from '@lobstah/core';
 import type { Evidence, Verb } from '@lobstah/core';
 import { PickupState } from '../src/state.js';
 import { dispatchLoop } from '../src/loops/dispatch.js';
@@ -555,7 +555,7 @@ describe('reconcile loop', () => {
     const st = new PickupState();
     await reconcileLoop(src, st);
     expect(src.resets).toEqual(['fake:7']);
-    expect(src.resetNotes).toEqual(['no dispatch backs this item — resetting to the start state\n\n<!-- lobstah -->']);
+    expect(src.resetNotes).toEqual([`no dispatch backs this item — resetting to the start state\n\n${hiddenMarker()}`]);
     expect(lobstahWrote(src.resetNotes[0])).toBe(true);
   });
 
@@ -936,7 +936,7 @@ describe('merge loop', () => {
     await mergeLoop(ms, policy, st);
     await mergeLoop(ms, policy, st);
     expect(ms.labels).toEqual([{ n: 1, label: 'needs-human' }]);
-    expect(ms.comments).toEqual([{ n: 1, text: `[lobstah:${id}] Automated rebase failed (dispatch ${id}) — needs a human.` }]);
+    expect(ms.comments).toEqual([{ n: 1, text: `${hiddenMarker(id)} Automated rebase failed (dispatch ${id}) — needs a human.` }]);
     expect(pendingIds('chore')).toHaveLength(0);
     expect(readMergeView()!.open[0]?.gate).toBe('rebase-failed');
     expect(ms.merged).toEqual([]);

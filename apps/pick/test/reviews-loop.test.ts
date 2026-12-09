@@ -133,7 +133,7 @@ describe('the reviews loop', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0]!.url).toBe('https://api.github.com/repos/acme/web/pulls/1/reviews');
     expect(posts[0]!.body).toMatchObject({ commit_id: 'bbbbbbb2', event: 'COMMENT' });
-    expect(posts[0]!.body.body).toMatch(/^No changes since my review on aaaaaaa; my earlier comments still stand\.\n\n<!-- lobstah:review-unchanged /);
+    expect(posts[0]!.body.body).toMatch(/^No changes since my review on aaaaaaa; my earlier comments still stand\.\n\n<!-- lobstah:reply install=[^ ]+ review-unchanged=/);
     expect(pendingIds('chore')).toEqual([]);
   });
 

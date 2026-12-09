@@ -1,6 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { repairBrief, standalonePr } from '../src/index.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { hiddenMarker, repairBrief, standalonePr } from '../src/index.js';
 import type { PrRecord } from '../src/index.js';
+
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { removeTempDir } from '../../../test/temp-dir.js';
+
+let home: string;
+beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-repair-brief-')); process.env.LOBSTAH_HOME = home; });
+afterEach(() => { delete process.env.LOBSTAH_HOME; removeTempDir(home); });
 
 const pr = (baseRefName: string): PrRecord =>
   ({
@@ -48,7 +57,7 @@ describe('a conflict repair brings the PR up to date by the PR kind', () => {
 
   it('a review repair tells the worker to mark what it posts', () => {
     const brief = repairBrief(pr('main'), 'review', { id: 'r1', trunk: 'main' });
-    expect(brief).toContain('End every comment or reply you post on the PR with `<!-- lobstah:r1 -->`');
+    expect(brief).toContain(`End every comment or reply you post on the PR with \`${hiddenMarker('r1')}\``);
   });
 
   it('standalone means based on the trunk, and needs both known', () => {

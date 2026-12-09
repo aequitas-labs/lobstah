@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { githubBlockedUntil, latestRound, loadConfig, markReviewPosted, readReview, recordGitHubResponse, recordGitHubRateLimit, reviewMarker, reviewRoundDir, reviewSettings, sameGithubLogin, writeReview } from '@lobstah/core';
+import { hasReviewMarker, githubBlockedUntil, latestRound, loadConfig, markReviewPosted, readReview, recordGitHubResponse, recordGitHubRateLimit, reviewMarker, reviewRoundDir, reviewSettings, sameGithubLogin, writeReview } from '@lobstah/core';
 import type { ReviewItem } from '@lobstah/core';
 import type { FetchLike } from './reviews-post.js';
 import { resolveViewerLogin } from './viewer-login.js';
@@ -131,7 +131,7 @@ export async function reapproveBaseUpdate(item: ReviewItem, identity: string, op
     if (!mine) return;
     if (mine.commit_id === item.pr.headSha) {
       const approvedHead = /^Re-approving: only the base branch was merged in since my approval at ([a-f0-9]{40,64});/.exec(mine.body ?? '')?.[1];
-      const automatic = mine.state === 'APPROVED' && approvedHead && mine.body?.includes(reviewMarker(round.id));
+      const automatic = mine.state === 'APPROVED' && approvedHead && hasReviewMarker(mine.body, round.id);
       if (automatic && !round.autoReapprovals?.some(receipt => receipt.reviewId === String(mine.id))) {
         round.autoReapprovals = [...(round.autoReapprovals ?? []), { headSha: item.pr.headSha, approvedHeadSha: approvedHead, reviewId: String(mine.id), at: mine.submitted_at }];
         save();
@@ -172,7 +172,7 @@ export async function reapproveBaseUpdate(item: ReviewItem, identity: string, op
     catch { return; }
     const result = await api<{ id: number; html_url: string; submitted_at: string }>(`${root}/reviews`, {
       commit_id: item.pr.headSha, event: 'APPROVE',
-      body: `Re-approving: only the base branch was merged in since my approval at ${mine.commit_id}; the PR's changes are unchanged.\n\n${reviewMarker(round.id)}\n<!-- lobstah -->`,
+      body: `Re-approving: only the base branch was merged in since my approval at ${mine.commit_id}; the PR's changes are unchanged.\n\n${reviewMarker(round.id)}`,
     });
     const at = result.submitted_at;
     const freshItem = readReview(item.key)!;
