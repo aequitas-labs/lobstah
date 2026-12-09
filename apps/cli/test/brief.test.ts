@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { ensureLayout, loadConfig, resolveGrounds, takeHelm } from '@lobstah/core';
+import { ensureLayout, loadConfig, resolveGrounds, signOnTrap, takeHelm } from '@lobstah/core';
 import { buildBriefContext } from '../src/brief.js';
 import { serveGlass } from '../src/glass.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -61,5 +61,44 @@ describe('man brief — the session-start sign-on offer', () => {
     }
     expect(await buildBriefContext('sess-1234', home)).not.toContain('Glass:');
     delete process.env.LOBSTAH_GLASS_PORT;
+  });
+});
+
+interface TrapDevicePoolCase {
+  name: string;
+  config: string;
+  expectedLines: string[];
+}
+
+const trapDevicePoolCases: TrapDevicePoolCase[] = [
+  { name: 'no pool', config: '', expectedLines: [] },
+  {
+    name: 'iOS only',
+    config: '[devices.ios]\n"iPhone 17" = "iPhone simulator"\n',
+    expectedLines: ['Fixed pool of iOS simulators: `lobstah device ls` / `lobstah device claim <name>`.'],
+  },
+  {
+    name: 'Android only',
+    config: '[devices.android]\nPixel = "Android emulator"\n',
+    expectedLines: ['Fixed pool of Android emulators: `lobstah device ls` / `lobstah device claim <name>`.'],
+  },
+  {
+    name: 'both platforms',
+    config: '[devices.ios]\n"iPhone 17" = "iPhone simulator"\n[devices.android]\nPixel = "Android emulator"\n',
+    expectedLines: ['Fixed pool of iOS simulators and Android emulators: `lobstah device ls` / `lobstah device claim <name>`.'],
+  },
+];
+
+describe('trap session-start device pool', () => {
+  it.each(trapDevicePoolCases)('$name', async ({ config, expectedLines }: TrapDevicePoolCase) => {
+    fs.writeFileSync(path.join(home, 'config.toml'), config);
+    const worktree = path.join(home, 'worktree');
+    fs.mkdirSync(worktree);
+    signOnTrap({ sessionId: 'trap-session', harness: 'codex', worktree, cwd: worktree, ttlMs: 60_000 });
+
+    const context = await buildBriefContext('trap-session', worktree);
+
+    expect(context).toContain('this session mans trap');
+    expect(context.split('\n').filter((line: string) => line.includes('device'))).toEqual(expectedLines);
   });
 });
