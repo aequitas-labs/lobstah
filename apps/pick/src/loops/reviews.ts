@@ -327,6 +327,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
       writeReview(item);
       continue;
     }
+    if (round.retryAt || (round.state === 'failed' && round.attempts !== undefined)) continue;
     const staleDraft: boolean = round.state === 'stale' || (round.state === 'drafted' && headMoved);
     if (staleDraft) {
       round.state = 'stale';
@@ -693,6 +694,24 @@ function whyNoJob(item: ReviewItem, round: ReviewRound, jobsStartedToday: number
   return undefined;
 }
 
+function reviewRetryIsCurrent(item: ReviewItem, round: ReviewRound, github: { token: () => string; run: GhGraphql } | undefined, now: number, log: (message: string) => void): boolean {
+  if (github) {
+    if (githubBlockedUntil(now)) return false;
+    const data = reviewQuery<{ repository?: { pullRequest?: { state: 'OPEN' | 'MERGED' | 'CLOSED'; headRefOid: string } } }>(
+      { query: 'query($owner: String!, $repo: String!, $number: Int!) { rateLimit { cost } repository(owner: $owner, name: $repo) { pullRequest(number: $number) { state headRefOid } } }',
+        variables: { owner: item.pr.owner, repo: item.pr.repo, number: item.pr.number } }, github.token, github.run, now, log, 'review retry head check');
+    const pr = data?.repository?.pullRequest;
+    if (!pr?.headRefOid) return false;
+    if (item.pr.headSha !== pr.headRefOid) delete item.pr.diffId;
+    item.pr.headSha = pr.headRefOid;
+    item.pr.state = pr.state;
+  }
+  if (round.headSha === item.pr.headSha && !['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) return true;
+  delete round.retryAt;
+  round.state = item.pr.state === 'CLOSED' ? 'closed' : item.pr.state === 'MERGED' ? 'merged' : 'withdrawn';
+  return false;
+}
+
 export function draftReviews(identity: string, log: (m: string) => void = () => {}, now = Date.now(), manualKey?: string,
   github?: { token: () => string; run: GhGraphql }): void {
   const cfg = loadConfig();
@@ -706,11 +725,12 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
     if (!r) continue;
     const manual = manualKey !== undefined || r.byHand === true;
     const repairing = r.refresh !== undefined;
-    const settings = reviewSettings(cfg.reviews, item.pr.repoKey, manual || repairing);
+    const settings = reviewSettings(cfg.reviews, item.pr.repoKey, manual || repairing || !!r.retryAt);
     const save = () => writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 
     for (const old of item.rounds) {
       const noLongerWanted = ['withdrawn', 'dismissed', 'merged', 'closed'].includes(old.state) || old.state === 'posted' || (old.state === 'failed' && old.reason === 'the review job was cancelled');
+      if (noLongerWanted && old.retryAt) { delete old.retryAt; save(); }
       if (!noLongerWanted || !old.dispatch) continue;
       const oldJob = verbOf(old.dispatch);
       if (oldJob && oldJob.verb !== 'done' && oldJob.verb !== 'failed') {
@@ -722,29 +742,31 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       } else removeReviewCheckout(item, old, log);
     }
 
-    if (r.state === 'requested' && !r.dispatch) {
-      if (item.unseenAt && !manual && (r.refresh || !r.localRequest)) continue;
-      if (r.refresh && now < Date.parse(r.refresh.retryAt)) continue;
-      if (!manual && r.changesObservedAt && now - Date.parse(r.changesObservedAt) < 30_000) continue;
-      if (reviewScope(item, scopes) && !r.wharf?.mine) continue;
+    const startReview = (retry = false): void => {
+      if (!retry && item.unseenAt && !manual && (r.refresh || !r.localRequest)) return;
+      if (!retry && r.refresh && now < Date.parse(r.refresh.retryAt)) return;
+      if (!retry && !manual && r.changesObservedAt && now - Date.parse(r.changesObservedAt) < 30_000) return;
+      if (reviewScope(item, scopes) && !r.wharf?.mine) return;
       const cutoff = reviewAutomationCutoff(cfg.reviews, item.pr.repoKey, now);
-      const oldRequest = !manual && !repairing && settings.work !== 'off' && Date.parse(r.requestedAt) < Date.parse(cutoff);
-      const why = oldRequest ? `no job: requested before ${cutoff}; start a draft from Reviews` : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing);
-      if (settings.work === 'off' || why) {
+      const oldRequest = !retry && !manual && !repairing && settings.work !== 'off' && Date.parse(r.requestedAt) < Date.parse(cutoff);
+      const why = oldRequest ? `no job: requested before ${cutoff}; start a draft from Reviews` : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing || retry);
+      if ((!retry && settings.work === 'off') || why) {
         if (why && r.reason !== why) {
           r.reason = why;
           save();
         }
-        continue;
+        return;
       }
       if (github && (item.rounds.length > 1 || r.previousReviews?.length)) {
         const threads = readReviewThreads(item, github.token, github.run, now, log);
         r.openThreads = threads?.open;
         r.resolvedThreads = threadsToRecheck(threads?.resolved, identity, r.headSha, item.rounds.flatMap(round => round.confirmedThreads ?? []));
       }
+      if (retry && !reviewRetryIsCurrent(item, r, github, now, log)) { save(); return; }
       const outDir = reviewRoundDir(item.key, r.id);
-      if (!outDir) continue;
+      if (!outDir) return;
       fs.mkdirSync(outDir, { recursive: true });
+      if (retry) for (const file of ['review.md', 'comments.json', 'verdict.json']) fs.rmSync(`${outDir}/${file}`, { force: true });
       const id = randomUUID();
       const trap = settings.work === 'trap' && settings.trapWaitSecs > 0;
       enqueue(
@@ -765,17 +787,55 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       const at = new Date(now).toISOString();
       r.draftStarts = [...(r.draftStarts ?? (r.dispatchedAt ? [r.dispatchedAt] : [])), at];
       Object.assign(r, { state: 'drafting', dispatch: id, dispatchedAt: at });
-      r.onDemand = manual;
-      delete r.byHand;
-      r.publish = repairing ? false : settings.publish;
-      r.draftOnly = repairing || !settings.publish;
-      r.autoPostApprove = repairing ? 'ask' : settings.autoPostApprove;
-      r.autoPostRequestChanges = repairing ? 'ask' : settings.autoPostRequestChanges;
-      r.autoPostComment = repairing ? 'ask' : settings.autoPostComment;
+      r.attempts = (r.attempts ?? 0) + 1;
+      delete r.retryAt;
+      if (!retry) {
+        r.onDemand = manual;
+        delete r.byHand;
+        r.publish = repairing ? false : settings.publish;
+        r.draftOnly = repairing || !settings.publish;
+        r.autoPostApprove = repairing ? 'ask' : settings.autoPostApprove;
+        r.autoPostRequestChanges = repairing ? 'ask' : settings.autoPostRequestChanges;
+        r.autoPostComment = repairing ? 'ask' : settings.autoPostComment;
+      }
       delete r.reason;
       save();
       started++;
       log(`${item.key}: drafting the review as ${id}${trap ? ' (a free trap first)' : ''}`);
+      return;
+    };
+    const failReview = (reason: string): void => {
+      Object.assign(r, { state: 'failed', reason });
+      delete r.retryAt;
+      const attempts = r.attempts ?? r.draftStarts?.length ?? 1;
+      r.attempts = attempts;
+      if (attempts <= settings.maxRetries) {
+        const delay = attempts === 1 ? 0 : settings.retryBackoffSecs * 1000 * 2 ** (attempts - 2);
+        r.retryAt = new Date(now + delay).toISOString();
+      }
+      removeReviewCheckout(item, r, log);
+      save();
+      if (r.retryAt && Date.parse(r.retryAt) <= now) startReview(true);
+    };
+
+    if (r.retryAt && (r.state !== 'failed' || r.headSha !== item.pr.headSha || ['CLOSED', 'MERGED'].includes(item.pr.state ?? ''))) {
+      delete r.retryAt;
+      save();
+    }
+    if (r.retryAt && r.dispatch) {
+      const previous = verbOf(r.dispatch);
+      if (previous && dispatchWasCancelled(r.dispatch, previous.lane)) {
+        delete r.retryAt;
+        r.reason = 'the review job was cancelled';
+        save();
+      }
+    }
+    if (r.state === 'failed' && r.retryAt) {
+      if (manualKey || now >= Date.parse(r.retryAt)) startReview(true);
+      continue;
+    }
+    if (r.state === 'requested' && !r.dispatch) {
+      startReview();
       continue;
     }
 
@@ -789,9 +849,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
     if (!r.dispatch || r.state !== 'drafting') continue;
     const ended = job?.verb === 'done' || job?.verb === 'failed';
     if (!job) {
-      Object.assign(r, { state: 'failed', reason: 'the review job is gone (culled before it finished)' });
-      save();
-      removeReviewCheckout(item, r, log);
+      failReview('the review job is gone (culled before it finished)');
       continue;
     }
     if (!ended) {
@@ -804,15 +862,14 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       continue;
     }
     if (job.verb === 'failed') {
-      Object.assign(r, { state: 'failed', reason: `the review job failed${job.note ? `: ${job.note}` : ''}` });
-      save();
-      removeReviewCheckout(item, r, log);
+      failReview(`the review job failed${job.note ? `: ${job.note}` : ''}`);
       log(`${item.key}: review job failed`);
       continue;
     }
     const draft = readRoundDraft(item.key, r.id);
     if ('error' in draft) {
-      Object.assign(r, { state: 'failed', reason: `the review job finished without a usable draft: ${draft.error}` });
+      failReview(`the review job finished without a usable draft: ${draft.error}`);
+      continue;
     } else {
       Object.assign(r, { verdict: draft.verdict, blocking: draft.blocking, state: 'drafted', draftedAt: job.at ?? new Date(now).toISOString() });
       r.decisions = draft.decisions;
@@ -842,7 +899,7 @@ export async function draftReviewOnDemand(key: string, now = Date.now()): Promis
   if (why) return why;
   const identity = loadPickupConfig().reviews?.identity;
   if (!identity) return 'reviews are not enabled; run lobstah setup reviews';
-  if (round.state !== 'requested') {
+  if (round.state !== 'requested' && !round.retryAt) {
     const why = await redraftReviewRound(key, { now });
     if (why) return why;
   }

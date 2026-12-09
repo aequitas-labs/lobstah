@@ -1,20 +1,27 @@
-import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead } from '@lobstah/core';
-import type { GlassReview, PrEvidence } from '@lobstah/core';
+import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries } from '@lobstah/core';
+import type { GlassReview, PrEvidence, ReviewsConfig } from '@lobstah/core';
 
 const OPEN = new Set(['requested', 'drafting', 'drafted', 'stale', 'failed']);
 
-export function reviewRows(all: boolean = false): Array<Record<string, string>> {
+const maxReviewAttempts = (config: ReviewsConfig, repoKey?: string): number => reviewSettings(config, repoKey).maxRetries + 1;
+
+export function reviewRows(all: boolean = false, now: number = Date.now()): Array<Record<string, string>> {
   const rows: Array<Record<string, string>> = [];
+  const config = loadConfig().reviews;
   for (const item of listReviews()) {
     const r = latestRound(item);
     if (!r || (!all && !OPEN.has(r.state))) continue;
+    const maxAttempts = maxReviewAttempts(config, item.pr.repoKey);
     rows.push({
       key: item.key,
       url: item.pr.url,
       title: item.pr.title,
       author: item.pr.author,
       requestedBy: reviewAsker(item, r).login,
-      state: r.state,
+      state: reviewOutOfRetries({ ...r, maxAttempts }) ? 'out of retries' : r.state,
+      attempts: `${r.attempts ?? 0} of ${maxAttempts}`,
+      nextRetry: r.retryAt ? nextRetryLabel(r.retryAt, now) : '',
+      retryAt: r.retryAt ?? '',
       requestedAt: r.requestedAt,
       reason: r.reason ?? '',
       ...(r.staged ? { stagedReviewUrl: `${item.pr.url}#pullrequestreview-${r.staged.reviewId}` } : {}),
@@ -54,7 +61,10 @@ export function glassReviews(tools: Readonly<Record<string, string>> = {}): Glas
     out.push({
       ...(stack ? { stack: { id: stack.id, title: stack.title, keys: stack.members.map(member => items.find(item => item.pr.url === member.url)!.key) } } : {}),
       updatedAt: item.updatedAt,
-      ...(r.refresh || staleDraft ? { updating: true } : {}),
+      attempts: r.attempts,
+      maxAttempts: maxReviewAttempts(config, item.pr.repoKey),
+      retryAt: r.retryAt,
+      ...((r.refresh && r.state !== 'failed') || staleDraft ? { updating: true } : {}),
       reReview: r.reReview, autoReapproved: r.autoReapprovals?.at(-1)?.headSha === item.pr.headSha,
       roundId: r.id, decisions: r.decisions, decisionAnswers: r.decisionAnswers,
       ...(r.reviewerNotes ? { reviewerNotes: r.reviewerNotes } : {}),

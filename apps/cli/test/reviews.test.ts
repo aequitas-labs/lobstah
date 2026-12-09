@@ -43,6 +43,47 @@ describe('review attention in tend', () => {
 });
 
 describe('lobstah reviews', () => {
+  it('shows attempts and the next retry in terminal and glass data', () => {
+    request(7);
+    const item = readReview('review:acme/web#7')!;
+    Object.assign(latestRound(item)!, { state: 'failed', attempts: 2, retryAt: '2026-12-09T15:00:00.000Z', refresh: { attempts: 1, retryAt: '2026-12-09T14:00:00.000Z' } });
+    writeReview(item);
+    const now = Date.parse('2026-12-09T14:57:00.000Z');
+    expect(reviewRows(false, now)).toMatchObject([{ attempts: '2 of 4', nextRetry: 'Retry in 3 min', retryAt: '2026-12-09T15:00:00.000Z' }]);
+    expect(glassReviews()).toMatchObject([{ attempts: 2, maxAttempts: 4, retryAt: '2026-12-09T15:00:00.000Z' }]);
+    expect(glassReviews()[0]!.updating).toBeUndefined();
+  });
+  it.each([
+    ['minutes', '2026-12-09T14:57:00.000Z', 'Retry in 3 min'],
+    ['seconds', '2026-12-09T14:59:15.000Z', 'Retry in 45 sec'],
+    ['now', '2026-12-09T15:00:00.000Z', 'Retrying now'],
+    ['overdue', '2026-12-09T15:01:00.000Z', 'Retrying now'],
+  ])('shows the next retry in %s', (_unit, at, label) => {
+    request(7);
+    const item = readReview('review:acme/web#7')!;
+    Object.assign(latestRound(item)!, { state: 'failed', attempts: 1, retryAt: '2026-12-09T15:00:00.000Z' });
+    writeReview(item);
+    expect(reviewRows(false, Date.parse(at))[0]!.nextRetry).toBe(label);
+  });
+  it('counts attempts against the configured retry limit', () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nmaxRetries = 1\n');
+    request(7);
+    const item = readReview('review:acme/web#7')!;
+    Object.assign(latestRound(item)!, { state: 'failed', attempts: 1, retryAt: '2026-12-09T15:00:00.000Z' });
+    writeReview(item);
+    expect(reviewRows()[0]!.attempts).toBe('1 of 2');
+    expect(glassReviews()[0]!.maxAttempts).toBe(2);
+  });
+  it('marks a review that used all its retries as out of retries', () => {
+    request(7);
+    const item = readReview('review:acme/web#7')!;
+    Object.assign(latestRound(item)!, { state: 'failed', attempts: 4, reason: 'the review job failed: wall clock limit (900s) reached' });
+    writeReview(item);
+    expect(reviewRows()).toMatchObject([{ state: 'out of retries', attempts: '4 of 4', nextRetry: '', reason: 'the review job failed: wall clock limit (900s) reached' }]);
+    Object.assign(latestRound(item)!, { attempts: 3 });
+    writeReview(item);
+    expect(reviewRows()[0]!.state).toBe('failed');
+  });
   it('keeps the original draft visible in CLI and glass after a human re-requests the same head', () => {
     request(7);
     const key = 'review:acme/web#7';

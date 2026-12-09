@@ -639,6 +639,8 @@ as that identity, with its token source, independently of `[pickup.github]`. Ide
 | `post` | legacy | `"draft"` stages pending; `"auto"` maps to auto-review. Explicit mode/publish wins. Legacy publishing does not enable either per-verdict auto-post setting. Comments-only drafts always wait for a person. All posting refuses stale drafts. |
 | `harness`, `model`, `effort` | `harness = "codex"`; model/effort inherit | The review job's worker. Headless Codex uses `[harness.codex].headless_sandbox` and `headless_model`; an explicit review model wins. |
 | `wallClockSecs`, `maxTurns`, `maxBudgetUsd` | `900`, `40`, unset | Cost bounds for one review job. |
+| `maxRetries` | `3` | Automatic retries after a failed review job. `0` disables retries. |
+| `retryBackoffSecs` | `120` | Delay before the second retry, in seconds; later waits double. The first retry starts immediately. |
 | `trapWaitSecs` | `600` | With `work = "trap"`: how long a job waits for a free trap. |
 | `maxPerDay` | `20` | Review jobs lobstah starts on its own per day (UTC). Past it, automatic rounds file with no job and say how to start one by hand. A review you ask for (Draft on the glass, or a redraft) always runs, and counts toward the day's total. |
 | `requestedAfter` | `"enabled"` | Requests before reviews were enabled or the repo switched to automatic mode stay in Reviews without a job. Set a quoted ISO timestamp to choose a different cutoff; repo overrides are supported. |

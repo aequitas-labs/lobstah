@@ -9,7 +9,16 @@ import { DetailFrame } from './detail-frame.js';
 import { Age, TrapName, reviewLink, stackNumbers } from './common.js';
 import { GitHubDescription, MarkdownElements } from './markdown.js';
 import { MergeIntent, MergeWhenGreen, PrStateIcon, PrTags, prBadgeTags, StatusChip } from './prs.js';
-import { ReviewActions, markReviewOpened, reviewPrState, reviewReasonText, reviewUpdating, ReviewTags } from './reviews.js';
+import {
+  ReviewActions,
+  markReviewOpened,
+  reviewPrState,
+  reviewReasonText,
+  ReviewRetry,
+  reviewRetryText,
+  reviewUpdating,
+  ReviewTags,
+} from './reviews.js';
 import { ReviewDecisions } from './review-decisions.js';
 import { ResolvedThreads } from './review-threads.js';
 import { Button } from './button.js';
@@ -103,6 +112,7 @@ export function PrView({ snapshot, prKey }: { snapshot: GlassSnapshot; prKey: st
     ${author && html`<div class=${'pr-view-person' + (asker === author ? ' rv-person' : '')}><${Avatar} url=${avatar} name=${authorName ?? author} size=${20} /><b>${authorName}</b></div>`}
     ${(data?.headRefName ?? p?.headRefName) && html`<div class="sub">${data?.headRefName ?? p?.headRefName} → ${data?.baseRefName ?? p?.baseRefName}${(data?.updatedAt ?? p?.updatedAt) && html` · updated ${Age(data?.updatedAt ?? p?.updatedAt)} ago`}</div>`}</header>
     ${p?.mergeRequest && html`<section><${MergeIntent} p=${p} /></section>`}
+    ${review && reviewRetryText(review) && html`<p class="dim"><${ReviewRetry} r=${review} /></p>`}
     ${review && reviewReasonText(review) && html`<p class="dim">${reviewReasonText(review)}</p>`}
     ${review && !reviewUpdating(review) && html`<${ReviewDecisions} key=${[review.key, review.roundId, review.headSha, review.draftedAt].join(':')} review=${review} onSaving=${setDecisionSaving} />`}
     ${review && !reviewUpdating(review) && html`<${Findings} review=${review} />`}

@@ -38,6 +38,8 @@ export interface ReviewSettings {
   effort?: string;
   limits: DispatchLimits;
   trapWaitSecs: number;
+  maxRetries: number;
+  retryBackoffSecs: number;
   skipAuthors: string[];
   skipLabels: string[];
   reviewRequestedIdentity?: string;
@@ -87,6 +89,8 @@ export const DEFAULT_REVIEWS: ReviewsConfig = {
   harness: 'codex',
   limits: { wallClockSecs: 900, maxTurns: 40 },
   trapWaitSecs: 600,
+  maxRetries: 3,
+  retryBackoffSecs: 120,
   maxPerDay: 20,
   skipAuthors: [],
   skipLabels: [],
@@ -136,6 +140,11 @@ function parseSettings(raw: Record<string, unknown>, where: string): Partial<Rev
   const limits: DispatchLimits = {};
   for (const k of ['wallClockSecs', 'maxTurns', 'maxBudgetUsd'] as const) if (raw[k] !== undefined) limits[k] = nonNegative(raw[k], `${where}.${k}`);
   if (Object.keys(limits).length) out.limits = limits;
+  if (raw.maxRetries !== undefined) {
+    out.maxRetries = nonNegative(raw.maxRetries, `${where}.maxRetries`);
+    if (!Number.isSafeInteger(out.maxRetries)) throw new Error(`${where}.maxRetries must be an integer`);
+  }
+  if (raw.retryBackoffSecs !== undefined) out.retryBackoffSecs = nonNegative(raw.retryBackoffSecs, `${where}.retryBackoffSecs`);
   if (raw.trapWaitSecs !== undefined) out.trapWaitSecs = nonNegative(raw.trapWaitSecs, `${where}.trapWaitSecs`);
   if (raw.skipAuthors !== undefined) out.skipAuthors = strings(raw.skipAuthors, `${where}.skipAuthors`);
   if (raw.skipLabels !== undefined) out.skipLabels = strings(raw.skipLabels, `${where}.skipLabels`);
@@ -275,6 +284,8 @@ export interface ReviewRound {
   dispatch?: string;
   dispatchedAt?: string;
   draftStarts?: string[];
+  attempts?: number;
+  retryAt?: string;
   draftedAt?: string;
   postedAt?: string;
   postedReviewId?: string;
@@ -491,6 +502,7 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
   for (const r of item.rounds) {
     if (OPEN_STATES.includes(r.state)) {
       r.state = 'withdrawn';
+      delete r.retryAt;
       r.reason = known ? 'superseded by a new head' : 'superseded by a new request';
     }
   }
@@ -545,6 +557,7 @@ export function withdrawUnseenReviews(seen: ReadonlySet<string>, inScope: (item:
       const state = item.pr.state === 'MERGED' ? 'merged' : 'closed';
       if (latest.state === state) continue;
       latest.state = state;
+      delete latest.retryAt;
       delete latest.reason;
       delete latest.staged;
       delete latest.needsYou;
@@ -566,6 +579,7 @@ export function withdrawUnseenReviews(seen: ReadonlySet<string>, inScope: (item:
       continue;
     }
     latest.state = 'withdrawn';
+    delete latest.retryAt;
     latest.reason = 'the review request was removed';
     writeReview({ ...item, updatedAt: at });
     out.push(item.key);
@@ -754,6 +768,8 @@ export function redraftReview(key: string, now = Date.now(), reviewerNotes?: str
   const notes = reviewerNotes?.trim();
   delete rest.openThreads;
   delete rest.resolvedThreads;
+  delete rest.retryAt;
+  delete rest.attempts;
   item.rounds[item.rounds.length - 1] = { ...rest, ...(_s ? { pendingReview: _s } : {}), ...(memory ? { previousReviews: [...(r.previousReviews ?? []), memory] } : {}), ...(_a && !rest.draftStarts ? { draftStarts: [_a] } : {}), ...(notes ? { reviewerNotes: notes } : {}), state: 'requested', headSha: item.pr.headSha, baseSha: item.pr.baseSha, diffId: item.pr.diffId, byHand: true };
   return writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 }
@@ -795,6 +811,7 @@ export function dismissReview(key: string, by: string, now = Date.now()): Review
   if (!item || !r) return `no review item ${key}`;
   if (!OPEN_STATES.includes(r.state)) return `${key}: the newest round is already ${r.state}`;
   Object.assign(r, { state: 'dismissed', by });
+  delete r.retryAt;
   delete r.refresh;
   delete r.reason;
   return writeReview({ ...item, updatedAt: new Date(now).toISOString() });
@@ -804,6 +821,7 @@ export function markReviewPosted(key: string, roundId: string, post: { reviewId:
   const item = readReview(key);
   const r = item?.rounds.find((x) => x.id === roundId);
   if (!item || !r) return undefined;
+  delete r.retryAt;
   delete r.refresh;
   delete r.pendingReview;
   Object.assign(r, { state: 'posted', postedAt: post.at, postedReviewId: post.reviewId, by: post.by });

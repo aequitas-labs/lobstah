@@ -19,6 +19,8 @@ import { Button } from './button.js';
 import { showToast } from './toast.js';
 import { Dialog } from './dialog.js';
 import { unansweredReviewDecisions } from '../../../core/src/review-decisions.js';
+import { nextRetryLabel, reviewAttemptLabel, reviewOutOfRetries } from '../../../core/src/review-retry.js';
+import type { ReviewRetryProgress } from '../../../core/src/review-retry.js';
 import { reviewDeliveryFailure, reviewUnreadReason, reviewUpdating } from '../review-attention.js';
 
 function showReviewError(reason: string): void {
@@ -68,6 +70,20 @@ export const openReview = (r: Pick<GlassReview, 'reviewUrl'> & { key?: string })
   window.open(r.reviewUrl, '_blank', 'noopener');
 };
 
+type ReviewRetryTiming = Pick<ReviewRetryProgress, 'attempts' | 'maxAttempts' | 'retryAt'>;
+
+const nextRetryText = (r: ReviewRetryTiming): string => (r.retryAt ? nextRetryLabel(r.retryAt, Date.now()) : '');
+
+export function reviewRetryText(r: ReviewRetryTiming): string {
+  return [reviewAttemptLabel(r), nextRetryText(r)].filter(Boolean).join(' · ');
+}
+
+export function ReviewRetry({ r }: { r: ReviewRetryTiming }): Children {
+  const attempt = reviewAttemptLabel(r);
+  const nextRetry = nextRetryText(r);
+  return html`${attempt}${attempt && nextRetry ? ' · ' : ''}${nextRetry && html`<span title=${new Date(r.retryAt!).toLocaleString()}>${nextRetry}</span>`}`;
+}
+
 export function reviewMeta(r: GlassReview): { nodes: unknown[]; text: string } {
   const asked =
     r.askerName || r.asker || r.requestedBy
@@ -83,9 +99,12 @@ export function reviewMeta(r: GlassReview): { nodes: unknown[]; text: string } {
       ' · ',
       Age(r.requestedAt),
       ' ago',
+      reviewRetryText(r) ? [' · ', html`<${ReviewRetry} r=${r} />`] : '',
       reviewReasonText(r) ? ` · ${reviewReasonText(r)}` : '',
     ],
-    text: [`${r.repo}#${r.number}`, asked, `${ageText(r.requestedAt)} ago`, reviewReasonText(r) ?? ''].filter(Boolean).join(' · '),
+    text: [`${r.repo}#${r.number}`, asked, `${ageText(r.requestedAt)} ago`, reviewRetryText(r), reviewReasonText(r) ?? '']
+      .filter(Boolean)
+      .join(' · '),
   };
 }
 
@@ -286,14 +305,14 @@ export function ReviewActions({
       : hasPublishAction
         ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" disabled=${drafting || postBlocked || !!pending} title=${drafting ? preparing : `Publish ${send.posts}`}  pending=${pending === send.kind} action=${act(send.kind)} sending=${sending(send.kind)} done=${done(send.kind)}>${SEND_ICON[r.verdict ?? 'comment']}${drafting ? preparing : send.label}<//>`
         : drafts
-          ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" pending=${pending === draftKind} disabled=${!!pending} ...${startDraft} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`
+          ? html`<${Button} onError=${showReviewError} size=${inView ? 'lg' : 'md'} variant="primary" pending=${pending === draftKind} disabled=${!!pending} ...${startDraft} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.retryAt ? 'Retry now' : r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`
           : null;
     const more: MenuAction[] = [...approvalMenu];
     if (inView && r.state === 'dismissed')
       more.push({ label: 'New review', icon: ActionIcon.draft, action: act('review-new'), done: 'New review requested' });
     if (skips)
       more.push({
-        label: inView || deliveryFailure ? 'Dismiss' : 'Skip',
+        label: r.retryAt ? 'Cancel retry' : inView || deliveryFailure ? 'Dismiss' : 'Skip',
         icon: ActionIcon.skip,
         title: skipTitle,
         action: act('review-skip'),
@@ -308,12 +327,12 @@ export function ReviewActions({
     return html`<span class=${'rv-actions' + (!main && more.length ? ' rv-menu-only' : '')}>${(main || more.length) && html`<${SplitButton} main=${main} more=${more.map((action) => ({ ...action, onError: showReviewError }))} />`}${confirmation}${redraftNotesSheet}</span>`;
   }
   return html`<span class="rv-actions">
-    ${!updating && ((canDraft && ['requested', 'failed'].includes(r.state)) || r.state === 'stale') && html`<${Button} onError=${showReviewError} pending=${pending === draftKind} disabled=${!!pending} ...${startDraft} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`}
+    ${!updating && ((canDraft && ['requested', 'failed'].includes(r.state)) || r.state === 'stale') && html`<${Button} onError=${showReviewError} pending=${pending === draftKind} disabled=${!!pending} ...${startDraft} title=${publish ? 'Review this round and publish by verdict if fresh; approve needs your click; respects the daily limit' : 'Draft this round as your pending review; respects the daily limit'}>${ActionIcon.draft}${r.retryAt ? 'Retry now' : r.state === 'stale' ? 'Re-draft' : publish ? 'Review (publish)' : 'Review (draft)'}<//>`}
     ${sendButton}
     ${r.state === 'drafted' && !updating && html`<${Button} onError=${showReviewError} pending=${pending === 'review-redraft'} disabled=${!!pending} onClick=${askRedraftNotes}>Re-draft<//>`}
     <${SplitButton} more=${approvalMenu} />${confirmation}${redraftNotesSheet}
     <${MuteAction} r=${r} />
-    ${(OPEN.has(r.state) || r.notification) && html`<${Button} onError=${showReviewError} pending=${pending === 'review-skip'} disabled=${!!pending} sending=${sending('review-skip')} action=${act('review-skip')} done=${done('review-skip')} title="Handle it yourself; removes lobstah's draft. Deletes its staged pending review; does not decline the review on GitHub.">Dismiss<//>`}
+    ${(OPEN.has(r.state) || r.notification) && html`<${Button} onError=${showReviewError} pending=${pending === 'review-skip'} disabled=${!!pending} sending=${sending('review-skip')} action=${act('review-skip')} done=${done('review-skip')} title="Handle it yourself; removes lobstah's draft. Deletes its staged pending review; does not decline the review on GitHub.">${r.retryAt ? 'Cancel retry' : 'Dismiss'}<//>`}
   </span>`;
 }
 
@@ -366,7 +385,7 @@ function row(r: GlassReview, canDraft: boolean, publish: boolean) {
     <td>${r.author}</td>
     <td>${asker(r)}</td>
     <td>${Age(r.requestedAt)}</td>
-    <td>${badge(r)} ${posted(r)}<${MergeIntent} p=${mergePr(r)} />${mergePr(r)?.mergeRequest && html`<${MergeWhenGreen} p=${mergePr(r)} />`}</td>
+    <td>${badge(r)} ${posted(r)}${reviewRetryText(r) && html`<div class="dim"><${ReviewRetry} r=${r} /></div>`}<${MergeIntent} p=${mergePr(r)} />${mergePr(r)?.mergeRequest && html`<${MergeWhenGreen} p=${mergePr(r)} />`}</td>
     <td><${ReviewActions} r=${r} canDraft=${r.mode ? r.mode !== 'notify' : canDraft} publish=${r.publish ?? publish} /></td>
   </tr>`;
 }
@@ -379,7 +398,18 @@ const posted = (r: GlassReview) =>
 export function reviewStatus(
   r: Pick<
     GlassReview,
-    'state' | 'staged' | 'verdict' | 'decisions' | 'decisionAnswers' | 'reReview' | 'autoReapproved' | 'updating' | 'reason'
+    | 'state'
+    | 'staged'
+    | 'verdict'
+    | 'decisions'
+    | 'decisionAnswers'
+    | 'reReview'
+    | 'autoReapproved'
+    | 'updating'
+    | 'reason'
+    | 'retryAt'
+    | 'attempts'
+    | 'maxAttempts'
   >,
 ): {
   word: string;
@@ -395,6 +425,8 @@ export function reviewStatus(
   if (r.state === 'posted')
     return { word: (r.verdict && POSTED[r.verdict]) || 'posted', tone: r.verdict === 'request_changes' ? 'warn' : 'ok' };
   if (r.state === 'returned') return { word: 'no new changes', tone: 'ok' };
+  if (r.retryAt) return { word: 'Waiting to retry', tone: 'dim' };
+  if (reviewOutOfRetries(r)) return { word: 'Out of retries', tone: 'bad' };
   if (r.state === 'failed') return { word: 'failed', tone: 'bad' };
   if (['dismissed', 'withdrawn', 'merged', 'closed'].includes(r.state)) return { word: r.state, tone: 'dim' };
   return { word: reviewState(r), tone: 'warn' };
@@ -468,7 +500,7 @@ function card(r: GlassReview, canDraft: boolean, publish: boolean) {
   return html`<${ItemCard}
     key=${r.key}
     item=${githubReviewRequestItem(r)}
-    status=${[posted(r), html`<${MergeIntent} p=${mergePr(r)} />`, reviewerNotesLine(r)]}
+    status=${[reviewRetryText(r) && html`<span class="dim"><${ReviewRetry} r=${r} /></span>`, posted(r), html`<${MergeIntent} p=${mergePr(r)} />`, reviewerNotesLine(r)]}
     controls=${[
       mergePr(r)?.mergeRequest && html`<${MergeWhenGreen} p=${mergePr(r)} />`,
       html`<${ReviewActions} r=${r} canDraft=${r.mode ? r.mode !== 'notify' : canDraft} publish=${r.publish ?? publish} split />`,

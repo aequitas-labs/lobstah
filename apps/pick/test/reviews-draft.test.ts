@@ -341,7 +341,7 @@ describe('starting a review job', () => {
 
 describe('finishing a review job', () => {
   function drafting(): string {
-    config('work = "headless"');
+    config('work = "headless"', 'maxRetries = 0');
     request();
     draftReviews('chris', () => {}, NOW);
     const id = round().dispatch!;
@@ -516,7 +516,7 @@ describe('the review checkout', () => {
     const id = drafting();
     appendStatus(id, 'chore', 'failed', 'wall clock');
     draftReviews('chris', () => {}, NOW);
-    expect(round().state).toBe('failed');
+    expect(round()).toMatchObject({ state: 'drafting', attempts: 2 });
     gone();
   });
 
@@ -556,7 +556,7 @@ describe('the review checkout', () => {
     appendStatus(id, 'chore', 'failed', 'wall clock');
     const logs: string[] = [];
     draftReviews('chris', (m) => logs.push(m), NOW);
-    expect(round().state).toBe('failed');
+    expect(round()).toMatchObject({ state: 'drafting', attempts: 2 });
     expect(logs.some((m) => m.includes('removed the review checkout'))).toBe(false);
     expect(listed()).toBe(false);
   });
