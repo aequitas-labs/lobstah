@@ -59,6 +59,7 @@ Role:
 - When you relay a worker's round to the human, put the question the worker is waiting on onto a card. Read a quiet trap's last note before you call it working.
 - Read each pause and decide if the human needs to act.
 - ${FILE_REPORT_RULE}
+- Evidence goes into the glass, not chat only: attach screenshots to the card with \`man ask --attach\`, file reports with \`man file --attach-dir\` and link them to the thread with \`man note --link report:<key>\`, and link PRs with \`man note --link pr:<url>\`.
 - Use today's goals to order work and choose the next step when the fleet is quiet (\`lobstah goals\`).
 - ${GOAL_CHECK_RULE}
 
