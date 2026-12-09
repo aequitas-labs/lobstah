@@ -56,11 +56,14 @@ interface Call {
   body?: Record<string, unknown>;
 }
 
-function github(calls: Call[], existing: Array<{ id: number; body: string; state?: string }> = [], postStatus = 200, head = 'aaaaaaa1'): FetchLike {
+const viewerResponse = (login: string): Response => new Response(JSON.stringify({ data: { viewer: { login } } }), { status: 200 });
+
+function github(calls: Call[], existing: Array<{ id: number; body: string; state?: string; user?: { login: string } }> = [], postStatus = 200, head = 'aaaaaaa1', viewer = 'chris'): FetchLike {
   return async (url, init) => {
     calls.push({ method: init.method, url, ...(init.body ? { body: JSON.parse(init.body) } : {}) });
     const one = /\/reviews\/(\d+)$/.exec(url);
-    if (init.method === 'GET' && /\/user$/.test(url)) return new Response(JSON.stringify({ login: 'chris' }), { status: 200 });
+    if (/\/user$/.test(url)) return new Response('Resource not accessible by integration', { status: 403 });
+    if (init.method === 'POST' && url.endsWith('/graphql')) return viewerResponse(viewer);
     if (init.method === 'GET' && one) {
       const r = existing.find((x) => x.id === Number(one[1]));
       return r ? new Response(JSON.stringify(r), { status: 200 }) : new Response('Not Found', { status: 404 });
@@ -73,7 +76,7 @@ function github(calls: Call[], existing: Array<{ id: number; body: string; state
   };
 }
 
-const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST');
+const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && !c.url.endsWith('/graphql'));
 
 function answerCalls(): void {
   const r = latestRound(readReview(KEY)!)!;
@@ -509,6 +512,32 @@ describe('posting from the reviews loop', () => {
     const calls: Call[] = [];
     const out = await postReview(KEY, { by: 'auto', token: tok, fetch: github(calls) });
     expect(out).toMatchObject({ posted: false, why: expect.stringContaining('not alex') });
+    expect(posts(calls)).toEqual([]);
+  });
+
+  it.each(['base-research-codeclaw[bot]', 'base-research-codeclaw'])('auto-posts with an App installation token when the configured identity is %s', async (identity) => {
+    drafted();
+    enableAutoPost('request_changes');
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 1, body: 'Race' }] }));
+    fs.writeFileSync(path.join(home, 'config.toml'), `[reviews]\nenabled = true\nidentity = "${identity}"\nmode = "auto-draft"\nautoPostRequestChanges = "auto-post"\n`);
+    const calls: Call[] = [];
+    const out = await postReview(KEY, { by: 'auto', token: tok, fetch: github(calls, [], 200, 'aaaaaaa1', 'base-research-codeclaw[bot]') });
+    expect(out).toMatchObject({ posted: true, reviewId: '99' });
+    expect(calls.some(call => call.url.endsWith('/user'))).toBe(false);
+    expect(calls.find(call => call.url.endsWith('/graphql'))!.body).toEqual({ query: 'query { viewer { login } }' });
+    expect(posts(calls).map(call => call.body?.event)).toEqual(['REQUEST_CHANGES']);
+  });
+
+  it('names the token source when the GraphQL viewer has no login', async () => {
+    drafted();
+    enableAutoPost('request_changes');
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 1, body: 'Race' }] }));
+    const calls: Call[] = [];
+    const fetcher: FetchLike = async (url, init) => url.endsWith('/graphql')
+      ? new Response(JSON.stringify({ errors: [{ message: 'Bad credentials' }] }))
+      : github(calls)(url, init);
+    const out = await postReview(KEY, { by: 'auto', token: tok, fetch: fetcher });
+    expect(out).toMatchObject({ posted: false, why: expect.stringContaining('cannot read the GitHub login for the supplied token: Bad credentials') });
     expect(posts(calls)).toEqual([]);
   });
 
@@ -964,11 +993,19 @@ it('leaves a personal pending review untouched and explains how to stage', async
   const calls: Call[] = [];
   const result = await stageReview(KEY, { token: tok, fetch: async (url, init) => {
     calls.push({ method: init.method, url });
-    return new Response(JSON.stringify(url.endsWith('/user') ? { login: 'chris' } : [{ id: 77, state: 'PENDING', body: 'My draft', user: { login: 'Chris' } }]));
+    return url.endsWith('/graphql') ? viewerResponse('chris') : new Response(JSON.stringify([{ id: 77, state: 'PENDING', body: 'My draft', user: { login: 'Chris' } }]));
   } });
   expect(result).toEqual({ staged: false, why: 'You have a pending review on this PR. Send or delete it before staging a new draft.' });
-  expect(calls.every(call => call.method === 'GET')).toBe(true);
+  expect(calls.every(call => call.method === 'GET' || call.url.endsWith('/graphql'))).toBe(true);
   expect(fs.existsSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'staged.json'))).toBe(false);
+});
+
+it('recognises its own pending review under an App installation token', async () => {
+  drafted();
+  const calls: Call[] = [];
+  const result = await stageReview(KEY, { token: tok, fetch: github(calls, [{ id: 77, state: 'PENDING', body: 'Unsent', user: { login: 'base-research-codeclaw[bot]' } }], 200, 'aaaaaaa1', 'base-research-codeclaw[bot]') });
+  expect(result).toEqual({ staged: false, why: 'You have a pending review on this PR. Send or delete it before staging a new draft.' });
+  expect(calls.some(call => call.url.endsWith('/user'))).toBe(false);
 });
 
 it('dismiss removes older marked drafts without a newest-round receipt and keeps personal drafts', async () => {

@@ -3,9 +3,10 @@ import { promisify } from 'node:util';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { githubBlockedUntil, latestRound, loadConfig, markReviewPosted, readReview, recordGitHubResponse, recordGitHubRateLimit, reviewMarker, reviewRoundDir, reviewSettings, writeReview } from '@lobstah/core';
+import { githubBlockedUntil, latestRound, loadConfig, markReviewPosted, readReview, recordGitHubResponse, recordGitHubRateLimit, reviewMarker, reviewRoundDir, reviewSettings, sameGithubLogin, writeReview } from '@lobstah/core';
 import type { ReviewItem } from '@lobstah/core';
 import type { FetchLike } from './reviews-post.js';
+import { resolveViewerLogin } from './viewer-login.js';
 
 const exec = promisify(execFile);
 const sha = /^[a-f0-9]{40,64}$/;
@@ -125,7 +126,7 @@ export async function reapproveBaseUpdate(item: ReviewItem, identity: string, op
   try {
     needsReview();
     const reviews = await all<Review>(`${root}/reviews`);
-    const mine = reviews.filter(review => review.user?.login.toLowerCase() === identity.toLowerCase() && review.state !== 'PENDING')
+    const mine = reviews.filter(review => review.user && sameGithubLogin(review.user.login, identity) && review.state !== 'PENDING')
       .sort((a, b) => a.submitted_at.localeCompare(b.submitted_at) || a.id - b.id).at(-1);
     if (!mine) return;
     if (mine.commit_id === item.pr.headSha) {
@@ -157,7 +158,7 @@ export async function reapproveBaseUpdate(item: ReviewItem, identity: string, op
         ![...comments, ...discussion].some(comment => !Number.isFinite(Date.parse(comment.updated_at)) || Date.parse(comment.updated_at) > since || Date.parse(comment.created_at) > since);
     };
     if (!await feedbackClear()) return;
-    if ((await api<{ login: string }>('https://api.github.com/user')).login?.toLowerCase() !== identity.toLowerCase()) return;
+    if (!sameGithubLogin(await resolveViewerLogin(accessToken, 'reviews', f), identity)) return;
     if (!await (opts.verify ?? verifiedBaseUpdate)(item, mine.commit_id, accessToken)) return;
     if (!await feedbackClear() || !ready(await api<Pull>(root))) return;
     const current = readReview(item.key);

@@ -10,7 +10,7 @@ import { removeTempDir } from '../../../test/temp-dir.js';
 vi.mock('node:child_process', async (original) => ({
   ...await original<typeof import('node:child_process')>(),
   execSync: vi.fn(() => 'fixture-token\n'),
-  spawnSync: vi.fn(() => ({ status: 0, stdout: 'chris\n' })),
+  spawnSync: vi.fn(() => ({ status: 0, stdout: '{"data":{"viewer":{"login":"chris"}}}' })),
 }));
 let home: string;
 beforeEach(() => {
@@ -31,5 +31,16 @@ it('derives identity and token through existing gh auth without a pickup table',
   expect(config.reviews?.token()).toBe('fixture-token');
   expect(execSync).toHaveBeenCalledTimes(1);
   expect(execSync).toHaveBeenCalledWith('gh auth token', expect.anything());
-  expect(spawnSync).toHaveBeenCalledWith('gh', ['api', 'user', '--jq', '.login'], expect.anything());
+  expect(spawnSync).toHaveBeenCalledWith('gh', ['api', 'graphql', '-f', 'query=query { viewer { login } }'],
+    expect.objectContaining({ env: expect.objectContaining({ GH_TOKEN: 'fixture-token' }) }));
+});
+
+it('derives the App login for an installation token from the GraphQL viewer', () => {
+  vi.mocked(spawnSync).mockReturnValueOnce({ status: 0, stdout: '{"data":{"viewer":{"login":"base-research-codeclaw[bot]"}}}' } as ReturnType<typeof spawnSync>);
+  expect(loadPickupConfig().reviews?.identity).toBe('base-research-codeclaw[bot]');
+});
+
+it('names the token source when GitHub returns no viewer login', () => {
+  vi.mocked(spawnSync).mockReturnValueOnce({ status: 1, stdout: '{"errors":[{"message":"Bad credentials"}]}', stderr: 'gh: Bad credentials' } as ReturnType<typeof spawnSync>);
+  expect(() => loadPickupConfig()).toThrow('cannot read the GitHub login for the reviews token: Bad credentials');
 });
