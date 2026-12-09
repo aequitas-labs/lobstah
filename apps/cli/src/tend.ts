@@ -109,7 +109,7 @@ import { readMergeView, readPickupMap } from '@lobstah/pick';
 import { readCursor, reportedThroughMs } from './reported.js';
 import { currentAck, prStateHash, statusStateHash } from './acks.js';
 import { reportAttention } from './report-file.js';
-import { decisionAttention, decisionDiscussionNext, hideFramedQuestions } from './decisions.js';
+import { decisionAttention, decisionDiscussionNext, hideFramedQuestions, threadReplyOffer } from './decisions.js';
 import { worktreeView } from './worktree-view.js';
 import { backendViews, hostedAttention, hostedDecisionFrames } from './hosted-view.js';
 import { otherBoatsAttention } from './wharf-attention.js';
@@ -610,6 +610,7 @@ export interface TendAnsweredCard {
   answeredAt: string;
   ageSecs: number;
   discussionNext?: string;
+  replyNext?: string;
 }
 
 export interface TendOpenCard {
@@ -678,6 +679,7 @@ export function answeredCardRows(cfg: Config, now: number = Date.now()): TendAns
       answeredAt: answer.answeredAt,
       ageSecs: Math.max(0, Math.round((now - Date.parse(answer.answeredAt)) / 1000)),
       discussionNext: decisionDiscussionNext({ key: card.key, thread: card.thread, text: answer.text, option: answer.option }),
+      replyNext: threadReplyOffer({ text: answer.text, thread: card.thread }),
     }];
   });
 }
@@ -692,6 +694,7 @@ export function renderAnsweredCards(cards: readonly TendAnsweredCard[]): string 
     ),
     'next: act on each answer, then `lobstah man ack <key> "<what you did>"`. An answered card blocks your turn end until acked; `man report` never acks it.',
     ...cards.flatMap((card) => card.discussionNext ? [`next: ${card.key}: ${card.discussionNext}.`] : []),
+    ...cards.flatMap((card) => card.replyNext ? [`next: ${card.key}: ${card.replyNext}.`] : []),
   ].join('\n');
 }
 

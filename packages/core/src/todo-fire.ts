@@ -1,6 +1,14 @@
+import { readDecision, readDecisionAnswer } from './decisions.js';
 import { formatTodoTime, latestOccurrenceBy, nextOccurrenceAfter } from './todo-time.js';
 import { readTodoTrigger, todoTriggerLabel } from './todo-triggers.js';
 import { openTodo, readTodoFile, todoGrounds, updateTodoFile, TodoError, type Todo, type TodoFireCause, type TodoTrigger } from './todos.js';
+
+export interface TodoCardAnswer {
+  card: string;
+  option?: string;
+  text?: string;
+  thread?: string;
+}
 
 export interface TodoDueEvent {
   grounds: string;
@@ -9,6 +17,7 @@ export interface TodoDueEvent {
   firedAt: string;
   firedBy: string;
   repeats: boolean;
+  cardAnswers?: TodoCardAnswer[];
 }
 
 export interface TodoFireResult {
@@ -86,8 +95,33 @@ export function todoFiredBy(cause: TodoFireCause, timezone?: string): string {
   return `gone: ${cause.trigger}`;
 }
 
+function answeredCards(todo: Todo): TodoCardAnswer[] {
+  if (todo.firing?.cause.kind !== 'event') return [];
+  return (todo.triggers?.items ?? []).flatMap((item): TodoCardAnswer[] => {
+    if (item.kind !== 'card' || item.metAs !== 'answered') return [];
+    const answer = readDecisionAnswer(item.key);
+    if (!answer) return [];
+    const thread = readDecision(item.key)?.thread;
+    return [{
+      card: item.key,
+      ...(answer.option !== undefined ? { option: answer.option } : {}),
+      ...(answer.text?.trim() ? { text: answer.text } : {}),
+      ...(thread ? { thread } : {}),
+    }];
+  });
+}
+
 function dueEvent(grounds: string, todo: Todo, timezone?: string): TodoDueEvent {
-  return { grounds, id: todo.id, text: todo.text, firedAt: todo.firing!.firedAt, firedBy: todoFiredBy(todo.firing!.cause, timezone), repeats: todo.every !== undefined };
+  const cardAnswers = answeredCards(todo);
+  return {
+    grounds,
+    id: todo.id,
+    text: todo.text,
+    firedAt: todo.firing!.firedAt,
+    firedBy: todoFiredBy(todo.firing!.cause, timezone),
+    repeats: todo.every !== undefined,
+    ...(cardAnswers.length > 0 ? { cardAnswers } : {}),
+  };
 }
 
 const undelivered = (todo: Todo): boolean => todo.state === 'open' && todo.firing !== undefined && todo.firing.deliveredAt === undefined;

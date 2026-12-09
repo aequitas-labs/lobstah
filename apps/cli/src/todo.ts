@@ -42,6 +42,7 @@ import {
   type TodoView,
   type HelmConfig,
 } from '@lobstah/core';
+import { cardAnswerEvent, cardAnswerLine } from './decisions.js';
 import { addPrWatch } from './pr-watch.js';
 
 export type { TodoView };
@@ -219,12 +220,16 @@ function todoDueNext(event: TodoDueEvent): string {
 export function emitTodoDue(events: readonly TodoDueEvent[], display: (grounds: string) => string): void {
   for (const event of events) {
     console.log(toonKV({ event: 'todo-due', todo: event.id, grounds: display(event.grounds), text: event.text, firedBy: event.firedBy }));
+    for (const answer of event.cardAnswers ?? []) console.log(cardAnswerEvent(answer));
     console.log(`next: ${todoDueNext(event)}`);
   }
 }
 
 export function todoDueLine(event: TodoDueEvent): string {
-  return `- todo-due ${event.id}: ${event.text} (${event.firedBy}). Next: ${todoDueNext(event)}`;
+  return [
+    `- todo-due ${event.id}: ${event.text} (${event.firedBy}). Next: ${todoDueNext(event)}`,
+    ...(event.cardAnswers ?? []).map(cardAnswerLine),
+  ].join('\n');
 }
 
 export function todoContext(grounds: string, now: number = Date.now()): string {
