@@ -24,6 +24,13 @@ describe('registry-generated usage (axi P10)', () => {
     }
   });
 
+  it('man help lists say, and note help says notes are not replies', () => {
+    expect(usageFor('man:manual')).toContain('say <thread-id> "<text>"');
+    expect(usageFor('man:note')).toContain('Notes are not replies');
+    expect(usageFor('man:note')).toContain('lobstah man say <thread-id> "<text>"');
+    expect(usageFor('man:say')).toContain('lobstah man ask --thread <thread-id>');
+  });
+
   it('cards stay concise — a reference card, not a manual', () => {
     for (const cmd of Object.keys(COMMANDS)) {
       const card = usageFor(cmd)!;

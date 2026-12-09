@@ -27,7 +27,7 @@ it('queues wake at 180s, dedupe across scans/restarts, back off, and clear when 
   noticeDispatchProgress(); noticeDispatchProgress();
   expect(listNotices()).toHaveLength(1);
   expect(unseenNotices(true)[0]?.text).toContain('not signed on');
-  expect(dispatchProgress()[0]?.text).toContain('re-dispatch unaddressed');
+  expect(dispatchProgress()[0]?.text).toContain('dispatch it again unaddressed (`--trap-any`)');
   advance(899); noticeDispatchProgress();
   expect(unseenNotices(false)).toHaveLength(0);
   advance(1); noticeDispatchProgress();
@@ -296,7 +296,7 @@ it('keeps a running chore queue quiet beyond the former long-wait threshold', ()
   expect(dispatchProgress()).toEqual([
     expect.objectContaining({ id: 'waiting', state: 'queued-too-long', thresholdSecs: 180 }),
   ]);
-  expect(dispatchProgress()[0]?.text).toContain('Check or cancel the chore.');
+  expect(dispatchProgress()[0]?.text).toContain('Check or cancel the chore: `lobstah status waiting`, `lobstah cancel waiting`.');
   noticeDispatchProgress();
   const notice = listNotices()[0]!;
   expect(noticeStands(notice)).toBe(true);
@@ -333,7 +333,7 @@ it('reports a dead slot holder even when its last activity is recent', () => {
   });
   try {
     expect(dispatchProgress()[0]?.id).toBe('waiting');
-    expect(dispatchProgress()[0]?.text).toContain('Check or cancel the chore.');
+    expect(dispatchProgress()[0]?.text).toContain('Check or cancel the chore: `lobstah status');
     noticeDispatchProgress();
     expect(noticeStands(listNotices()[0]!)).toBe(true);
   } finally { kill.mockRestore(); }

@@ -241,7 +241,7 @@ export function noticeUnreadPointers(now = Date.now()): string[] {
     const name = trap ? trapLabel(trap) : r.trapId;
     postNotice({
       kind: 'trap-not-receiving',
-      text: `trap ${name} hasn't read ${r.from}'s news in ${Math.round(STALE_MS / 60_000)} minutes: it has stopped receiving. Check its session, or re-address dispatch ${p.inbox}.`,
+      text: `trap ${name} hasn't read ${r.from}'s news in ${Math.round(STALE_MS / 60_000)} minutes: it has stopped receiving. Check its session with \`lobstah focus wt:${r.trapId}\`, or re-address dispatch ${p.inbox}: \`lobstah cancel ${p.inbox}\`, then dispatch it again.`,
       refId: p.inbox,
       ...(storedDescriptor(p.inbox, p.lane)?.repo ? { repo: storedDescriptor(p.inbox, p.lane)!.repo } : {}),
     });
