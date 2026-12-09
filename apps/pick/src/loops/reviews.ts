@@ -516,7 +516,7 @@ function reopenThread(item: ReviewItem, id: string, identity: string, github: { 
 export function resolveFixedThreads(item: ReviewItem, round: ReviewRound, calls: readonly ReviewThreadCall[], identity: string,
   github: { token: () => string; run: GhGraphql }, now: number, log: (m: string) => void): void {
   const at = new Date(now).toISOString();
-  const done =new Set(item.rounds.flatMap(r => (r.threadResolutions ?? []).filter(entry => !entry.failed).map(entry => entry.id)));
+  const done = new Set(item.rounds.flatMap(r => (r.threadResolutions ?? []).filter(entry => !entry.failed).map(entry => entry.id)));
   for (const thread of fixedReviewThreads(round, calls, identity)) {
     if (done.has(thread.id)) continue;
     let failed: string | undefined;
