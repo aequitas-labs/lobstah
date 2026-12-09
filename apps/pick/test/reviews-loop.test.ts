@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { addWatch, claimNext, dismissReview, dispatchWasCancelled, ensureLayout, latestRound, listReviews, newReviewRound, pendingIds, queuedDescriptor, readReview, recordGitHubRateLimit, reviewAsker, reviewAttention, writeReview } from '@lobstah/core';
+import { addWatch, appendStatus, claimNext, complete, dismissReview, dispatchWasCancelled, ensureLayout, latestRound, listReviews, newReviewRound, pendingIds, queuedDescriptor, readReview, recordGitHubRateLimit, reviewAsker, reviewAttention, reviewRoundDir, writeReview } from '@lobstah/core';
 import { runPickup } from '../src/run.js';
 import { REVIEW_SEARCH, reviewsLoop } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
@@ -134,7 +134,38 @@ describe('automatic follow-up reviews', () => {
     expect(latestRound(readReview(key)!)).toMatchObject({ state: 'failed', dispatch: round.dispatch });
   });
 
-  it.each(['notify', 'on-demand', 'auto-draft'])('keeps the re-review attention item with a %s repo override', async mode => {
+  it('starts an incremental follow-up in auto-draft mode and stages it without publishing', async () => {
+    const pr = await reviewedPr('auto-draft');
+    const poll = (elapsed: number) => reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now: now + elapsed });
+    await poll(0);
+    await poll(31_000);
+    const round = latestRound(readReview(key)!)!;
+    expect(round).toMatchObject({ state: 'drafting', headSha: newHead, draftOnly: true, publish: false, onDemand: false });
+    expect(queuedDescriptor(round.dispatch!, 'chore')!.brief).toContain(`compare/${reviewedHead}...${newHead}`);
+    expect(claimNext('chore')).toBe(round.dispatch);
+    const directory = reviewRoundDir(key, round.id)!;
+    fs.writeFileSync(path.join(directory, 'review.md'), '');
+    fs.writeFileSync(path.join(directory, 'comments.json'), '[]');
+    fs.writeFileSync(path.join(directory, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [] }));
+    appendStatus(round.dispatch!, 'chore', 'done', 'draft ready');
+    complete(round.dispatch!, 'chore');
+    await poll(62_000);
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'drafted', staged: { reviewId: '31' }, publish: false });
+    const posts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0]![1]!.body as string)).not.toHaveProperty('event');
+  });
+
+  it('does not publish an unchanged automatic follow-up in auto-draft mode', async () => {
+    const pr = await reviewedPr('auto-draft', true);
+    for (let poll = 0; poll < 3; poll++) await reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now: now + poll * 31_000 });
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'returned', headSha: newHead, unchanged: { notice: 'off' } });
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
+  });
+
+  it.each(['notify', 'on-demand'])('keeps the re-review attention item with a %s repo override', async mode => {
     const pr = await reviewedPr(mode);
     await reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now });
     const item = readReview(key)!;

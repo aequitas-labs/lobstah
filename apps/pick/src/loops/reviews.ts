@@ -285,9 +285,10 @@ async function openAutomaticFollowupReviews(gh: { token: () => string; fetch?: F
   for (const item of listReviews()) {
     if (githubBlockedUntil(gh.now)) break;
     const round = latestRound(item);
+    const settings = reviewSettings(reviews, item.pr.repoKey);
     if (!round?.reReview || round.reReview.headSha !== item.pr.headSha || round.headSha === item.pr.headSha ||
         item.mutedAt || item.pr.state !== 'OPEN' || item.pr.draft || !item.pr.baseSha || (round.wharf && !round.wharf.mine) ||
-        reviewSettings(reviews, item.pr.repoKey).mode !== 'auto-review') continue;
+        !settings.mode.startsWith('auto-')) continue;
     const repo = `${item.pr.owner}/${item.pr.repo}`;
     const previousDiffId = currentReviewDiffId(round.diffId) ?? await reviewDiffId(repo, round.baseSha ?? item.pr.baseSha, round.headSha, { ...gh, log });
     const diffId = currentReviewDiffId(item.pr.diffId) ?? await reviewDiffId(repo, item.pr.baseSha, item.pr.headSha, { ...gh, log });
@@ -300,7 +301,9 @@ async function openAutomaticFollowupReviews(gh: { token: () => string; fetch?: F
       ...(round.reason?.startsWith('skipped:') ? { skip: round.reason } : {}),
     }, gh.now);
     if (followup.opened) {
-      latestRound(followup.item)!.localRequest = true;
+      const followupRound = latestRound(followup.item)!;
+      followupRound.localRequest = true;
+      if (settings.mode === 'auto-draft' && followupRound.unchanged) followupRound.unchanged.notice = 'off';
       writeReview(followup.item);
     }
   }
