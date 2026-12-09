@@ -3,7 +3,7 @@ import { trapUsageLimit } from './usage-limits.js';
 import path from 'node:path';
 import { atomicRenameSync, lobstahHome, uniqueTempPath } from './paths.js';
 import { cancelRequested } from './queue.js';
-import { listTraps, needsFreshTrapSession, releaseCatch, trapRepoLabel, unreportedTrapBait, type TrapRegistration } from './soak.js';
+import { listTraps, needsFreshTrapSession, releaseCatch, trapAddress, trapRepoLabel, unreportedTrapBait, type TrapRegistration } from './soak.js';
 import { postNotice } from './notices.js';
 
 export type UnacknowledgedClaimStep =
@@ -70,7 +70,8 @@ export function releaseUnacknowledgedClaim(step: Extract<UnacknowledgedClaimStep
       repo: step.trap.repo,
       text:
         `${trapRepoLabel(step.trap)} claimed ${step.dispatchId} but never reported, even after lobstah woke it. ` +
-        `The dispatch is back in the queue; check the trap's session, or stow it and address the work elsewhere.`,
+        `The dispatch is back in the queue · check the session: \`lobstah focus ${trapAddress(step.trap)}\` · ` +
+        `or stow the trap: \`lobstah stow --wt ${trapAddress(step.trap)}\` and address the work elsewhere.`,
       dedupeKey: `trap-claim-released-${step.dispatchId}`,
     });
   }

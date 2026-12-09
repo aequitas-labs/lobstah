@@ -6,3 +6,7 @@ export function staleThreadNoticeFields(notice: Notice): Record<string, string> 
   return { notice: 'thread-stale', thread: id, text: notice.text, at: notice.at,
     next: `resolve it with \`${staleThreadResolveCommand(id)}\`` };
 }
+
+export function threadReplyNext(threadId: string): string {
+  return `reply: \`lobstah man say ${threadId}\` · ask: \`lobstah man ask --thread ${threadId}\` · close: \`lobstah man resolve ${threadId}\``;
+}

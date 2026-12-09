@@ -24,6 +24,13 @@ describe('registry-generated usage (axi P10)', () => {
     }
   });
 
+  it('man help names say for messages and note for tracking', () => {
+    expect(usageFor('man:manual')).toContain('say: message the person. note: notes and links on the thread for tracking.');
+    expect(usageFor('man:note')).toContain('Notes and links on the thread for tracking');
+    expect(usageFor('man:note')).toContain('Message the person: `lobstah man say`.');
+    expect(usageFor('man:say')).toContain('Ask for an answer: `lobstah man ask --thread`.');
+  });
+
   it('cards stay concise — a reference card, not a manual', () => {
     for (const cmd of Object.keys(COMMANDS)) {
       const card = usageFor(cmd)!;

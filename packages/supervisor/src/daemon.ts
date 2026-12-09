@@ -498,7 +498,7 @@ export function spaceGuard(cfg: Config, hooks: DaemonHooks, log: (m: string) => 
   if (announce) {
     const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
     const count = pendingIds('work').length + pendingIds('chore').length;
-    const text = `${count} queued dispatch(es) held for ${minutes} min: ${formatGB(free)} free on ${dir}, needs ${formatGB(need)}. Free disk space to resume dispatches.`;
+    const text = `${count} queued dispatch(es) held for ${minutes} min: ${formatGB(free)} free on ${dir}, needs ${formatGB(need)}. Free disk space to resume dispatches · old worktrees: \`lobstah cull\`.`;
     postNotice({ kind: 'disk-held', text, quiet: false });
     log(text);
   }

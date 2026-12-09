@@ -178,6 +178,10 @@ export function trapLabel(reg: Pick<TrapRegistration, 'trapId' | 'name'>): strin
   return reg.name ? `${reg.name} (wt:${reg.trapId})` : `wt:${reg.trapId}`;
 }
 
+export function trapAddress(reg: Pick<TrapRegistration, 'trapId' | 'name'>): string {
+  return reg.name ?? `wt:${reg.trapId}`;
+}
+
 export function withTrapRepo(repo: string | undefined, shown: string): string {
   return repo ? `${repo} · ${shown}` : shown;
 }
@@ -632,7 +636,7 @@ export function noticeIdleTrapClaims(now = Date.now(), graceMs = DEFAULT_SOAK.cl
         `${trapRepoLabel(reg)} claimed ${bait.id} ${Math.floor(age / 1000)}s ago but has not reported. ` +
         (reg.harness === 'codex'
           ? 'An idle Codex session never parks, so lobstah wakes it with the brief, then puts the dispatch back in the queue if it still does not report.'
-          : 'The brief will be re-delivered at its next park; check that the session is awake.'),
+          : `The brief will be re-delivered at its next park; check that the session is awake · focus: \`lobstah focus ${trapAddress(reg)}\`.`),
       dedupeKey: `trap-claim-idle-${bait.id}-${bait.claim.at}`,
     });
   }

@@ -321,7 +321,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   'man:discuss': { flags: { '--said': { value: '<text>', required: true }, '--grounds': { value: '<name>' }, '--session': { value: '<id>' } }, positionals: '<title|thread-id>' },
   'man:note': { flags: { '--decided': { value: '<line>', repeatable: true }, '--open': { value: '<line>', repeatable: true }, '--link': { value: '<kind:ref>' }, '--grounds': { value: '<name>' }, '--session': { value: '<id>' } }, positionals: '<thread-id> [<note>]' },
   'man:say': { flags: { '--attach': { value: '<file>', repeatable: true }, '--grounds': { value: '<name>' }, '--session': { value: '<id>' } }, positionals: '<thread-id> <text>' },
-  'man:resolve': { flags: { '--outcome': { value: '<kind:ref>', required: true }, '--note': { value: '<text>', required: true }, '--superseded-by': { value: '<dispatched:id|pr:url|decision:key>' }, '--grounds': { value: '<name>' }, '--session': { value: '<id>' } }, positionals: '<thread-id>' },
+  'man:resolve': { flags: { '--outcome': { value: 'answered|dropped|dispatched:<id>|planned:<url>', required: true }, '--note': { value: '<text>', required: true }, '--superseded-by': { value: '<dispatched:id|pr:url|decision:key>' }, '--grounds': { value: '<name>' }, '--session': { value: '<id>' } }, positionals: '<thread-id>' },
   'man:ack': { flags: { '--session': { value: '<id>' } }, positionals: 'decision:<key> ["<what I did>"]' },
   'man:answer': {
     flags: { '--option': { value: '<label>' }, '--text': { value: '<text>' }, '--attach': { value: '<file>', repeatable: true } },
@@ -490,7 +490,13 @@ share = false, LOBSTAH_TELEMETRY=0, DO_NOT_TRACK=1, CI set.`,
   init: `Create ~/.lobstah + config; --scan appends a [repos.*] block per repo found
 under the given directories.`,
   version: `The installed lobstah version.`,
-  'man:manual': `The lobstah man's manual.`,
+  'man:manual': `The lobstah man's manual (bare \`lobstah man\`). Each subcommand takes --help:
+helm, relieve, chat, init, brief, haul: sign on, step down, set chat detail, the hooks.
+wait, report, tend: get woken, read the delta, tend the fleet. throw, roster, tidy-panes: traps.
+ask, ack, answer: cards for the human. file: the helm's own report.
+threads, thread new, triage, discuss: conversations with the person.
+say: message the person. note: notes and links on the thread for tracking.
+resolve: close a conversation with its outcome.`,
   'man:tend': `The whole-fleet pass: verdict, unanswered questions, each work item's chain,
 PR, and merge gate. Pure disk read.`,
   'man:throw': `Bring roster traps back, or start fresh, and wait until they listen; live/starting traps refuse.
@@ -544,8 +550,10 @@ Stores the answer; the helm's man wait receives it as decision-answer.`,
   'man:triage': `Classify a new glass message as bait or a discussion thread. Helm only.`,
   'man:discuss': `Record an open exchange from chat, or append a chat round to its existing thread. Helm only.`,
   'man:thread': `new: start a conversation for the person, unread until shown; prints its id and glass URL. --detail is your first message, such as a summary of the chat so far. --link (repeatable) takes the kinds man note does. Link more with man ask --thread, man note --link, and dispatch or send --thread. Helm only.`,
-  'man:note': `Replace decided/open notes or add a link: dispatched:<id>, report:<key>, planned:<https-url>, pr:<url> or decision:<key> (an existing card). Helm only.`,
-  'man:say': `Write to the person in a conversation, with optional --attach files. It shows as unread in the glass. Helm only.`,
+  'man:note': `Notes and links on the thread for tracking: --decided and --open each set that whole list; --link adds dispatched:<id>, report:<key>, planned:<https-url>, pr:<url> or decision:<key> (an existing card). Helm only.
+Message the person: \`lobstah man say\`.`,
+  'man:say': `Message the person in a conversation, with optional --attach files. It shows as unread in the glass. Helm only.
+Ask for an answer: \`lobstah man ask --thread\`.`,
   'man:resolve': `Close a conversation with its outcome and a one-line note. While linked work is unfinished it tracks instead; man wait closes it when the work finishes and hands it back if work stalls. --superseded-by dispatched:<id>|pr:<url>|decision:<key> replaces its failed dispatches and tracks the replacement. The person can reopen it. Helm only.`,
   'man:brief': `SessionStart-hook entry point: announce the session id and fleet state into
 the conversation.`,

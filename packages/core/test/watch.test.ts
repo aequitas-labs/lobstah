@@ -182,6 +182,7 @@ describe('watch failures', () => {
     const failing = listNotices(100).find((n) => n.kind === 'watch-failing')!;
     expect(failing.text).toContain('flaky failing 3×');
     expect(failing.text).toContain('Bad credentials');
+    expect(failing.text).toContain('stop: `lobstah watch rm flaky`');
     expect(readWatch('flaky')!.failures).toBe(5);
     expect(readWatch('flaky')!.failingSince).toBe(new Date(t0).toISOString());
     fs.writeFileSync(flag, '');

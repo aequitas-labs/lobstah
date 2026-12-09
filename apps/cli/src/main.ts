@@ -269,7 +269,7 @@ import { backgroundCuller, runCullWorker } from './background-cull.js';
 import { createChoreWorktreeHooks } from './chore-worktrees.js';
 import { MANUAL } from './manual.js';
 import { decisionEventFields, decisionLine, decisionThreadNext, reusedTitleCard } from './decisions.js';
-import { staleThreadNoticeFields } from './thread-notices.js';
+import { staleThreadNoticeFields, threadReplyNext } from './thread-notices.js';
 import { readHelmPassRequest, requestHelmPass } from '@lobstah/core';
 import { cardsDueAtStop, openCardsAtStop } from './open-cards.js';
 import { answerKey } from './decision-answer.js';
@@ -515,6 +515,18 @@ lobstah man (orchestrator sessions — bare \`lobstah man\` prints the manual):
                                   blocks your turn end; man report never acks.
   man answer <key> [--option <label>] [--text <text>] [--attach <file> ...]
                                   answer a decision from the terminal.
+  man threads                     list conversations with the person, or
+                                  read one with its notes, rounds and cards.
+  man say                         message the person in a conversation.
+  man ask --thread                ask something in it that needs an answer.
+  man note                        notes and links on the thread for tracking.
+  man resolve                     close a conversation with its outcome.
+  man thread new | man triage | man discuss
+                                  start a conversation, classify a glass
+                                  message, or record a chat round.
+  man throw                       bring roster traps back or start fresh ones.
+  man roster                      every trap that signed on; set how a throw
+                                  starts one, or forget a stowed one.
   man helm [--session <id>] [--grounds <name>] [--take] [--harness claude|codex]
                                   take the helm: one orchestrator per grounds
                                   (a named repo set from [grounds.*], or the
@@ -717,7 +729,7 @@ function emitNotices(notices: Notice[], sessionId?: string): void {
     }
     if (n.kind === 'thread' && n.refId) {
       const item = readThread(n.refId);
-      if (item?.state === 'open') console.log(toonKV({ event: 'thread', id: item.id, grounds: item.grounds, kind: item.kind, title: item.title, ...(item.relay ? { via: 'slack' } : {}), text: n.text }));
+      if (item?.state === 'open') console.log(toonKV({ event: 'thread', id: item.id, grounds: item.grounds, kind: item.kind, title: item.title, ...(item.relay ? { via: 'slack' } : {}), text: n.text, next: threadReplyNext(item.id) }));
       continue;
     }
     const answer = n.kind === 'decision-answer' && n.refId ? readRequest(n.refId) : undefined;
@@ -725,8 +737,7 @@ function emitNotices(notices: Notice[], sessionId?: string): void {
     else console.log(toonKV(trapRequestFields(n) ?? { notice: n.kind, ...(n.refId ? { ref: n.refId } : {}), ...(n.url ? { url: n.url } : {}), text: n.text }));
   }
   console.log(
-    'next: each notice names its own decision or remedy — act on it (or note it and move on), ' +
-      `then re-arm a background \`lobstah man wait${sessionId ? ` --session ${sessionId}` : ''}\`. ` +
+    `next: act on each notice, then re-arm a background \`${manWaitCommand(sessionId)}\`. ` +
       '`lobstah man tend` keeps the recent tail visible either way.',
   );
 }
@@ -735,10 +746,15 @@ function emitReplies(replies: ReplyEvent[], sessionId?: string): void {
   for (const r of replies) {
     console.log(toonKV({ event: 'reply', id: r.id, verb: r.entry.verb, note: r.entry.note, at: r.entry.at, sent: r.sent }));
   }
+  const target = replies.length === 1 ? ` ${replies[0]!.id}` : '';
   console.log(
-    'next: the worker answered your send — act on its note, ' +
-      `then re-arm a background \`lobstah man wait${sessionId ? ` --session ${sessionId}` : ''}\`.`,
+    `next: act on the worker's note · state: \`lobstah status${target}\` · steer: \`lobstah send${target}\` · evidence: \`lobstah catch${target}\` · ` +
+      `then re-arm a background \`${manWaitCommand(sessionId)}\`.`,
   );
+}
+
+function manWaitCommand(sessionId: string | undefined): string {
+  return `lobstah man wait${sessionId ? ` --session ${sessionId}` : ''}`;
 }
 
 function noticeLine(n: Notice, prefix = 'notice '): string {
@@ -746,6 +762,7 @@ function noticeLine(n: Notice, prefix = 'notice '): string {
     const fields = staleThreadNoticeFields(n);
     return `- thread-stale ${fields.thread} — ${fields.text}\nnext: ${fields.next}`;
   }
+  if (n.kind === 'thread' && n.refId) return `- thread ${n.refId} — ${n.text}\nnext: ${threadReplyNext(n.refId)}`;
   const answer = n.kind === 'decision-answer' && n.refId ? readRequest(n.refId) : undefined;
   if (answer) return decisionLine(answer);
   const r = trapRequestFields(n);
@@ -775,6 +792,8 @@ function sentLine(e: SentExpectation, now = Date.now()): string {
 }
 
 const SENT_HINT = "A reply line is the worker's answer to your send. A sent line still waits on one; its next note wakes man wait.";
+const STOP_DISPATCH_NEXT = 'Dispatch lines · state: `lobstah status` · answer: `lobstah send` · card for the human: `lobstah man ask`.';
+const STOP_WATCH_NEXT = 'Watch lines: an external source updated (e.g. a review round); handle it directly · details: `lobstah watch ls`.';
 
 function emitWatchAttention(attns: WatchAttention[], sessionId?: string): void {
   for (const a of attns) {
@@ -2911,7 +2930,7 @@ async function mainCli(): Promise<void> {
         const chatChange = callerHelm ? consumeHelmChatChange(callerHelm.grounds) : undefined;
         if (chatChange) {
           console.log(toonKV({ event: 'helm-chat', chat: chatChange }));
-          console.log('next: use the current chat mode, then re-arm `lobstah man wait`.');
+          console.log(`next: use the current chat mode, then re-arm a background \`${manWaitCommand(sid)}\`.`);
           break;
         }
         const emit = (evs: ReturnType<typeof attentionNow>) => {
@@ -3014,7 +3033,7 @@ async function mainCli(): Promise<void> {
           if (callerHelm && currentChat() !== chatAtWait) {
             consumeHelmChatChange(callerHelm.grounds);
             console.log(toonKV({ event: 'helm-chat', chat: currentChat() }));
-            console.log('next: use the current chat mode, then re-arm `lobstah man wait`.');
+            console.log(`next: use the current chat mode, then re-arm a background \`${manWaitCommand(sid)}\`.`);
             idle.woke();
             return;
           }
@@ -3260,6 +3279,8 @@ async function mainCli(): Promise<void> {
                 ...replies.map(replyLine),
                 ...unanswered.map(sentLine),
                 ...(replies.length || unanswered.length ? [SENT_HINT] : []),
+                ...(evs.length || replies.length ? [STOP_DISPATCH_NEXT] : []),
+                ...(watched.length ? [STOP_WATCH_NEXT] : []),
                 'Handle the standing item. The Stop hook will enforce a watcher at the next turn end.',
               ].join('\n'),
             );
@@ -3336,8 +3357,8 @@ async function mainCli(): Promise<void> {
           [
             'A lobstah dispatch, watched source, or fleet notice needs attention:',
             ...lines,
-            'Check a dispatch with `lobstah status <id>`. For a needs-decision or blocked, send an answer with `lobstah send <id> "<answer>"` when you can decide, or frame it with `lobstah man ask <id>` when it needs the human.',
-            'A watch line means an external source updated (e.g. a review round) — handle it directly.',
+            STOP_DISPATCH_NEXT,
+            STOP_WATCH_NEXT,
             'A notice line names its own decision or remedy.',
             'Handle it now. This session re-parks automatically at turn end — do not arm any watcher.',
           ].join('\n'),
