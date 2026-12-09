@@ -50,9 +50,7 @@ it('wakes once with the next person message', () => {
   expect(output).toContain('event: thread');
   expect(output).toContain(thread.id);
   expect(output).toContain('I have access now');
-  expect(output).toContain(`lobstah man say ${thread.id} "<text>"`);
-  expect(output).toContain(`lobstah man ask --thread ${thread.id}`);
-  expect(output).toContain(`lobstah man resolve ${thread.id}`);
+  expect(output).toContain(`reply: \`lobstah man say ${thread.id}\` · ask: \`lobstah man ask --thread ${thread.id}\` · close: \`lobstah man resolve ${thread.id}\``);
   expect(wait(true)).toContain('standing: none');
 });
 

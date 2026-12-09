@@ -636,7 +636,7 @@ export function noticeIdleTrapClaims(now = Date.now(), graceMs = DEFAULT_SOAK.cl
         `${trapRepoLabel(reg)} claimed ${bait.id} ${Math.floor(age / 1000)}s ago but has not reported. ` +
         (reg.harness === 'codex'
           ? 'An idle Codex session never parks, so lobstah wakes it with the brief, then puts the dispatch back in the queue if it still does not report.'
-          : `The brief will be re-delivered at its next park; check that the session is awake with \`lobstah focus ${trapAddress(reg)}\`.`),
+          : `The brief will be re-delivered at its next park; check that the session is awake · focus: \`lobstah focus ${trapAddress(reg)}\`.`),
       dedupeKey: `trap-claim-idle-${bait.id}-${bait.claim.at}`,
     });
   }

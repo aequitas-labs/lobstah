@@ -306,7 +306,7 @@ export function recordWatchFailure(w: Watch, reason: string, exit: number | unde
     w.failingNoticed = true;
     postNotice({
       kind: 'watch-failing',
-      text: `${w.key} failing ${w.failures}× since ${w.failingSince}: ${watchErrorText(w)} · \`lobstah watch ls\` shows it; \`lobstah watch rm ${w.key}\` stops it.`,
+      text: `${w.key} failing ${w.failures}× since ${w.failingSince}: ${watchErrorText(w)} · details: \`lobstah watch ls\` · stop: \`lobstah watch rm ${w.key}\``,
       refId: w.owner.startsWith('dispatch:') ? w.owner.slice('dispatch:'.length) : w.key,
       dedupeKey: `watch-failing-${w.key}-${w.failingSince}`,
     });

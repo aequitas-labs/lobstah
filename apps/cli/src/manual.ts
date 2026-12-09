@@ -107,12 +107,10 @@ getting woken instead of asking:
                             --option (0-6), --attach. The glass shows it as a
                             card; the answer wakes man wait as a
                             decision-answer event. --withdraw <key>
-  lobstah man say <thread-id> "<text>"
-                            reply to the person in a conversation. A thread
-                            wake names the thread id. \`man ask --thread
-                            <thread-id> --title "<q>"\` asks for an answer;
-                            \`man resolve <thread-id>\` closes it. \`man note\`
-                            replaces its summary panel's decided/open lists
+  lobstah man say           message the person in a conversation · ask:
+                            \`man ask --thread\` · close: \`man resolve\` ·
+                            \`man note\`: notes and links on the thread for
+                            tracking
   lobstah man helm          take the helm: sign on as the one lobstah man for
                             your grounds. The charter prints (and re-injects
                             at every session start) and the Stop hook applies.

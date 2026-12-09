@@ -11,8 +11,8 @@ export function helmPassNotice(grounds: string, config: Config, now = Date.now()
     `pass-due — ${name} (${status.reasons.join(', ')})`,
     renderTodoList(grounds, now),
     renderGoals(readGoals(grounds, date), name),
-    'For each todo: do it and run `lobstah todo done <id>`, card it with `lobstah man ask --title "<question>"`, `lobstah todo snooze <id> --until <time>`, move it to the tracker, or `lobstah todo drop <id>`. ' +
-      'For each goal: check its done state (`lobstah goals done <n>` checks it off) and choose the next step.',
+    'For each todo · done: `lobstah todo done` · card: `lobstah man ask` · later: `lobstah todo snooze` · move it to the tracker · drop: `lobstah todo drop`. ' +
+      'For each goal: check its done state and choose the next step · check off: `lobstah goals done`.',
   ].join('\n');
 }
 

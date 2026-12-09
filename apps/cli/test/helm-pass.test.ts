@@ -208,7 +208,7 @@ it('a pass lists every open todo, including future and snoozed items, with due t
   expect(notice).toContain('snoozes');
   expect(notice.indexOf('Plain one')).toBeLessThan(notice.indexOf('Waiting one'));
   expect(notice.indexOf('Late one')).toBeLessThan(notice.indexOf('Plain one'));
-  expect(notice).toContain('`lobstah todo snooze <id> --until <time>`');
+  expect(notice).toContain('later: `lobstah todo snooze`');
 });
 
 it('a pass with only scheduled todos still lists their names and due times', () => {

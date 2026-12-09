@@ -631,7 +631,7 @@ export function recordPushFailure(id: string, lane: Lane, note: string | undefin
   });
   postNotice({
     kind: 'push-failed',
-    text: `${ref.url}: dispatch ${id.slice(0, 8)} could not push${moved ? `; moved head ${moved.slice(0, 12)}` : ''}. The PR is left as it was. Check the dispatch with \`lobstah status ${id}\`.`,
+    text: `${ref.url}: dispatch ${id.slice(0, 8)} could not push${moved ? `; moved head ${moved.slice(0, 12)}` : ''}. The PR is left as it was. State: \`lobstah status ${id}\`.`,
     refId: id,
     repo: descriptor.repo,
     dedupeKey: `push-failed-${id}`,

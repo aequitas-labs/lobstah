@@ -104,7 +104,7 @@ describe('minFreeGB — the free-space guard', () => {
     const notices = listNotices().filter((notice) => notice.kind === 'disk-held');
     expect(notices).toHaveLength(2);
     expect(notices[1]!.text).toContain('held for 30 min');
-    expect(notices[1]!.text).toContain('Free disk space to resume dispatches: `lobstah cull`');
+    expect(notices[1]!.text).toContain('Free disk space to resume dispatches · old worktrees: `lobstah cull`.');
     spaceGuard(loadConfig(), { ...hooks, freeBytes: () => 20 * GB }, () => {});
     expect(noticeStands(first)).toBe(false);
   });

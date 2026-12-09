@@ -70,8 +70,8 @@ export function releaseUnacknowledgedClaim(step: Extract<UnacknowledgedClaimStep
       repo: step.trap.repo,
       text:
         `${trapRepoLabel(step.trap)} claimed ${step.dispatchId} but never reported, even after lobstah woke it. ` +
-        `The dispatch is back in the queue; check the trap's session with \`lobstah focus ${trapAddress(step.trap)}\`, ` +
-        `or stow it with \`lobstah stow --wt ${trapAddress(step.trap)}\` and address the work elsewhere.`,
+        `The dispatch is back in the queue · check the session: \`lobstah focus ${trapAddress(step.trap)}\` · ` +
+        `or stow the trap: \`lobstah stow --wt ${trapAddress(step.trap)}\` and address the work elsewhere.`,
       dedupeKey: `trap-claim-released-${step.dispatchId}`,
     });
   }

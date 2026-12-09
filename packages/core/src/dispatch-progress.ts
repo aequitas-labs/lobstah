@@ -183,8 +183,8 @@ export function dispatchProgress(now = Date.now(), cfg: Config = loadConfig(), o
       if (recentAddressedProgress(d, lane, since, now, cfg.helm.queuedNoticeSecs)) continue;
       const reason: string = dispatchQueueReason(d, lane, cfg, now);
       const remedy: string = lane === 'chore'
-        ? `Check or cancel the chore: \`lobstah status ${id}\`, \`lobstah cancel ${id}\`.`
-        : `Cancel it with \`lobstah cancel ${id}\`, then dispatch it again unaddressed (\`--trap-any\`) or to another trap (\`--for <name>\`).`;
+        ? `Check or cancel the chore · state: \`lobstah status ${id}\` · cancel: \`lobstah cancel ${id}\`.`
+        : `Cancel: \`lobstah cancel ${id}\`, then dispatch it again unaddressed or to another trap.`;
       out.push({ id, lane, repo: d.repo, state: 'queued-too-long', since, ageSecs,
         thresholdSecs: cfg.helm.queuedNoticeSecs, stateHash: `queued:${since}`,
         text: `queued-too-long ${id} (${ageLabel(ageSecs * 1000)}): ${reason}. ${remedy}` });
@@ -211,7 +211,7 @@ export function dispatchProgress(now = Date.now(), cfg: Config = loadConfig(), o
           }
           out.push({ id, lane, repo: d.repo, state: 'idle-while-working', since, ageSecs,
             thresholdSecs: cfg.helm.idleWorkingNoticeSecs, stateHash: `idle-working:${since}`,
-            text: `idle-while-working ${id}: ${trapRepoLabel(trap!)} ended its turn ${ageLabel(ageSecs * 1000)} ago while reporting working; last note: ${idle.note}. Read the note with \`lobstah status ${id}\`, put its question on a card with \`lobstah man ask ${id} --title "<question>"\`, or tell the worker to keep working with \`lobstah send ${id} "<instruction>"\`.` });
+            text: `idle-while-working ${id}: ${trapRepoLabel(trap!)} ended its turn ${ageLabel(ageSecs * 1000)} ago while reporting working; last note: ${idle.note}. Read the note: \`lobstah status ${id}\` · card its question: \`lobstah man ask ${id}\` · keep it working: \`lobstah send ${id}\`.` });
         }
         continue;
       }

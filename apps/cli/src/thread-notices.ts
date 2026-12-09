@@ -8,7 +8,5 @@ export function staleThreadNoticeFields(notice: Notice): Record<string, string> 
 }
 
 export function threadReplyNext(threadId: string): string {
-  return `reply with \`lobstah man say ${threadId} "<text>"\`; ` +
-    `ask something that needs an answer with \`lobstah man ask --thread ${threadId} --title "<question>"\`; ` +
-    `close it with \`lobstah man resolve ${threadId} --outcome answered|dropped|dispatched:<id>|planned:<url> --note "<line>"\``;
+  return `reply: \`lobstah man say ${threadId}\` · ask: \`lobstah man ask --thread ${threadId}\` · close: \`lobstah man resolve ${threadId}\``;
 }

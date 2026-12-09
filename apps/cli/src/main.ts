@@ -515,25 +515,17 @@ lobstah man (orchestrator sessions — bare \`lobstah man\` prints the manual):
                                   blocks your turn end; man report never acks.
   man answer <key> [--option <label>] [--text <text>] [--attach <file> ...]
                                   answer a decision from the terminal.
-  man threads [<thread-id>]       list conversations with the person, or
+  man threads                     list conversations with the person, or
                                   read one with its notes, rounds and cards.
-  man say <thread-id> "<text>" [--attach <file> ...]
-                                  reply to the person in a conversation.
-  man ask --thread <thread-id> --title <q>
-                                  ask something in it that needs an answer.
-  man note <thread-id> [--decided <line> ...] [--open <line> ...] [--link <kind:ref>]
-                                  replace its summary panel's decided/open
-                                  lists, or add a link. Reply with man say.
-  man resolve <thread-id> --outcome answered|dropped|dispatched:<id>|planned:<url> --note <text>
-                                  close it with its outcome.
-  man thread new --title <text> | man triage <thread-id> --as bait|thread
-  man discuss <title|thread-id> --said <text>
+  man say                         message the person in a conversation.
+  man ask --thread                ask something in it that needs an answer.
+  man note                        notes and links on the thread for tracking.
+  man resolve                     close a conversation with its outcome.
+  man thread new | man triage | man discuss
                                   start a conversation, classify a glass
                                   message, or record a chat round.
-  man throw [<trap>...] [--all] [--new [--count <n>]]
-                                  bring roster traps back or start fresh ones.
-  man roster [set|forget] [<trap>]
-                                  every trap that signed on; set how a throw
+  man throw                       bring roster traps back or start fresh ones.
+  man roster                      every trap that signed on; set how a throw
                                   starts one, or forget a stowed one.
   man helm [--session <id>] [--grounds <name>] [--take] [--harness claude|codex]
                                   take the helm: one orchestrator per grounds
@@ -745,8 +737,7 @@ function emitNotices(notices: Notice[], sessionId?: string): void {
     else console.log(toonKV(trapRequestFields(n) ?? { notice: n.kind, ...(n.refId ? { ref: n.refId } : {}), ...(n.url ? { url: n.url } : {}), text: n.text }));
   }
   console.log(
-    'next: act on each notice: a notice with its own next line names the command; otherwise its text names the decision or remedy. ' +
-      `Then re-arm a background \`${manWaitCommand(sessionId)}\`. ` +
+    `next: act on each notice, then re-arm a background \`${manWaitCommand(sessionId)}\`. ` +
       '`lobstah man tend` keeps the recent tail visible either way.',
   );
 }
@@ -755,10 +746,9 @@ function emitReplies(replies: ReplyEvent[], sessionId?: string): void {
   for (const r of replies) {
     console.log(toonKV({ event: 'reply', id: r.id, verb: r.entry.verb, note: r.entry.note, at: r.entry.at, sent: r.sent }));
   }
-  const target = replies.length === 1 ? replies[0]!.id : '<id>';
+  const target = replies.length === 1 ? ` ${replies[0]!.id}` : '';
   console.log(
-    `next: the worker answered your send — act on its note: \`lobstah status ${target}\` for full state, ` +
-      `\`lobstah send ${target} "<instruction>"\` to steer it again, \`lobstah catch ${target}\` for the evidence once it is done; ` +
+    `next: act on the worker's note · state: \`lobstah status${target}\` · steer: \`lobstah send${target}\` · evidence: \`lobstah catch${target}\` · ` +
       `then re-arm a background \`${manWaitCommand(sessionId)}\`.`,
   );
 }
@@ -802,8 +792,8 @@ function sentLine(e: SentExpectation, now = Date.now()): string {
 }
 
 const SENT_HINT = "A reply line is the worker's answer to your send. A sent line still waits on one; its next note wakes man wait.";
-const STOP_DISPATCH_NEXT = 'Check a dispatch with `lobstah status <id>`. For a needs-decision or blocked, send an answer with `lobstah send <id> "<answer>"` when you can decide, or frame it with `lobstah man ask <id>` when it needs the human.';
-const STOP_WATCH_NEXT = 'A watch line means an external source updated (e.g. a review round) — handle it directly; `lobstah watch ls` shows the watch.';
+const STOP_DISPATCH_NEXT = 'Dispatch lines · state: `lobstah status` · answer: `lobstah send` · card for the human: `lobstah man ask`.';
+const STOP_WATCH_NEXT = 'Watch lines: an external source updated (e.g. a review round); handle it directly · details: `lobstah watch ls`.';
 
 function emitWatchAttention(attns: WatchAttention[], sessionId?: string): void {
   for (const a of attns) {
