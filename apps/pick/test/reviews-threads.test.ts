@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ensureLayout, observeReviewRequest } from '@lobstah/core';
-import { readOpenReviewThreads } from '../src/loops/reviews.js';
+import { readReviewThreads } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -27,7 +27,7 @@ const item = () => observeReviewRequest({
 }).item;
 
 describe('review thread memory', () => {
-  it('reads all thread and reply pages, preserves author pushback and outdated anchors, and omits resolved threads', () => {
+  it('reads all thread and reply pages, preserves author pushback and outdated anchors, and keeps resolved threads apart with who resolved them', () => {
     const calls: Record<string, unknown>[] = [];
     const run: GhGraphql = request => {
       calls.push(request.variables);
@@ -35,12 +35,14 @@ describe('review thread memory', () => {
         ? { node: { comments: page([comment('dana', 'The caller serializes retries.')]) } }
         : { repository: { pullRequest: { reviewThreads: request.variables.cursor
           ? page([thread('last')])
-          : page([{ ...thread('first'), comments: page([comment('reviewer', 'Possible race')], 'reply-page') }, thread('resolved', true)], 'thread-page') } } };
+          : page([{ ...thread('first'), comments: page([comment('reviewer', 'Possible race')], 'reply-page') }, { ...thread('resolved', true), resolvedBy: { login: 'dana' } }], 'thread-page') } } };
       return { status: 0, stdout: JSON.stringify({ data }) };
     };
-    const threads = readOpenReviewThreads(item(), () => 'token', run, Date.now(), () => {});
-    expect(threads?.map(value => value.id)).toEqual(['first', 'last']);
-    expect(threads?.[0]).toMatchObject({ line: null, isOutdated: true, comments: [
+    const threads = readReviewThreads(item(), () => 'token', run, Date.now(), () => {});
+    expect(threads?.open.map(value => value.id)).toEqual(['first', 'last']);
+    expect(threads?.resolved).toEqual([{ id: 'resolved', path: 'a.ts', line: null, isOutdated: true, resolvedBy: 'dana',
+      comments: [{ author: 'reviewer', body: 'Possible race', url: 'https://github.com/thread/reviewer' }] }]);
+    expect(threads?.open[0]).toMatchObject({ line: null, isOutdated: true, comments: [
       { author: 'reviewer', body: 'Possible race' }, { author: 'dana', body: 'The caller serializes retries.' },
     ] });
     expect(calls).toEqual([
@@ -56,7 +58,7 @@ describe('review thread memory', () => {
       : { status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: page([
         { ...thread('first'), comments: page([comment('reviewer', 'Possible race')], 'reply-page') },
       ]) } } } }) };
-    expect(readOpenReviewThreads(item(), () => 'token', run, Date.now(), () => {})).toBeUndefined();
+    expect(readReviewThreads(item(), () => 'token', run, Date.now(), () => {})).toBeUndefined();
   });
 
   it('stops on repeated cursors instead of looping forever', () => {
@@ -65,7 +67,7 @@ describe('review thread memory', () => {
       calls++;
       return { status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: page([], 'same') } } } }) };
     };
-    expect(readOpenReviewThreads(item(), () => 'token', run, Date.now(), () => {})).toBeUndefined();
+    expect(readReviewThreads(item(), () => 'token', run, Date.now(), () => {})).toBeUndefined();
     expect(calls).toBe(2);
   });
 });
