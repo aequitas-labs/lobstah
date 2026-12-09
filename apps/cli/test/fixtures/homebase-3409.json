@@ -1,0 +1,27 @@
+{
+  "headRefOid": "d0e51cb7469e5488d3811fafe9596c7ecc4c425a",
+  "reviewDecision": "APPROVED",
+  "statusCheckRollup": [
+    {"__typename": "CheckRun", "name": "Submit Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-12-09T01:34:19Z", "completedAt": "2026-12-09T01:34:26Z"},
+    {"__typename": "CheckRun", "name": "Submit Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-12-09T01:34:45Z", "completedAt": "2026-12-09T01:34:50Z"},
+    {"__typename": "CheckRun", "name": "Submit Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "CANCELLED", "startedAt": "2026-12-09T01:35:38Z", "completedAt": "2026-12-09T01:40:38Z"},
+    {"__typename": "CheckRun", "name": "Submit Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "CANCELLED", "startedAt": "2026-12-09T01:34:40Z", "completedAt": "2026-12-09T01:34:44Z"},
+    {"__typename": "CheckRun", "name": "Submit Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "CANCELLED", "startedAt": "2026-12-09T01:34:40Z", "completedAt": "2026-12-09T01:34:41Z"},
+    {"__typename": "CheckRun", "name": "Submit Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-12-09T01:40:41Z", "completedAt": "2026-12-09T01:40:46Z"},
+    {"__typename": "CheckRun", "name": "Submit Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-12-09T02:06:09Z", "completedAt": "2026-12-09T02:06:14Z"},
+    {"__typename": "CheckRun", "name": "check", "workflowName": "Comment policy", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-12-09T01:34:19Z", "completedAt": "2026-12-09T01:35:51Z"},
+    {"__typename": "CheckRun", "name": "Approval Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-12-09T01:34:19Z", "completedAt": "2026-12-09T01:34:28Z"},
+    {"__typename": "CheckRun", "name": "Approval Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-12-09T01:35:43Z", "completedAt": "2026-12-09T01:35:53Z"},
+    {"__typename": "CheckRun", "name": "Approval Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-12-09T01:34:44Z", "completedAt": "2026-12-09T01:34:53Z"},
+    {"__typename": "CheckRun", "name": "Approval Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "CANCELLED", "startedAt": "2026-12-09T01:35:38Z", "completedAt": "2026-12-09T01:35:41Z"},
+    {"__typename": "CheckRun", "name": "Approval Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "CANCELLED", "startedAt": "2026-12-09T01:34:40Z", "completedAt": "2026-12-09T01:34:42Z"},
+    {"__typename": "CheckRun", "name": "Approval Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "CANCELLED", "startedAt": "2026-12-09T01:34:40Z", "completedAt": "2026-12-09T01:34:41Z"},
+    {"__typename": "CheckRun", "name": "Approval Gate", "workflowName": "Approval Gate", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-12-09T02:06:10Z", "completedAt": "2026-12-09T02:06:21Z"},
+    {"__typename": "CheckRun", "name": "Vercel Preview Comments", "workflowName": "", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-12-09T01:37:23Z", "completedAt": "2026-12-09T01:37:23Z"},
+    {"__typename": "StatusContext", "context": "Vercel – dash", "state": "SUCCESS", "startedAt": "2026-12-09T01:36:23Z"},
+    {"__typename": "StatusContext", "context": "Vercel – homebase", "state": "SUCCESS", "startedAt": "2026-12-09T01:35:34Z"},
+    {"__typename": "StatusContext", "context": "Vercel – homebase-api", "state": "SUCCESS", "startedAt": "2026-12-09T01:35:22Z"},
+    {"__typename": "StatusContext", "context": "Vercel – marketing", "state": "SUCCESS", "startedAt": "2026-12-09T01:35:19Z"},
+    {"__typename": "StatusContext", "context": "Vercel – marketing-dash", "state": "SUCCESS", "startedAt": "2026-12-09T01:37:22Z"}
+  ]
+}

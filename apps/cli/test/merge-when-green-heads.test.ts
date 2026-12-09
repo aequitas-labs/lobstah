@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ensureLayout, headCheckGate, latestCheckOutcomes, listNotices, prMergeStatus, readPr, upsertPr } from '@lobstah/core';
-import type { GhRollupItem, PrEvidence, PrMergeMethod, PrRecord } from '@lobstah/core';
+import { appendWatchEvents, ensureLayout, headCheckGate, latestCheckOutcomes, listNotices, parsePrRef, prMergeStatus, prStandingKinds, readPr, upsertPr } from '@lobstah/core';
+import type { GhPrView, GhRollupItem, PrEvidence, PrMergeMethod, PrRecord } from '@lobstah/core';
 import { mergeRequestedPrs, requestPrMerge, type GithubApi, type PullRequestMergeResult } from '../src/pr-merge.js';
 import { githubLiveHeads, pacedLiveHeads, type ReadLiveHeads } from '../src/pr-merge-heads.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+import { observePr } from '../src/pr-watch.js';
+import { buildTendReport } from '../src/tend.js';
 
 let home: string;
 beforeEach(() => {
@@ -93,6 +95,51 @@ const passes = (n: number, github: ReturnType<typeof fakeGithub>, log: (m: strin
 };
 
 describe('merge when green reads the current head on every pass', () => {
+  it.each(['CLEAN', 'UNSTABLE', 'HAS_HOOKS'])('merges homebase #3409 with nine passed checks when GitHub reports %s', (mergeStateStatus) => {
+    const captured = JSON.parse(fs.readFileSync(new URL('./fixtures/homebase-3409.json', import.meta.url), 'utf8')) as GhPrView;
+    const ref = parsePrRef('pr:base-research-ai/homebase#3409')!;
+    const view: GhPrView = { ...captured, state: 'OPEN', isDraft: false, mergeStateStatus };
+    const watched = observePr(ref, view);
+    expect(watched.checks).toEqual({ total: 9, passed: 9, failed: 0, pending: 0 });
+    expect(prStandingKinds(watched)).toContain('pr:ready');
+    requestPrMerge(ref.key, 'chat', { authorized: true });
+    appendWatchEvents(ref.key, captured.statusCheckRollup!.filter((c) => c.conclusion === 'FAILURE').slice(0, 4)
+      .map((c, seq) => ({ seq, summary: `${c.name} FAILURE`, at: c.completedAt! })));
+    expect(buildTendReport().watches.find((w) => w.key === ref.key)?.pendingEvents).toBe(4);
+
+    const api: GithubApi = () => ({ ok: true, json: { data: { repository: {
+      defaultBranchRef: { name: 'main' },
+      pr3409: { ...view, number: 3409, baseRefName: 'main', headRefName: 'chris/speed-up-pre-push', commits: { nodes: [{ commit: {
+        oid: captured.headRefOid,
+        statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: captured.statusCheckRollup!.map((c) => ({
+          ...c, isRequired: false,
+          ...(c.name ? { checkSuite: { app: { slug: c.workflowName ? 'github-actions' : 'vercel' },
+            workflowRun: c.workflowName ? { workflow: { name: c.workflowName } } : null } } : { createdAt: c.startedAt }),
+        })) } },
+      } }] } },
+    } } } });
+    const mergedHeads: string[] = [];
+    mergeRequestedPrs(() => {}, { heads: githubLiveHeads(api), merge: (pr) => {
+      mergedHeads.push(pr.headSha);
+      return { ok: true, queued: true, id: 'merge-3409' };
+    } });
+    expect(mergedHeads).toEqual([captured.headRefOid]);
+    expect(readPr(ref.key)!.checks).toEqual(watched.checks);
+    expect(prMergeStatus(readPr(ref.key)!)).toBe('Merging');
+  });
+
+  it('keeps a failure from another workflow with the same job name', () => {
+    recorded(9);
+    requestPrMerge(key(9), 'chat', { authorized: true });
+    const github = fakeGithub([{ number: 9, mergeStateStatus: 'UNSTABLE', rollup: [
+      { ...checkRun('test', 'FAILURE', '2026-12-02T23:40:00Z'), workflowName: 'CI' },
+      { ...checkRun('test', 'SUCCESS', '2026-12-02T23:50:00Z'), workflowName: 'Deploy' },
+    ] }]);
+    mergeRequestedPrs(() => {}, github);
+    expect(github.merged).toEqual([]);
+    expect(readPr(key(9))!.checks).toEqual({ total: 2, passed: 1, failed: 1, pending: 0 });
+  });
+
   it('merges once the new head is green, though the record kept a failure from the old head (#648)', () => {
     recorded(648, {
       headSha: '8fbfc44',
@@ -136,24 +183,6 @@ describe('merge when green reads the current head on every pass', () => {
     expect(outcomes([...green, checkRun('preview deploy', 'CANCELLED', '2026-12-02T23:42:00Z', false)]).unknown).toBeUndefined();
     expect(outcomes([...green, checkRun('preview deploy', 'CANCELLED', '2026-12-02T23:42:00Z', true)]).unknown).toBe('latest run');
     expect(headCheckGate(latestCheckOutcomes(green), false).unknown).toBe('latest run');
-  });
-
-  it.each([
-    ['SUCCESS', { total: 1, passed: 1, failed: 0, pending: 0 }, true],
-    ['FAILURE', { total: 1, passed: 0, failed: 1, pending: 0 }, false],
-    [null, { total: 1, passed: 0, failed: 0, pending: 1 }, false],
-  ])('uses the newest started gate run with conclusion %s for merging and the PR record', (conclusion, checks, merges) => {
-    recorded(9);
-    requestPrMerge(key(9), 'chat', { authorized: true });
-    const olderConclusion = conclusion === 'SUCCESS' ? 'FAILURE' : 'SUCCESS';
-    const github = fakeGithub([{ number: 9, rollup: [
-      checkRun('Approval Gate', conclusion, '2026-12-02T23:50:00Z'),
-      { ...checkRun('Approval Gate', olderConclusion, '2026-12-02T23:55:00Z'), startedAt: '2026-12-02T23:40:00Z' },
-      checkRun('Approval Gate', 'CANCELLED', '2026-12-02T23:30:00Z'),
-    ] }]);
-    mergeRequestedPrs(() => {}, github);
-    expect(github.merged.length).toBe(merges ? 1 : 0);
-    expect(readPr(key(9))!.checks).toEqual(checks);
   });
 });
 

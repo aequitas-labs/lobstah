@@ -1,5 +1,6 @@
 import type { PrRecord } from './prs.js';
 import type { LatestCheckOutcome, PrEvidence } from './pr.js';
+import { isMergeable } from './pr.js';
 
 export type PrMergeMethod = 'merge' | 'squash' | 'rebase';
 export const PR_MERGE_METHODS: readonly PrMergeMethod[] = ['merge', 'squash', 'rebase'];
@@ -98,7 +99,7 @@ export function prMergeStep(pr: PrRecord, belowOpen: boolean): PrMergeStep {
   if (pr.draft) return { kind: 'wait', why: 'a draft' };
   if ((pr.checks?.pending ?? 0) > 0) return { kind: 'wait', why: 'checks running' };
   if (belowOpen) return { kind: 'wait', why: STACK_BELOW_MERGES_FIRST };
-  if (pr.mergeStateStatus !== 'CLEAN') return { kind: 'wait', why: `GitHub says ${pr.mergeStateStatus.toLowerCase().replace(/_/g, ' ')}` };
+  if (!isMergeable(pr.mergeStateStatus)) return { kind: 'wait', why: `GitHub says ${pr.mergeStateStatus.toLowerCase().replace(/_/g, ' ')}` };
   return { kind: 'merge' };
 }
 
