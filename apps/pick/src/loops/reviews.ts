@@ -515,7 +515,6 @@ function reopenThread(item: ReviewItem, id: string, identity: string, github: { 
 
 export function resolveFixedThreads(item: ReviewItem, round: ReviewRound, calls: readonly ReviewThreadCall[], identity: string,
   github: { token: () => string; run: GhGraphql }, now: number, log: (m: string) => void): void {
-  const me = identity.toLowerCase();
   const at = new Date(now).toISOString();
   const done = new Set(item.rounds.flatMap(r => (r.threadResolutions ?? []).filter(entry => !entry.failed).map(entry => entry.id)));
   for (const thread of fixedReviewThreads(round, calls, identity)) {
@@ -529,7 +528,7 @@ export function resolveFixedThreads(item: ReviewItem, round: ReviewRound, calls:
       else if (!node?.pullRequest) failed = 'the thread is gone';
       else if (node.pullRequest.number !== item.pr.number || node.pullRequest.repository.nameWithOwner.toLowerCase() !== `${item.pr.owner}/${item.pr.repo}`.toLowerCase())
         failed = 'the thread is not on this PR';
-      else if (node.comments?.nodes[0]?.author?.login.toLowerCase() !== me) failed = 'someone else opened the thread';
+      else if (!sameGithubLogin(node.comments?.nodes[0]?.author?.login ?? '', identity)) failed = 'someone else opened the thread';
       else if (node.isResolved) continue;
       else {
         const resolved = reviewQueryResult<unknown>({ query: RESOLVE_THREAD, variables: { id: thread.id } }, github.token, github.run, now, log, 'resolve thread');

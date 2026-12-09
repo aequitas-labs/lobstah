@@ -28,14 +28,17 @@ const thread = (id: string, author: string): ReviewThread => ({
   id, path: 'src/a.ts', line: 4, isOutdated: false, comments: [{ author, body: 'Possible race', url: `https://github.com/acme/web/pull/7#${id}` }],
 });
 
-function finishedJob(): void {
+type ThreadAuthors = Record<'T_one' | 'T_two' | 'T_partly' | 'T_sam', string>;
+const USER_REVIEWER_AUTHORS: ThreadAuthors = { T_one: 'chris', T_two: 'Chris', T_partly: 'chris', T_sam: 'sam' };
+
+function finishedJob(reviewer: string = 'chris', authors: ThreadAuthors = USER_REVIEWER_AUTHORS): void {
   observeReviewRequest({
     pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 't', author: 'dana', headSha: 'bbb', diffId: 'bbb', repoKey: 'web' },
     round: { id: 'RRE_7', requestedAt: '2026-11-18T11:00:00Z', requestedBy: 'dana' },
   }, NOW);
-  draftReviews('chris', () => {}, NOW);
+  draftReviews(reviewer, () => {}, NOW);
   const item = readReview(KEY)!;
-  item.rounds[0]!.openThreads = [thread('T_one', 'chris'), thread('T_two', 'Chris'), thread('T_partly', 'chris'), thread('T_sam', 'sam')];
+  item.rounds[0]!.openThreads = [thread('T_one', authors.T_one), thread('T_two', authors.T_two), thread('T_partly', authors.T_partly), thread('T_sam', authors.T_sam)];
   writeReview(item);
   const id = round().dispatch!;
   claimNext('chore');
@@ -88,6 +91,19 @@ describe('resolving fixed threads when a draft finishes', () => {
     draftReviews('chris', () => {}, NOW + 600_000, undefined, { token: () => 'token', run: github(calls, { authors: { T_two: 'sam' } }) });
     expect(resolved(calls)).toEqual(['T_one']);
     expect(round().threadResolutions![1]).toMatchObject({ id: 'T_two', failed: 'someone else opened the thread' });
+  });
+
+  it('resolves a GitHub App reviewer’s fixed threads, whose GraphQL author has no [bot] suffix, and leaves threads people opened', () => {
+    const appReviewer = 'base-research-codeclaw[bot]';
+    const appThreadAuthor = 'base-research-codeclaw';
+    const appAuthors: ThreadAuthors = { T_one: appThreadAuthor, T_two: appThreadAuthor, T_partly: appThreadAuthor, T_sam: 'sam' };
+    finishedJob(appReviewer, appAuthors);
+    const calls: Array<{ query: string; id: string }> = [];
+    draftReviews(appReviewer, () => {}, NOW + 600_000, undefined, { token: () => 'token', run: github(calls, { authors: { ...appAuthors, T_two: 'sam' } }) });
+    expect(resolved(calls)).toEqual(['T_one']);
+    expect(calls.some(call => call.id === 'T_sam')).toBe(false);
+    expect(round().threadResolutions).toMatchObject([{ id: 'T_one' }, { id: 'T_two', failed: 'someone else opened the thread' }]);
+    expect(round().threadResolutions![0]!.failed).toBeUndefined();
   });
 
   it('leaves a thread that is already resolved alone, with no history entry', () => {
