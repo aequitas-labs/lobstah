@@ -17,7 +17,7 @@ import {
   prStandingKinds,
   isFailingConclusion,
 } from '../src/pr.js';
-import type { GhPrView, PrEvidence } from '../src/pr.js';
+import type { GhPrView, GhRollupItem, PrEvidence } from '../src/pr.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const ref = parsePrRef('pr:acme/web#26')!;
@@ -168,7 +168,7 @@ describe('derivePrEvents', () => {
 });
 
 describe('latest check run', () => {
-  const timed = (name: string, conclusion: string, time: number) => ({
+  const timed = (name: string, conclusion: string, time: number): GhRollupItem => ({
     ...run(name, conclusion),
     completedAt: `2026-09-28T00:${String(time).padStart(2, '0')}:00Z`,
     startedAt: `2026-09-28T00:${String(time - 1).padStart(2, '0')}:00Z`,
@@ -191,18 +191,34 @@ describe('latest check run', () => {
       .toMatchObject([{ conclusion: 'SUCCESS' }]);
   });
 
-  it('uses completedAt then startedAt and keeps same names from different apps separate', () => {
+  it('uses startedAt before completedAt and groups runs by check name', () => {
     const checks = [
-      { ...timed('ci', 'FAILURE', 1), app: { slug: 'actions' }, startedAt: '2026-09-28T00:59:00Z' },
-      { ...timed('ci', 'SUCCESS', 2), app: { slug: 'actions' } },
-      { ...timed('ci', 'FAILURE', 3), app: { slug: 'other' } },
+      { ...timed('ci', 'SUCCESS', 3), app: { slug: 'actions' }, workflowName: 'new workflow' },
+      { ...timed('ci', 'FAILURE', 4), app: { slug: 'other' }, workflowName: 'old workflow', startedAt: '2026-09-28T00:00:00Z' },
+    ];
+    const evidence = prEvidence(ref, { ...open, mergeStateStatus: 'CLEAN', statusCheckRollup: checks }, '2026-09-28T01:00:00Z');
+    expect(evidence.checks).toEqual({ total: 1, passed: 1, failed: 0, pending: 0 });
+    expect(prStandingKinds(evidence)).toContain('pr:ready');
+  });
+
+  it.each([
+    ['a newer failure supersedes success', [timed('ci', 'SUCCESS', 1), timed('ci', 'FAILURE', 2)], { total: 1, passed: 0, failed: 1, pending: 0 }],
+    ['different names retain their outcomes', [timed('ci', 'SUCCESS', 2), timed('lint', 'FAILURE', 1)], { total: 2, passed: 1, failed: 1, pending: 0 }],
+    ['completion time breaks start time ties', [timed('ci', 'SUCCESS', 2), { ...timed('ci', 'FAILURE', 1), startedAt: '2026-09-28T00:01:00Z' }], { total: 1, passed: 1, failed: 0, pending: 0 }],
+  ])('%s', (_name, checks, expected) => {
+    const evidence = prEvidence(ref, { ...open, statusCheckRollup: checks }, '2026-09-28T01:00:00Z');
+    expect(evidence.checks).toEqual(expected);
+  });
+
+  it('uses the latest commit status per context regardless of rollup order', () => {
+    const checks: GhRollupItem[] = [
+      { __typename: 'StatusContext', context: 'legacy', state: 'SUCCESS', createdAt: '2026-09-28T00:02:00Z' },
+      { __typename: 'StatusContext', context: 'legacy', state: 'FAILURE', createdAt: '2026-09-28T00:01:00Z' },
+      { __typename: 'StatusContext', context: 'deploy', state: 'PENDING', createdAt: '2026-09-28T00:03:00Z' },
+      { __typename: 'StatusContext', context: 'deploy', state: 'SUCCESS', createdAt: '2026-09-28T00:01:00Z' },
     ];
     expect(prEvidence(ref, { ...open, statusCheckRollup: checks }, '2026-09-28T01:00:00Z').checks)
-      .toEqual({ total: 2, passed: 1, failed: 1, pending: 0 });
-    const first = derivePrEvents(ref, { ...open, statusCheckRollup: checks }, '0');
-    const flipped = checks.map((check) => check.app.slug === 'other' ? { ...check, conclusion: 'SUCCESS', completedAt: '2026-09-28T00:04:00Z' } : check);
-    expect(derivePrEvents(ref, { ...open, statusCheckRollup: flipped }, first.cursor).events.filter((e) => e.kind === 'check-completed'))
-      .toMatchObject([{ name: 'ci', conclusion: 'SUCCESS' }]);
+      .toEqual({ total: 2, passed: 1, failed: 0, pending: 1 });
   });
 
   it('treats cancelled and stale latest runs as unknown, never as failures or ready', () => {
@@ -224,7 +240,7 @@ describe('latest check run', () => {
 
   it('a newer in-progress run supersedes an older completed run', () => {
     const view = { ...open, mergeStateStatus: 'CLEAN', statusCheckRollup: [
-      timed('ci', 'SUCCESS', 2),
+      { ...timed('ci', 'SUCCESS', 5), startedAt: '2026-09-28T00:01:00Z' },
       { ...run('ci', null, 'IN_PROGRESS'), startedAt: '2026-09-28T00:03:00Z' },
     ] };
     const evidence = prEvidence(ref, view, '2026-09-28T01:00:00Z');

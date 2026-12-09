@@ -139,11 +139,12 @@ export function latestCheckOutcomes(rollup: GhRollupItem[] | null | undefined): 
 }
 
 function normalizeChecks(rollup: GhRollupItem[] | null | undefined): Check[] {
-  const latest = new Map<string, { check: Check; at: string; startedAt: string; index: number }>();
+  const latest = new Map<string, { check: Check; startedAt: string; completedAt: string; index: number }>();
   for (const [index, c] of (rollup ?? []).entries()) {
     const name = c.name ?? c.context ?? '?';
     const key = [name, c.app?.slug ?? c.app?.name ?? '', c.workflowName ?? ''].join('\0');
     const statusContextStateIsVerdict = c.__typename === 'StatusContext' || (c.conclusion === undefined && c.state !== undefined);
+    const checkName = [statusContextStateIsVerdict ? 'context' : 'check', name].join('\0');
     const checkRunStillRunning = c.status && c.status !== 'COMPLETED';
     const conclusion = (
       statusContextStateIsVerdict
@@ -160,16 +161,16 @@ function normalizeChecks(rollup: GhRollupItem[] | null | undefined): Check[] {
           ? 'failed'
           : 'unknown';
     const startedAt = c.startedAt ?? c.createdAt ?? '';
-    const at = c.completedAt ?? startedAt;
-    const old = latest.get(key);
-    if (!old || at > old.at || (at === old.at && (startedAt > old.startedAt || (startedAt === old.startedAt && index > old.index)))) {
-      latest.set(key, {
+    const completedAt = c.completedAt ?? '';
+    const old = latest.get(checkName);
+    if (!old || startedAt > old.startedAt || (startedAt === old.startedAt && (completedAt > old.completedAt || (completedAt === old.completedAt && index > old.index)))) {
+      latest.set(checkName, {
         check: {
           key, name, conclusion: outcome === 'pending' ? '' : conclusion, outcome, detailsUrl: c.detailsUrl ?? c.targetUrl,
           ...(c.isRequired !== undefined ? { required: c.isRequired } : {}),
         },
-        at,
         startedAt,
+        completedAt,
         index,
       });
     }

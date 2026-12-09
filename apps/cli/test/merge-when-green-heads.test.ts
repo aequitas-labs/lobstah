@@ -137,6 +137,24 @@ describe('merge when green reads the current head on every pass', () => {
     expect(outcomes([...green, checkRun('preview deploy', 'CANCELLED', '2026-12-02T23:42:00Z', true)]).unknown).toBe('latest run');
     expect(headCheckGate(latestCheckOutcomes(green), false).unknown).toBe('latest run');
   });
+
+  it.each([
+    ['SUCCESS', { total: 1, passed: 1, failed: 0, pending: 0 }, true],
+    ['FAILURE', { total: 1, passed: 0, failed: 1, pending: 0 }, false],
+    [null, { total: 1, passed: 0, failed: 0, pending: 1 }, false],
+  ])('uses the newest started gate run with conclusion %s for merging and the PR record', (conclusion, checks, merges) => {
+    recorded(9);
+    requestPrMerge(key(9), 'chat', { authorized: true });
+    const olderConclusion = conclusion === 'SUCCESS' ? 'FAILURE' : 'SUCCESS';
+    const github = fakeGithub([{ number: 9, rollup: [
+      checkRun('Approval Gate', conclusion, '2026-12-02T23:50:00Z'),
+      { ...checkRun('Approval Gate', olderConclusion, '2026-12-02T23:55:00Z'), startedAt: '2026-12-02T23:40:00Z' },
+      checkRun('Approval Gate', 'CANCELLED', '2026-12-02T23:30:00Z'),
+    ] }]);
+    mergeRequestedPrs(() => {}, github);
+    expect(github.merged.length).toBe(merges ? 1 : 0);
+    expect(readPr(key(9))!.checks).toEqual(checks);
+  });
 });
 
 describe('a chained-branch stack asked to merge from its top PR', () => {
