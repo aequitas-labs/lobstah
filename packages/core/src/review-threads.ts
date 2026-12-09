@@ -44,10 +44,16 @@ export function parseReviewThreadCalls(raw: unknown): ReviewThreadCall[] | strin
   return calls;
 }
 
+const appLoginSuffix = /\[bot\]$/i;
+
+export function sameGithubLogin(a: string, b: string): boolean {
+  return a.trim().replace(appLoginSuffix, '').toLowerCase() === b.trim().replace(appLoginSuffix, '').toLowerCase();
+}
+
 export function ownReviewThreads(threads: readonly ReviewThread[] | undefined, identity: string | undefined): ReviewThread[] {
-  const me = identity?.trim().toLowerCase();
+  const me = identity?.trim();
   if (!me) return [];
-  return (threads ?? []).filter(thread => thread.comments[0]?.author.toLowerCase() === me);
+  return (threads ?? []).filter(thread => thread.comments[0] !== undefined && sameGithubLogin(thread.comments[0].author, me));
 }
 
 export function fixedReviewThreads(round: { openThreads?: ReviewThread[] }, calls: readonly ReviewThreadCall[] | undefined, identity: string | undefined): FixedReviewThread[] {

@@ -27,7 +27,8 @@ import {
   wharfCredential,
 } from '@lobstah/core';
 import type { Config, FreeBytesReader, RepoConfig } from '@lobstah/core';
-import { githubRepoFromOrigin, loadPickupConfig, pickupPlan } from '@lobstah/pick';
+import { githubRepoFromOrigin, loadPickupConfig, pickupPlan, resolveViewerLoginWithGh } from '@lobstah/pick';
+import type { GhViewerQuery } from '@lobstah/pick';
 import { codexTrapHooksRow } from './codex-startup.js';
 import { pickRunning } from './reviews-setup.js';
 import { keptWorktreeSummary, planPressureCull } from './cull.js';
@@ -118,38 +119,27 @@ export const ghApi: GhApi = (apiPath, token) => {
   return { ok: true, out: res.stdout };
 };
 
+export type ViewerLogin = () => string;
+
 export function githubRows(
   repos: Array<{ key: string; forgeRepo: string; trunk: string }>,
   api: GhApi = ghApi,
   hasGh = onPath('gh'),
   authRemedy?: string,
+  viewerLogin: ViewerLogin = () => resolveViewerLoginWithGh(undefined, 'local gh'),
 ): DoctorRow[] {
   if (repos.length === 0) return [{ check: 'github', status: 'skip', detail: 'no configured repo has a GitHub origin' }];
   if (!hasGh) return [{ check: 'github', status: 'warn', detail: 'gh not on PATH — PR watches and pickup cannot reach GitHub' }];
   const rows: DoctorRow[] = [];
-  const user = api('user');
-  if (user.ok) {
-    let login = '?';
-    try {
-      login = (JSON.parse(user.out) as { login?: string }).login ?? '?';
-    } catch {
-    }
-    rows.push({ check: 'github', status: 'ok', detail: `gh runs as user ${login}` });
-  } else {
-    const appInstallationRepos = api('installation/repositories?per_page=1');
-    if (appInstallationRepos.ok) {
-      let n = '?';
-      try {
-        n = String((JSON.parse(appInstallationRepos.out) as { total_count?: number }).total_count ?? '?');
-      } catch {
-      }
-      rows.push({ check: 'github', status: 'ok', detail: `gh runs as a GitHub App installation (${n} repos)` });
-    } else {
-      const cls = classifyGhError(user.err);
-      const remedy = cls.kind === 'auth' ? authRemedy ?? cls.remedy : cls.remedy;
-      rows.push({ check: 'github', status: 'fail', detail: `gh identity unknown: ${user.err}${remedy ? ` — ${remedy}` : ''}` });
-      return rows;
-    }
+  try {
+    const login = viewerLogin();
+    rows.push({ check: 'github', status: 'ok', detail: `gh runs as ${/\[bot\]$/i.test(login) ? 'GitHub App' : 'user'} ${login}` });
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    const cls = classifyGhError(why);
+    const remedy = cls.kind === 'auth' ? authRemedy ?? cls.remedy : cls.remedy;
+    rows.push({ check: 'github', status: 'fail', detail: `gh identity unknown: ${why}${remedy ? ` — ${remedy}` : ''}` });
+    return rows;
   }
   for (const r of repos) {
     const probes: Array<[keyof typeof PROBE_PERMISSION, string]> = [
@@ -192,8 +182,9 @@ export function configuredGithubRows(
   api: GhApi = ghApi,
   readToken: (command: string) => string = doctorGithubToken,
   hasGh = onPath('gh'),
+  viewerQuery?: GhViewerQuery,
 ): DoctorRow[] {
-  if (!tokenCommand || !hasGh || repos.length === 0) return githubRows(repos, api, hasGh);
+  if (!tokenCommand || !hasGh || repos.length === 0) return githubRows(repos, api, hasGh, undefined, () => resolveViewerLoginWithGh(undefined, 'local gh', viewerQuery));
   let token: string;
   try { token = readToken(tokenCommand); }
   catch {
@@ -206,7 +197,7 @@ export function configuredGithubRows(
   const rows = githubRows(repos, (apiPath) => {
     const result = api(apiPath, token);
     return result.ok ? result : { ok: false, err: result.err.split(token).join('[redacted]') };
-  }, hasGh, 'check pickup.github.tokenCommand and refresh its GitHub credentials');
+  }, hasGh, 'check pickup.github.tokenCommand and refresh its GitHub credentials', () => resolveViewerLoginWithGh(token, 'pickup.github.tokenCommand', viewerQuery));
   const login = api('user');
   rows.push({ check: 'gh login', status: 'skip',
     detail: `local gh login ${login.ok ? 'available' : 'unavailable'}; GitHub probes use pickup.github.tokenCommand` });

@@ -20,10 +20,12 @@ import {
   acknowledgeReview,
   reviewDecisionBody,
   reviewThreadReplies,
+  sameGithubLogin,
   unansweredReviewDecisions,
 } from '@lobstah/core';
 import type { ReviewCallFailure, ReviewComment, ReviewDecision, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
 import { loadPickupConfig } from './config.js';
+import { resolveViewerLogin } from './viewer-login.js';
 
 const API = 'https://api.github.com';
 
@@ -137,14 +139,15 @@ async function listReviews(f: FetchLike, token: () => string, base: string): Pro
   }
 }
 
-function context(key: string, opts: Opts): { r: ReviewRound; token: () => string; f: FetchLike; at: string; base: string } | string {
+function context(key: string, opts: Opts): { r: ReviewRound; token: () => string; tokenSource: string; f: FetchLike; at: string; base: string } | string {
   const item = readReview(key);
   const r = item && latestRound(item);
   if (!item || !r) return `no review item ${key}`;
   const config = opts.token ? undefined : loadPickupConfig();
   const token = opts.token ?? config?.reviews?.token ?? config?.githubIdentity?.token;
   if (!token) return 'reviews need an identity and token source';
-  return { r, token, f: opts.fetch ?? (fetch as FetchLike), at: new Date(opts.now ?? Date.now()).toISOString(), base: `/repos/${item.pr.owner}/${item.pr.repo}/pulls/${item.pr.number}/reviews` };
+  const tokenSource = opts.token ? 'supplied' : config?.reviews ? 'reviews' : 'pickup.github';
+  return { r, token, tokenSource, f: opts.fetch ?? (fetch as FetchLike), at: new Date(opts.now ?? Date.now()).toISOString(), base: `/repos/${item.pr.owner}/${item.pr.repo}/pulls/${item.pr.number}/reviews` };
 }
 
 function saveRound(key: string, roundId: string, change: (r: ReviewRound) => void, at: string): void {
@@ -325,7 +328,7 @@ async function clearGeneratedComments(key: string, round: ReviewRound, reviewId:
 export async function stageReview(key: string, opts: Opts = {}): Promise<StageResult> {
   const c = context(key, opts);
   if (typeof c === 'string') return { staged: false, why: c };
-  const { r, token, f, at, base } = c;
+  const { r, token, tokenSource, f, at, base } = c;
   if (r.staged) return { staged: false, why: `${key}: this round is already staged` };
   if (r.state !== 'drafted') return { staged: false, why: `${key}: the newest round is ${r.state}; only a fresh draft is staged` };
   const refused = postRefusal(key, r, 'cli');
@@ -346,8 +349,8 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
     const drafts = existing.filter(review => review.state === 'PENDING');
     const personal = drafts.filter(review => !isLobstahReview(review));
     if (personal.length) {
-      const identity = loadConfig().reviews.identity ?? (await github<{ login: string }>(f, token(), 'GET', '/user')).login;
-      if (personal.some(review => review.user?.login.toLowerCase() === identity.toLowerCase())) {
+      const identity = loadConfig().reviews.identity ?? await resolveViewerLogin(token(), tokenSource, f);
+      if (personal.some(review => review.user && sameGithubLogin(review.user.login, identity))) {
         fs.rmSync(lock, { force: true });
         return { staged: false, why: 'You have a pending review on this PR. Send or delete it before staging a new draft.' };
       }
@@ -539,7 +542,7 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   if (opts.approveAnyway) return approveWithoutDraft(key, opts);
   const c = context(key, opts);
   if (typeof c === 'string') return { posted: false, why: c };
-  const { r, token, f, at, base } = c;
+  const { r, token, tokenSource, f, at, base } = c;
   if (r.state === 'posted') return { posted: false, why: `${key}: this round is already posted` };
   if (r.state === 'stale') return { posted: false, why: `${key}: the draft is stale; re-draft it before publishing` };
   if (r.state !== 'drafted') return { posted: false, why: `${key}: the newest round is ${r.state}; there is no draft to post` };
@@ -558,11 +561,11 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   if (event === 'APPROVE' && (!['glass', 'slack', 'auto'].includes(opts.by) || draft.verdict !== 'approve' || draft.blocking.length)) return { posted: false, why: 'approval requires an approve verdict with no blocking findings' };
   if (event === 'REQUEST_CHANGES' && !draft.blocking.length) return { posted: false, why: 'request changes requires blocking findings' };
   if (opts.by === 'auto') {
-    const identity = loadConfig().reviews.identity?.toLowerCase();
+    const identity = loadConfig().reviews.identity;
     if (!identity) return { posted: false, why: 'automatic posting needs a configured reviewer identity' };
     try {
-      const author = await github<{ login?: string }>(f, token(), 'GET', '/user');
-      if (author.login?.toLowerCase() !== identity) return { posted: false, why: `automatic posting is disabled because the GitHub token belongs to ${author.login ?? 'an unknown identity'}, not ${identity}` };
+      const author = await resolveViewerLogin(token(), tokenSource, f);
+      if (!sameGithubLogin(author, identity)) return { posted: false, why: `automatic posting is disabled because the GitHub token belongs to ${author}, not ${identity}` };
     } catch (err) {
       return { posted: false, why: `automatic posting could not confirm the configured reviewer identity: ${err instanceof Error ? err.message : String(err)}` };
     }

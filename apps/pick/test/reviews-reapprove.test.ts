@@ -53,11 +53,12 @@ function item(approved: string, head: string, base: string) {
   writeReview(result);
   return result;
 }
-function remote(approved: string, head: string, base: string, change: { comments?: boolean; review?: string; draft?: boolean; state?: string; moved?: boolean; request?: boolean } = {}) {
+function remote(approved: string, head: string, base: string, change: { comments?: boolean; review?: string; draft?: boolean; state?: string; moved?: boolean; request?: boolean } = {}, reviewer = 'chris') {
   let reads = 0;
-  const reviews = [{ id: 10, state: change.review ?? 'APPROVED', submitted_at: AT, commit_id: approved, user: { login: 'chris' } }];
+  const reviews = [{ id: 10, state: change.review ?? 'APPROVED', submitted_at: AT, commit_id: approved, user: { login: reviewer } }];
   const f = vi.fn<FetchLike>(async (url, init) => {
-    if (url === 'https://api.github.com/user') return new Response(JSON.stringify({ login: 'chris' }));
+    if (url === 'https://api.github.com/user') return new Response('Resource not accessible by integration', { status: 403 });
+    if (url === 'https://api.github.com/graphql') return new Response(JSON.stringify({ data: { viewer: { login: reviewer } } }));
     if (init.method === 'POST') return new Response(JSON.stringify({ id: 20, submitted_at: new Date(NOW).toISOString() }));
     if (url.includes('/reviews?')) return new Response(JSON.stringify(reviews));
     if (url.includes('/comments?')) return new Response(JSON.stringify(change.comments ? [{ created_at: '2026-11-17T20:30:00Z', updated_at: '2026-11-17T20:30:00Z' }] : []));
@@ -66,11 +67,11 @@ function remote(approved: string, head: string, base: string, change: { comments
   });
   return f;
 }
-async function attempt(approved: string, head: string, base: string, f = remote(approved, head, base)) {
-  await reapproveBaseUpdate(item(approved, head, base), 'chris', { token: () => 'token', fetch: f, now: NOW, log: () => {}, verify: async (pr, approved) => onlyBaseUpdate(repo, approved, pr.pr.headSha, pr.pr.baseSha!) });
+async function attempt(approved: string, head: string, base: string, f = remote(approved, head, base), identity = 'chris') {
+  await reapproveBaseUpdate(item(approved, head, base), identity, { token: () => 'token', fetch: f, now: NOW, log: () => {}, verify: async (pr, approved) => onlyBaseUpdate(repo, approved, pr.pr.headSha, pr.pr.baseSha!) });
   return f;
 }
-const posts = (f: ReturnType<typeof remote>) => f.mock.calls.filter(([, init]) => init.method === 'POST');
+const posts = (f: ReturnType<typeof remote>) => f.mock.calls.filter(([url, init]) => init.method === 'POST' && !url.endsWith('/graphql'));
 
 describe('base-only re-approval', () => {
   it('re-approves a base merge with a stacked parent now in base and shifted context, recording its review link', async () => {
@@ -208,9 +209,15 @@ describe('base-only re-approval', () => {
   it('refuses a token belonging to another identity', async () => {
     const h = history();
     const original = remote(h.approved, h.merged, h.nextBase);
-    const f = vi.fn<FetchLike>((url, init) => url === 'https://api.github.com/user' ? Promise.resolve(new Response(JSON.stringify({ login: 'dana' }))) : original(url, init));
+    const f = vi.fn<FetchLike>((url, init) => url === 'https://api.github.com/graphql' ? Promise.resolve(new Response(JSON.stringify({ data: { viewer: { login: 'dana' } } }))) : original(url, init));
     await attempt(h.approved, h.merged, h.nextBase, f);
     expect(posts(f)).toHaveLength(0);
+  });
+  it('recognises its own earlier approval and re-approves under an App installation token', async () => {
+    const h = history();
+    const f = await attempt(h.approved, h.merged, h.nextBase, remote(h.approved, h.merged, h.nextBase, {}, 'base-research-codeclaw[bot]'), 'base-research-codeclaw');
+    expect(posts(f)).toHaveLength(1);
+    expect(f.mock.calls.some(([url]) => url.endsWith('/user'))).toBe(false);
   });
   it('reads feedback past the first page before approving', async () => {
     const h = history();

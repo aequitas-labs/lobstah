@@ -1,9 +1,10 @@
 import * as fs from 'node:fs';
-import { execSync, spawnSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import { parse } from 'smol-toml';
 import * as os from 'node:os';
 import { configPath, loadConfig, reviewSettings } from '@lobstah/core';
 import { DEFAULT_MERGE_POLICY } from './types.js';
+import { resolveViewerLoginWithGh } from './viewer-login.js';
 import type { MergePolicy } from './types.js';
 import type { GithubConfig } from './sources/github.js';
 import type { LinearConfig } from './sources/linear.js';
@@ -172,12 +173,7 @@ export function loadPickupConfig(githubToken?: () => string): PickupConfig {
   if (reviews.enabled) {
     const ownToken = reviews.tokenCommand || reviews.tokenEnv || reviews.tokenFile;
     const token = ownToken ? resolveTokenSource({ ...reviews }, 'reviews') : out.githubIdentity?.token ?? resolveTokenSource({ tokenCommand: 'gh auth token' }, 'reviews');
-    let identity = reviews.identity ?? out.githubIdentity?.identity;
-    if (!identity) {
-      const me = spawnSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, GH_TOKEN: token() } });
-      identity = me.status === 0 ? me.stdout?.trim() : undefined;
-      if (!identity) throw new Error('reviews: cannot derive GitHub login; run gh auth login or set [reviews].identity');
-    }
+    const identity = reviews.identity ?? out.githubIdentity?.identity ?? resolveViewerLoginWithGh(token(), 'reviews');
     token();
     out.reviews = { identity, token };
   }

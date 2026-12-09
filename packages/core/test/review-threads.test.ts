@@ -76,6 +76,12 @@ describe('only the reviewer’s own threads', () => {
     expect(ownReviewThreads(OPEN, undefined)).toEqual([]);
   });
 
+  it('matches an App identity whether or not GitHub adds [bot] to the author', () => {
+    const appThreads = [thread('graphql-author', 'base-research-codeclaw'), thread('rest-author', 'base-research-codeclaw[bot]'), thread('theirs', 'sam')];
+    expect(ownReviewThreads(appThreads, 'base-research-codeclaw[bot]').map(t => t.id)).toEqual(['graphql-author', 'rest-author']);
+    expect(ownReviewThreads(appThreads, 'base-research-codeclaw').map(t => t.id)).toEqual(['graphql-author', 'rest-author']);
+  });
+
   it('treats only fully addressed calls on own threads as fixed, with the reason and a link', () => {
     const round = latestRound(readReview(key)!)!;
     expect(fixedReviewThreads(round, CALLS as never, 'chris')).toEqual([
