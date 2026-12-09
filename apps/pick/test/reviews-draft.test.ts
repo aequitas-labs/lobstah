@@ -17,6 +17,7 @@ import {
   pendingIds,
   queuedDescriptor,
   readReview,
+  readRoundDraft,
   reviewCheckoutDir,
   reviewRoundDir,
   writeReview,
@@ -263,16 +264,21 @@ describe('starting a review job', () => {
       return queuedDescriptor(round().dispatch!, 'chore')!.brief;
     }
 
-    it('puts the notes after the repo prReview text and keeps them on the round', () => {
-      const brief = redraftBrief('  Focus on the retry loop.\nIgnore the docs.  ');
-      expect(brief.endsWith(`${PR_REVIEW_HOOKS}\n\nReviewer notes for this round:\nFocus on the retry loop.\nIgnore the docs.`)).toBe(true);
-      expect(round().reviewerNotes).toBe('Focus on the retry loop.\nIgnore the docs.');
+    it('lists each note as a requirement near the top of the brief and keeps them on the round', () => {
+      const brief = redraftBrief('  Focus on the retry loop.\n- Ignore the docs.  ');
+      const lines = brief.split('\n');
+      expect(lines.slice(2, 5)).toEqual(['Requirements from the person who asked for this review:', '- note-1: Focus on the retry loop.', '- note-2: Ignore the docs.']);
+      expect(brief).toContain('If any note is not met, the verdict is request_changes.');
+      expect(brief.indexOf('Requirements from the person')).toBeLessThan(brief.indexOf('1. Read the PR'));
+      expect(brief.endsWith(PR_REVIEW_HOOKS)).toBe(true);
+      expect(round().reviewerNotes).toBe('Focus on the retry loop.\n- Ignore the docs.');
     });
 
     it.each([undefined, '', '   '])('leaves the brief unchanged for notes %j', (reviewerNotes) => {
       const brief = redraftBrief(reviewerNotes);
       expect(brief.endsWith(PR_REVIEW_HOOKS)).toBe(true);
-      expect(brief).not.toContain('Reviewer notes');
+      expect(brief).not.toContain('Requirements from the person');
+      expect(brief).not.toContain('"requirements"');
       expect(round().reviewerNotes).toBeUndefined();
     });
 
@@ -283,6 +289,92 @@ describe('starting a review job', () => {
       writeReview(drafting);
       expect(typeof redraftReview(KEY, NOW + 1)).toBe('object');
       expect(round().reviewerNotes).toBeUndefined();
+    });
+  });
+
+  describe('a re-draft of an approved review with notes', () => {
+    const SCREENSHOTS = 'We do want screenshot evidence.';
+    const SCREENSHOTS_FINDING = { path: 'src/settings.tsx', line: 12, body: 'Add screenshots of the new settings page to the PR.', findingId: 'screenshots' };
+
+    function writeDraft(verdict: Record<string, unknown>, body: string): void {
+      const dir = reviewRoundDir(KEY, 'RRE_7')!;
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'review.md'), body);
+      fs.writeFileSync(path.join(dir, 'verdict.json'), JSON.stringify(verdict));
+    }
+
+    function redraftApproved(reviewerNotes?: string): string {
+      config('work = "headless"', 'mode = "auto-draft"', 'maxRetries = 0');
+      request();
+      writeDraft({ verdict: 'approve', blocking: [] }, '');
+      const approved = readReview(KEY)!;
+      Object.assign(latestRound(approved)!, { state: 'drafted', verdict: 'approve', blocking: [], draftedAt: new Date(NOW).toISOString() });
+      writeReview(approved);
+      expect(typeof redraftReview(KEY, NOW, reviewerNotes)).toBe('object');
+      expect(round().previousReviews?.at(-1)?.verdict).toBe('approve');
+      draftReviews('chris', () => {}, NOW);
+      return round().dispatch!;
+    }
+
+    function finishDraft(dispatch: string, verdict: Record<string, unknown>, body = ''): void {
+      writeDraft(verdict, body);
+      claimNext('chore');
+      appendStatus(dispatch, 'chore', 'done', 'drafted');
+      draftReviews('chris', () => {}, NOW);
+    }
+
+    it('refuses an approve while a note is not met, even after an earlier approve', () => {
+      const dispatch = redraftApproved(SCREENSHOTS);
+      finishDraft(dispatch, { verdict: 'approve', blocking: [], requirements: [{ id: 'note-1', met: false, reason: 'The PR body says there are no screenshots yet.' }] });
+      expect(round()).toMatchObject({ state: 'failed', reason: expect.stringContaining('the verdict must be request_changes') });
+    });
+
+    it('drafts request changes with a blocking finding for each unmet note and lists it in the body', () => {
+      const dispatch = redraftApproved(SCREENSHOTS);
+      finishDraft(dispatch, {
+        verdict: 'request_changes',
+        blocking: [SCREENSHOTS_FINDING],
+        requirements: [{ id: 'note-1', met: false, reason: 'The PR body says there are no screenshots yet.', findingId: 'screenshots' }],
+      }, 'The settings page has no visual evidence.');
+      expect(round()).toMatchObject({ state: 'drafted', verdict: 'request_changes', blocking: [SCREENSHOTS_FINDING] });
+      const draft = readRoundDraft(KEY, 'RRE_7');
+      if ('error' in draft) throw new Error(draft.error);
+      expect(draft.requirements).toEqual([{ id: 'note-1', note: SCREENSHOTS, met: false, reason: 'The PR body says there are no screenshots yet.', findingId: 'screenshots' }]);
+      expect(draft.body).toBe(`The settings page has no visual evidence.\n\n**Requirements from the person who asked for this review**\n\n- Not met: ${SCREENSHOTS} — The PR body says there are no screenshots yet.`);
+    });
+
+    it('refuses an unmet note without a blocking finding of its own', () => {
+      const dispatch = redraftApproved(SCREENSHOTS);
+      finishDraft(dispatch, {
+        verdict: 'request_changes',
+        blocking: [{ ...SCREENSHOTS_FINDING, findingId: 'other' }],
+        requirements: [{ id: 'note-1', met: false, reason: 'No screenshots.', findingId: 'screenshots' }],
+      }, 'Missing evidence.');
+      expect(round()).toMatchObject({ state: 'failed', reason: expect.stringContaining('note-1 is not met, so it needs a findingId') });
+    });
+
+    it('refuses a draft that does not check every note', () => {
+      const dispatch = redraftApproved(`${SCREENSHOTS}\nKeep the retry loop.`);
+      finishDraft(dispatch, { verdict: 'approve', blocking: [], requirements: [{ id: 'note-1', met: true, reason: 'Screenshots are attached.' }] });
+      expect(round()).toMatchObject({ state: 'failed', reason: expect.stringContaining('note-2 is missing') });
+    });
+
+    it('allows an approve when every note is met', () => {
+      const dispatch = redraftApproved(SCREENSHOTS);
+      finishDraft(dispatch, { verdict: 'approve', blocking: [], requirements: [{ id: 'note-1', met: true, reason: 'The PR body links two screenshots.' }] });
+      expect(round()).toMatchObject({ state: 'drafted', verdict: 'approve', blocking: [] });
+      const draft = readRoundDraft(KEY, 'RRE_7');
+      if ('error' in draft) throw new Error(draft.error);
+      expect(draft.body).toBe(`**Requirements from the person who asked for this review**\n\n- Met: ${SCREENSHOTS} — The PR body links two screenshots.`);
+    });
+
+    it('leaves a round without notes unchanged', () => {
+      const dispatch = redraftApproved();
+      finishDraft(dispatch, { verdict: 'approve', blocking: [] });
+      expect(round()).toMatchObject({ state: 'drafted', verdict: 'approve', blocking: [] });
+      const draft = readRoundDraft(KEY, 'RRE_7');
+      if ('error' in draft) throw new Error(draft.error);
+      expect(draft).toMatchObject({ body: '', requirements: [] });
     });
   });
 

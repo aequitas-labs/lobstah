@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
-import type { GlassReview, GlassSnapshot } from '@lobstah/core';
+import type { GlassReview, GlassSnapshot, ReviewerRequirementCheck } from '@lobstah/core';
 import type { SectionInputs } from '../../src/glass-diff.js';
 import { dismissReview, hideLob, muteReviewPr, reviewRequest, setPrefs, showModal, unmuteReviewPr } from '../actions.js';
 import type { ReviewRequestKind } from '../actions.js';
@@ -345,8 +345,13 @@ export function ReviewTags({ r, state = reviewPrState(r) }: { r: GlassReview; st
 }
 
 const badge = (r: GlassReview): Children => html`<${ReviewTags} r=${r} />`;
+const requirementCheckLine = (check: ReviewerRequirementCheck) =>
+  html`<div class="rv-reason rv-note-check ${check.met ? 'ok' : 'bad'}" title=${check.reason}>${check.met ? 'Met' : 'Not met'}: ${check.note} — ${check.reason}</div>`;
 const reviewerNotesLine = (r: GlassReview) =>
-  r.reviewerNotes && html`<div class="rv-reason rv-notes" title=${r.reviewerNotes}>Your notes: ${r.reviewerNotes}</div>`;
+  r.reviewerNotes &&
+  (r.requirements?.length
+    ? html`<div class="rv-reason rv-notes" title=${r.reviewerNotes}>Your notes:</div>${r.requirements.map(requirementCheckLine)}`
+    : html`<div class="rv-reason rv-notes" title=${r.reviewerNotes}>Your notes: ${r.reviewerNotes}</div>`);
 const findings = (r: GlassReview) =>
   html`${reviewerNotesLine(r)}${r.summary && html`<details onClick=${(e: Event) => e.stopPropagation()}><summary>Summary</summary><div class="rv-reason">${r.summary}</div></details>`}${r.blocking?.map((b) => html`<div class="rv-reason bad">${b.path}:${b.line} · ${b.body}</div>`)}`;
 

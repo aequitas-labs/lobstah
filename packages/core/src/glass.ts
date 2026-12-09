@@ -270,6 +270,7 @@ export interface GlassReview {
   maxAttempts?: number;
   retryAt?: string;
   reviewerNotes?: string;
+  requirements?: import('./reviews.js').ReviewerRequirementCheck[];
   decisions?: import('./reviews.js').ReviewDecision[];
   decisionAnswers?: import('./reviews.js').ReviewDecisionAnswers;
   threadHistory?: import('./review-threads.js').ReviewThreadResolution[];

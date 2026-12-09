@@ -38,7 +38,6 @@ import {
   reviewSettings,
   splitGitHubResponse,
   withBriefHooks,
-  withReviewerNotes,
   withdrawUnseenReviews,
   writeReview,
   carryReviewDecisionAnswers,
@@ -877,7 +876,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
         {
           id,
           repo: item.pr.repoKey!,
-          brief: withReviewerNotes(withBriefHooks(reviewBrief(item, r, { identity, id, outDir, checkout: reviewCheckoutDir(item.key, r.id)! }), cfg, item.pr.repoKey, 'prReview'), r),
+          brief: withBriefHooks(reviewBrief(item, r, { identity, id, outDir, checkout: reviewCheckoutDir(item.key, r.id)! }), cfg, item.pr.repoKey, 'prReview'),
           readOnly: true,
           sessionMode: 'fresh',
           ...(settings.harness ? { harness: settings.harness } : {}),
