@@ -129,7 +129,7 @@ function parsePools(raw: unknown, repos: Record<string, RepoConfig>): Record<str
   return out;
 }
 
-export const BRIEF_KINDS = ['conflict', 'checks', 'review', 'ciFix', 'rebase', 'prReview'] as const;
+export const BRIEF_KINDS = ['issue', 'conflict', 'checks', 'review', 'ciFix', 'rebase', 'prReview'] as const;
 export type BriefKind = (typeof BRIEF_KINDS)[number];
 export type BriefHooks = Partial<Record<BriefKind | 'all', string>>;
 

@@ -169,7 +169,12 @@ export class GithubSource implements Source, MergeSource {
         kind: 'issue',
         repoKey: this.cfg.key,
         title: issue.title,
-        brief: `${issue.title}\n\n${issue.body ?? ''}\n\nWhen the change is complete, commit it, push the branch, and open a PR against ${this.cfg.repo} referencing #${issue.number}.`,
+        brief: withBriefHooks(
+          `${issue.title}\n\n${issue.body ?? ''}\n\nWhen the change is complete, commit it, push the branch, and open a PR against ${this.cfg.repo} referencing #${issue.number}.`,
+          loadConfig(),
+          this.cfg.key,
+          'issue',
+        ),
       });
     }
     if (this.cfg.prFeedback === false) return items;

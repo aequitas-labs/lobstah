@@ -55,14 +55,14 @@ describe('[repos.<key>.hooks.brief]', () => {
 });
 
 describe('[hooks.brief]', () => {
-  it('global text comes first, then the repo text, kind before all at each level', () => {
+  it.each(['issue', 'prReview'] as const)('global text comes first, then the repo text, kind before all at each level for %s', (kind) => {
     fs.writeFileSync(
       path.join(home, 'config.toml'),
-      ['[hooks.brief]', 'prReview = "Global review rules."', 'all = "Global all."', '[repos.web]', 'path = "/w"', '[repos.web.hooks.brief]', 'prReview = "Repo review rules."', 'all = "Repo all."', '[repos.api]', 'path = "/a"'].join('\n'),
+      ['[hooks.brief]', `${kind} = "Global rules."`, 'all = "Global all."', '[repos.web]', 'path = "/w"', '[repos.web.hooks.brief]', `${kind} = "Repo rules."`, 'all = "Repo all."', '[repos.api]', 'path = "/a"'].join('\n'),
     );
     const cfg = loadConfig();
-    expect(withBriefHooks('B', cfg, 'web', 'prReview')).toBe('B\n\nGlobal review rules.\n\nGlobal all.\n\nRepo review rules.\n\nRepo all.');
-    expect(withBriefHooks('B', cfg, 'api', 'prReview')).toBe('B\n\nGlobal review rules.\n\nGlobal all.');
+    expect(withBriefHooks('B', cfg, 'web', kind)).toBe('B\n\nGlobal rules.\n\nGlobal all.\n\nRepo rules.\n\nRepo all.');
+    expect(withBriefHooks('B', cfg, 'api', kind)).toBe('B\n\nGlobal rules.\n\nGlobal all.');
     expect(withBriefHooks('B', cfg, 'api', 'checks')).toBe('B\n\nGlobal all.');
   });
 });

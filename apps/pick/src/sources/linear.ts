@@ -1,4 +1,4 @@
-import { dispatchPrLines } from '@lobstah/core';
+import { dispatchPrLines, loadConfig, withBriefHooks } from '@lobstah/core';
 import type { Evidence, Verb } from '@lobstah/core';
 import { MARKER, lobstahWrote, marker } from '../types.js';
 import type { Source, TrackedItem, WorkItem } from '../types.js';
@@ -152,7 +152,12 @@ export class LinearSource implements Source {
           kind: 'issue' as const,
           repoKey,
           title: issue.title,
-          brief: `${issue.identifier}: ${issue.title}\n\n${issue.description ?? ''}\n\nWhen the change is complete, commit it, push the branch, and open a PR whose description includes "Fixes ${issue.identifier}".`,
+          brief: withBriefHooks(
+            `${issue.identifier}: ${issue.title}\n\n${issue.description ?? ''}\n\nWhen the change is complete, commit it, push the branch, and open a PR whose description includes "Fixes ${issue.identifier}".`,
+            loadConfig(),
+            repoKey,
+            'issue',
+          ),
         },
       ];
     });
