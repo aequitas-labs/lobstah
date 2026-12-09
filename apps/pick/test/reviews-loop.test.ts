@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { addWatch, claimNext, dismissReview, dispatchWasCancelled, ensureLayout, latestRound, listReviews, newReviewRound, pendingIds, readReview, recordGitHubRateLimit, reviewAsker, writeReview } from '@lobstah/core';
+import { addWatch, appendStatus, claimNext, complete, dismissReview, dispatchWasCancelled, ensureLayout, latestRound, listReviews, newReviewRound, pendingIds, queuedDescriptor, readReview, recordGitHubRateLimit, reviewAsker, reviewAttention, reviewRoundDir, writeReview } from '@lobstah/core';
 import { runPickup } from '../src/run.js';
 import { REVIEW_SEARCH, reviewsLoop } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
@@ -74,6 +74,7 @@ function gh(prs: Pr[], calls: Array<{ query: string; q: string }>, issueCount?: 
           if (body.query.includes('members(')) return [`pr${key.slice('number'.length)}`, { pullRequest: { reviewRequests: { nodes: reviewers.map((r) =>
             ({ requestedReviewer: 'team' in r ? { members: { nodes: r.team.map((login) => ({ login })) } } : {} })) } } }];
           return [`pr${key.slice('number'.length)}`, { pullRequest: { state: pr?.state ?? 'OPEN', reviews: node(pr ?? { number: Number(body.variables[key]) }).reviews,
+            ...(pr ? { headRefOid: node(pr).headRefOid, baseRefOid: node(pr).baseRefOid, isDraft: node(pr).isDraft } : {}),
             reviewRequests: { nodes: reviewers.map((r) => ({ requestedReviewer: 'team' in r ? { __typename: 'Team', combinedSlug: r.slug } : { __typename: 'User', login: r.user } })) } } }];
         }));
     return { status: 0, stdout: headers + JSON.stringify({ data }) };
@@ -82,6 +83,128 @@ function gh(prs: Pr[], calls: Array<{ query: string; q: string }>, issueCount?: 
 
 const config = (...extra: string[]) => fs.writeFileSync(path.join(home, 'config.toml'), [...CONFIG, ...extra].join('\n'));
 const tok = () => 'token';
+
+describe('automatic follow-up reviews', () => {
+  const key = 'review:acme/web#1';
+  const reviewedHead = 'a'.repeat(40);
+  const newHead = 'b'.repeat(40);
+  const now = Date.parse('2026-10-15T11:05:00Z');
+
+  async function reviewedPr(mode: string, sameDiff = false, extra: string[] = [], verdict: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED' = 'COMMENTED'): Promise<Pr> {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string }) => {
+      if (url.includes('/compare/')) return new Response(`diff --git a/code.ts b/code.ts\n--- a/code.ts\n+++ b/code.ts\n@@ -1 +1 @@\n-old\n+${sameDiff ? 'new' : url.split('...').at(-1)}\n`);
+      if (init?.method === 'POST') return new Response(JSON.stringify({ id: 31 }));
+      if (url.includes('/reviews?')) return new Response(JSON.stringify([{ id: 9, state: verdict, submitted_at: '2026-10-15T10:00:00Z', commit_id: reviewedHead, user: { login: ME } }]));
+      return new Response('[]');
+    }));
+    config();
+    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1, head: reviewedHead }], []), now: now - 3600000 });
+    const item = readReview(key)!;
+    Object.assign(latestRound(item)!, { state: 'posted', verdict: 'comment', postedAt: '2026-10-15T10:00:00Z' });
+    delete latestRound(item)!.diffId;
+    writeReview(item);
+    fs.writeFileSync(path.join(home, 'config.toml'), ['[reviews]', 'enabled = true', 'mode = "auto-review"', ...extra,
+      ...CONFIG.slice(3), '[repos.web.reviews]', `mode = "${mode}"`, 'autoReapproveBaseOnly = false', 'requestedAfter = "1970-01-01T00:00:00Z"'].join('\n'));
+    return { number: 1, head: newHead, reviews: [{ id: 9, state: verdict, head: reviewedHead, at: '2026-10-15T10:00:00Z' }] };
+  }
+
+  it.each(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED'] as const)('starts one incremental follow-up without a fresh request after %s, including after a failure', async verdict => {
+    const pr = await reviewedPr('auto-review', false, ['maxRetries = 0'], verdict);
+    const poll = (elapsed: number) => reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now: now + elapsed });
+    await poll(0);
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'requested', headSha: newHead, localRequest: true });
+    expect(readReview(key)!.rounds[0]!.diffId).toMatch(/^v2:/);
+    await poll(31_000);
+    const round = latestRound(readReview(key)!)!;
+    expect(round).toMatchObject({ state: 'drafting', headSha: newHead, onDemand: false });
+    const job = queuedDescriptor(round.dispatch!, 'chore')!;
+    expect(job.brief).toContain(`Last reviewed head: ${reviewedHead}`);
+    expect(job.brief).toContain(`compare/${reviewedHead}...${newHead}`);
+    await poll(62_000);
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)!.reReview).toBeUndefined();
+    expect(reviewAttention(now + 62_000)).toEqual([]);
+    expect(pendingIds('chore')).toEqual([round.dispatch]);
+    const failed = readReview(key)!;
+    latestRound(failed)!.state = 'failed';
+    writeReview(failed);
+    await poll(93_000);
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'failed', dispatch: round.dispatch });
+  });
+
+  it('starts an incremental follow-up in auto-draft mode and stages it without publishing', async () => {
+    const pr = await reviewedPr('auto-draft');
+    const poll = (elapsed: number) => reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now: now + elapsed });
+    await poll(0);
+    await poll(31_000);
+    const round = latestRound(readReview(key)!)!;
+    expect(round).toMatchObject({ state: 'drafting', headSha: newHead, draftOnly: true, publish: false, onDemand: false });
+    expect(queuedDescriptor(round.dispatch!, 'chore')!.brief).toContain(`compare/${reviewedHead}...${newHead}`);
+    expect(claimNext('chore')).toBe(round.dispatch);
+    const directory = reviewRoundDir(key, round.id)!;
+    fs.writeFileSync(path.join(directory, 'review.md'), '');
+    fs.writeFileSync(path.join(directory, 'comments.json'), '[]');
+    fs.writeFileSync(path.join(directory, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [] }));
+    appendStatus(round.dispatch!, 'chore', 'done', 'draft ready');
+    complete(round.dispatch!, 'chore');
+    await poll(62_000);
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'drafted', staged: { reviewId: '31' }, publish: false });
+    const posts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0]![1]!.body as string)).not.toHaveProperty('event');
+  });
+
+  it('does not publish an unchanged automatic follow-up in auto-draft mode', async () => {
+    const pr = await reviewedPr('auto-draft', true);
+    for (let poll = 0; poll < 3; poll++) await reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now: now + poll * 31_000 });
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'returned', headSha: newHead, unchanged: { notice: 'off' } });
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
+  });
+
+  it.each(['notify', 'on-demand'])('keeps the re-review attention item with a %s repo override', async mode => {
+    const pr = await reviewedPr(mode);
+    await reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now });
+    const item = readReview(key)!;
+    expect(item.rounds).toHaveLength(1);
+    expect(latestRound(item)!.reReview?.headSha).toBe(newHead);
+    expect(reviewAttention(now, [item])[0]?.kind).toBe('review:rereview');
+    expect(pendingIds('chore')).toEqual([]);
+  });
+
+  it.each([false, true])('returns an unchanged follow-up once (request still listed: %s)', async listed => {
+    const pr = await reviewedPr('auto-review', true);
+    for (let poll = 0; poll < 3; poll++) await reviewsLoop(ME, tok, () => {}, { run: gh(listed ? [pr] : [], [], undefined, [pr]), now: now + poll * 31_000 });
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'returned', headSha: newHead, unchanged: { sinceHeadSha: reviewedHead, notice: 'posted' } });
+    const posts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(pendingIds('chore')).toEqual([]);
+  });
+
+  it('keeps the follow-up under the daily job cap', async () => {
+    const pr = await reviewedPr('auto-review', false, ['maxPerDay = 0']);
+    for (let poll = 0; poll < 2; poll++) await reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now: now + poll * 31_000 });
+    expect(readReview(key)!.rounds).toHaveLength(2);
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'requested', reason: expect.stringContaining('daily cap') });
+    expect(pendingIds('chore')).toEqual([]);
+  });
+
+  it('waits for the GitHub budget before opening the follow-up', async () => {
+    const pr = await reviewedPr('auto-review');
+    const item = readReview(key)!;
+    item.pr.headSha = newHead;
+    latestRound(item)!.reReview = { headSha: newHead, at: new Date(now).toISOString() };
+    writeReview(item);
+    recordGitHubRateLimit(now, now + 60_000);
+    await reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now });
+    expect(readReview(key)!.rounds).toHaveLength(1);
+    expect(pendingIds('chore')).toEqual([]);
+  });
+});
 
 describe('the reviews loop', () => {
   it('keeps a New review request open when an earlier submitted review covers the same head', async () => {
