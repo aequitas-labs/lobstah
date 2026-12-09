@@ -91,9 +91,14 @@ export function writeHeavyAdmission(state: HeavyAdmissionState): void {
   atomicRenameSync(temp, file);
 }
 
+function takenWhileCallerWaited(sample: { at: number }, now: number): boolean {
+  return sample.at > now && sample.at - now <= HEAVY_CPU_WINDOW_MS;
+}
+
 export function sampleHeavyHost(now: number): HeavyAdmissionState {
   const state = readHeavyAdmission();
   const last = state.samples.at(-1);
+  if (last && takenWhileCallerWaited(last, now)) return state;
   if (last && now >= last.at && now - last.at < SAMPLE_INTERVAL_MS) return state;
   const ticks = hostCpuTicks();
   const reset = last && (now < last.at || ticks.totalMs < last.totalMs || now - last.at > HEAVY_CPU_WINDOW_MS);
@@ -107,7 +112,7 @@ export function sampleHeavyHost(now: number): HeavyAdmissionState {
 
 export function heavyHostView(state: HeavyAdmissionState, now: number): HeavyHostView {
   const latest = state.samples.at(-1);
-  if (!latest || now < latest.at || now - latest.at > HEAVY_CPU_WINDOW_MS) return { memoryPressure: 'unknown' };
+  if (!latest || Math.abs(now - latest.at) > HEAVY_CPU_WINDOW_MS) return { memoryPressure: 'unknown' };
   const cutoff = latest.at - HEAVY_CPU_WINDOW_MS;
   const index = state.samples.map(sample => sample.at <= cutoff).lastIndexOf(true);
   const baseline = state.samples[index];

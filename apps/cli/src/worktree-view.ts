@@ -15,7 +15,8 @@ export function worktreeView(id: string, lane: Lane): WorktreeView {
   if (!exists && ev.worktree === undefined) return {};
   const kept = exists ? readKeptWorktrees().find((k) => k.id === wt.owner) : undefined;
   return {
-    worktree: exists ? wt.path : ev.worktreeReleased ? `released on merge (${ev.worktreeReleased})` : '(removed)',
+    worktree: exists ? wt.path : ev.worktreeReleased ? `released on merge (${ev.worktreeReleased})`
+      : ev.worktreeFreed ? `removed when the chore finished (${ev.worktreeFreed})` : '(removed)',
     ...(wt.reused ? { worktreeOf: wt.owner } : {}),
     ...(kept ? { worktreeKept: `${kept.reason} (${kept.pr ?? 'merged PR'})` } : {}),
   };

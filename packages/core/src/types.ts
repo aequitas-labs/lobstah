@@ -100,6 +100,7 @@ export interface Evidence {
   worktreeOf?: string;
   pool?: string;
   worktreeReleased?: string;
+  worktreeFreed?: string;
   pushes?: PushRecord[];
   harnessStopped?: { reason: 'exit-grace' | 'cancel'; afterSecs: number; at: string };
   humanGates?: string[];
