@@ -112,7 +112,7 @@ getting woken instead of asking:
                             wake names the thread id. \`man ask --thread
                             <thread-id> --title "<q>"\` asks for an answer;
                             \`man resolve <thread-id>\` closes it. \`man note\`
-                            replaces the summary panel and is not a reply
+                            replaces its summary panel's decided/open lists
   lobstah man helm          take the helm: sign on as the one lobstah man for
                             your grounds. The charter prints (and re-injects
                             at every session start) and the Stop hook applies.

@@ -495,7 +495,7 @@ helm, relieve, chat, init, brief, haul: sign on, step down, set chat detail, the
 wait, report, tend: get woken, read the delta, tend the fleet. throw, roster, tidy-panes: traps.
 ask, ack, answer: cards for the human. file: the helm's own report.
 threads, thread new, triage, discuss: conversations with the person.
-say <thread-id> "<text>": reply in a conversation. note: replace its summary panel (not a reply).
+say <thread-id> "<text>": reply in a conversation. note: replace its summary panel's decided/open lists.
 resolve <thread-id>: close a conversation with its outcome.`,
   'man:tend': `The whole-fleet pass: verdict, unanswered questions, each work item's chain,
 PR, and merge gate. Pure disk read.`,
@@ -550,10 +550,10 @@ Stores the answer; the helm's man wait receives it as decision-answer.`,
   'man:triage': `Classify a new glass message as bait or a discussion thread. Helm only.`,
   'man:discuss': `Record an open exchange from chat, or append a chat round to its existing thread. Helm only.`,
   'man:thread': `new: start a conversation for the person, unread until shown; prints its id and glass URL. --detail is your first message, such as a summary of the chat so far. --link (repeatable) takes the kinds man note does. Link more with man ask --thread, man note --link, and dispatch or send --thread. Helm only.`,
-  'man:note': `Replace the conversation's summary panel: --decided and --open each replace that whole list, never append. Or add a link: dispatched:<id>, report:<key>, planned:<https-url>, pr:<url> or decision:<key> (an existing card). Helm only.
-Notes are not replies; the person sees no message. To reply, run \`lobstah man say <thread-id> "<text>"\`.`,
+  'man:note': `Replaces the summary panel's decided/open lists: --decided and --open each set that whole list. Or add a link: dispatched:<id>, report:<key>, planned:<https-url>, pr:<url> or decision:<key> (an existing card). Helm only.
+Reply to the person with \`lobstah man say <thread-id> "<text>"\`.`,
   'man:say': `Reply to the person in a conversation, with optional --attach files. It shows as unread in the glass. Helm only.
-To ask something that needs an answer, use \`lobstah man ask --thread <thread-id> --title "<question>"\`; \`man note\` only replaces the summary panel.`,
+To ask something that needs an answer, use \`lobstah man ask --thread <thread-id> --title "<question>"\`.`,
   'man:resolve': `Close a conversation with its outcome and a one-line note. While linked work is unfinished it tracks instead; man wait closes it when the work finishes and hands it back if work stalls. --superseded-by dispatched:<id>|pr:<url>|decision:<key> replaces its failed dispatches and tracks the replacement. The person can reopen it. Helm only.`,
   'man:brief': `SessionStart-hook entry point: announce the session id and fleet state into
 the conversation.`,

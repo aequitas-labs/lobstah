@@ -24,9 +24,9 @@ describe('registry-generated usage (axi P10)', () => {
     }
   });
 
-  it('man help lists say, and note help says notes are not replies', () => {
+  it('man help lists say, and note help says what note replaces and how to reply', () => {
     expect(usageFor('man:manual')).toContain('say <thread-id> "<text>"');
-    expect(usageFor('man:note')).toContain('Notes are not replies');
+    expect(usageFor('man:note')).toContain("Replaces the summary panel's decided/open lists");
     expect(usageFor('man:note')).toContain('lobstah man say <thread-id> "<text>"');
     expect(usageFor('man:say')).toContain('lobstah man ask --thread <thread-id>');
   });

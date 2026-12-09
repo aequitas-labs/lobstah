@@ -53,7 +53,6 @@ it('wakes once with the next person message', () => {
   expect(output).toContain(`lobstah man say ${thread.id} "<text>"`);
   expect(output).toContain(`lobstah man ask --thread ${thread.id}`);
   expect(output).toContain(`lobstah man resolve ${thread.id}`);
-  expect(output).toContain('is not a reply');
   expect(wait(true)).toContain('standing: none');
 });
 

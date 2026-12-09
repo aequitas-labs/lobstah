@@ -522,9 +522,8 @@ lobstah man (orchestrator sessions — bare \`lobstah man\` prints the manual):
   man ask --thread <thread-id> --title <q>
                                   ask something in it that needs an answer.
   man note <thread-id> [--decided <line> ...] [--open <line> ...] [--link <kind:ref>]
-                                  replace its summary panel or add a link;
-                                  each list replaces, never appends. Not a
-                                  reply: the person gets no message.
+                                  replace its summary panel's decided/open
+                                  lists, or add a link. Reply with man say.
   man resolve <thread-id> --outcome answered|dropped|dispatched:<id>|planned:<url> --note <text>
                                   close it with its outcome.
   man thread new --title <text> | man triage <thread-id> --as bait|thread
