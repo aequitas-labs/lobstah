@@ -12,9 +12,10 @@ import { MergeIntent, MergeWhenGreen, PrStateIcon, PrTags, prBadgeTags, StatusCh
 import {
   ReviewActions,
   markReviewOpened,
-  reviewAttemptText,
   reviewPrState,
   reviewReasonText,
+  ReviewRetry,
+  reviewRetryText,
   reviewUpdating,
   ReviewTags,
 } from './reviews.js';
@@ -111,7 +112,7 @@ export function PrView({ snapshot, prKey }: { snapshot: GlassSnapshot; prKey: st
     ${author && html`<div class=${'pr-view-person' + (asker === author ? ' rv-person' : '')}><${Avatar} url=${avatar} name=${authorName ?? author} size=${20} /><b>${authorName}</b></div>`}
     ${(data?.headRefName ?? p?.headRefName) && html`<div class="sub">${data?.headRefName ?? p?.headRefName} → ${data?.baseRefName ?? p?.baseRefName}${(data?.updatedAt ?? p?.updatedAt) && html` · updated ${Age(data?.updatedAt ?? p?.updatedAt)} ago`}</div>`}</header>
     ${p?.mergeRequest && html`<section><${MergeIntent} p=${p} /></section>`}
-    ${review && reviewAttemptText(review) && html`<p class="dim">${reviewAttemptText(review)}</p>`}
+    ${review && reviewRetryText(review) && html`<p class="dim"><${ReviewRetry} r=${review} /></p>`}
     ${review && reviewReasonText(review) && html`<p class="dim">${reviewReasonText(review)}</p>`}
     ${review && !reviewUpdating(review) && html`<${ReviewDecisions} key=${[review.key, review.roundId, review.headSha, review.draftedAt].join(':')} review=${review} onSaving=${setDecisionSaving} />`}
     ${review && !reviewUpdating(review) && html`<${Findings} review=${review} />`}

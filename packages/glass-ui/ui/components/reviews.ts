@@ -19,6 +19,8 @@ import { Button } from './button.js';
 import { showToast } from './toast.js';
 import { Dialog } from './dialog.js';
 import { unansweredReviewDecisions } from '../../../core/src/review-decisions.js';
+import { nextRetryLabel, reviewAttemptLabel, reviewOutOfRetries } from '../../../core/src/review-retry.js';
+import type { ReviewRetryProgress } from '../../../core/src/review-retry.js';
 import { reviewDeliveryFailure, reviewUnreadReason, reviewUpdating } from '../review-attention.js';
 
 function showReviewError(reason: string): void {
@@ -68,10 +70,18 @@ export const openReview = (r: Pick<GlassReview, 'reviewUrl'> & { key?: string })
   window.open(r.reviewUrl, '_blank', 'noopener');
 };
 
-export function reviewAttemptText(r: Pick<GlassReview, 'attempts' | 'retryAt'>): string {
-  return [r.attempts ? `Attempt ${r.attempts}` : '', r.retryAt ? `Retry at ${new Date(r.retryAt).toLocaleString()}` : '']
-    .filter(Boolean)
-    .join(' · ');
+type ReviewRetryTiming = Pick<ReviewRetryProgress, 'attempts' | 'maxAttempts' | 'retryAt'>;
+
+const nextRetryText = (r: ReviewRetryTiming): string => (r.retryAt ? nextRetryLabel(r.retryAt, Date.now()) : '');
+
+export function reviewRetryText(r: ReviewRetryTiming): string {
+  return [reviewAttemptLabel(r), nextRetryText(r)].filter(Boolean).join(' · ');
+}
+
+export function ReviewRetry({ r }: { r: ReviewRetryTiming }): Children {
+  const attempt = reviewAttemptLabel(r);
+  const nextRetry = nextRetryText(r);
+  return html`${attempt}${attempt && nextRetry ? ' · ' : ''}${nextRetry && html`<span title=${new Date(r.retryAt!).toLocaleString()}>${nextRetry}</span>`}`;
 }
 
 export function reviewMeta(r: GlassReview): { nodes: unknown[]; text: string } {
@@ -89,10 +99,10 @@ export function reviewMeta(r: GlassReview): { nodes: unknown[]; text: string } {
       ' · ',
       Age(r.requestedAt),
       ' ago',
-      reviewAttemptText(r) ? ` · ${reviewAttemptText(r)}` : '',
+      reviewRetryText(r) ? [' · ', html`<${ReviewRetry} r=${r} />`] : '',
       reviewReasonText(r) ? ` · ${reviewReasonText(r)}` : '',
     ],
-    text: [`${r.repo}#${r.number}`, asked, `${ageText(r.requestedAt)} ago`, reviewAttemptText(r), reviewReasonText(r) ?? '']
+    text: [`${r.repo}#${r.number}`, asked, `${ageText(r.requestedAt)} ago`, reviewRetryText(r), reviewReasonText(r) ?? '']
       .filter(Boolean)
       .join(' · '),
   };
@@ -375,7 +385,7 @@ function row(r: GlassReview, canDraft: boolean, publish: boolean) {
     <td>${r.author}</td>
     <td>${asker(r)}</td>
     <td>${Age(r.requestedAt)}</td>
-    <td>${badge(r)} ${posted(r)}${reviewAttemptText(r) && html`<div class="dim">${reviewAttemptText(r)}</div>`}<${MergeIntent} p=${mergePr(r)} />${mergePr(r)?.mergeRequest && html`<${MergeWhenGreen} p=${mergePr(r)} />`}</td>
+    <td>${badge(r)} ${posted(r)}${reviewRetryText(r) && html`<div class="dim"><${ReviewRetry} r=${r} /></div>`}<${MergeIntent} p=${mergePr(r)} />${mergePr(r)?.mergeRequest && html`<${MergeWhenGreen} p=${mergePr(r)} />`}</td>
     <td><${ReviewActions} r=${r} canDraft=${r.mode ? r.mode !== 'notify' : canDraft} publish=${r.publish ?? publish} /></td>
   </tr>`;
 }
@@ -388,7 +398,18 @@ const posted = (r: GlassReview) =>
 export function reviewStatus(
   r: Pick<
     GlassReview,
-    'state' | 'staged' | 'verdict' | 'decisions' | 'decisionAnswers' | 'reReview' | 'autoReapproved' | 'updating' | 'reason' | 'retryAt'
+    | 'state'
+    | 'staged'
+    | 'verdict'
+    | 'decisions'
+    | 'decisionAnswers'
+    | 'reReview'
+    | 'autoReapproved'
+    | 'updating'
+    | 'reason'
+    | 'retryAt'
+    | 'attempts'
+    | 'maxAttempts'
   >,
 ): {
   word: string;
@@ -405,6 +426,7 @@ export function reviewStatus(
     return { word: (r.verdict && POSTED[r.verdict]) || 'posted', tone: r.verdict === 'request_changes' ? 'warn' : 'ok' };
   if (r.state === 'returned') return { word: 'no new changes', tone: 'ok' };
   if (r.retryAt) return { word: 'Waiting to retry', tone: 'dim' };
+  if (reviewOutOfRetries(r)) return { word: 'Out of retries', tone: 'bad' };
   if (r.state === 'failed') return { word: 'failed', tone: 'bad' };
   if (['dismissed', 'withdrawn', 'merged', 'closed'].includes(r.state)) return { word: r.state, tone: 'dim' };
   return { word: reviewState(r), tone: 'warn' };
@@ -478,7 +500,7 @@ function card(r: GlassReview, canDraft: boolean, publish: boolean) {
   return html`<${ItemCard}
     key=${r.key}
     item=${githubReviewRequestItem(r)}
-    status=${[reviewAttemptText(r) && html`<span class="dim">${reviewAttemptText(r)}</span>`, posted(r), html`<${MergeIntent} p=${mergePr(r)} />`, reviewerNotesLine(r)]}
+    status=${[reviewRetryText(r) && html`<span class="dim"><${ReviewRetry} r=${r} /></span>`, posted(r), html`<${MergeIntent} p=${mergePr(r)} />`, reviewerNotesLine(r)]}
     controls=${[
       mergePr(r)?.mergeRequest && html`<${MergeWhenGreen} p=${mergePr(r)} />`,
       html`<${ReviewActions} r=${r} canDraft=${r.mode ? r.mode !== 'notify' : canDraft} publish=${r.publish ?? publish} split />`,

@@ -70,13 +70,16 @@ async function openCard(g: GlassDom, n: number) {
 describe('the Reviews tab', () => {
   it.each(['cards', 'table', 'detail'])('shows retry timing and offers Retry now and Cancel retry in %s', async view => {
     const requests: Array<{ kind: string }> = [];
-    const g = await loadGlass(GLASS_PAGE, { ...fleet(), reviews: [review(7, { state: 'failed', mode: 'auto-review', attempts: 2, retryAt: ago(-120_000) })] }, {
+    const retryAt = ago(-180_000);
+    const g = await loadGlass(GLASS_PAGE, { ...fleet(), reviews: [review(7, { state: 'failed', mode: 'auto-review', attempts: 2, maxAttempts: 4, retryAt })] }, {
       now: NOW, hash: '#reviews', prefs: { view: view === 'table' ? 'table' : 'cards' },
       post: (_url, init) => { requests.push(JSON.parse(init.body)); return { status: 200, body: { ok: true } }; },
     }); open.push(g);
     const scope = view === 'detail' ? await openCard(g, 7) : g.$('#reviews')!;
-    expect(scope.textContent).toContain('Attempt 2');
-    expect(scope.textContent).toContain('Retry at');
+    expect(scope.textContent).toContain('Attempt 2 of 4 · Retry in 3 min');
+    expect(scope.textContent).not.toContain('Retry at');
+    const nextRetry = [...scope.querySelectorAll('span[title]')].find(span => span.textContent === 'Retry in 3 min')!;
+    expect(nextRetry.getAttribute('title')).toBe(new Date(retryAt).toLocaleString());
     expect(scope.textContent).toContain('Waiting to retry');
     const retry = [...scope.querySelectorAll('button')].find(button => button.textContent?.includes('Retry now'))!;
     expect(retry).toBeDefined();
@@ -90,6 +93,32 @@ describe('the Reviews tab', () => {
     expect(cancel).toBeDefined();
     (cancel as unknown as HTMLElement).click(); await g.settle();
     expect(requests).toContainEqual(expect.objectContaining({ kind: 'review-skip' }));
+  });
+  it.each([
+    ['seconds', ago(-45_000), 'Retry in 45 sec'],
+    ['minutes', ago(-150_000), 'Retry in 3 min'],
+    ['now', ago(0), 'Retrying now'],
+    ['overdue', ago(30_000), 'Retrying now'],
+  ])('counts down to the next retry in %s', async (_unit, retryAt, label) => {
+    const g = await loadGlass(GLASS_PAGE, { ...fleet(), reviews: [review(7, { state: 'failed', mode: 'auto-review', attempts: 1, maxAttempts: 4, retryAt })] }, { now: NOW, hash: '#reviews', prefs: { view: 'table' } });
+    open.push(g);
+    expect(g.$('#reviews [data-review="review:acme/web#7"]')?.textContent).toContain(`Attempt 1 of 4 · ${label}`);
+  });
+  it.each(['cards', 'table', 'detail'])('shows a review that used all its retries as out of retries in %s', async view => {
+    const reason = 'the review job failed: wall clock limit (900s) reached';
+    const g = await loadGlass(GLASS_PAGE, { ...fleet(), reviews: [review(7, { state: 'failed', mode: 'auto-review', attempts: 4, maxAttempts: 4, reason })] }, {
+      now: NOW, hash: '#reviews', prefs: { view: view === 'table' ? 'table' : 'cards' },
+    }); open.push(g);
+    const scope = view === 'detail' ? await openCard(g, 7) : g.$('#reviews')!;
+    expect(scope.textContent).toContain('Out of retries');
+    expect(scope.textContent).toContain('Attempt 4 of 4');
+    expect([...scope.querySelectorAll('*')].some(node => node.children.length === 0 && node.textContent === 'failed')).toBe(false);
+    if (view === 'detail') expect(scope.textContent).toContain(reason);
+  });
+  it('keeps the plain failed status while retries remain', () => {
+    expect(reviewStatus(review(7, { state: 'failed', attempts: 3, maxAttempts: 4 }))).toEqual({ word: 'failed', tone: 'bad' });
+    expect(reviewStatus(review(7, { state: 'failed', attempts: 4, maxAttempts: 4 }))).toEqual({ word: 'Out of retries', tone: 'bad' });
+    expect(reviewStatus(review(7, { state: 'failed', attempts: 4, maxAttempts: 4, retryAt: ago(-60_000) })).word).toBe('Waiting to retry');
   });
   it.each(['cards', 'table'])('shows stale approval attention and automatic re-approval links in %s', async view => {
     const stale = review(7, { state: 'posted', verdict: 'approve', reReview: { headSha: 'bbbbbbb2', at: ago(30) }, stands: true });
