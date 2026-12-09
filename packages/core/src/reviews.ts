@@ -216,7 +216,7 @@ export interface ReviewThread {
   path: string;
   line: number | null;
   isOutdated: boolean;
-  comments: Array<{ author: string; body: string; url: string }>;
+  comments: Array<{ id?: string; createdAt?: string; author: string; authorType?: string; body: string; url: string }>;
   resolvedBy?: string;
 }
 export interface ReviewNotification { kind: 'draft-ready' | 'needs-you' | 'published'; at: string; text: string }
@@ -274,6 +274,7 @@ export interface ReviewRound {
   baseSha?: string;
   diffId?: string;
   previousReviews?: ReviewMemory[];
+  replyIds?: string[];
   openThreads?: ReviewThread[];
   resolvedThreads?: ReviewThread[];
   threadResolutions?: ReviewThreadResolution[];
@@ -323,6 +324,7 @@ export interface ReviewItem {
   key: string;
   pr: ReviewPr;
   rounds: ReviewRound[];
+  threadReplySnapshot?: { signature: string; threadCount: number };
   mutedAt?: string;
   unseenAt?: string;
   updatedAt: string;
@@ -426,7 +428,7 @@ export function reviewAsker(item: ReviewItem, round: ReviewRound): ReviewPerson 
 
 export interface ReviewRequestSeen {
   pr: ReviewPr;
-  round: Pick<ReviewRound, 'id' | 'requestedAt' | 'requestedBy' | 'requestedByName' | 'requestedByAvatarUrl' | 'requestedAutomatically' | 'humanRequester'>;
+  round: Pick<ReviewRound, 'id' | 'requestedAt' | 'requestedBy' | 'requestedByName' | 'requestedByAvatarUrl' | 'requestedAutomatically' | 'humanRequester' | 'replyIds'>;
   skip?: string;
   previousDiff?: { headSha: string; diffId: string };
   reapprovableBaseUpdate?: boolean;
@@ -451,7 +453,8 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     seen.round.requestedBy?.toLowerCase() === seen.pr.author.toLowerCase();
   const requestedAgainAtNewHead: boolean = latest?.state === 'posted' && latest.postedAt !== undefined && latest.headSha !== seen.pr.headSha &&
     Date.parse(seen.round.requestedAt) > Date.parse(latest.postedAt) && !seen.reapprovableBaseUpdate;
-  const askedAgain: boolean = !!authorAskedAgain || requestedAgainAtNewHead;
+  const threadReplied = !known && seen.round.replyIds?.some(id => !item.rounds.some(round => round.replyIds?.includes(id)));
+  const askedAgain: boolean = !!authorAskedAgain || requestedAgainAtNewHead || !!threadReplied;
   if (!askedAgain && (latest?.headSha === seen.pr.headSha || (latest && sameChanges))) {
     const human = [seen.round, latest].find((request) => request.humanRequester ||
       (request.requestedBy && !request.requestedAutomatically && !isReviewBot(request.requestedBy)));
@@ -476,7 +479,7 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
       headSha: seen.pr.headSha, baseSha: seen.pr.baseSha, diffId: seen.pr.diffId, changesObservedAt: at });
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
   }
-  const restackAfterReview: boolean = requestedAgainAtNewHead && !seen.skip;
+  const restackAfterReview: boolean = requestedAgainAtNewHead && !threadReplied && !seen.skip;
   if (latest && restackAfterReview && (!latest.diffId || !seen.pr.diffId)) {
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
   }
@@ -743,10 +746,10 @@ export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identi
     'In verdict.json, also write "decisions": [] when no calls are needed, or [{"id":"stable-question-id","question":"<one-line question for Chris>","options":[{"id":"option-a","label":"<short option>","consequence":"<one-line consequence>"},{"id":"option-b","label":"<short option>","consequence":"<one-line consequence>"}],"recommendation":"option-a"}]. Only real product or ownership calls that Chris must make belong here. Code findings stay in the body, comments, and blocking findings. Never bury these questions or option lists in the review body. Free-text answers are always allowed. Use stable question and option ids across redrafts; change an id if its meaning changes. A recommendation is not an answer. Decisions alone may use a comment verdict with an empty review.md.',
     ...(round.decisions?.length ? [`Previous calls (preserve ids for the same question and option meanings): ${JSON.stringify(round.decisions)}`] : []),
     ...(ownReviewThreads(round.openThreads, opts.identity).length ? [
-      `Threads ${opts.identity} opened that are still unresolved (ids): ${JSON.stringify(ownReviewThreads(round.openThreads, opts.identity).map(thread => thread.id))}. For each one, judge against this head whether its concern is fully addressed, partly addressed, or not addressed. In verdict.json, also write "threads": [{"id":"<thread id>","status":"addressed|partly|not","reason":"<one line>","reply":"<short reply>"}] with one entry per listed thread. Use addressed only when the concern is fully fixed at this head; lobstah resolves those threads as soon as this draft is done. For partly or not, the thread stays open: add a short reply only when it tells the author something new, otherwise omit reply. Never list a thread this brief does not name.`,
+      `Threads ${opts.identity} opened that are still unresolved (ids): ${JSON.stringify(ownReviewThreads(round.openThreads, opts.identity).map(thread => thread.id))}. For each one, judge against this head whether its concern is fully addressed, partly addressed, or not addressed. In verdict.json, also write "threads": [{"id":"<thread id>","status":"addressed|partly|not","reason":"<one line>","reply":"<short reply>"}] with one entry per listed thread. Use addressed when the code at this head fixes the concern or the author's reasoned reply settles it; lobstah resolves those threads as soon as this draft is done. For partly or not, the thread stays open: add a short reply only when it tells the author something new, otherwise omit reply. Never list a thread this brief does not name.`,
     ] : []),
     ...(round.resolvedThreads?.length ? [
-      `Threads ${opts.identity} opened that someone else resolved, with every reply, who resolved each one (resolvedBy), and its link (the first comment's url): ${JSON.stringify(round.resolvedThreads)}. Check each against the code at this head, not against the replies. In verdict.json "threads", add one entry per thread: {"id":"<thread id>","status":"addressed","reason":"<one line>"} when the code at this head addresses the comment, so the thread stays resolved with no reply; or {"id":"<thread id>","status":"not","reason":"<one line>","reply":"<what is still missing>"} when it does not. When this review is published, lobstah reopens each thread marked not, and the reply goes into the review. Never list a thread this brief does not name.`,
+      `Resolved threads ${opts.identity} opened, with every reply, who resolved each one (resolvedBy), and its link (the first comment's url): ${JSON.stringify(round.resolvedThreads)}. Check each concern against the code and replies at this head. In verdict.json "threads", add one entry per thread: {"id":"<thread id>","status":"addressed","reason":"<one line>"} when the code at this head addresses the concern or the author's reasoned reply settles it, so the thread stays resolved with no reply; or {"id":"<thread id>","status":"not","reason":"<one line>","reply":"<what is still missing>"} when it does not. When this review is published, lobstah reopens each thread marked not, and the reply goes into the review. Never list a thread this brief does not name.`,
     ] : []),
     'Give each finding a stable findingId in comments.json and verdict.json blocking. If both entries describe the same problem, use the same findingId and write it only once if possible. Different problems on the same line need different ids. Write publishable review text; omit draft-only notices such as "Draft only; nothing was posted".',
     '7. Do not post, approve, request changes, comment on, push to, or edit the PR. If you cannot review it (too large, missing context), say so in review.md.',

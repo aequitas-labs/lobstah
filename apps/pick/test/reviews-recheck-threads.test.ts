@@ -112,7 +112,7 @@ describe('rechecking threads someone else resolved', () => {
     expect(round().resolvedThreads!.map(thread => thread.id)).toEqual(['T_fixed', 'T_unfixed']);
     expect(round().openThreads!.map(thread => thread.id)).toEqual(['T_open']);
     const brief = queuedDescriptor(round().dispatch!, 'chore')!.brief;
-    const recheck = brief.split('\n').find(line => line.startsWith('Threads chris opened that someone else resolved'))!;
+    const recheck = brief.split('\n').find(line => line.startsWith('Resolved threads chris opened'))!;
     expect(recheck).toContain('"resolvedBy":"dana"');
     expect(recheck).toContain(url('T_unfixed'));
     expect(recheck).toContain('Fixed.');

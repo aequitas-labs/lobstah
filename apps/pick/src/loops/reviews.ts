@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
@@ -65,6 +65,26 @@ import { currentReviewDiffId, reviewDiffId } from '../reviews-diff.js';
 
 const PRS_PER_GRAPHQL_BATCH = 50;
 
+function threadReplySnapshotFields(threadCount: number): string {
+  return `reviewThreads(first: ${Math.max(1, Math.min(100, threadCount))}) {
+  totalCount
+  pageInfo { hasNextPage }
+  nodes {
+    comments(first: 1) { nodes { author { login } } }
+    latest: comments(last: 1) { nodes { id createdAt } }
+  }
+}`;
+}
+
+interface ThreadReplySnapshot {
+  totalCount: number;
+  pageInfo: { hasNextPage: boolean };
+  nodes: Array<{
+    comments: { nodes: Array<{ author: { login: string } | null }> };
+    latest: { nodes: Array<{ id: string; createdAt: string }> };
+  }>;
+}
+
 export const REVIEW_SEARCH = `query($q: String!, $identity: String!) {
   rateLimit { cost }
   search(query: $q, type: ISSUE, first: 50) {
@@ -129,6 +149,7 @@ interface ReviewPrSnapshot {
   headRefOid?: string; baseRefOid?: string; isDraft?: boolean;
   headRefName?: string; baseRefName?: string; isCrossRepository?: boolean;
   reviews?: SearchPr['reviews'];
+  reviewThreads?: ThreadReplySnapshot;
   reviewRequests?: { nodes?: Array<{ requestedReviewer?: RequestedReviewer | null }> };
 }
 
@@ -210,15 +231,15 @@ export async function reviewsLoop(
 }
 
 async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem) => boolean }, identity: string, gh: { token: () => string; fetch?: FetchLike; now: number }, run: GhGraphql, log: (m: string) => void): Promise<void> {
-  const missing = listReviews().filter((item) => (!found.seen.has(item.key) || latestRound(item)?.staged) && found.inScope(item) &&
+  const toCheck = listReviews().filter((item) => (!found.seen.has(item.key) || latestRound(item)?.staged || item.rounds.some(round => round.postedAt)) && found.inScope(item) &&
     !['merged', 'closed'].includes(latestRound(item)?.state ?? ''));
   const confirmed = new Set<string>();
   const asked = new Set(found.seen);
   const teams: Array<{ item: ReviewItem; member: string }> = [];
   const reviews = loadConfig().reviews;
-  for (let start = 0; start < missing.length; start += PRS_PER_GRAPHQL_BATCH) {
+  for (let start = 0; start < toCheck.length; start += PRS_PER_GRAPHQL_BATCH) {
     if (githubBlockedUntil(gh.now)) break;
-    const batch = missing.slice(start, start + PRS_PER_GRAPHQL_BATCH);
+    const batch = toCheck.slice(start, start + PRS_PER_GRAPHQL_BATCH);
     const declarations = ['$identity: String!'];
     const fields: string[] = [];
     const variables: Record<string, unknown> = { identity };
@@ -229,6 +250,7 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
         state headRefOid baseRefOid isDraft headRefName baseRefName isCrossRepository reviews(last: 100, author: $identity, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) {
           nodes { databaseId state submittedAt commit { oid } }
         }
+        ${item.rounds.some(round => round.postedAt) ? threadReplySnapshotFields(item.threadReplySnapshot?.threadCount ?? 1) : ''}
         reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
       } }`);
     });
@@ -259,6 +281,7 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
         writeReview(fresh);
         await reapproveBaseUpdate(fresh, identity, { ...gh, log });
       }
+      if (pr.state === 'OPEN') observeThreadReplies(readReview(item.key)!, pr, identity, gh.token, run, gh.now, log);
     }
   }
   for (const key of teamRequestsIncluding(teams, gh, run, log)) asked.add(key);
@@ -332,6 +355,55 @@ function teamRequestsIncluding(requests: Array<{ item: ReviewItem; member: strin
     }
   }
   return out;
+}
+
+function observeThreadReplies(item: ReviewItem, pr: Pick<ReviewPrSnapshot, 'reviews' | 'reviewThreads'>, identity: string,
+  token: () => string, run: GhGraphql, now: number, log: (message: string) => void): void {
+  const round = latestRound(item);
+  const submitted = [...(pr.reviews?.nodes ?? [])].sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).at(-1);
+  const snapshot = pr.reviewThreads;
+  if (!round || !submitted || !snapshot || item.mutedAt || item.pr.draft || (round.wharf && !round.wharf.mine) ||
+      !['posted', 'returned', 'dismissed', 'failed'].includes(round.state)) return;
+  const since = Math.max(Date.parse(submitted.submittedAt), ...item.rounds.map(candidate => Date.parse(candidate.postedAt ?? '') || 0));
+  const recent = snapshot.nodes.filter(thread => sameGithubLogin(thread.comments.nodes[0]?.author?.login ?? '', identity))
+    .flatMap(thread => thread.latest.nodes.filter(comment => Date.parse(comment.createdAt) > since));
+  const signature = createHash('sha256').update(JSON.stringify([since, snapshot.totalCount, recent.map(comment => comment.id).sort()])).digest('hex');
+  if (!recent.length && !snapshot.pageInfo.hasNextPage) {
+    if (item.threadReplySnapshot?.signature !== signature) {
+      item.threadReplySnapshot = { signature, threadCount: snapshot.totalCount };
+      writeReview(item);
+    }
+    return;
+  }
+  if (!snapshot.pageInfo.hasNextPage && item.threadReplySnapshot?.signature === signature) return;
+  const threads = readReviewThreads(item, token, run, now, log);
+  if (!threads) return;
+  const consumed = new Set(item.rounds.flatMap(candidate => candidate.replyIds ?? []));
+  const replyIds = [...threads.open, ...threads.resolved]
+    .filter(thread => sameGithubLogin(thread.comments[0]?.author ?? '', identity))
+    .flatMap(thread => thread.comments.slice(1))
+    .filter(comment => comment.id && !consumed.has(comment.id) && Date.parse(comment.createdAt ?? '') > since &&
+      !sameGithubLogin(comment.author, identity) && !isReviewBot(comment.author, comment.authorType))
+    .map(comment => comment.id!).sort();
+  item.threadReplySnapshot = { signature, threadCount: snapshot.totalCount };
+  writeReview(item);
+  if (!replyIds.length) return;
+  const id = `thread-replies-${createHash('sha256').update(JSON.stringify(replyIds)).digest('hex')}`;
+  const followup = observeReviewRequest({
+    pr: item.pr,
+    round: { id, requestedAt: new Date(now).toISOString(), requestedAutomatically: true, replyIds,
+      ...(round.humanRequester ? { humanRequester: round.humanRequester } : {}) },
+    ...(round.reason?.startsWith('skipped:') ? { skip: round.reason } : {}),
+  }, now);
+  if (!followup.opened) return;
+  const next = latestRound(followup.item)!;
+  next.localRequest = true;
+  next.openThreads = threads.open;
+  const recheck = threadsToRecheck(threads.resolved, identity, next.headSha, item.rounds.flatMap(candidate => candidate.confirmedThreads ?? []));
+  next.resolvedThreads = threads.resolved.filter(thread => recheck.some(candidate => candidate.id === thread.id) ||
+    thread.comments.some(comment => comment.id && replyIds.includes(comment.id)));
+  writeReview(followup.item);
+  log(`${item.key}: review requested by ${replyIds.length} new thread ${replyIds.length === 1 ? 'reply' : 'replies'}`);
 }
 
 function settleSubmittedReview(item: ReviewItem, reviews: SearchPr['reviews']): void {
@@ -544,7 +616,7 @@ interface ReviewConnection<T> {
   nodes: T[];
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
 }
-interface ThreadComment { author: { login: string } | null; body: string; url: string }
+interface ThreadComment { id?: string; createdAt?: string; author: { login: string; __typename?: string } | null; body: string; url: string }
 interface GitHubReviewThread {
   id: string;
   path: string;
@@ -559,7 +631,7 @@ interface ReviewThreadsResponse { repository?: { pullRequest?: { reviewThreads: 
 export function readReviewThreads(item: ReviewItem, token: () => string, run: GhGraphql, now: number,
   log: (message: string) => void): { open: ReviewThread[]; resolved: ReviewThread[] } | undefined {
   const threads = { open: [] as ReviewThread[], resolved: [] as ReviewThread[] };
-  const commentFields = 'pageInfo { hasNextPage endCursor } nodes { author { login } body url }';
+  const commentFields = 'pageInfo { hasNextPage endCursor } nodes { id createdAt author { login __typename } body url }';
   let cursor: string | null = null;
   const visited = new Set<string>();
   do {
@@ -591,7 +663,9 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
       }
       if (!comments?.pageInfo || !Array.isArray(comments.nodes)) return undefined;
       const read: ReviewThread = { id: thread.id, path: thread.path, line: thread.line, isOutdated: thread.isOutdated,
-        comments: replies.map(comment => ({ author: comment.author?.login ?? 'deleted user', body: comment.body, url: comment.url })) };
+        comments: replies.map(comment => ({ author: comment.author?.login ?? 'deleted user', body: comment.body, url: comment.url,
+          ...(comment.id ? { id: comment.id } : {}), ...(comment.createdAt ? { createdAt: comment.createdAt } : {}),
+          ...(comment.author?.__typename ? { authorType: comment.author.__typename } : {}) })) };
       if (thread.isResolved) threads.resolved.push({ ...read, resolvedBy: thread.resolvedBy?.login ?? 'deleted user' });
       else threads.open.push(read);
     }
@@ -787,7 +861,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
         }
         return;
       }
-      if (github && (item.rounds.length > 1 || r.previousReviews?.length)) {
+      if (github && (!r.replyIds?.length || retry) && (item.rounds.length > 1 || r.previousReviews?.length)) {
         const threads = readReviewThreads(item, github.token, github.run, now, log);
         r.openThreads = threads?.open;
         r.resolvedThreads = threadsToRecheck(threads?.resolved, identity, r.headSha, item.rounds.flatMap(round => round.confirmedThreads ?? []));
