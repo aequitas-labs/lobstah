@@ -1,4 +1,4 @@
-import { displayGrounds, GOAL_WORDING_RULE, helmChat, loadConfig, readHelm, type Config, type Grounds } from '@lobstah/core';
+import { displayGrounds, GOAL_WORDING_RULE, helmChat, loadConfig, readHelm, type Config, type DevicePool, type Grounds } from '@lobstah/core';
 
 export const CARD_LINK_RULE = 'Always refer to a card with a clickable Markdown link, using the url printed by lobstah man ask.';
 export const CARD_RULE = 'Every question, choice or action for the human (answer, approve, review, run a command, click, sign in, test) goes on a card, with exact steps and any command in the card. Saying it in chat too is fine; chat alone is not. When a card is answered, act on it in the same turn or put the follow-up on a todo.';
@@ -18,6 +18,15 @@ export const TODO_COMMITMENT_RULE = "Todos are commitments. Judge whether each o
 export const WITHDRAW_CARD_RULE = 'Withdraw a decision card (`lobstah man ask --withdraw <key>`) as soon as it no longer applies: its work finished, its PR merged or closed, or a newer card replaced it.';
 export const GOAL_CHECK_RULE = `${GOAL_WORDING_RULE} Before setting goals proposed in chat or on the glass, check each one. If all pass, set them as given. If a goal has no verb or no done state, use \`lobstah man ask\` to show originals beside proposed rewordings, with Use rewording, Keep originals and Edit options; run \`lobstah goals set\` only after the person chooses. Never ask for IDs or numbers.`;
 export const CHAT_BRIEF_RULE = 'Chat brief (while chat=brief): when a card carries the detail, reply with one clickable Markdown link to it; on wakes with nothing new, only re-arm; answer direct questions directly.';
+
+export function trapDevicePoolLine(pool: DevicePool): string {
+  const platforms: string[] = [];
+  if (Object.keys(pool.ios).length > 0) platforms.push('iOS simulators');
+  if (Object.keys(pool.android).length > 0) platforms.push('Android emulators');
+  return platforms.length > 0
+    ? `Fixed pool of ${platforms.join(' and ')}: \`lobstah device ls\` / \`lobstah device claim <name>\`.`
+    : '';
+}
 
 export function helmChatRule(grounds?: string): string {
   return grounds !== undefined && helmChat(readHelm(grounds)) === 'brief' ? CHAT_BRIEF_RULE : '';

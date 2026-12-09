@@ -12,7 +12,7 @@ import {
   type Grounds,
   type HelmRegistration,
 } from '@lobstah/core';
-import { charter } from './charter.js';
+import { charter, trapDevicePoolLine } from './charter.js';
 import { inspectSoakSite } from './soak-site.js';
 import { buildTendReport } from './tend.js';
 import { goalsContext, todoContext } from './todo.js';
@@ -89,7 +89,8 @@ export async function buildBriefContext(sessionId: string, cwd?: string): Promis
   if (workerTrap) {
     const title =
       workerTrap.titlePending && (workerTrap.titleReminders ?? 0) < TITLE_REMINDERS ? `\n${titleReminder(workerTrap.titlePending)}` : '';
-    return `lobstah: session id ${sessionId} — this session mans trap ${trapLabel(workerTrap)} (it takes assigned work at turn end) and works in ${workerTrap.worktree}; \`lobstah stow\` signs it off.${fleet}${title}`;
+    const devicePoolLine = trapDevicePoolLine(loadConfig().devices);
+    return `lobstah: session id ${sessionId} — this session mans trap ${trapLabel(workerTrap)} (it takes assigned work at turn end) and works in ${workerTrap.worktree}; \`lobstah stow\` signs it off.${fleet}${title}${devicePoolLine ? `\n${devicePoolLine}` : ''}`;
   }
   let help: string;
   try {
