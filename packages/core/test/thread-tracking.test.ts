@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { answerDecision, askDecision } from '../src/decisions.js';
 import { prEvidence, parsePrRef, type GhPrView } from '../src/pr.js';
 import { upsertPr } from '../src/prs.js';
-import { enqueue, claimNext } from '../src/queue.js';
+import { cancelQueued, enqueue, claimNext, requestCancel } from '../src/queue.js';
 import { ensureLayout } from '../src/paths.js';
 import { appendStatus } from '../src/status.js';
 import { addTodo, closeTodo } from '../src/todos.js';
@@ -198,6 +198,62 @@ describe('tracking threads', () => {
     resolveThread(stale, 'answered', 'Will follow up', later(1));
     const fourDays = at.getTime() + 4 * 86400_000;
     expect(trackThreads('home', fourDays)[0]).toMatchObject({ id: stale, state: 'open', responseText: 'Todo Follow up with design is stale' });
+  });
+
+  it('stays answered over linked dispatches cancelled days before the resolve', () => {
+    const id = thread();
+    enqueue({ id: 'never-claimed', repo: 'r', brief: 'Keep the comments worth keeping' });
+    expect(cancelQueued('never-claimed', 'work')).toBe(true);
+    dispatch('replaced');
+    requestCancel('replaced', 'work');
+    appendStatus('replaced', 'work', 'failed', 'cancelled by request; work preserved', at.toISOString());
+    noteThread(id, { link: 'dispatched:never-claimed' }, later(1));
+    noteThread(id, { link: 'dispatched:replaced' }, later(1));
+    const resolved = resolveThread(id, 'answered', 'Comment cleanup merged', later(2));
+    expect(resolved.state).toBe('resolved');
+    expect(threadTrackedItems(resolved)).toMatchObject([
+      { kind: 'dispatch', ref: 'never-claimed', state: 'done', status: 'cancelled' },
+      { kind: 'dispatch', ref: 'replaced', state: 'done', status: 'cancelled' },
+    ]);
+    expect(trackThreads('home', later(4).getTime())).toEqual([]);
+    expect(readThread(id)).toMatchObject({ state: 'resolved', outcome: { kind: 'answered', note: 'Comment cleanup merged' } });
+    expect(systemLines(id)).toEqual([]);
+  });
+
+  it('stays answered when a dispatch failed before the resolve, and reopens when a live one fails after it', () => {
+    const id = thread();
+    dispatch('failed-earlier');
+    appendStatus('failed-earlier', 'work', 'failed', 'Tests failed', at.toISOString());
+    noteThread(id, { link: 'dispatched:failed-earlier' }, later(1));
+    expect(resolveThread(id, 'answered', 'Handled in chat', later(2)).state).toBe('resolved');
+
+    const other = thread();
+    dispatch('live');
+    noteThread(other, { link: 'dispatched:live' }, later(1));
+    expect(resolveThread(other, 'dropped', 'Not needed', later(2)).state).toBe('tracking');
+    appendStatus('live', 'work', 'failed', 'Tests failed', later(3).toISOString());
+    expect(trackThreads('home', later(4).getTime())).toMatchObject([{ id: other, state: 'open', responseText: 'Dispatch Fix the flaky deck test is failed' }]);
+  });
+
+  it('resolves an answered thread, not reopens it, when its live dispatch is cancelled afterwards', () => {
+    const id = thread();
+    dispatch('d4');
+    noteThread(id, { link: 'dispatched:d4' }, later(1));
+    expect(resolveThread(id, 'answered', 'Handed off', later(2)).state).toBe('tracking');
+    requestCancel('d4', 'work');
+    appendStatus('d4', 'work', 'failed', 'cancelled by request; work preserved', later(3).toISOString());
+    expect(trackThreads('home', later(4).getTime())).toMatchObject([{ id, state: 'resolved', outcome: { kind: 'answered' } }]);
+    expect(systemLines(id)).toEqual(['Dispatch Fix the flaky deck test is cancelled']);
+  });
+
+  it('says cancelled, not failed, when the dispatch a thread was handed to is cancelled', () => {
+    const id = thread();
+    dispatch('d5');
+    resolveThread(id, 'dispatched:d5', 'Dispatched', later(1));
+    requestCancel('d5', 'work');
+    appendStatus('d5', 'work', 'failed', 'cancelled by request; work preserved', later(2).toISOString());
+    expect(trackThreads('home', later(3).getTime())).toMatchObject([{ id, state: 'open', responseText: 'Dispatch Fix the flaky deck test is cancelled' }]);
+    expect(resolveThread(id, 'answered', 'Replaced', later(4), `pr:${pr(3115, 'MERGED')}`)).toMatchObject({ state: 'resolved', supersessions: [{ dispatch: 'd5' }] });
   });
 
   it('lets the helm keep talking while tracking, and the person bring it back by writing', () => {

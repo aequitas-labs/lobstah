@@ -179,6 +179,7 @@ export function pendingThreadNotice(item: HelmThread, person = THREAD_PERSON, ca
   return notice && notice.seq > (reader?.seenThrough ?? 0) && notice.seq > (reader?.dismissedThrough ?? 0) ? { ...notice, thread: item.id, person } : undefined;
 }
 
+export const DISPATCH_CANCELLED = 'cancelled';
 export function settledState(tracked: readonly ThreadTrackedItem[]): 'tracking' | 'resolved' {
   return tracked.some((item) => item.state !== 'done') ? 'tracking' : 'resolved';
 }
@@ -191,7 +192,8 @@ export function trackingTransition(item: HelmThread, tracked: readonly ThreadTra
     return recordThreadResponse({ ...appendThreadEntry(item, { event: 'tracked', text, at }), state: 'open', updatedAt: at, lastHelmAt: at, notifiedAt: undefined }, at, text);
   }
   if (tracked.every((t) => t.state === 'done')) {
-    const text = tracked.length === 1 ? `${trackedLabel(tracked[0]!)} finished` : 'All linked work finished';
+    const only = tracked.length === 1 ? tracked[0]! : undefined;
+    const text = only ? (only.status === DISPATCH_CANCELLED ? `${trackedLabel(only)} is cancelled` : `${trackedLabel(only)} finished`) : 'All linked work finished';
     return { ...appendThreadEntry(item, { event: 'tracked', text, at }), state: 'resolved', updatedAt: at };
   }
   return undefined;

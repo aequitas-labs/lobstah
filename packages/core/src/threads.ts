@@ -13,7 +13,7 @@ import { laneOf } from './worktrees.js';
 import { THREAD_CARD_READY, THREAD_NOTES_UPDATED, responseState, dispatchThreadTitle, recordThreadResponse, sayInThread, appendThreadEntry, THREAD_LINK_KINDS, acknowledgeThreadResponse, pendingThreadNotice, THREAD_PERSON, classifyThread, THREAD_GROUNDS, THREAD_ID, THREAD_IDLE_MS, THREAD_MESSAGES_MAX, ThreadError, threadOutcome, threadWords } from './thread-model.js';
 import type { HelmThread, ThreadEntry, ThreadLinkKind, ThreadRelay, ThreadSummary, ThreadVia, ThreadView } from './thread-model.js';
 import { parsePrRef } from './pr.js';
-import { settledState, trackingTransition } from './thread-model.js';
+import { DISPATCH_CANCELLED, settledState, trackingTransition } from './thread-model.js';
 import { threadTrackedItems } from './thread-tracking.js';
 
 export const threadsRoot = () => path.join(lobstahHome(), 'threads');
@@ -222,7 +222,7 @@ export function linkThreadCard(id: string, key: string, now = new Date()): HelmT
   });
 }
 function supersedeFailedDispatches(item: HelmThread, replacement: string, at: string): { thread: HelmThread; entry: ThreadEntry } {
-  const failed = threadTrackedItems(item).filter((tracked) => tracked.kind === 'dispatch' && tracked.status === 'failed');
+  const failed = threadTrackedItems(item).filter((tracked) => tracked.kind === 'dispatch' && (tracked.status === 'failed' || tracked.status === DISPATCH_CANCELLED));
   if (!failed.length) throw new ThreadError('This conversation has no failed dispatch to replace');
   const entry = threadLinkEntry(replacement, undefined, at, item.id);
   if (!('card' in entry) && !('link' in entry && (entry.link === 'dispatched' || entry.link === 'pr'))) throw new ThreadError('Choose a dispatch, PR or card as the replacement');
