@@ -20,6 +20,15 @@ beforeEach(() => {
 afterEach(() => { removeTempDir(home); delete process.env.LOBSTAH_HOME; });
 
 describe('background culling', () => {
+  it('schedules cache limits even when retention and free-space cleanup are disabled', () => {
+    const cfg = loadConfig();
+    cfg.limits = { ...DEFAULT_LIMITS, retentionDays: 0, recordRetentionDays: 0, minFreeGB: 0, cacheMinFreeGB: 0, releaseOnMerge: false };
+    cfg.repos = { app: { path: '/repo', trunk: 'main', caches: [{ path: '.turbo/cache', maxGB: 10, maxDays: 7 }] } };
+    let scheduled = 0;
+    const culler = { start: () => { scheduled++; return true; }, retention: () => 0, pressure: () => 0 };
+    expect(retentionPass(cfg, { culler }, () => {})).toBe(true);
+    expect(scheduled).toBe(1);
+  });
   it('the worker entry drains more than ten checkouts and retains their metadata for thirty days', () => {
     const repo = path.join(home, 'repo');
     fs.mkdirSync(repo);

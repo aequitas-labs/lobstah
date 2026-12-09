@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { parseRepoCaches, type RepoCacheLimit } from './repo-cache-config.js';
 import { parseConfiguredTraps, type ConfiguredTrapProfile } from './configured-traps.js';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -83,6 +84,7 @@ export interface RepoConfig {
   trunk: string;
   setup?: string[];
   cacheDirs?: string[];
+  caches?: RepoCacheLimit[];
   env?: Record<string, string>;
   harness?: HarnessDefaults;
   pickup?: boolean;
@@ -649,6 +651,7 @@ export function loadConfig(): Config {
       trunk: String(r.trunk ?? 'main'),
       setup: Array.isArray(r.setup) ? r.setup.map(String) : undefined,
       cacheDirs: r.cacheDirs as string[] | undefined,
+      caches: parseRepoCaches(r.caches, key),
       env: (r.env as Record<string, string>) ?? undefined,
       harness: parseHarness(r.harness, `[repos.${key}.harness]`),
       pickup: r.pickup === undefined ? undefined : Boolean(r.pickup),

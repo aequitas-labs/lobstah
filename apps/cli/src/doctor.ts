@@ -1,3 +1,4 @@
+import { inspectRepoCaches } from './repo-caches.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -417,6 +418,12 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
       `${r.pr} ${r.lane} ${r.state} ${r.worker}${r.waitingForTrap ? ` waiting for trap until ${r.until}` : ''}`).join('; '));
   }
 
+  for (const cache of inspectRepoCaches(cfg, now)) {
+    if (cache.error) push('cache', 'warn', `${cache.repo}: ${cache.error}`);
+    else if (cache.bytes > cache.limit.maxGB * GB || cache.expiredFiles > 0) {
+      push('cache', 'warn', `${cache.repo} ${path.join(cache.worktree, cache.limit.path)}: ${formatGB(cache.bytes)} / ${cache.limit.maxGB} GB, ${cache.expiredFiles} file(s) older than ${cache.limit.maxDays}d${cache.skipped ? '; cleanup skipped while processes are running or cannot be inspected' : ''}`);
+    }
+  }
   const disk = diskRow(cfg);
   push(disk.check, disk.status, disk.detail);
 

@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { trimRepoCaches } from './repo-caches.js';
 import * as path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -41,6 +42,7 @@ export async function runCullWorker(now = Date.now(), log: (m: string) => void =
     const listOnce: WorkingDirectoryLister = () => (listed ??= otherProcessWorkingDirectories());
     for (const id of fs.readdirSync(laneDirs('chore').done)) await releaseChoreWorktree(id, 'chore', log, listOnce);
     const cfg = loadConfig();
+    trimRepoCaches(cfg, now, true, log);
     recoverTrapCaches(cfg, worktreesDir(), freeBytes, log);
     const need = Math.max(cfg.limits.minFreeGB, cfg.limits.cacheMinFreeGB) * GB;
     if (need > 0 && freeBytes(worktreesDir()) < need) {

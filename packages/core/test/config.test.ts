@@ -35,6 +35,23 @@ afterEach(() => {
 });
 
 describe('config precedence: descriptor > repo > global > default', () => {
+  it('parses repo cache limits and refuses unsafe paths or invalid limits', () => {
+    const file = path.join(home, 'config.toml');
+    fs.writeFileSync(file, '[repos.myapp]\ncaches = [{ path = ".turbo/cache", maxGB = 10, maxDays = 7 }]\n');
+    expect(loadConfig().repos.myapp?.caches).toEqual([{ path: '.turbo/cache', maxGB: 10, maxDays: 7 }]);
+    for (const cachePath of ['../cache', 'out/../cache', '/cache', '.', '.git', 'out/.git', 'out/*', 'out//cache', 'C:/cache']) {
+      fs.writeFileSync(file, `[repos.myapp]\ncaches = [{ path = "${cachePath}", maxGB = 10, maxDays = 7 }]\n`);
+      expect(() => loadConfig(), cachePath).toThrow('[repos.myapp].caches.path');
+    }
+    for (const value of ['0', '-1', 'inf', 'nan', '"10"', 'true']) for (const field of ['maxGB', 'maxDays']) {
+      fs.writeFileSync(file, `[repos.myapp]\ncaches = [{ path = ".turbo/cache", maxGB = ${field === 'maxGB' ? value : '10'}, maxDays = ${field === 'maxDays' ? value : '7'} }]\n`);
+      expect(() => loadConfig()).toThrow(`[repos.myapp].caches.${field}`);
+    }
+    for (const value of ['"cache"', '[2]', '[{}]']) {
+      fs.writeFileSync(file, `[repos.myapp]\ncaches = ${value}\n`);
+      expect(() => loadConfig()).toThrow('[repos.myapp].caches');
+    }
+  });
   it('loads exact cleanup exclusions and rejects broad or unsafe ignoreDirty settings', () => {
     expect(loadConfig().repos.myapp?.ignoreDirty).toBeUndefined();
     fs.writeFileSync(path.join(home, 'config.toml'), '[repos.myapp]\nignoreDirty = ["apps/design/generated.ts", "cache/"]\n');
