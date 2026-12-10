@@ -10,25 +10,40 @@ export interface ToolProject {
   at: string;
 }
 
-type SessionToolProjects = Record<ToolName, ToolProject>;
+type ParkedTargets = Record<string, ToolProject>;
+type SessionParkProjects = Record<ToolName, ParkedTargets>;
 
-export interface InlineToolProject {
+export interface ParkCommand {
   tool: ToolName;
-  variable: string;
-  value: string;
+  targets: string[];
+  project?: { variable: string; value: string };
 }
 
 const PROJECT_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
-const INLINE_PROJECT = /(?:^|[\s;&|(`'"])([A-Z][A-Z0-9]*)_PROJECT=(\S+)\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*([a-z][a-z0-9]*)(?:-[a-z0-9]+)?(?=$|[\s;&|)'"])/g;
+const PARK_INVOCATION = /(?:^|[\s;&|(`'"])((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)([a-z][a-z0-9]*)(?:-[a-z0-9]+)?\s+park((?:\s+[^\s;&|)`'"<>]+)*)/g;
 
-export function toolProjectsInCommand(command: string): InlineToolProject[] {
-  const found: InlineToolProject[] = [];
-  for (const m of command.matchAll(INLINE_PROJECT)) {
-    const prefix = m[1]!;
-    const value = m[2]!.replace(/^['"]|['"]$/g, '');
-    if (m[3] !== prefix.toLowerCase() || !PROJECT_VALUE.test(value)) continue;
-    found.push({ tool: m[3]!, variable: `${prefix}_PROJECT`, value });
+const ASSIGNMENT = /([A-Za-z_][A-Za-z0-9_]*)=(\S*)/g;
+
+function inlineProject(assignments: string, tool: ToolName): ParkCommand['project'] {
+  const variable = `${tool.toUpperCase()}_PROJECT`;
+  let project: ParkCommand['project'];
+  for (const [, name, raw] of assignments.matchAll(ASSIGNMENT)) {
+    if (name !== variable) continue;
+    const value = raw!.replace(/^['"]|['"]$/g, '');
+    project = PROJECT_VALUE.test(value) ? { variable, value } : undefined;
+  }
+  return project;
+}
+
+export function parkCommandsIn(command: string): ParkCommand[] {
+  const found: ParkCommand[] = [];
+  for (const m of command.matchAll(PARK_INVOCATION)) {
+    const tool = m[2]!;
+    const targets = m[3]!.split(/\s+/).filter(word => word !== '' && !word.startsWith('-'));
+    if (targets.length === 0) continue;
+    const project = inlineProject(m[1]!, tool);
+    found.push({ tool, targets, ...(project ? { project } : {}) });
   }
   return found;
 }
@@ -42,19 +57,31 @@ export function shellCommandText(toolInput: unknown): string | undefined {
 }
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const projectsFile = (sessionId: string): string => path.join(lobstahHome(), 'tool-projects', `${sessionId}.json`);
+const projectsFile = (sessionId: string): string => path.join(lobstahHome(), 'park-projects', `${sessionId}.json`);
 
-function readSessionProjects(sessionId: string): SessionToolProjects {
-  try { return JSON.parse(fs.readFileSync(projectsFile(sessionId), 'utf8')) as SessionToolProjects; } catch { return {}; }
+function readSessionParkProjects(sessionId: string): SessionParkProjects {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(projectsFile(sessionId), 'utf8')) as unknown;
+    return parsed && typeof parsed === 'object' ? parsed as SessionParkProjects : {};
+  } catch {
+    return {};
+  }
 }
 
-export function recordToolProjects(sessionId: string, command: string, now: number = Date.now()): void {
+export function recordParkProjects(sessionId: string, command: string, now: number = Date.now()): void {
   if (!SESSION_ID.test(sessionId)) return;
-  const found = toolProjectsInCommand(command);
-  if (found.length === 0) return;
-  const projects = readSessionProjects(sessionId);
+  const parks = parkCommandsIn(command);
+  if (parks.length === 0) return;
+  const projects = readSessionParkProjects(sessionId);
   const at = new Date(now).toISOString();
-  for (const f of found) projects[f.tool] = { variable: f.variable, value: f.value, at };
+  for (const park of parks) {
+    const targets: ParkedTargets = { ...projects[park.tool] };
+    for (const target of park.targets) {
+      if (park.project) targets[target] = { ...park.project, at };
+      else delete targets[target];
+    }
+    projects[park.tool] = targets;
+  }
   const file = projectsFile(sessionId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = uniqueTempPath(file);
@@ -62,9 +89,16 @@ export function recordToolProjects(sessionId: string, command: string, now: numb
   atomicRenameSync(tmp, file);
 }
 
-export function toolProjectEnv(sessionId: string, tool: ToolName): Record<string, string> {
+export function parkProjectEnv(sessionId: string, tool: ToolName, waitCommands: readonly string[]): Record<string, string> {
   if (!SESSION_ID.test(sessionId)) return {};
-  const project = readSessionProjects(sessionId)[tool];
-  return project && project.variable === `${tool.toUpperCase()}_PROJECT` &&
-    typeof project.value === 'string' && PROJECT_VALUE.test(project.value) ? { [project.variable]: project.value } : {};
+  const targets = readSessionParkProjects(sessionId)[tool];
+  if (!targets || typeof targets !== 'object') return {};
+  const words = new Set(waitCommands.flatMap(command => command.split(/[\s'"]+/)));
+  for (const [target, project] of Object.entries(targets)) {
+    if (!words.has(target)) continue;
+    if (project?.variable === `${tool.toUpperCase()}_PROJECT` && typeof project.value === 'string' && PROJECT_VALUE.test(project.value)) {
+      return { [project.variable]: project.value };
+    }
+  }
+  return {};
 }
