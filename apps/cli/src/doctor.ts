@@ -23,6 +23,10 @@ import {
   worktreesDir,
   readKeptWorktrees,
   reviewSettings,
+  listReviews,
+  reviewMechanicsDiagnostics,
+  reviewHookDiagnostics,
+  reviewStorageProblems,
   mirrorFreshness,
   readMirrorStatus,
   wharfCredential,
@@ -359,6 +363,11 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     }
   }
   if (!cfg.reviews.enabled) push('reviews', 'skip', 'not set up — lobstah setup reviews');
+
+  for (const problem of reviewStorageProblems()) push('review storage', 'fail', `${problem.file}: ${problem.cause}. ${problem.recovery}${problem.quarantine ? ` Quarantine copy: ${problem.quarantine}` : ''}`);
+  for (const item of listReviews()) for (const diagnostic of reviewMechanicsDiagnostics(item))
+    push(`review ${item.key}`, 'warn', `${diagnostic.cause}: ${diagnostic.detail} ${diagnostic.recovery}${diagnostic.owner ? ` Owner: ${diagnostic.owner}.` : ''}${diagnostic.link ? ` Link: ${diagnostic.link}.` : ''}${diagnostic.until ? ` Until: ${diagnostic.until}.` : ''}`);
+  if (cfg.reviews.enabled) for (const diagnostic of reviewHookDiagnostics()) push('review hooks', 'warn', `${diagnostic.detail} ${diagnostic.recovery}`);
 
   const hb = executorPath();
   const workSlots = slotUsage('work');

@@ -1052,3 +1052,47 @@ it('refuses a fresh round after dismiss when the PR is closed', async () => {
   expect(await redraftReviewRound(KEY, { newRound: true })).toContain('closed');
   expect(readReview(KEY)!.rounds).toHaveLength(1);
 });
+
+it('audit 29 records a personal pending-review conflict and recovers without deleting the personal draft', async () => {
+  drafted();
+  const calls: Call[] = [];
+  const personal = [{ id: 23, state: 'PENDING', body: 'My personal draft', user: { login: 'chris' } }];
+  expect(await stageReview(KEY, { token: tok, fetch: github(calls, personal) })).toMatchObject({ staged: false });
+  expect(latestRound(readReview(KEY)!)!).toMatchObject({ stagingHold: { cause: 'pending-review-conflict', recovery: expect.stringContaining('explicitly send or delete') }, reason: expect.stringContaining('pending review') });
+  expect(calls.filter(call => call.method === 'DELETE')).toEqual([]);
+  expect(await stageReview(KEY, { token: tok, fetch: github(calls) })).toMatchObject({ staged: true });
+  expect(latestRound(readReview(KEY)!)!.stagingHold).toBeUndefined();
+});
+
+it('audit 29 records identity lookup refusal as a retryable staging hold', async () => {
+  drafted();
+  const calls: Call[] = [];
+  const f = github(calls, [{ id: 23, state: 'PENDING', body: 'Personal draft', user: { login: 'chris' } }]);
+  const refused: FetchLike = (url, init) => url.endsWith('/graphql') ? Promise.resolve(new Response('Forbidden', { status: 403 })) : f(url, init);
+  expect(await stageReview(KEY, { token: () => 'unknown-identity-token', fetch: refused })).toMatchObject({ staged: false });
+  expect(latestRound(readReview(KEY)!)!.stagingHold?.cause).toBe('identity-lookup');
+  expect(latestRound(readReview(KEY)!)!.reason).not.toMatch(/^stage failed/);
+  expect(calls.filter(call => call.method === 'DELETE')).toEqual([]);
+});
+
+it.each(['APPROVE', 'REQUEST_CHANGES'] as const)('audit 30 allows an explicitly authorized CLI %s matching the draft', async event => {
+  drafted();
+  fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'comments.json'), '[]');
+  fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: event === 'APPROVE' ? 'approve' : 'request_changes', blocking: event === 'APPROVE' ? [] : [{ path: 'a.ts', line: 1, body: 'Loses data' }] }));
+  const calls: Call[] = [];
+  expect(await postReview(KEY, { by: 'cli', event, token: tok, fetch: github(calls) })).toMatchObject({ posted: true });
+  expect(posts(calls)[0]!.body!.event).toBe(event);
+});
+
+it('audit 30 refuses mismatched CLI verdicts and keeps decisions mandatory', async () => {
+  drafted();
+  const directory = reviewRoundDir(KEY, 'RRE_7')!;
+  fs.writeFileSync(path.join(directory, 'comments.json'), '[]');
+  fs.writeFileSync(path.join(directory, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [] }));
+  const calls: Call[] = [];
+  expect(await postReview(KEY, { by: 'cli', event: 'COMMENT', token: tok, fetch: github(calls) })).toMatchObject({ posted: false, why: 'the action does not match the draft verdict' });
+  expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github(calls) })).toMatchObject({ posted: false });
+  fs.writeFileSync(path.join(directory, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [], decisions: REVIEW_DECISIONS }));
+  expect(await postReview(KEY, { by: 'cli', event: 'APPROVE', token: tok, fetch: github(calls) })).toMatchObject({ posted: false, why: expect.stringContaining('Answer every decision') });
+  expect(posts(calls)).toEqual([]);
+});

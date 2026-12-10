@@ -320,7 +320,7 @@ import { ForgetRefusedError, forgetTrap } from './forget.js';
 import { setTerminalTitle, trapTabTitle } from './terminal-title.js';
 import { runBeat } from './beat.js';
 import { fileDispatchReport, fileHelmReport, reportRows, unattachedDecisionWarning, unattachedWarning } from './report-file.js';
-import { reviewRows } from './reviews.js';
+import { reviewRows, explainReview } from './reviews.js';
 import { briefPrMentions, resolvePrTarget } from './pr-target.js';
 import { createTodoFiring, emitTodoDue, helmTimezone, prepareTodoTriggers, quietGoalsNudge, renderTodoList, takeTodoDue, todoDueLine, todoTable, todoViews, watchTriggerPr } from './todo.js';
 import { explainRefusal, resolveSessionId, type ResolvedSession } from './session-id.js';
@@ -2076,6 +2076,14 @@ async function mainCli(): Promise<void> {
       break;
     }
     case 'reviews': {
+      if (pos[0] === 'explain') {
+        const key = pos[1];
+        if (!key) throw new UsageError('reviews explain requires a review key');
+        const detail = explainReview(key);
+        if (!detail) throw new UsageError('No usable review metadata. Run lobstah doctor to inspect storage problems.');
+        console.log(JSON.stringify(detail, null, has('--json') ? undefined : 2));
+        break;
+      }
       if (pos[0] === 'seen') {
         if (!pos[1] || !markReviewSeen(pos[1])) throw new UsageError('no such review');
         console.log(toonKV({ key: pos[1], seen: true })); break;
@@ -2093,9 +2101,11 @@ async function mainCli(): Promise<void> {
           if (why) throw new Error(why);
           console.log(toonKV({ key, state: 'dismissed' }));
         } else {
-          const out = await postReview(key, { by: 'cli', event: 'COMMENT' });
+          const event = opt('--event') ?? 'COMMENT';
+          if (event !== 'COMMENT' && event !== 'APPROVE' && event !== 'REQUEST_CHANGES') throw new UsageError('--event must be COMMENT, APPROVE or REQUEST_CHANGES');
+          const out = await postReview(key, { by: 'cli', event });
           if (!out.posted) throw new Error(out.why);
-          console.log(toonKV({ key, state: 'posted', reviewId: out.reviewId, event: 'COMMENT' }));
+          console.log(toonKV({ key, state: 'posted', reviewId: out.reviewId, event }));
         }
         break;
       }

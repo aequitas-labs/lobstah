@@ -96,9 +96,9 @@ export const COMMANDS: Record<string, CommandSpec> = {
   },
   reports: { flags: { '--json': {} } },
   reviews: {
-    subverbs: ['ls', 'redraft', 'post', 'dismiss'],
-    flags: { '--json': {}, '--all': {}, '--stale': {}, '--new': {} },
-    flagSubverbs: { '--all': ['ls', ''], '--json': ['ls', ''], '--stale': ['post'], '--new': ['redraft'] },
+    subverbs: ['ls', 'explain', 'redraft', 'post', 'dismiss'],
+    flags: { '--json': {}, '--all': {}, '--stale': {}, '--new': {}, '--event': { value: 'COMMENT|APPROVE|REQUEST_CHANGES' } },
+    flagSubverbs: { '--all': ['ls', ''], '--json': ['ls', 'explain', ''], '--stale': ['post'], '--new': ['redraft'], '--event': ['post'] },
     positionals: '[<key>]',
   },
   todo: {
@@ -421,12 +421,11 @@ Todos are for the helm or the user, for the next few days. A repeating todo can 
   reports: `Every filed report, newest first: key, title, author (trap name, headless,
 or helm), the dispatch or helm grounds, when it was filed, and whether it is
 acked. \`lobstah attention ack <key>\` acks one.`,
-  reviews: `PRs that ask for your review ([reviews]), newest round each; --all adds closed rounds.
-A draft is staged on the PR as your pending review: edit and send it in your review tool.
-post sends it as a comment-only review (--stale for a stale one); dismiss deletes the
-pending draft; redraft re-drafts a stale or failed round. Use redraft <key> --new
-to start a fresh round after dismissing a review, or after the PR changed since
-your posted review. lobstah never approves.`,
+  reviews: `List requests; --all adds terminal rounds. explain <key> shows holds, policies and recovery.
+post <key> --event COMMENT|APPROVE|REQUEST_CHANGES authorizes the matching draft verdict.
+The default event is COMMENT. Answer every decision before publication.
+redraft retries drafted, stale or failed rounds; --new starts an eligible new round.
+dismiss deletes the pending draft. Approvals require no blocking findings.`,
   watch: `Stand watch on something external; bare \`watch\` lists. \`watch add pr:<o>/<r>#<n>\`
 installs the shipped PR check; with --for, a check that fails after the first
 (baseline) check forks a CI-fix continuation (pick only). Only \`watch add\`,

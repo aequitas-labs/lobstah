@@ -350,12 +350,31 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
     const drafts = existing.filter(review => review.state === 'PENDING');
     const personal = drafts.filter(review => !isLobstahReview(review));
     if (personal.length) {
-      const identity = loadConfig().reviews.identity ?? await resolveViewerLogin(token(), tokenSource, f);
+      let identity: string;
+      try { identity = loadConfig().reviews.identity ?? await resolveViewerLogin(token(), tokenSource, f); }
+      catch (error) {
+        const why = `Reviewer identity lookup failed: ${error instanceof Error ? error.message : String(error)}`;
+        saveRound(key, r.id, round => {
+          round.stagingHold = { cause: 'identity-lookup', recovery: 'Restore reviewer credentials, then wait for staging to retry. Keep the personal pending review.' };
+          round.reason = why;
+        }, at);
+        fs.rmSync(lock, { force: true });
+        return { staged: false, why };
+      }
       if (personal.some(review => review.user && sameGithubLogin(review.user.login, identity))) {
         fs.rmSync(lock, { force: true });
-        return { staged: false, why: 'You have a pending review on this PR. Send or delete it before staging a new draft.' };
+        const why = 'You have a pending review on this PR. Send or delete it before staging a new draft.';
+        saveRound(key, r.id, round => {
+          round.stagingHold = { cause: 'pending-review-conflict', recovery: 'The reviewer must explicitly send or delete the personal pending review on GitHub. Staging retries afterwards.' };
+          round.reason = why;
+        }, at);
+        return { staged: false, why };
       }
     }
+    if (r.stagingHold) saveRound(key, r.id, round => {
+      delete round.stagingHold;
+      delete round.reason;
+    }, at);
     const pending = prior && isLobstahReview(prior) ? prior : drafts.find(isLobstahReview);
     let generatedBody = reviewBody(draft.body, r, draft.decisions, draft.threads);
     let created = false;
@@ -417,6 +436,7 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
       (x) => {
         x.staged = { reviewId: String(id), at, generatedBody, generatedComments: !created ? [] : inlineComments(placedComments, r).map(comment => comment.body) };
         delete x.pendingReview;
+        delete x.stagingHold;
         delete x.refresh;
         delete x.reason;
       },
@@ -557,9 +577,9 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   const event = opts.event ?? (opts.by === 'auto' && draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT');
   if (!['COMMENT', 'REQUEST_CHANGES', 'APPROVE'].includes(event)) return { posted: false, why: 'invalid review event' };
   const expected = draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT';
-  if ((opts.by === 'glass' || opts.by === 'slack') && event !== expected) return { posted: false, why: 'the action does not match the draft verdict' };
+  if ((opts.by === 'glass' || opts.by === 'slack' || opts.by === 'cli') && event !== expected) return { posted: false, why: 'the action does not match the draft verdict' };
   if (opts.by === 'auto' && event !== expected) return { posted: false, why: 'automatic posting must follow the draft verdict' };
-  if (event === 'APPROVE' && (!['glass', 'slack', 'auto'].includes(opts.by) || draft.verdict !== 'approve' || draft.blocking.length)) return { posted: false, why: 'approval requires an approve verdict with no blocking findings' };
+  if (event === 'APPROVE' && (!['glass', 'slack', 'auto', ...(opts.event === 'APPROVE' ? ['cli'] : [])].includes(opts.by) || draft.verdict !== 'approve' || draft.blocking.length)) return { posted: false, why: 'approval requires an approve verdict with no blocking findings' };
   if (event === 'REQUEST_CHANGES' && !draft.blocking.length) return { posted: false, why: 'request changes requires blocking findings' };
   if (opts.by === 'auto') {
     const identity = loadConfig().reviews.identity;

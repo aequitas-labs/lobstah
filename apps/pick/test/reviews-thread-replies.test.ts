@@ -166,13 +166,15 @@ describe('replies in the reviewer’s threads', () => {
     expect(round().replyIds).toEqual(['reply']);
   });
 
-  it('does not consume replies when their context could not be read', async () => {
+  it('audit 26 does not consume replies when their context could not be read', async () => {
     const options = { failContext: true };
     const gh = github([thread()], options);
     await gh.poll();
     expect(readReview(KEY)!.rounds).toHaveLength(1);
     options.failContext = false;
     await gh.poll(31_000);
+    expect(round().replyIds).toBeUndefined();
+    await gh.poll(60_000);
     expect(round().replyIds).toEqual(['reply']);
   });
 
