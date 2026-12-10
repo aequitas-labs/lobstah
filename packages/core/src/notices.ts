@@ -16,6 +16,7 @@ import { threadNoticeStands } from './threads.js';
 import { staleThreadNoticeStands } from './stale-threads.js';
 
 export type NoticeKind =
+  | 'lobstah-upgraded'
   | 'usage-limit'
   | 'usage-limit-warning'
   | 'usage-limit-reset'

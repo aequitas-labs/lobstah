@@ -372,6 +372,7 @@ export interface ChoreWorktreeHooks {
 }
 
 export interface DaemonHooks {
+  automaticUpgrade?: (now: number, log: (message: string) => void) => Promise<void>;
   prQuestions?: (now: number, log: (message: string) => void) => void;
   usageLimits?: (now: number, log: (message: string) => void) => void;
   culler?: DaemonCuller;
@@ -726,6 +727,7 @@ export async function daemon(intervalMs = 5000, log: (m: string) => void = conso
   watchQueues(() => wake?.());
   while (true) {
     try {
+      await hooks.automaticUpgrade?.(Date.now(), log);
       tick(log, hooks);
     } catch (err) {
       log(`tick error: ${err instanceof Error ? err.message : String(err)}`);

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_HEAVY, dropHeavyTickets, formatHeavyView, HEAVY_WAITER_GRACE_MS, heavyDaemonPass, heavyDir, heavyGlassView, heavyView, heavyWorkerEnv,
   heavyWorkers, joinHeavyLine, listNotices, loadConfig, ordinal, releaseHeavyTicket, setHeavyGroup, tickHeavyTicket,
+  automaticUpgradeRunning, reserveAutomaticUpgrade,
 } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -57,6 +58,36 @@ describe('heavy limits', () => {
 });
 
 describe('the line', () => {
+  it('defers automatic upgrades while heavy work is running, including over-limit work', () => {
+    const ticket = join();
+    expect(checkHeavyLine(ticket.seq).kind).toBe('run');
+    expect(reserveAutomaticUpgrade()).toBeUndefined();
+    editTicket(ticket.seq, { state: 'over' });
+    expect(reserveAutomaticUpgrade()).toBeUndefined();
+    releaseHeavyTicket(ticket.seq);
+    const release = reserveAutomaticUpgrade();
+    expect(release).toBeTypeOf('function');
+    release!();
+  });
+
+  it('holds new heavy work until an automatic upgrade releases its reservation', () => {
+    const ticket = join();
+    const release = reserveAutomaticUpgrade();
+    expect(automaticUpgradeRunning()).toBe(true);
+    expect(checkHeavyLine(ticket.seq).kind).toBe('wait');
+    expect(reserveAutomaticUpgrade()).toBeUndefined();
+    release!();
+    expect(automaticUpgradeRunning()).toBe(false);
+    expect(checkHeavyLine(ticket.seq).kind).toBe('run');
+  });
+
+  it('ignores an upgrade reservation left by another process with a reused pid', () => {
+    const ticket = join();
+    fs.writeFileSync(path.join(heavyDir(), 'upgrade.json'), JSON.stringify({ pid: process.pid, startedAt: 'old process' }));
+    expect(automaticUpgradeRunning()).toBe(false);
+    expect(checkHeavyLine(ticket.seq).kind).toBe('run');
+  });
+
   it('starts first in, first out, up to the limit', () => {
     setConfig('[heavy]\nmaxRunning = 1\n');
     const a = join();

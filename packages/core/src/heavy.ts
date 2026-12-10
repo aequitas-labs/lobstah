@@ -107,6 +107,28 @@ function withLine<T>(action: () => T): T {
   });
 }
 
+const upgradeReservation = (): string => path.join(heavyDir(), 'upgrade.json');
+
+export function automaticUpgradeRunning(): boolean {
+  try {
+    const owner = JSON.parse(fs.readFileSync(upgradeReservation(), 'utf8')) as { pid: number; startedAt?: string };
+    return processStartedAt(owner.pid) === owner.startedAt && owner.startedAt !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+export function reserveAutomaticUpgrade(now = Date.now()): (() => void) | undefined {
+  return withLine(() => {
+    const line = settle(settings().holdLimitMins * 60_000, now);
+    if (automaticUpgradeRunning() || line.some((ticket) => ticket.state === 'running' || ticket.state === 'over')) return undefined;
+    const startedAt = processStartedAt(process.pid);
+    if (!startedAt) return undefined;
+    fs.writeFileSync(upgradeReservation(), JSON.stringify({ pid: process.pid, startedAt }));
+    return () => fs.rmSync(upgradeReservation(), { force: true });
+  });
+}
+
 function writeTicket(ticket: HeavyTicket): void {
   const file = ticketFile(ticket.seq);
   const tmp = uniqueTempPath(file);
@@ -339,7 +361,7 @@ function stepInLine(seq: number, now: number): HeavyStep {
     const host = sampleHeavyHost(now);
     const slots = cfg.maxRunning;
     const ahead = line.filter((t) => t.state === 'waiting' && t.deadAt === undefined && t.seq < seq);
-    if (ahead.length === 0 && heavyAdmissionAllowed(host, now, running.length, cfg)) {
+    if (!automaticUpgradeRunning() && ahead.length === 0 && heavyAdmissionAllowed(host, now, running.length, cfg)) {
       me.state = 'running';
       me.runningAt = new Date(now).toISOString();
       me.seenAt = now;

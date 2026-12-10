@@ -255,6 +255,7 @@ import { swapTrapCatch } from './trap-swap.js';
 import { dispatchUsageLimit, queuedDescriptor } from '@lobstah/core';
 import { createTurnWaits } from './turn-waits.js';
 import { createCodexHookWatch } from './codex-hook-watch.js';
+import { createAutomaticUpgradeWatch } from './automatic-upgrade.js';
 import { createPrQuestionWatch, publishDispatchQuestions } from './pr-questions.js';
 import { questionPark } from '@lobstah/core';
 import { deliverHelmPass, helmPassNotice } from './helm-pass.js';
@@ -3928,6 +3929,7 @@ async function mainCli(): Promise<void> {
           console.log(`pet refresh failed: ${err instanceof Error ? err.message : String(err)}`);
         }
         await daemon(Number(opt('--interval') ?? '5000'), console.log, {
+          automaticUpgrade: createAutomaticUpgradeWatch(),
           hostedStart: async () => {
             if (!loadConfig().wharves || !Object.keys(loadConfig().wharves!).length) return;
             try {
@@ -4361,6 +4363,10 @@ wallClockSecs      = 3600
       if (pos[0] !== 'reviews') throw new UsageError(usageFor('setup')!);
       const { setupReviews } = await import('./reviews-setup.js');
       await setupReviews(opt('--identity'));
+      break;
+    }
+    case '__upgrade-restart': {
+      await (await import('./automatic-upgrade.js')).restartAutomaticUpgradeDaemon();
       break;
     }
     case '__heavy-push': {
