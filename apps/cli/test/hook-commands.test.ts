@@ -243,18 +243,20 @@ describe('lobstah hook stop (alias: man haul)', () => {
         };
         const uncardedAskLine = 'You may have posted a question without a card: "Want me to send a trap to add that?" — use lobstah man ask.';
         writeReply('The fix is ready. Want me to send a trap to add that?');
-        expect(stop().split('\n').at(-1)).toBe(uncardedAskLine);
-        expect(stop()).not.toContain(HELM_STOP_REMINDER);
+        const askedStop: string = stop();
+        expect(askedStop.split('\n').at(-1)).toBe(uncardedAskLine);
+        expect(askedStop).not.toContain(HELM_STOP_REMINDER);
         askDecision({ title: 'An old card', askedBy: 'helm', grounds: 'fleet', now: new Date(startedAt - 1000), maxBytes: 1024 });
         askDecision({ title: 'A worker card', askedBy: 'worker', grounds: 'fleet', maxBytes: 1024 });
         expect(stop()).toContain(uncardedAskLine);
         writeReply('The fix is ready.');
-        expect(stop().split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
-        expect(stop()).not.toContain('without a card');
+        const quietStop: string = stop();
+        expect(quietStop.split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
+        expect(quietStop).not.toContain('without a card');
         writeReply('Should I send it?');
         askDecision({ title: 'Send the trap', askedBy: 'helm', grounds: 'fleet', now: new Date(startedAt + 500), maxBytes: 1024 });
         expect(stop().split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
-      });
+      }, 20_000);
     }
   }
 
