@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { enqueue, ensureLayout, postNotice, readBeat, readTrap, readHelm, sendTrapMessage, signOnTrap, takeHelm,
-  noticeDispatchProgress, recordCodexIdleWake, unseenNotices, expectReply, claimNext, appendStatus, laneDirs, statusPath, trapWorkingStop, baitBrief } from '@lobstah/core';
+  noticeDispatchProgress, recordCodexIdleWake, unseenNotices, expectReply, claimNext, appendStatus, laneDirs, statusPath, trapWorkingStop, baitBrief, askDecision } from '@lobstah/core';
 import { DEFAULT_HELM, recordHelmPass } from '@lobstah/core';
 import { buildTendReport, renderTend } from '../src/tend.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -219,6 +219,47 @@ describe('lobstah hook user-prompt-submit', () => {
 });
 
 describe('lobstah hook stop (alias: man haul)', () => {
+  for (const harness of ['claude', 'codex'] as const) {
+    for (const blocking of [false, true]) {
+      it(`${harness}: swaps the card reminder for an uncarded chat question on a ${blocking ? 'blocking' : 'quiet'} Stop`, () => {
+        takeHelm({ sessionId: HELM, grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000, identity: { harness } });
+        if (blocking) {
+          enqueue({ id: 'question-work', repo: 'web', brief: 'b' });
+          claimNext('work');
+          appendStatus('question-work', 'work', 'needs-decision', 'Choose a release');
+        }
+        const startedAt = Date.now() - 2000;
+        const transcript = path.join(home, 'transcript.jsonl');
+        const assistant = (text: string, timestamp: number) => harness === 'claude'
+          ? { type: 'assistant', sessionId: HELM, timestamp: new Date(timestamp).toISOString(), message: { content: [{ type: 'text', text }] } }
+          : { type: 'response_item', timestamp: new Date(timestamp).toISOString(), payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } };
+        const writeReply = (text: string) => fs.writeFileSync(transcript, [assistant('I will inspect this.', startedAt), assistant(text, startedAt + 1000)].map((record) => JSON.stringify(record)).join('\n'));
+        const stop = (): string => {
+          const result = hook(['hook', 'stop', '--timeout', '0'], { session_id: HELM, transcript_path: transcript });
+          expect(result.status, result.stderr).toBe(0);
+          const output = JSON.parse(result.stdout);
+          if (harness === 'claude') expect(output.decision).toBe(blocking ? 'block' : undefined);
+          return output.reason ?? output.systemMessage;
+        };
+        const uncardedAskLine = 'You may have posted a question without a card: "Want me to send a trap to add that?" — use lobstah man ask.';
+        writeReply('The fix is ready. Want me to send a trap to add that?');
+        const askedStop: string = stop();
+        expect(askedStop.split('\n').at(-1)).toBe(uncardedAskLine);
+        expect(askedStop).not.toContain(HELM_STOP_REMINDER);
+        askDecision({ title: 'An old card', askedBy: 'helm', grounds: 'fleet', now: new Date(startedAt - 1000), maxBytes: 1024 });
+        askDecision({ title: 'A worker card', askedBy: 'worker', grounds: 'fleet', maxBytes: 1024 });
+        expect(stop()).toContain(uncardedAskLine);
+        writeReply('The fix is ready.');
+        const quietStop: string = stop();
+        expect(quietStop.split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
+        expect(quietStop).not.toContain('without a card');
+        writeReply('Should I send it?');
+        askDecision({ title: 'Send the trap', askedBy: 'helm', grounds: 'fleet', now: new Date(startedAt + 500), maxBytes: 1024 });
+        expect(stop().split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
+      }, 20_000);
+    }
+  }
+
   it('lists a pause once, scopes it to the helm, and leaves the full roster in tend', () => {
     takeHelm({ sessionId: HELM, grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000, identity: { harness: 'claude' } });
     for (const [id, repo] of [['pause', 'web'], ['foreign', 'other']]) {

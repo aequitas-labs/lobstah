@@ -273,6 +273,7 @@ import { ackHelmCard, decisionEvent, decisionLine, decisionThreadNext, reusedTit
 import { staleThreadNoticeFields, threadReplyNext } from './thread-notices.js';
 import { readHelmPassRequest, requestHelmPass } from '@lobstah/core';
 import { answeredCardsDueAtStop, openItemsAtStop } from './open-cards.js';
+import { helmStopLine } from './chat-asks-at-stop.js';
 import { answerKey } from './decision-answer.js';
 import { runDoctor } from './doctor.js';
 import { serveGlass } from './glass.js';
@@ -3166,10 +3167,12 @@ async function mainCli(): Promise<void> {
     case 'man:haul': {
       let stopHelm: ReturnType<typeof helmOf>;
       let stopBlocked = false;
+      let stopLine: string = HELM_STOP_REMINDER;
       try {
         const hook = readHookStdin();
         const trapReg = hook?.session_id ? trapBySession(hook.session_id) : undefined;
         stopHelm = !trapReg && hook?.session_id ? helmOf(hook.session_id) : undefined;
+        if (stopHelm) stopLine = helmStopLine(stopHelm, hook?.transcript_path);
         if (trapReg) {
           if (hasOpenCatch(trapReg)) {
             const last = readStatusLog(trapReg.claimed!, findLane(trapReg.claimed!)).at(-1);
@@ -3207,7 +3210,7 @@ async function mainCli(): Promise<void> {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
           const rule = helmChatRule(helmNow?.grounds);
           stopBlocked = true;
-          console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), rule, helmNow ? HELM_STOP_REMINDER : ''].filter(Boolean).join('\n') }));
+          console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), rule, helmNow ? stopLine : ''].filter(Boolean).join('\n') }));
         };
         const relievedNotice = hook?.session_id ? consumeRelievedNotice(hook.session_id) : undefined;
         if (relievedNotice) {
@@ -3399,7 +3402,7 @@ async function mainCli(): Promise<void> {
         );
       } catch {
       } finally {
-        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [openItemsAtStop(stopHelm, loadConfig()), HELM_STOP_REMINDER].filter(Boolean).join('\n') }));
+        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [openItemsAtStop(stopHelm, loadConfig()), stopLine].filter(Boolean).join('\n') }));
       }
       break;
     }
