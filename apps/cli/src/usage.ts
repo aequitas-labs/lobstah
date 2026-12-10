@@ -497,7 +497,7 @@ threads, thread new, triage, discuss: conversations with the person.
 say: message the person. note: notes and links on the thread for tracking.
 resolve: close a conversation with its outcome.`,
   'man:tend': `The whole-fleet pass: verdict, unanswered questions, each work item's chain,
-PR, and merge gate. Pure disk read.`,
+PR, and merge gate, then the open cards and open threads. Pure disk read.`,
   'man:throw': `Bring roster traps back, or start fresh, and wait until they listen; live/starting traps refuse.
 <trap>: one; --all: grounds; --repo: one repo; --new [--count N] [--request <id>]: fresh traps.
 --new shows reusable traps; --reason is required when any exist and never overrides the repo's traps cap.
@@ -533,7 +533,8 @@ blocks: it shows standing events unconsumed, else \`standing: none\`, exit 0
 .lobstah-man to arm this directory.`,
   'man:haul': `Stop-hook entry: standing attention blocks immediately. In arm mode,
 work in flight requires a live watcher or the hook blocks with the arm command.
---park or [helm].park = "block" waits in the hook instead.`,
+--park or [helm].park = "block" waits in the hook instead. Every helm turn end counts the open cards
+and threads on the grounds in one line; open cards never block it alone.`,
   'man:file': `File a markdown page as the helm's own report, under its grounds (reports/<grounds>/<rid>/).
 --attach copies an image the page links by bare filename or by a path under the page's directory
 (shots/01.png); --attach-dir <dir> copies every image in a folder under it. The filed copy links each
