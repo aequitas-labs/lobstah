@@ -139,3 +139,6 @@ export * from './worktree-archive.js';
 export * from './repo-cache-config.js';
 
 export * from './review-fleet.js';
+
+export * from './system-tools.js';
+export * from './system-probes.js';

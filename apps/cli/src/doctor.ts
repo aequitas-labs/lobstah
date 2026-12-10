@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { parse } from 'smol-toml';
 import {
   classifyGhError,
+  memoryPressure,
+  systemProbeFailures,
   reviewFleetServiceCauses,
   reviewFleetCauses,
   reviewFleetCauseText,
@@ -54,6 +56,14 @@ export interface DoctorRow {
   check: string;
   status: 'ok' | 'warn' | 'fail' | 'skip';
   detail: string;
+}
+
+export function systemProbeRows(): DoctorRow[] {
+  return systemProbeFailures().map(failure => ({
+    check: failure.probe === 'heavy-memory' ? 'memory probe' : failure.probe === 'worktree-processes' ? 'worktree cleanup probe' : 'cache cleanup probe',
+    status: 'warn',
+    detail: `Probe failed: ${failure.reason}`,
+  }));
 }
 
 export function removedHeavySlotsRow(config: Record<string, unknown>, file: string): DoctorRow | undefined {
@@ -425,6 +435,8 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
       push('cache', 'warn', `${cache.repo} ${path.join(cache.worktree, cache.limit.path)}: ${formatGB(cache.bytes)} / ${cache.limit.maxGB} GB, ${cache.expiredFiles} file(s) older than ${cache.limit.maxDays}d${cache.skipped ? '; cleanup skipped while processes are running or cannot be inspected' : ''}`);
     }
   }
+  memoryPressure();
+  rows.push(...systemProbeRows());
   const disk = diskRow(cfg);
   push(disk.check, disk.status, disk.detail);
 
