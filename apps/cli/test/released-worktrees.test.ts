@@ -64,7 +64,7 @@ function stowedTrapWorktree(id: string, branch: string): string {
   return head;
 }
 
-function finishedDispatch(id: string, lane: Lane, fields: { pushed?: boolean; prUrl?: string } = {}): string {
+function finishedDispatch(id: string, lane: Lane, fields: { pushed?: boolean; prUrl?: string; verb?: 'done' | 'failed' } = {}): string {
   const wt = wtOf(id);
   git(repo, 'worktree', 'add', '-q', '-b', `lobstah/${id}`, wt, 'origin/main');
   enqueue({ id, repo: 'r', brief: 'b' }, lane);
@@ -76,7 +76,7 @@ function finishedDispatch(id: string, lane: Lane, fields: { pushed?: boolean; pr
     ...(fields.pushed ? { pushes: [{ branch: `lobstah/${id}`, at: new Date().toISOString() }] } : {}),
     ...(fields.prUrl ? { prUrl: fields.prUrl } : {}),
   });
-  appendStatus(id, lane, 'done', 'finished');
+  appendStatus(id, lane, fields.verb ?? 'done', 'finished');
   fs.renameSync(path.join(laneDirs(lane).active, id), path.join(laneDirs(lane).done, id));
   return wt;
 }
@@ -174,6 +174,18 @@ describe('worktrees of finished chores', () => {
     applyCull(items);
     expect(fs.existsSync(wt)).toBe(false);
     expect(git(repo, 'rev-parse', 'refs/lobstah/released/chore-merged')).toBe(localMerge);
+  });
+
+  it('keeps a failed chore whose PR merged when it left a local merge commit past the PR head', () => {
+    const wt = finishedDispatch('chore-failed', 'chore', { pushed: true, prUrl: 'https://github.com/o/r/pull/4', verb: 'failed' });
+    const pushed = commit(wt, 'repair attempt');
+    git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/lobstah/chore-failed');
+    prRecord(4, 'MERGED', pushed, 'lobstah/chore-failed', ['chore-failed']);
+    commit(wt, 'merge origin/main locally');
+
+    const { items, verdicts } = plan();
+    expect(verdictOf(verdicts, 'chore-failed')).toEqual({ id: 'chore-failed', outcome: 'kept', reason: 'unpushed-work' });
+    expect(items.some((i) => i.id === 'chore-failed')).toBe(false);
   });
 
   it('keeps a work dispatch whose PR merged when it has a local commit past the PR head', () => {
