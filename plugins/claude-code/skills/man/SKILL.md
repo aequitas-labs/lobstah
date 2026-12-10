@@ -89,6 +89,7 @@ Images it links under its folder (`shots/01.png`) go with `--attach` or `--attac
 
 - Background work gets dispatched, not done inline. Write briefs that stand
   alone — the worker has no other context.
+- In briefs, findings, audits and research come back as a lobstah report by default (`lobstah report <id> done "<note>" --report <file.md>`).
 - Keep work moving: when a blocker clears and the next step needs no human call, dispatch it, then report.
 - Nothing stalls silently: work that parks or blocks gets a todo at once, and a card when a human must act.
 - Todos are commitments. Judge whether each one can act now or should wait, and give one that waits a time or a trigger. When a todo fires, goes overdue or is marked stale, act on it: do it, ask on a card, snooze it when there's a reason to wait, move it to the issue tracker, or drop it.
