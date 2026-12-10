@@ -541,8 +541,7 @@ and threads on the grounds in one line; open cards never block it alone.`,
 (shots/01.png); --attach-dir <dir> copies every image in a folder under it. The filed copy links each
 by its stored name. A path out of the page's directory is refused. --title overrides its first # heading.
 The glass shows it on the deck; \`lobstah attention ack <key>\` acks it.`,
-  'man:ask': `A card for the human in the glass, until answered or withdrawn (--replace <key> swaps one); the answer wakes man wait. --detail images show inline (https, or --attach paths).
-PR links in the title or detail attach up to five PRs as context. --pr adds explicit PR context; --report adds a report. Cards hold up to 16 references, with explicit references kept first.
+  'man:ask': `A card in the glass until answered or withdrawn (--replace swaps one); the answer wakes man wait. PR links in the title or detail attach up to five PRs. Explicit --pr context comes first (16 references total). --detail images show inline (https or --attach paths).
 --run <script>: a run card, which the glass runs once confirmed, --input values on stdin. Helm only.`,
   'man:ack': `Ack a card's answer: you took it up, and the note says what you did. Until then the answered
 card spins in the glass and blocks your turn end. The glass shows the ack, then clears the card. Helm only.
