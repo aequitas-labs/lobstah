@@ -37,6 +37,7 @@ import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
 import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, versionGap } from './plugin-version.js';
 import { glassPort, glassUrl, probeGlass } from './glass-lifecycle.js';
+import type { GlassInfo } from './glass-lifecycle.js';
 import { serviceFile } from './service.js';
 import { liveRepairer, repairChores, waitingRepairs } from './pr-repair.js';
 import { petRow } from './pet.js';
@@ -268,6 +269,16 @@ export function mirrorRow(cfg: Config, now = Date.now()): DoctorRow | undefined 
     : `${wharf}: not connected to the wharf (as of ${mine!.at})${why}` };
 }
 
+export function glassRow(port: number, info: GlassInfo | undefined, installed: boolean): DoctorRow {
+  const stale = info && info.version !== lobstahVersion() ? `; CLI is v${lobstahVersion()}: run lobstah glass restart` : '';
+  const headlessReviewDecisions = info ? '' : '; answer held review decisions with lobstah reviews decisions, then lobstah reviews answer';
+  return {
+    check: 'glass',
+    status: info && !stale ? 'ok' : 'warn',
+    detail: `${installed ? 'service installed' : 'service not installed'}; ${info ? `${glassUrl(port)} answering (v${info.version})${stale}` : `${glassUrl(port)} not answering (CLI v${lobstahVersion()})`}${headlessReviewDecisions}`,
+  };
+}
+
 export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
   const rows: DoctorRow[] = [];
   const push = (check: string, status: DoctorRow['status'], detail: string) => rows.push({ check, status, detail });
@@ -290,12 +301,7 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     const port = glassPort();
     const info = await probeGlass(port);
     const installed = process.platform === 'win32' ? false : fs.existsSync(serviceFile('glass'));
-    const stale = info && info.version !== lobstahVersion() ? `; CLI is v${lobstahVersion()}: run lobstah glass restart` : '';
-    push(
-      'glass',
-      info && !stale ? 'ok' : 'warn',
-      `${installed ? 'service installed' : 'service not installed'}; ${info ? `${glassUrl(port)} answering (v${info.version})${stale}` : `${glassUrl(port)} not answering (CLI v${lobstahVersion()})`}`,
-    );
+    rows.push(glassRow(port, info, installed));
   } catch (err) {
     push('glass', 'warn', err instanceof Error ? err.message : String(err));
   }

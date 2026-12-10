@@ -25,7 +25,7 @@ function DecisionAnswer({
   const pendingWrite = useRef<() => void>();
   const mounted = useRef(true);
   const writes = useRef(Promise.resolve());
-  const editable = can('review-request') && review.state === 'drafted' && review.headSha === review.prHeadSha;
+  const editable = !saved && can('review-request') && review.state === 'drafted' && review.headSha === review.prHeadSha;
   useEffect(() => {
     if (!pending.current) setAnswer(saved ?? null);
   }, [JSON.stringify(saved)]);

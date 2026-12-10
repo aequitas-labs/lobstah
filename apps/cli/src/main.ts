@@ -321,7 +321,7 @@ import { ForgetRefusedError, forgetTrap } from './forget.js';
 import { setTerminalTitle, trapTabTitle } from './terminal-title.js';
 import { runBeat } from './beat.js';
 import { fileDispatchReport, fileHelmReport, reportRows, unattachedDecisionWarning, unattachedWarning } from './report-file.js';
-import { reviewRows } from './reviews.js';
+import { answerHeldReviewDecision, heldDecisionOptionsText, heldDecisionRows, reviewRows } from './reviews.js';
 import { briefPrMentions, resolvePrTarget } from './pr-target.js';
 import { createTodoFiring, emitTodoDue, helmTimezone, prepareTodoTriggers, quietGoalsNudge, renderTodoList, takeTodoDue, todoDueLine, todoTable, todoViews, watchTriggerPr } from './todo.js';
 import { explainRefusal, resolveSessionId, type ResolvedSession } from './session-id.js';
@@ -405,6 +405,11 @@ work (humans and agents):
   reviews redraft <key>           draft a stale or failed review again
   reviews post <key>              send a fresh draft as a comment-only review
   reviews dismiss <key>           drop the review and its pending draft
+  reviews decisions [--json]      reviews held on a decision: each question,
+                                  its options, and the command that answers it
+  reviews answer <key> <decision> --option <id> | --text <answer>
+                                  answer a held review's decision; the review
+                                  posts once every decision is answered
   prs [sync]                      list known PRs, or refresh due PR watches
   cull [--older-than <days>] [--idle-hours <hours>] [--apply]
                                   stop idle worktree servers and containers;
@@ -2082,6 +2087,23 @@ async function mainCli(): Promise<void> {
       if (pos[0] === 'seen') {
         if (!pos[1] || !markReviewSeen(pos[1])) throw new UsageError('no such review');
         console.log(toonKV({ key: pos[1], seen: true })); break;
+      }
+      if (pos[0] === 'decisions') {
+        const held = heldDecisionRows();
+        if (has('--json')) { console.log(JSON.stringify({ decisions: held })); break; }
+        console.log(toonTable('decisions', held.map(row => ({ ...row, options: heldDecisionOptionsText(row) })), ['key', 'decision', 'question', 'options', 'answer']));
+        if (held.length) console.log(toonHelp(['answer with --option <option-id>, or --text "<your answer>" in its place']));
+        break;
+      }
+      if (pos[0] === 'answer') {
+        const [, key, decisionId] = pos;
+        const option = opt('--option');
+        const text = opt('--text');
+        if (!key || !decisionId || pos.length > 3 || (option === undefined) === (text === undefined))
+          throw new UsageError(`reviews answer needs a review key, a decision id, and one of --option or --text\n\n${usageFor('reviews')!}`);
+        const answered = answerHeldReviewDecision(key, decisionId, option !== undefined ? { optionId: option } : { text: text! });
+        console.log(toonKV({ ...answered }));
+        break;
       }
       if (pos[0] === 'redraft' || pos[0] === 'post' || pos[0] === 'dismiss') {
         const key = pos[1];
@@ -3953,7 +3975,7 @@ async function mainCli(): Promise<void> {
           turnWaits: createTurnWaits().pass,
           codexHookWatch: createCodexHookWatch(),
         });
-      } else await runPickup(pos[0] === 'once' ? 'once' : 'daemon');
+      } else await runPickup(pos[0] === 'once' ? 'once' : 'daemon', { glassRunning: async () => !!(await probeGlass(glassPort())) });
       break;
     }
     case 'pet': {

@@ -23,9 +23,17 @@ import {
   reviewThreadReplies,
   sameGithubLogin,
   unansweredReviewDecisions,
+  heldDecisionNoticeBody,
+  answerReviewDecision,
+  reviewDecisionGeneration,
+  heldDecisionNoticeMarker,
+  reviewHeldOnDecisions,
 } from '@lobstah/core';
-import type { ReviewCallFailure, ReviewComment, ReviewDecision, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
-import { loadPickupConfig } from './config.js';
+import type { HeldDecisionNotice, ReviewCallFailure, ReviewComment, ReviewDecision, ReviewDecisionAnswer, ReviewItem, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
+import { configuredReviewApprovers, loadPickupConfig } from './config.js';
+import { reviewReplyAnswers } from './review-reply.js';
+import { notifyReview } from './review-notify.js';
+import type { ReviewNotifyOptions } from './review-notify.js';
 import { resolveViewerLogin } from './viewer-login.js';
 
 const API = 'https://api.github.com';
@@ -40,7 +48,7 @@ export type StageResult = { staged: true; reviewId: string } | { staged: false; 
 
 export type PostBy = 'cli' | 'auto' | 'glass' | 'slack';
 
-type Opts = { token?: () => string; fetch?: FetchLike; now?: number };
+type Opts = ReviewNotifyOptions & { token?: () => string; fetch?: FetchLike; now?: number };
 
 class GitHubError extends Error {
   constructor(
@@ -125,7 +133,7 @@ async function github<T>(f: FetchLike, token: string, method: string, url: strin
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-interface GitHubReview { id: number; state: string; body?: string | null; user?: { login: string } }
+interface GitHubReview { id: number; html_url?: string; state: string; body?: string | null; user?: { login: string } }
 
 function isLobstahReview(review: GitHubReview): boolean {
   return /<!-- lobstah:review [^\r\n]+? -->/.test(review.body ?? '');
@@ -457,7 +465,7 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
   const lock = claimOnceOnlyReceipt(key, r.id, 'approved.json', 'glass', at);
   if (!lock) return { posted: false, why: 'An approval of this round is already in flight or done.' };
   const marker = reviewMarker(`${r.id}-approve`);
-  const finish = (reviewId: string, head: string): PostResult => {
+  const finish = (reviewId: string, head: string, htmlUrl?: string): PostResult => {
     const fresh = readReview(key)!;
     const round = fresh.rounds.find(round => round.id === r.id)!;
     if (fresh.pr.headSha !== head) { delete fresh.pr.diffId; delete fresh.pr.baseSha; }
@@ -468,12 +476,13 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
     writeReview(fresh);
     fs.writeFileSync(lock, JSON.stringify({ reviewId, by: 'glass', at }));
     markReviewPosted(key, r.id, { reviewId, by: 'glass', at, verdict: 'approve', event: 'APPROVE' });
+    notifyPublishedReview(key, r.id, reviewId, 'APPROVE', at, opts, htmlUrl);
     return { posted: true, reviewId, by: 'glass' };
   };
   try {
-    const existing = await github<Array<{ id: number; state: string; body?: string; commit_id?: string }>>(f, token(), 'GET', `${base}?per_page=100`);
+    const existing = await github<Array<{ id: number; html_url?: string; state: string; body?: string; commit_id?: string }>>(f, token(), 'GET', `${base}?per_page=100`);
     const approved = existing.find(review => review.state === 'APPROVED' && review.body?.includes(marker));
-    if (approved) return finish(String(approved.id), approved.commit_id ?? r.headSha);
+    if (approved) return finish(String(approved.id), approved.commit_id ?? r.headSha, approved.html_url);
     let current = await github<{ state: string; head: { sha: string } }>(f, token(), 'GET', base.replace(/\/reviews$/, ''));
     if (current.state !== 'open' || !current.head?.sha) throw new Error('This PR is closed or merged.');
     const pendingIds = new Set([
@@ -494,8 +503,8 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
       if (current.state !== 'open' || !current.head?.sha) throw new Error('This PR is closed or merged.');
     }
     if (latestRound(readReview(key)!)?.id !== r.id) throw new Error('A new review round opened. Approve it from the updated row.');
-    const posted = await github<{ id: number }>(f, token(), 'POST', base, { commit_id: current.head.sha, event: 'APPROVE', body: marker });
-    return finish(String(posted.id), current.head.sha);
+    const posted = await github<{ id: number; html_url?: string }>(f, token(), 'POST', base, { commit_id: current.head.sha, event: 'APPROVE', body: marker });
+    return finish(String(posted.id), current.head.sha, posted.html_url);
   } catch (error) {
     fs.rmSync(lock, { force: true });
     const failure = callFailure(error, 'post', at);
@@ -539,6 +548,16 @@ export async function postUnchangedNotice(key: string, opts: Opts = {}): Promise
   }
 }
 
+function notifyPublishedReview(key: string, roundId: string, reviewId: string, event: ReviewEvent, at: string, opts: Opts, htmlUrl?: string): void {
+  const item = readReview(key);
+  const round = item?.rounds.find(round => round.id === roundId);
+  if (!item || !round || !claimOnceOnlyReceipt(key, roundId, 'published-notified.json', round.by ?? '', at)) return;
+  const draft = readRoundDraft(key, roundId);
+  const blockingCount = event === 'APPROVE' ? 0 : 'error' in draft ? round.blocking?.length ?? 0 : draft.blocking.length;
+  const verdict = event === 'APPROVE' ? 'approve' : event === 'REQUEST_CHANGES' ? 'request changes' : 'comment';
+  notifyReview(key, { kind: 'published', at, text: `Reviewed ${item.pr.owner}/${item.pr.repo}#${item.pr.number}: ${verdict} · ${blockingCount} blocking` }, 'published', opts, htmlUrl ?? `${item.pr.url}#pullrequestreview-${reviewId}`);
+}
+
 export async function postReview(key: string, opts: Opts & { by: PostBy; stale?: boolean; event?: ReviewEvent; approveAnyway?: boolean }): Promise<PostResult> {
   if (opts.approveAnyway) return approveWithoutDraft(key, opts);
   const c = context(key, opts);
@@ -574,11 +593,12 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   const lock = claimOnceOnlyReceipt(key, r.id, 'posted.json', opts.by, at);
   if (!lock) return { posted: false, why: `${key}: a post of this round is already in flight or done` };
   try {
-    const existing = await github<Array<{ id: number; state?: string; body?: string | null }>>(f, token(), 'GET', `${base}?per_page=100`);
+    const existing = await github<Array<{ id: number; html_url?: string; state?: string; body?: string | null }>>(f, token(), 'GET', `${base}?per_page=100`);
     const prior = existing.find((x) => hasReviewMarker(x.body, r.id) && x.state !== 'PENDING');
     if (prior) {
       fs.writeFileSync(lock, JSON.stringify({ reviewId: String(prior.id), by: 'another boat', at }));
       markReviewPosted(key, r.id, { reviewId: String(prior.id), by: 'another boat', at });
+      notifyPublishedReview(key, r.id, String(prior.id), event, at, opts, prior.html_url);
       return { posted: true, reviewId: String(prior.id), by: 'another boat' };
     }
     const current = await github<{ head?: { sha?: string }; state?: string }>(f, token(), 'GET', base.replace(/\/reviews$/, ''));
@@ -598,9 +618,9 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
       ? [pendingBody, ...(decisions && !pendingBody.includes(decisions) ? [decisions] : [])].join('\n\n')
       : reviewBody(draft.body, latestRound(readReview(key)!)!, draft.decisions, draft.threads);
     const posted = r.staged
-      ? await github<{ id: number }>(f, token(), 'POST', `${base}/${r.staged.reviewId}/events`, { event, body })
+      ? await github<{ id: number; html_url?: string }>(f, token(), 'POST', `${base}/${r.staged.reviewId}/events`, { event, body })
       : await sendPlacingComments(draftComments(draft), { f, token, base }, (placed, unplaced) =>
-          github<{ id: number }>(f, token(), 'POST', base, {
+          github<{ id: number; html_url?: string }>(f, token(), 'POST', base, {
             commit_id: targetHead,
             event,
             body: reviewBody(draft.body, latestRound(readReview(key)!)!, draft.decisions, draft.threads, unplaced),
@@ -609,6 +629,7 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
     fs.writeFileSync(lock, JSON.stringify({ reviewId: String(posted.id), by: opts.by, at }));
     markReviewPosted(key, r.id, { reviewId: String(posted.id), by: opts.by, at, event });
     if (opts.by !== 'auto') acknowledgeReview(key, opts.now);
+    notifyPublishedReview(key, r.id, String(posted.id), event, at, opts, posted.html_url);
     return { posted: true, reviewId: String(posted.id), by: opts.by };
   } catch (err) {
     fs.rmSync(lock, { force: true });
@@ -689,4 +710,135 @@ export async function redraftReviewRound(key: string, opts: Opts & { newRound?: 
   if (r?.staged) fs.rmSync(path.join(reviewRoundDir(key, r.id)!, 'staged.json'), { force: true });
   const out = redraftReview(key, opts.now, opts.reviewerNotes);
   return typeof out === 'string' ? out : undefined;
+}
+
+export type HeldDecisionNoticeResult = 'posted' | 'updated' | 'removed' | 'unchanged' | { why: string };
+
+const ROUNDS_STILL_DRAFTING: readonly ReviewRound['state'][] = ['requested', 'drafting', 'stale', 'failed'];
+
+interface GitHubIssueComment { id: number; body?: string | null; user?: { login: string; type?: string } }
+
+function saveHeldDecisionNotice(key: string, notice: HeldDecisionNotice | undefined, at: string): void {
+  const fresh = readReview(key);
+  if (!fresh) return;
+  if (notice) fresh.heldDecisionNotice = notice;
+  else delete fresh.heldDecisionNotice;
+  writeReview({ ...fresh, updatedAt: at });
+}
+
+async function listDecisionComments(f: FetchLike, token: () => string, issue: string): Promise<GitHubIssueComment[]> {
+  const comments: GitHubIssueComment[] = [];
+  for (let page = 1; ; page++) {
+    const batch = await github<GitHubIssueComment[]>(f, token(), 'GET', `${issue}/comments?per_page=${REVIEWS_PER_PAGE}${page > 1 ? `&page=${page}` : ''}`);
+    comments.push(...batch);
+    if (batch.length < REVIEWS_PER_PAGE) return comments;
+  }
+}
+
+function decisionAnswerText(decision: ReviewDecision, answer: ReviewDecisionAnswer): string {
+  return answer.text ?? decision.options.find(option => option.id === answer.optionId)?.label ?? '';
+}
+
+function recordedDecisionBody(notice: HeldDecisionNotice, decisions: readonly ReviewDecision[], round: ReviewRound): string {
+  const open = unansweredReviewDecisions({ decisions: [...decisions], decisionAnswers: round.decisionAnswers });
+  const recorded = decisions.flatMap(decision => {
+    const answer = round.decisionAnswers?.[decision.id];
+    if (!answer) return [];
+    const login = round.decisionAnsweredBy?.[decision.id];
+    return [`**${decision.question}**\n\nRecorded: ${decisionAnswerText(decision, answer)}${login ? ` from @${login}` : ' (already answered)'}.`];
+  });
+  return [
+    ...recorded,
+    ...(notice.clarification && open.length ? ['Please answer the open question below with your choice or a written answer.'] : []),
+    open.length ? heldDecisionNoticeBody(open).replace(heldDecisionNoticeMarker(), '').trim() : 'Every question is answered.',
+    heldDecisionNoticeMarker(),
+  ].join('\n\n');
+}
+
+async function eligibleDecisionAuthor(item: ReviewItem, comment: GitHubIssueComment, f: FetchLike, token: () => string): Promise<boolean> {
+  const login = comment.user?.login;
+  if (!login || comment.user?.type === 'Bot') return false;
+  if (sameGithubLogin(login, item.pr.author)) return true;
+  const configured = configuredReviewApprovers(`${item.pr.owner}/${item.pr.repo}`, item.pr.repoKey);
+  if (configured.some(approver => sameGithubLogin(approver, login))) return true;
+  try {
+    const permission = await github<{ permission: string }>(f, token(), 'GET', `/repos/${item.pr.owner}/${item.pr.repo}/collaborators/${encodeURIComponent(login)}/permission`);
+    return ['admin', 'maintain', 'write'].includes(permission.permission);
+  } catch (error) {
+    if (error instanceof GitHubError && [403, 404].includes(error.status)) return false;
+    throw error;
+  }
+}
+
+async function recordDecisionReplies(item: ReviewItem, round: ReviewRound, decisions: readonly ReviewDecision[], notice: HeldDecisionNotice, comments: GitHubIssueComment[], f: FetchLike, token: () => string, now: number): Promise<void> {
+  for (const comment of comments.filter(comment => comment.id > (notice.lastCommentId ?? Number(notice.commentId))).sort((a, b) => a.id - b.id)) {
+    if (!comment.body?.includes(heldDecisionNoticeMarker()) && await eligibleDecisionAuthor(item, comment, f, token)) {
+      const open = unansweredReviewDecisions({ decisions: [...decisions], decisionAnswers: latestRound(readReview(item.key)!)?.decisionAnswers });
+      const answers = reviewReplyAnswers(comment.body ?? '', open);
+      notice.clarification = open.length > 0 && answers.length === 0;
+      for (const { decisionId, answer } of answers) {
+        const why = answerReviewDecision(item.key, { roundId: round.id, headSha: round.headSha, draftedAt: round.draftedAt! }, decisionId, answer, now, comment.user!.login);
+        if (why) throw new Error(why);
+      }
+    }
+    notice.lastCommentId = comment.id;
+  }
+}
+
+export async function syncHeldDecisionNotice(key: string, glassRunning: () => Promise<boolean>, opts: Opts = {}): Promise<HeldDecisionNoticeResult> {
+  const item = readReview(key);
+  if (!item) return 'unchanged';
+  let notice = item.heldDecisionNotice;
+  const round = latestRound(item);
+  if (round?.wharf?.mine === false) return 'unchanged';
+  const prOpen = (item.pr.state ?? 'OPEN') === 'OPEN';
+  const held = !item.mutedAt && prOpen ? reviewHeldOnDecisions(item) : undefined;
+  const stillDrafting = !item.mutedAt && prOpen && ROUNDS_STILL_DRAFTING.includes(round?.state ?? 'posted');
+  if (!notice && !held) return 'unchanged';
+  if (notice && !held && stillDrafting) return 'unchanged';
+  if (!notice && await glassRunning()) return 'unchanged';
+  const c = context(key, opts);
+  if (typeof c === 'string') return { why: c };
+  const { token, f, at } = c;
+  const repo = `/repos/${item.pr.owner}/${item.pr.repo}`;
+  const issue = `${repo}/issues/${item.pr.number}`;
+  try {
+    const draft = round && readRoundDraft(key, round.id);
+    const decisions = draft && !('error' in draft) ? draft.decisions : round?.decisions ?? [];
+    const answered = round && decisions.some(decision => round.decisionAnswers?.[decision.id]);
+    if (!held && (!answered || item.mutedAt || !prOpen)) {
+      try { await github(f, token(), 'DELETE', `${repo}/issues/comments/${notice!.commentId}`); }
+      catch (err) { if (!(err instanceof GitHubError && err.status === 404)) throw err; }
+      saveHeldDecisionNotice(key, undefined, at);
+      return 'removed';
+    }
+    const comments = held ? await listDecisionComments(f, token, issue) : [];
+    const existing = comments.find(comment => comment.body?.includes(heldDecisionNoticeMarker()));
+    if (!notice && existing) notice = { commentId: String(existing.id), body: existing.body ?? '' };
+    const generation = reviewDecisionGeneration(round!, decisions);
+    if (notice && notice.generation && notice.generation !== generation) {
+      notice = { commentId: notice.commentId, body: notice.body, lastCommentId: Math.max(Number(notice.commentId), ...comments.map(comment => comment.id)) };
+    }
+    if (notice && held) await recordDecisionReplies(item, round!, decisions, notice, comments, f, token, opts.now ?? Date.now());
+    const current = latestRound(readReview(key)!)!;
+    const body = notice ? recordedDecisionBody(notice, decisions, current) : heldDecisionNoticeBody(held!.unanswered);
+    if (notice?.body === body) {
+      saveHeldDecisionNotice(key, { ...notice, generation }, at);
+      return 'unchanged';
+    }
+    if (notice) {
+      try {
+        await github(f, token(), 'PATCH', `${repo}/issues/comments/${notice.commentId}`, { body });
+        saveHeldDecisionNotice(key, { ...notice, body, generation }, at);
+        return 'updated';
+      } catch (err) {
+        if (!(err instanceof GitHubError && err.status === 404)) throw err;
+      }
+    }
+    const posted = await github<GitHubIssueComment>(f, token(), 'POST', `${issue}/comments`, { body });
+    saveHeldDecisionNotice(key, { commentId: String(posted.id), body, generation, lastCommentId: posted.id }, at);
+    return 'posted';
+  } catch (err) {
+    return { why: err instanceof Error ? err.message : String(err) };
+  }
 }

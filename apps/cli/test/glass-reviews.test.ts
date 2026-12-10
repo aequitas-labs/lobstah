@@ -771,7 +771,8 @@ describe('review requests on /requests', () => {
     expect((await send(base, token, 'review-decision-answer', { ...payload, decisionId: 'existing-users', answer: { text: 'Ask each user.' } })).status).toBe(200);
     expect(glassReviews()[0]).toMatchObject({ roundId: 'round1', decisions: REVIEW_DECISIONS, decisionAnswers: { 'rollout-owner': { optionId: 'product' }, 'existing-users': { text: 'Ask each user.' } } });
     expect((await send(base, token, 'review-decision-answer', { ...payload, headSha: 'old' })).status).toBe(409);
-    expect((await send(base, token, 'review-decision-answer', { ...payload, answer: { optionId: 'bad' } })).status).toBe(409);
+    expect((await send(base, token, 'review-decision-answer', { ...payload, answer: { optionId: 'platform' } })).status).toBe(200);
+    expect(glassReviews()[0]!.decisionAnswers?.['rollout-owner']).toEqual({ optionId: 'product' });
   });
 
   it('New review reports unavailable credentials without changing the skipped history', async () => {

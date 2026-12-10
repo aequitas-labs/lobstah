@@ -118,7 +118,7 @@ describe('[reviews] config', () => {
   it('review is an attention kind, and an opt-in one', () => {
     expect(DEFAULT_ATTENTION_KINDS).not.toContain('review');
     fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\n');
-    expect(loadConfig().attentionKinds).toEqual([...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview']);
+    expect(loadConfig().attentionKinds).toEqual([...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview', 'published']);
     fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["review"]\n');
     expect(loadConfig().attentionKinds).toEqual(['review']);
     fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["unknown"]\n');
