@@ -24,15 +24,16 @@ import {
   sameGithubLogin,
   unansweredReviewDecisions,
 } from '@lobstah/core';
-import type { ReviewCallFailure, ReviewComment, ReviewDecision, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
+import type { PublishRetry, ReviewCallFailure, ReviewComment, ReviewDecision, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
 import { loadPickupConfig } from './config.js';
 import { resolveViewerLogin } from './viewer-login.js';
+import { GITHUB_CALL_DEADLINE_MS, recordRateLimitedResponse, responseHeaders } from './github-rate-limit.js';
 
 const API = 'https://api.github.com';
 
 export type ReviewEvent = 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE';
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<Response>;
 
 export type PostResult = { posted: true; reviewId: string; by: string } | { posted: false; why: string; failure?: ReviewCallFailure };
 
@@ -40,7 +41,7 @@ export type StageResult = { staged: true; reviewId: string } | { staged: false; 
 
 export type PostBy = 'cli' | 'auto' | 'glass' | 'slack';
 
-type Opts = { token?: () => string; fetch?: FetchLike; now?: number };
+type Opts = { token?: () => string; fetch?: FetchLike; now?: number; callDeadlineMs?: number };
 
 class GitHubError extends Error {
   constructor(
@@ -93,6 +94,16 @@ function callFailure(err: unknown, step: ReviewCallFailure['step'], at: string):
   return err instanceof GitHubUnreachable ? { at, step, call: err.call, cause: err.networkCause } : undefined;
 }
 
+export class GitHubRateLimited extends GitHubError {
+  constructor(status: number, message: string, public readonly retryAt: number | undefined) {
+    super(status, message);
+  }
+}
+
+export function withCallDeadline(f: FetchLike, deadlineMs: number = GITHUB_CALL_DEADLINE_MS): FetchLike {
+  return (url, init) => f(url, { ...init, signal: AbortSignal.timeout(deadlineMs) });
+}
+
 async function github<T>(f: FetchLike, token: string, method: string, url: string, body?: unknown): Promise<T> {
   const init = {
     method,
@@ -118,11 +129,48 @@ async function github<T>(f: FetchLike, token: string, method: string, url: strin
       throw new GitHubUnreachable(`${method} ${url}`, fetchFailureCause(err));
     }
   }
-  const headers: Record<string, string> = {};
-  res.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
+  const headers = responseHeaders(res);
   recordGitHubResponse(headers, { success: res.ok });
-  if (!res.ok) throw new GitHubError(res.status, `GitHub ${method} ${url}: ${res.status} ${(await res.text()).slice(0, 300)}`);
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  try {
+    if (!res.ok) {
+      const text = await res.text();
+      const message = `GitHub ${method} ${url}: ${res.status} ${text.slice(0, 300)}`;
+      const limited = recordRateLimitedResponse(res.status, headers, text);
+      throw limited ? new GitHubRateLimited(res.status, message, limited.retryAt) : new GitHubError(res.status, message);
+    }
+    return (res.status === 204 ? undefined : await res.json()) as T;
+  } catch (err) {
+    if (err instanceof GitHubError) throw err;
+    throw new GitHubUnreachable(`${method} ${url}`, fetchFailureCause(err));
+  }
+}
+
+const MAX_PUBLISH_ATTEMPTS = 5;
+const FIRST_PUBLISH_RETRY_MS = 60_000;
+const LONGEST_PUBLISH_RETRY_MS = 30 * 60_000;
+
+function transientFailure(err: unknown): boolean {
+  return err instanceof GitHubUnreachable || err instanceof GitHubRateLimited || (err instanceof GitHubError && (err.status >= 500 || err.status === 408));
+}
+
+function nextPublishRetry(round: ReviewRound, step: PublishRetry['step'], err: unknown, now: number): PublishRetry | undefined {
+  if (!transientFailure(err)) return undefined;
+  const attempts = (round.publishRetry?.step === step ? round.publishRetry.attempts : 0) + 1;
+  if (attempts >= MAX_PUBLISH_ATTEMPTS) return { step, attempts, maxAttempts: MAX_PUBLISH_ATTEMPTS };
+  const backoff = Math.min(FIRST_PUBLISH_RETRY_MS * 2 ** (attempts - 1), LONGEST_PUBLISH_RETRY_MS);
+  const rateLimitEnds = err instanceof GitHubRateLimited ? err.retryAt ?? 0 : 0;
+  return { step, attempts, maxAttempts: MAX_PUBLISH_ATTEMPTS, retryAt: new Date(Math.max(now + backoff, rateLimitEnds)).toISOString() };
+}
+
+function publishFailureReason(step: PublishRetry['step'], why: string, retry: PublishRetry | undefined): string {
+  return retry && !retry.retryAt ? `${step} failed after ${retry.attempts} attempts: ${why}` : `${step} failed: ${why}`;
+}
+
+function recordPublishFailure(round: ReviewRound, retry: PublishRetry | undefined, step: PublishRetry['step'], why: string, failure: ReviewCallFailure | undefined): void {
+  round.reason = publishFailureReason(step, why, retry);
+  if (failure) round.lastFailure = failure;
+  if (retry) round.publishRetry = retry;
+  else delete round.publishRetry;
 }
 
 interface GitHubReview { id: number; state: string; body?: string | null; user?: { login: string } }
@@ -148,7 +196,7 @@ function context(key: string, opts: Opts): { r: ReviewRound; token: () => string
   const token = opts.token ?? config?.reviews?.token ?? config?.githubIdentity?.token;
   if (!token) return 'reviews need an identity and token source';
   const tokenSource = opts.token ? 'supplied' : config?.reviews ? 'reviews' : 'pickup.github';
-  return { r, token, tokenSource, f: opts.fetch ?? (fetch as FetchLike), at: new Date(opts.now ?? Date.now()).toISOString(), base: `/repos/${item.pr.owner}/${item.pr.repo}/pulls/${item.pr.number}/reviews` };
+  return { r, token, tokenSource, f: withCallDeadline(opts.fetch ?? (fetch as FetchLike), opts.callDeadlineMs), at: new Date(opts.now ?? Date.now()).toISOString(), base: `/repos/${item.pr.owner}/${item.pr.repo}/pulls/${item.pr.number}/reviews` };
 }
 
 function saveRound(key: string, roundId: string, change: (r: ReviewRound) => void, at: string): void {
@@ -159,15 +207,62 @@ function saveRound(key: string, roundId: string, change: (r: ReviewRound) => voi
   writeReview({ ...fresh, updatedAt: at });
 }
 
-function claimOnceOnlyReceipt(key: string, roundId: string, name: string, by: string, at: string): string | undefined {
-  const file = path.join(reviewRoundDir(key, roundId)!, name);
+export const RECEIPT_LEASE_MS = 15 * 60_000;
+
+interface ReceiptRecord {
+  by: string;
+  startedAt: string;
+  pid?: number;
+  reviewId?: string;
+  recoveredFrom?: Omit<ReceiptRecord, 'recoveredFrom'>;
+}
+
+function processAlive(pid: number): boolean {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ by, startedAt: at }), { flag: 'wx' });
-    return file;
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function readReceipt(file: string): ReceiptRecord | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as ReceiptRecord;
   } catch {
     return undefined;
   }
+}
+
+function writeNewReceipt(file: string, record: ReceiptRecord): boolean {
+  try {
+    fs.writeFileSync(file, JSON.stringify(record), { flag: 'wx' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function receiptOrphaned(file: string, record: ReceiptRecord | undefined, completedCounts: boolean, now: number): boolean {
+  if (!record) return Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) >= RECEIPT_LEASE_MS;
+  if (record.reviewId) return !completedCounts;
+  const startedAt = Date.parse(record.startedAt);
+  if (!Number.isFinite(startedAt) || now - startedAt >= RECEIPT_LEASE_MS) return true;
+  return record.pid !== undefined && !processAlive(record.pid);
+}
+
+function claimOnceOnlyReceipt(key: string, roundId: string, name: string, by: string, at: string, completedCounts = false): string | undefined {
+  const file = path.join(reviewRoundDir(key, roundId)!, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const claim: ReceiptRecord = { by, startedAt: at, pid: process.pid };
+  if (writeNewReceipt(file, claim)) return file;
+  const orphan = readReceipt(file);
+  if (!fs.existsSync(file) || !receiptOrphaned(file, orphan, completedCounts, Date.parse(at))) return undefined;
+  const parked = `${file}.orphan-${process.pid}-${Date.now()}`;
+  try { fs.renameSync(file, parked); }
+  catch { return undefined; }
+  fs.rmSync(parked, { force: true });
+  return writeNewReceipt(file, { ...claim, ...(orphan ? { recoveredFrom: { by: orphan.by, startedAt: orphan.startedAt, ...(orphan.pid ? { pid: orphan.pid } : {}), ...(orphan.reviewId ? { reviewId: orphan.reviewId } : {}) } } : {}) }) ? file : undefined;
 }
 
 interface InlineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
@@ -419,6 +514,7 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
         delete x.pendingReview;
         delete x.refresh;
         delete x.reason;
+        delete x.publishRetry;
       },
       at,
     );
@@ -427,7 +523,8 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
     fs.rmSync(lock, { force: true });
     const why = err instanceof Error ? err.message : String(err);
     const failure = callFailure(err, 'stage', at);
-    saveRound(key, r.id, (x) => { x.reason = `stage failed: ${why}`; if (failure) x.lastFailure = failure; }, at);
+    const retry = nextPublishRetry(r, 'stage', err, Date.parse(at));
+    saveRound(key, r.id, (x) => recordPublishFailure(x, retry, 'stage', why, failure), at);
     return { staged: false, why, ...(failure ? { failure } : {}) };
   }
 }
@@ -454,7 +551,7 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
   const { r, token, f, at, base } = c;
   const item = readReview(key)!;
   if (['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) return { posted: false, why: 'This PR is closed or merged.' };
-  const lock = claimOnceOnlyReceipt(key, r.id, 'approved.json', 'glass', at);
+  const lock = claimOnceOnlyReceipt(key, r.id, 'approved.json', 'glass', at, true);
   if (!lock) return { posted: false, why: 'An approval of this round is already in flight or done.' };
   const marker = reviewMarker(`${r.id}-approve`);
   const finish = (reviewId: string, head: string): PostResult => {
@@ -584,7 +681,7 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
     const current = await github<{ head?: { sha?: string }; state?: string }>(f, token(), 'GET', base.replace(/\/reviews$/, ''));
     if (current.head?.sha !== targetHead || (current.state !== undefined && current.state !== 'open')) {
       fs.rmSync(lock, { force: true });
-      saveRound(key, r.id, (x) => { x.state = 'stale'; x.reason = 'the PR head changed or closed before publishing; re-draft it'; }, at);
+      saveRound(key, r.id, (x) => { x.state = 'stale'; x.reason = 'the PR head changed or closed before publishing; re-draft it'; delete x.publishRetry; }, at);
       return { posted: false, why: `${key}: the PR head changed or closed before publishing; re-draft it` };
     }
     const refused = postRefusal(key, r, opts.by);
@@ -614,7 +711,8 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
     fs.rmSync(lock, { force: true });
     const why = err instanceof Error ? err.message : String(err);
     const failure = callFailure(err, 'post', at);
-    saveRound(key, r.id, (x) => { x.reason = `post failed: ${why}`; if (failure) x.lastFailure = failure; }, at);
+    const retry = opts.by === 'auto' ? nextPublishRetry(r, 'post', err, Date.parse(at)) : undefined;
+    saveRound(key, r.id, (x) => recordPublishFailure(x, retry, 'post', why, failure), at);
     return { posted: false, why, ...(failure ? { failure } : {}) };
   }
 }

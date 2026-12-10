@@ -236,6 +236,22 @@ export interface ReviewCallFailure {
   cause: string;
 }
 
+export interface PublishRetry {
+  step: 'stage' | 'post';
+  attempts: number;
+  maxAttempts: number;
+  retryAt?: string;
+}
+
+export function publishRetryDue(round: Pick<ReviewRound, 'publishRetry'>, now: number): boolean {
+  const retryAt = round.publishRetry?.retryAt;
+  return retryAt !== undefined && now >= Date.parse(retryAt);
+}
+
+export function publishFailed(round: Pick<ReviewRound, 'reason'>): boolean {
+  return !!round.reason && (round.reason.startsWith('post failed') || round.reason.startsWith('stage failed'));
+}
+
 export type UnchangedNotice = 'pending' | 'posted' | 'off';
 
 export interface ReviewRound {
@@ -296,6 +312,7 @@ export interface ReviewRound {
   pendingReview?: ReviewRound['staged'];
   reason?: string;
   lastFailure?: ReviewCallFailure;
+  publishRetry?: PublishRetry;
   wharf?: { doc: string; mine: boolean; published?: string };
 }
 
@@ -886,6 +903,7 @@ export function markReviewPosted(key: string, roundId: string, post: { reviewId:
   delete r.retryAt;
   delete r.refresh;
   delete r.pendingReview;
+  delete r.publishRetry;
   Object.assign(r, { state: 'posted', postedAt: post.at, postedReviewId: post.reviewId, by: post.by });
   if (post.verdict) r.verdict = post.verdict;
   if (post.event) r.postedEvent = post.event;

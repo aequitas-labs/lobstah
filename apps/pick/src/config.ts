@@ -31,7 +31,9 @@ export function githubRepoFromOrigin(origin: string): string | undefined {
   return repo && repo.split('/').length === 2 ? repo : undefined;
 }
 
-export function resolveTokenSource(section: Record<string, unknown>, label: string): () => string {
+export const TOKEN_COMMAND_DEADLINE_MS = 30_000;
+
+export function resolveTokenSource(section: Record<string, unknown>, label: string, commandDeadlineMs: number = TOKEN_COMMAND_DEADLINE_MS): () => string {
   const command = section.tokenCommand ? String(section.tokenCommand) : undefined;
   const file = section.tokenFile ? String(section.tokenFile) : undefined;
   const envName = section.tokenEnv ? String(section.tokenEnv) : undefined;
@@ -40,7 +42,14 @@ export function resolveTokenSource(section: Record<string, unknown>, label: stri
     let cached: { token: string; at: number } | undefined;
     return () => {
       if (cached && Date.now() - cached.at < 5 * 60_000) return cached.token;
-      const token = execSync(command, { encoding: 'utf8' }).trim();
+      let token: string;
+      try {
+        token = execSync(command, { encoding: 'utf8', timeout: commandDeadlineMs, killSignal: 'SIGKILL' }).trim();
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ETIMEDOUT')
+          throw new Error(`${label}: tokenCommand did not finish within ${commandDeadlineMs / 1000}s`);
+        throw err;
+      }
       if (!token) throw new Error(`${label}: tokenCommand produced no output`);
       cached = { token, at: Date.now() };
       return token;

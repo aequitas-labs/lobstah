@@ -1,8 +1,6 @@
 import { spawn } from 'node:child_process';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { ensureLayout, listWatches, loadConfig, lobstahHome, readWatch } from '@lobstah/core';
+import { ensureLayout, listWatches, loadConfig, readWatch } from '@lobstah/core';
 import { loadPickupConfig } from './config.js';
 import { PickupState } from './state.js';
 import { GithubSource } from './sources/github.js';
@@ -16,6 +14,7 @@ import { reviewsLoop } from './loops/reviews.js';
 import type { GhGraphql } from './loops/reviews.js';
 import { handleStreamLine, watchLoop } from './loops/watch.js';
 import type { MergePolicy, MergeSource, Source } from './types.js';
+import { duringPickOperation, writePickHeartbeat } from './pick-health.js';
 
 export { readMergeView, readPickupMap } from './merge-view.js';
 export type { MergeView, MergeViewPr } from './merge-view.js';
@@ -107,13 +106,13 @@ export async function cycle(
   watches = true,
 ): Promise<void> {
   for (const source of sources) {
-    for (const loop of [
-      () => dispatchLoop(source, state, log, pools),
-      () => reportLoop(source, state, log, notify, liveComment),
-      () => reconcileLoop(source, state, log),
-    ]) {
+    for (const [operation, loop] of [
+      ['dispatch', () => dispatchLoop(source, state, log, pools)],
+      ['report', () => reportLoop(source, state, log, notify, liveComment)],
+      ['reconcile', () => reconcileLoop(source, state, log)],
+    ] as const) {
       try {
-        await loop();
+        await duringPickOperation(`${source.name} ${operation}`, loop);
       } catch (err) {
         log(`${source.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -121,20 +120,20 @@ export async function cycle(
   }
   for (const { source, policy } of merges) {
     try {
-      await mergeLoop(source, policy, state, log);
+      await duringPickOperation(`${source.name} merge`, () => mergeLoop(source, policy, state, log));
     } catch (err) {
       log(`${source.name} merge: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   if (reviews) {
     try {
-      await reviews();
+      await duringPickOperation('reviews', reviews);
     } catch (err) {
       log(`reviews: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   try {
-    if (watches) await watchLoop(pollSecs, log, notify);
+    if (watches) await duringPickOperation('watches', () => watchLoop(pollSecs, log, notify));
   } catch (err) {
     log(`watches: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -172,7 +171,7 @@ export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { revi
   const flight = new SingleFlight();
   const streamChildren = new Map<string, ChildProcess>();
   while (true) {
-    fs.writeFileSync(path.join(lobstahHome(), 'pick.json'), JSON.stringify({ pid: process.pid, heartbeat: new Date().toISOString(), pollSecs: cfg.pollSecs }));
+    writePickHeartbeat(cfg.pollSecs);
     await flight.run(() => cycle(sources, merges, state, cfg.pollSecs, log, notify, cfg.liveComment, cfg.pools, reviews, cfg.watches));
     if (cfg.watches) syncHeldStreams(streamChildren, flight, log, notify);
     await new Promise((r) => setTimeout(r, cfg.pollSecs * 1000));
