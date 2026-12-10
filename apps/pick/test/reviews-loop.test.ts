@@ -539,7 +539,7 @@ describe('the reviews loop', () => {
     config();
     const calls: Array<{ query: string; q: string }> = [];
     await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1 }, { number: 2 }], calls) });
-    expect(calls).toEqual([{ query: REVIEW_SEARCH, q: 'is:pr is:open user-review-requested:chris archived:false' }]);
+    expect(calls).toEqual([{ query: REVIEW_SEARCH, q: 'is:pr is:open user-review-requested:chris archived:false sort:created-asc' }]);
     expect(JSON.parse(fs.readFileSync(path.join(home, 'github-budget.json'), 'utf8')).resources.graphql).toMatchObject({ remaining: 4990 });
     expect(listReviews().map((r) => r.key).sort()).toEqual(['review:acme/web#1', 'review:acme/web#2']);
     expect(readReview('review:acme/web#1')).toMatchObject({ pr: { repoKey: 'web', author: 'dana' }, rounds: [{ id: 'RRE_1', requestedBy: 'dana', state: 'requested' }] });
@@ -588,10 +588,10 @@ describe('the reviews loop', () => {
     expect(readReview('review:other/lib#5')!.pr.repoKey).toBeUndefined();
   });
 
-  it('withdraws a request the search stopped returning, unless the search was truncated', async () => {
+  it('audit 14: confirms current requests before withdrawing during a truncated search', async () => {
     config();
     await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1 }, { number: 2 }], []) });
-    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 2 }], [], 60) });
+    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 2 }], [], 60, [{ number: 1, reviewers: [{ user: ME }] }]) });
     expect(latestRound(readReview('review:acme/web#1')!)!.state).toBe('requested');
     const logs: string[] = [];
     await reviewsLoop(ME, tok, (m) => logs.push(m), { run: gh([{ number: 2 }], []) });
@@ -692,7 +692,7 @@ describe('the review opt-in identity', () => {
     config();
     const seen: Array<{ q: string; identity: unknown }> = [];
     await reviewsLoop(ME, tok, () => {}, { run: searches(gh([{ number: 1 }], []), seen) });
-    expect(seen).toEqual([{ q: 'is:pr is:open user-review-requested:chris archived:false', identity: ME }]);
+    expect(seen).toEqual([{ q: 'is:pr is:open user-review-requested:chris archived:false sort:created-asc', identity: ME }]);
     expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#1']);
   });
 
@@ -701,7 +701,7 @@ describe('the review opt-in identity', () => {
     const seen: Array<{ q: string; identity: unknown }> = [];
     const prs: Pr[] = [{ number: 1 }, { number: 2, requests: [{ id: 'RRE_bot', at: '2026-10-15T09:00:00Z', to: BOT }] }];
     await reviewsLoop(BOT, tok, () => {}, { run: searches(gh(prs, []), seen) });
-    expect(seen).toEqual([{ q: 'is:pr is:open user-review-requested:chris archived:false', identity: BOT }]);
+    expect(seen).toEqual([{ q: 'is:pr is:open user-review-requested:chris archived:false sort:created-asc', identity: BOT }]);
     expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#1']);
   });
 
@@ -711,7 +711,7 @@ describe('the review opt-in identity', () => {
     const asked = (id: string, team: string) => [{ id, at: '2026-10-15T09:00:00Z', to: team, team: true }];
     const prs: Pr[] = [{ number: 1, requests: asked('RRE_team', 'Acme/Reviewers') }, { number: 2, requests: asked('RRE_other', 'acme/other') }];
     await reviewsLoop(BOT, tok, () => {}, { run: searches(gh(prs, []), seen) });
-    expect(seen).toEqual([{ q: `is:pr is:open team-review-requested:${TEAM} archived:false`, identity: BOT }]);
+    expect(seen).toEqual([{ q: `is:pr is:open team-review-requested:${TEAM} archived:false sort:created-asc`, identity: BOT }]);
     expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#1']);
     expect(readReview('review:acme/web#1')).toMatchObject({ rounds: [{ id: 'RRE_team', requestedBy: 'dana' }] });
   });
@@ -737,7 +737,7 @@ describe('the review opt-in identity', () => {
     const seen: Array<{ q: string; identity: unknown }> = [];
     const prs: Pr[] = [{ number: 1 }, { number: 2, requests: [{ id: 'RRE_team', at: '2026-10-15T09:00:00Z', to: TEAM, team: true }] }];
     await reviewsLoop(ME, tok, () => {}, { run: searches(gh(prs, []), seen) });
-    expect(seen.map((s) => s.q)).toEqual(['is:pr is:open user-review-requested:chris archived:false', `is:pr is:open team-review-requested:${TEAM} archived:false`]);
+    expect(seen.map((s) => s.q)).toEqual(['is:pr is:open user-review-requested:chris archived:false sort:created-asc', `is:pr is:open team-review-requested:${TEAM} archived:false sort:created-asc`]);
     expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#2']);
   });
 

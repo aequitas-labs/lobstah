@@ -99,7 +99,7 @@ function github(threads: Thread[], opts: { listed?: boolean; failContext?: boole
       timelineItems: page([{ id: 'RRE_1', createdAt: '2026-11-18T10:00:00Z', actor: { login: 'dana' }, requestedReviewer: { __typename: 'User', login: SEARCH_IDENTITY } }]),
     };
     if (query === REVIEW_SEARCH) {
-      expect(variables).toEqual({ identity: REVIEWER, q: `is:pr is:open user-review-requested:${SEARCH_IDENTITY} archived:false` });
+      expect(variables).toEqual({ identity: REVIEWER, cursor: null, q: `is:pr is:open user-review-requested:${SEARCH_IDENTITY} archived:false sort:created-asc` });
       return ok({ search: { issueCount: opts.listed ? 1 : 0, nodes: opts.listed ? [pr] : [] } });
     }
     if (variables.number0) return ok({ pr0: { pullRequest: pr } });
