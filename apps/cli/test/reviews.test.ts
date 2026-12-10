@@ -176,7 +176,7 @@ describe('held and ignored review requests in status and doctor', () => {
       ['review:acme/web#2', 'requested', expect.stringContaining('lobstah reviews draft review:acme/web#2')],
       ['review:acme/web#3', 'muted', 'muted, so this request did not start; resume with lobstah reviews unmute review:acme/web#3'],
     ]));
-    expect(statusReviewRows().map(row => row.key)).not.toContain('review:acme/web#1');
+    expect(statusReviewRows().find(row => row.key === 'review:acme/web#1')?.reason).toContain('pick-unavailable');
     expect(ignoredReviewRequestRows()).toEqual([{ url: 'https://github.com/other/lib/pull/5', reason: 'other/lib is not one of lobstah\'s repos and [reviews].repos is "configured"' }]);
 
     const doctor = reviewIntakeDoctorRow(loadConfig());

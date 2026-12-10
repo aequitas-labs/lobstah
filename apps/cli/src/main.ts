@@ -1394,7 +1394,7 @@ async function mainCli(): Promise<void> {
         const queued = (['work', 'chore'] as Lane[]).flatMap((lane) => rowsFor(lane, 'queue'));
         if (queued.length > 0) console.log(toonTable('queued', queued, ['id', 'lane', 'queueReason']));
         const reviews = statusReviewRows();
-        if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+        if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'execution', 'attempts', 'nextRetry', 'reason']));
         const ignoredRequests = ignoredReviewRequestRows();
         if (ignoredRequests.length > 0) console.log(toonTable('ignoredReviewRequests', ignoredRequests, ['url', 'reason']));
         for (const p of dispatchProgress()) console.log(p.text);
@@ -2139,7 +2139,7 @@ async function mainCli(): Promise<void> {
         break;
       }
       const rows = reviewRows(has('--all'));
-      console.log(has('--json') ? JSON.stringify({ reviews: rows }) : toonTable('reviews', rows, ['key', 'title', 'author', 'requestedBy', 'state', 'attempts', 'nextRetry', 'requestedAt', 'reason']));
+      console.log(has('--json') ? JSON.stringify({ reviews: rows }) : toonTable('reviews', rows, ['key', 'title', 'author', 'requestedBy', 'state', 'execution', 'attempts', 'nextRetry', 'requestedAt', 'reason']));
       break;
     }
     case 'todo': {
@@ -4412,7 +4412,7 @@ wallClockSecs      = 3600
       console.log('');
       console.log(renderTend(buildTendReport()));
       const reviews = statusReviewRows();
-      if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+      if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'execution', 'attempts', 'nextRetry', 'reason']));
       console.log('');
       console.log(
         toonHelp([

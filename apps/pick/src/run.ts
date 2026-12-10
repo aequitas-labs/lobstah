@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { ensureLayout, listWatches, loadConfig, readWatch } from '@lobstah/core';
+import { ensureLayout, listWatches, loadConfig, readWatch, reviewPickupFingerprint } from '@lobstah/core';
 import { loadPickupConfig } from './config.js';
 import { PickupState } from './state.js';
 import { GithubSource } from './sources/github.js';
@@ -141,6 +141,8 @@ export async function cycle(
 
 export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { reviewRun?: GhGraphql; glassRunning?: () => Promise<boolean> } = {}): Promise<void> {
   ensureLayout();
+  const configFingerprint = reviewPickupFingerprint();
+  const startedAt = new Date().toISOString();
   const cfg = loadPickupConfig();
   const state = new PickupState();
   const log = (m: string) => console.log(`[pickup] ${m}`);
@@ -162,7 +164,7 @@ export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { revi
 
   const notify = makeNotifier(cfg.notifyCommand, log);
   const reviewSearcher = cfg.reviews;
-  const reviews = reviewSearcher ? () => reviewsLoop(reviewSearcher.identity, reviewSearcher.token, log, { run: opts.reviewRun, glassRunning: opts.glassRunning }) : undefined;
+  const reviews = reviewSearcher ? () => reviewsLoop(reviewSearcher.identity, reviewSearcher.token, log, { run: opts.reviewRun, glassRunning: opts.glassRunning, fleetHolds: mode === 'daemon' }) : undefined;
   if (mode === 'once') {
     await cycle(sources, merges, state, cfg.pollSecs, log, notify, cfg.liveComment, cfg.pools, reviews, cfg.watches);
     return;
@@ -171,7 +173,7 @@ export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { revi
   const flight = new SingleFlight();
   const streamChildren = new Map<string, ChildProcess>();
   while (true) {
-    writePickHeartbeat(cfg.pollSecs);
+    writePickHeartbeat(cfg.pollSecs, Date.now(), { configFingerprint, enabled: !!reviewSearcher, identity: reviewSearcher?.identity, startedAt });
     await flight.run(() => cycle(sources, merges, state, cfg.pollSecs, log, notify, cfg.liveComment, cfg.pools, reviews, cfg.watches));
     if (cfg.watches) syncHeldStreams(streamChildren, flight, log, notify);
     await new Promise((r) => setTimeout(r, cfg.pollSecs * 1000));

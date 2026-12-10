@@ -132,6 +132,11 @@ function coldNote(cold: NonNullable<StartPlan['cold']>, cwd: string, trunk: stri
 export async function main(activeDir: string, lane: Lane, seams: Partial<RunnerDeps> = {}): Promise<void> {
   try {
     await runMain(activeDir, lane, seams);
+  } catch (error) {
+    let preparing = false;
+    try { preparing = !!JSON.parse(fs.readFileSync(path.join(activeDir, 'runner.json'), 'utf8')).preparationDeadline; } catch {}
+    if (preparing) throw new Error(`runner preparation failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw error;
   } finally {
     await releaseChoreWorktree(path.basename(activeDir), lane, console.log);
   }
@@ -160,6 +165,7 @@ async function runMain(activeDir: string, lane: Lane, seams: Partial<RunnerDeps>
     pid: process.pid,
     startedAt: new Date().toISOString(),
     attempts,
+    preparationDeadline: new Date(Date.now() + Math.max(1, resolved.limits.wallClockSecs || 900) * 1000).toISOString(),
   };
   fs.writeFileSync(path.join(activeDir, 'runner.json'), JSON.stringify(runnerInfo, null, 2));
 
@@ -273,6 +279,8 @@ async function runMain(activeDir: string, lane: Lane, seams: Partial<RunnerDeps>
     acquireWorktreeLock(cwd, id, lane);
     fs.writeFileSync(wtFile, JSON.stringify({ path: cwd }, null, 2));
   }
+  delete runnerInfo.preparationDeadline;
+  fs.writeFileSync(path.join(activeDir, 'runner.json'), JSON.stringify(runnerInfo, null, 2));
   const worktreeOf = (JSON.parse(fs.readFileSync(wtFile, 'utf8')) as { of?: string }).of;
   const inPool = poolSlotOf(cwd);
   mergeEvidence(id, lane, { worktree: cwd, worktreeOf, ...(inPool ? { pool: poolSlotLabel(inPool.pool, inPool.slot) } : {}) });

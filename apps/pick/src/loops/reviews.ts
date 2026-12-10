@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import {
   classifyGhError,
   recordReviewSuccess,
+  recordReviewIntakeSuccess,
   cancelQueued,
   reviewAutomationCutoff,
   reviewCanPublish,
@@ -23,7 +24,6 @@ import {
   listReviews,
   loadConfig,
   observeReviewRequest,
-  queuedDescriptor,
   readRoundDraft,
   readReview,
   reviewKey,
@@ -73,6 +73,8 @@ import { notifyReview } from '../review-notify.js';
 import type { ReviewNotifyEvent, ReviewNotifyOptions } from '../review-notify.js';
 import { currentReviewDiffId, reviewDiffId } from '../reviews-diff.js';
 import { readReviewIntakeProgress, writeReviewIntakeProgress } from '../reviews-intake.js';
+
+import { publishReviewFleetHolds } from '../review-fleet-holds.js';
 
 const PRS_PER_GRAPHQL_BATCH = 50;
 const REQUEST_HISTORY_PAGES_PER_CYCLE = 5;
@@ -224,7 +226,7 @@ export async function reviewsLoop(
   identity: string,
   token: () => string,
   log: (m: string) => void = () => {},
-  opts: { run?: GhGraphql; fetch?: FetchLike; now?: number; wharf?: ReviewWharfOptions; notify?: (event: ReviewNotifyEvent) => void; glassRunning?: () => Promise<boolean> } = {},
+  opts: { run?: GhGraphql; fetch?: FetchLike; now?: number; wharf?: ReviewWharfOptions; fleetHolds?: boolean; notify?: (event: ReviewNotifyEvent) => void; glassRunning?: () => Promise<boolean> } = {},
 ): Promise<void> {
   const cfg = loadConfig();
   reviewAutomationCutoff(cfg.reviews, undefined, opts.now ?? Date.now());
@@ -237,6 +239,7 @@ export async function reviewsLoop(
     const found = await searchReviews(identity, token, log, opts.run ?? runGraphql, now, opts.fetch);
     if (found) {
       recordReviewSuccess('search', now);
+      recordReviewIntakeSuccess(now);
       await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
     }
   }
@@ -255,6 +258,7 @@ export async function reviewsLoop(
     const held = item && reviewHeldOnDecisions(item);
     notifyReview(event.key, event.notification, event.kind, { notify: opts.notify, log }, undefined, held?.unanswered);
   }
+  if (opts.fleetHolds) await publishReviewFleetHolds(identity, token, log, opts);
   if (wharf) {
     await runReviewRequests(log, { ...w, dismiss: (key) => dismissReviewRound(key, 'hosted', gh) });
     await publishReviewDocs(log, w);
@@ -1062,15 +1066,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       failReview('the review job is gone (culled before it finished)');
       continue;
     }
-    if (!ended) {
-      const queued = queuedDescriptor(r.dispatch, 'chore');
-      const until = queued?.systemRepair?.trapWaitUntil;
-      if (queued?.trapAny && until && now >= Date.parse(until)) {
-        enqueue({ ...queued, trapAny: undefined, systemRepair: {} }, 'chore');
-        log(`${item.key}: no trap took the review job in time; the daemon runs it`);
-      }
-      continue;
-    }
+    if (!ended) continue;
     if (job.verb === 'failed') {
       failReview(`the review job failed${job.note ? `: ${job.note}` : ''}`);
       log(`${item.key}: review job failed`);
