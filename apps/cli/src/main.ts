@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyHeavyHooks } from '@lobstah/core';
+import { applyHeavyHooks, unmuteReview } from '@lobstah/core';
 import type { Config, GrantIntent, RunCard } from '@lobstah/core';
 import { selectRepoTrap } from '@lobstah/core';
 import {
@@ -240,7 +240,7 @@ import {
 import type { Descriptor, HarnessEnding, Lane, Notice, NoticeKind, ReplyEvent, RepoConfig, ReportMeta, SentExpectation, TodoDueEvent, Watch, WatchAttention } from '@lobstah/core';
 import { removeIfSafe } from '@lobstah/worktree';
 import { attentionNow, captureWaitBaseline, daemon, freshWakeEvents, killGroup, pausedDecisionWakes, pidAlive, type PausedDecisionWait } from '@lobstah/supervisor';
-import { dismissReviewRound, postReview, redraftReviewRound, runPickup } from '@lobstah/pick';
+import { dismissReviewRound, draftReviewOnDemand, postReview, redraftReviewRound, runPickup } from '@lobstah/pick';
 import { mergeHaulHook } from './hooks.js';
 import { recordHookFailure } from './hook-failures.js';
 import { advanceCursor, buildDigest, dueHelmDigest, renderDigest, repoOf } from './digest.js';
@@ -323,7 +323,7 @@ import { ForgetRefusedError, forgetTrap } from './forget.js';
 import { setTerminalTitle, trapTabTitle } from './terminal-title.js';
 import { runBeat } from './beat.js';
 import { fileDispatchReport, fileHelmReport, reportRows, unattachedDecisionWarning, unattachedWarning } from './report-file.js';
-import { answerHeldReviewDecision, heldDecisionOptionsText, heldDecisionRows, reviewRows } from './reviews.js';
+import { answerHeldReviewDecision, heldDecisionOptionsText, heldDecisionRows, reviewRows, ignoredReviewRequestRows, statusReviewRows } from './reviews.js';
 import { briefPrMentions, resolvePrTarget } from './pr-target.js';
 import { createTodoFiring, emitTodoDue, helmTimezone, prepareTodoTriggers, quietGoalsNudge, renderTodoList, takeTodoDue, todoDueLine, todoTable, todoViews, watchTriggerPr } from './todo.js';
 import { explainRefusal, resolveSessionId, type ResolvedSession } from './session-id.js';
@@ -1393,8 +1393,10 @@ async function mainCli(): Promise<void> {
         console.log(toonTable('active', rows, ['id', 'lane', 'state', 'sessionMode', 'updated', 'waiting', 'activity']));
         const queued = (['work', 'chore'] as Lane[]).flatMap((lane) => rowsFor(lane, 'queue'));
         if (queued.length > 0) console.log(toonTable('queued', queued, ['id', 'lane', 'queueReason']));
-        const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt);
+        const reviews = statusReviewRows();
         if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+        const ignoredRequests = ignoredReviewRequestRows();
+        if (ignoredRequests.length > 0) console.log(toonTable('ignoredReviewRequests', ignoredRequests, ['url', 'reason']));
         for (const p of dispatchProgress()) console.log(p.text);
         console.log(trapSummary(loadConfig()));
         const pools = poolViews(loadConfig());
@@ -2107,11 +2109,21 @@ async function mainCli(): Promise<void> {
         console.log(toonKV({ ...answered }));
         break;
       }
-      if (pos[0] === 'redraft' || pos[0] === 'post' || pos[0] === 'dismiss') {
+      if (pos[0] === 'redraft' || pos[0] === 'post' || pos[0] === 'dismiss' || pos[0] === 'draft' || pos[0] === 'unmute') {
         const key = pos[1];
         if (!key) throw new UsageError(`reviews ${pos[0]} requires a review key\n\n${usageFor('reviews')!}`);
+        if (pos[0] === 'unmute') {
+          const unmuted = unmuteReview(key);
+          if (typeof unmuted === 'string') throw new Error(unmuted);
+          console.log(toonKV({ key, muted: false, next: 'the next lobstah pick cycle reads its review requests again' }));
+          break;
+        }
         acknowledgeReview(key);
-        if (pos[0] === 'redraft') {
+        if (pos[0] === 'draft') {
+          const why = await draftReviewOnDemand(key);
+          if (why) throw new Error(why);
+          console.log(toonKV({ key, state: 'drafting' }));
+        } else if (pos[0] === 'redraft') {
           const why = await redraftReviewRound(key, { newRound: has('--new') });
           if (why) throw new Error(why);
           console.log(toonKV({ key, state: 'requested', next: 'the next lobstah pick cycle starts a draft job' }));
@@ -4399,7 +4411,7 @@ wallClockSecs      = 3600
       console.log(`lobstah ${lobstahVersion()} — supervision for coding agents (home: ${lobstahHome()})`);
       console.log('');
       console.log(renderTend(buildTendReport()));
-      const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt);
+      const reviews = statusReviewRows();
       if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
       console.log('');
       console.log(

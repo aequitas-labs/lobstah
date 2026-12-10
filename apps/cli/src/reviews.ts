@@ -1,4 +1,4 @@
-import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries, publishFailed,
+import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries, publishFailed, readReviewIntake,
   answerReviewDecision, heldReviews, readReview, reviewCanPublish, reviewHeldOnDecisions } from '@lobstah/core';
 import type { GlassReview, PrEvidence, ReviewDecision, ReviewDecisionAnswer, ReviewDecisionOption, ReviewsConfig } from '@lobstah/core';
 
@@ -74,8 +74,18 @@ export function reviewRows(all: boolean = false, now: number = Date.now()): Arra
   const config = loadConfig().reviews;
   for (const item of listReviews()) {
     const r = latestRound(item);
-    if (!r || (!all && !OPEN.has(r.state))) continue;
+    const mutedRequest = item.mutedAt ? item.mutedRequest : undefined;
+    if (!r || (!all && !OPEN.has(r.state) && !mutedRequest)) continue;
     const maxAttempts = maxReviewAttempts(config, item.pr.repoKey);
+    if (mutedRequest) {
+      rows.push({
+        key: item.key, url: item.pr.url, title: item.pr.title, author: item.pr.author,
+        requestedBy: mutedRequest.requestedBy ?? item.pr.author, state: 'muted', attempts: '', nextRetry: '', retryAt: '',
+        requestedAt: mutedRequest.requestedAt, mutedAt: item.mutedAt!,
+        reason: `muted, so this request did not start; resume with lobstah reviews unmute ${item.key}`,
+      });
+      continue;
+    }
     const publication = r.state === 'drafted' && publishFailed(r) ? r.publishRetry : undefined;
     const retryAt = r.retryAt ?? publication?.retryAt;
     rows.push({
@@ -91,10 +101,19 @@ export function reviewRows(all: boolean = false, now: number = Date.now()): Arra
       retryAt: retryAt ?? '',
       requestedAt: r.requestedAt,
       reason: r.reason ?? '',
+      ...(item.mutedAt ? { mutedAt: item.mutedAt } : {}),
       ...(r.staged ? { stagedReviewUrl: `${item.pr.url}#pullrequestreview-${r.staged.reviewId}` } : {}),
     });
   }
   return rows;
+}
+
+export function statusReviewRows(now: number = Date.now()): Array<Record<string, string>> {
+  return reviewRows(false, now).filter(row => row.state === 'drafting' || row.retryAt || row.state === 'muted' || (row.state === 'requested' && row.reason));
+}
+
+export function ignoredReviewRequestRows(): Array<Record<string, string>> {
+  return (readReviewIntake()?.ignored ?? []).map(request => ({ url: request.url, reason: request.reason }));
 }
 
 export function glassReviews(tools: Readonly<Record<string, string>> = {}): GlassReview[] {

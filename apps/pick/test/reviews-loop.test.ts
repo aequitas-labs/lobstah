@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { addWatch, appendStatus, claimNext, complete, dismissReview, dispatchWasCancelled, ensureLayout, latestRound, listReviews, readReviewHealth, newReviewRound, pendingIds, queuedDescriptor, readReview, recordGitHubRateLimit, reviewAsker, reviewAttention, reviewRoundDir, writeReview } from '@lobstah/core';
+import { addWatch, muteReview, readReviewIntake, appendStatus, claimNext, complete, dismissReview, dispatchWasCancelled, ensureLayout, latestRound, listReviews, readReviewHealth, newReviewRound, pendingIds, queuedDescriptor, readReview, recordGitHubRateLimit, reviewAsker, reviewAttention, reviewRoundDir, writeReview } from '@lobstah/core';
 import { runPickup } from '../src/run.js';
 import { REVIEW_SEARCH, reviewsLoop } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
@@ -189,7 +189,7 @@ describe('automatic follow-up reviews', () => {
     const pr = await reviewedPr('auto-review', false, ['maxPerDay = 0']);
     for (let poll = 0; poll < 2; poll++) await reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [pr]), now: now + poll * 31_000 });
     expect(readReview(key)!.rounds).toHaveLength(2);
-    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'requested', reason: expect.stringContaining('daily cap') });
+    expect(latestRound(readReview(key)!)).toMatchObject({ state: 'requested', reason: expect.stringContaining('maxPerDay = 0') });
     expect(pendingIds('chore')).toEqual([]);
   });
 
@@ -739,6 +739,34 @@ describe('the review opt-in identity', () => {
     await reviewsLoop(ME, tok, () => {}, { run: searches(gh(prs, []), seen) });
     expect(seen.map((s) => s.q)).toEqual(['is:pr is:open user-review-requested:chris archived:false sort:created-asc', `is:pr is:open team-review-requested:${TEAM} archived:false sort:created-asc`]);
     expect(listReviews().map((r) => r.key)).toEqual(['review:acme/web#2']);
+  });
+
+  it('audit 16: records requests it ignores for an unconfigured repo or another identity, for doctor and status', async () => {
+    optInConfig([], '[repos.web.reviews]', `reviewRequestedIdentity = "${TEAM}"`);
+    const run: GhGraphql = (body, token) => body.query === REVIEW_SEARCH && String(body.variables.q).includes('team-review-requested')
+      ? gh([], [])(body, token)
+      : gh([{ number: 1 }, { number: 5, repo: 'other/lib' }], [])(body, token);
+    await reviewsLoop(ME, tok, () => {}, { run });
+    expect(listReviews()).toEqual([]);
+    expect(readReviewIntake()!.ignored).toEqual([
+      { url: 'https://github.com/acme/web/pull/1', reason: `requested from chris, but acme/web reviews requests to team ${TEAM}` },
+      { url: 'https://github.com/other/lib/pull/5', reason: 'other/lib is not one of lobstah\'s repos and [reviews].repos is "configured"' },
+    ]);
+    await reviewsLoop(ME, tok, () => {}, { run: gh([], []) });
+    expect(readReviewIntake()!.ignored).toEqual([]);
+  });
+
+  it('audit 18: a request while muted is remembered until GitHub withdraws it', async () => {
+    config();
+    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1 }], []) });
+    muteReview('review:acme/web#1');
+    const again = [{ id: 'RRE_1', at: '2026-10-15T09:00:00Z', to: ME }, { id: 'RRE_again', at: '2026-10-15T10:00:00Z', to: ME }];
+    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 1, requests: again }], []) });
+    expect(readReview('review:acme/web#1')!.mutedRequest).toMatchObject({ id: 'RRE_again', requestedAt: '2026-10-15T10:00:00Z' });
+    await reviewsLoop(ME, tok, () => {}, { run: gh([{ number: 2 }], [], 60, [{ number: 1, reviewers: [{ user: ME }] }]) });
+    expect(readReview('review:acme/web#1')!.mutedRequest).toMatchObject({ id: 'RRE_again' });
+    await reviewsLoop(ME, tok, () => {}, { run: gh([], [], undefined, [{ number: 1, reviewers: [] }]) });
+    expect(readReview('review:acme/web#1')!.mutedRequest).toBeUndefined();
   });
 
   it.each(['', 'acme/', 'acme/team/extra', 7])('refuses reviewRequestedIdentity = %j', async (value) => {

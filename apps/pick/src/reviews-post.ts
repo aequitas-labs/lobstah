@@ -47,6 +47,7 @@ import { notifyReview } from './review-notify.js';
 import type { ReviewNotifyOptions } from './review-notify.js';
 import { resolveViewerLogin } from './viewer-login.js';
 import { GITHUB_CALL_DEADLINE_MS, recordRateLimitedResponse, responseHeaders } from './github-rate-limit.js';
+import { reviewIntakeHold, reviewIntakeHoldText } from './review-intake-holds.js';
 
 const API = 'https://api.github.com';
 
@@ -1004,6 +1005,9 @@ export async function syncHeldDecisionNotice(key: string, glassRunning: () => Pr
 }
 
 export function reviewHoldText(item: ReviewItem): string | undefined {
+  const intakeHold = reviewIntakeHold(item, loadConfig().reviews);
+  if (intakeHold) return reviewIntakeHoldText(item, intakeHold);
+  if (item.mutedAt) return undefined;
   const round = latestRound(item);
   if (!round || !['requested', 'drafting', 'drafted', 'stale', 'failed'].includes(round.state)) return undefined;
   if (round.state === 'drafting' && round.dispatch) {
@@ -1039,7 +1043,7 @@ interface ReviewHoldComment { id: number; body: string; user?: { login: string }
 export async function syncReviewHolds(identity: string, opts: Opts, log: (message: string) => void = () => {}): Promise<void> {
   const reviewerIdentity = loadConfig().reviews.identity ?? identity;
   for (const item of storedReviews()) {
-    if (item.mutedAt || latestRound(item)?.wharf && !latestRound(item)?.wharf?.mine) continue;
+    if (latestRound(item)?.wharf && !latestRound(item)?.wharf?.mine) continue;
     let text = reviewHoldText(item);
     if (!text && !item.holdComment) continue;
     const c = context(item.key, opts);
