@@ -30,6 +30,12 @@ export interface DescriptorPr {
 
 export type DispatchSessionMode = 'fresh' | 'continue';
 
+export interface ReviewTestLimits {
+  commandSecs: number;
+  draftReserveSecs: number;
+  draftDir: string;
+}
+
 export interface Descriptor {
   id: string;
   repo?: string;
@@ -54,6 +60,7 @@ export interface Descriptor {
   pr?: DescriptorPr;
   systemRepair?: { trapWaitUntil?: string };
   readOnly?: boolean;
+  reviewTests?: ReviewTestLimits;
   attachments?: Attachment[];
   for?: string;
   queuedAt?: string;

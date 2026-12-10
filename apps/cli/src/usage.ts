@@ -74,6 +74,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   run: { flags: { '--hosted': {} }, positionals: 'passkey add', maxPositionals: 2 },
   tmux: { flags: {}, positionals: '[<repo>]', maxPositionals: 1 },
   heavy: { flags: { '--bg': {}, '--json': {}, '--history': {} }, positionals: '[-- <command>]' },
+  'review-test': { flags: {}, positionals: '<uuid> -- <command>' },
   device: { subverbs: ['ls', 'claim', 'release'], flags: { '--session': { value: '<id>' } }, positionals: '[<name>]', maxPositionals: 2 },
   logs: { flags: { '--follow': {}, '--full': {} }, positionals: '<uuid>' },
   send: { flags: { '--compact': {}, '--session': { value: '<id>' }, '--attach': { value: '<file>', repeatable: true }, '--no-reply': {}, '--pr': { value: '<url|number>' }, '--for-decision': { value: '<key>' }, '--thread': { value: '<thread-id>' } }, positionals: '<uuid>|<trap-name>|wt:<trap> [<message...>]' },
@@ -361,6 +362,9 @@ and memory pressure is normal. Starts are 30 seconds apart, up to maxRunning (de
 With no command, shows the line. --history shows 30 days of runs, wait, duration and host CPU.
 For a trap, --bg returns at once and posts the exit code and log to this dispatch's inbox.
 A headless run with --bg runs in the foreground, since its session ends with its turn.`,
+  'review-test': `For review jobs: run one targeted test command in the foreground. It stops the command
+after [reviews].testCommandSecs (default 180), or when the job's time left falls to
+[reviews].draftReserveSecs, adds "Tests did not finish in N min" to the review, and exits 124.`,
   device: `The machine's fixed device pool from [devices.ios] and [devices.android]. ls shows each device and who holds it.
 claim erases and boots an iOS simulator and leases it to this trap; a leased one is refused.
 An Android claim prints a -read-only emulator command and its adb serial; several traps may share one.

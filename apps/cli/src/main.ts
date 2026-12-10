@@ -581,6 +581,9 @@ heavy commands (one line per machine):
                                   The exit code is the command's. In a trap,
                                   --bg returns at once and posts the result to
                                   the inbox; headless, it runs in the foreground.
+  review-test <uuid> -- <command> a review job's targeted test, stopped at
+                                  [reviews].testCommandSecs or the drafting
+                                  reserve; the review notes it.
 
 devices (the machine's fixed simulator and emulator pool):
   device [ls]                     each pooled device: group, description,
@@ -1237,6 +1240,10 @@ async function mainCli(): Promise<void> {
       const { heavyCommand } = await import('./heavy.js');
       await heavyCommand(pos, { bg: has('--bg'), json: has('--json'), history: has('--history') });
       break;
+    }
+    case 'review-test': {
+      const { reviewTestCommand } = await import('./review-test.js');
+      process.exit(await reviewTestCommand(pos));
     }
     case 'grants': {
       const { grantsCommand } = await import('./grants-cli.js');

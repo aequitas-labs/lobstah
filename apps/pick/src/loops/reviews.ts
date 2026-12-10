@@ -46,6 +46,7 @@ import {
   NEW_ROUND_REFUSAL,
   fixedReviewThreads,
   threadsToRecheck,
+  UNFINISHED_TESTS_FILE,
   confirmedResolvedThreads,
   unaddressedResolvedThreads,
   sameGithubLogin,
@@ -869,15 +870,17 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       const outDir = reviewRoundDir(item.key, r.id);
       if (!outDir) return;
       fs.mkdirSync(outDir, { recursive: true });
-      if (retry) for (const file of ['review.md', 'comments.json', 'verdict.json']) fs.rmSync(`${outDir}/${file}`, { force: true });
+      const staleDraftFiles: string[] = [...(retry ? ['review.md', 'comments.json', 'verdict.json'] : []), UNFINISHED_TESTS_FILE];
+      for (const file of staleDraftFiles) fs.rmSync(`${outDir}/${file}`, { force: true });
       const id = randomUUID();
       const trap = settings.work === 'trap' && settings.trapWaitSecs > 0;
       enqueue(
         {
           id,
           repo: item.pr.repoKey!,
-          brief: withBriefHooks(reviewBrief(item, r, { identity, id, outDir, checkout: reviewCheckoutDir(item.key, r.id)! }), cfg, item.pr.repoKey, 'prReview'),
+          brief: withBriefHooks(reviewBrief(item, r, { identity, id, outDir, checkout: reviewCheckoutDir(item.key, r.id)!, testCommandSecs: settings.testCommandSecs }), cfg, item.pr.repoKey, 'prReview'),
           readOnly: true,
+          reviewTests: { commandSecs: settings.testCommandSecs, draftReserveSecs: settings.draftReserveSecs, draftDir: outDir },
           sessionMode: 'fresh',
           ...(settings.harness ? { harness: settings.harness } : {}),
           ...(settings.model ? { model: settings.model } : {}),

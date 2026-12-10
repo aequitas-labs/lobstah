@@ -36,6 +36,8 @@ import {
   poolSlotLabel,
   poolSlotOf,
   requeue,
+  reviewDraftNowNote,
+  reviewDraftReserveReached,
   unhandled,
   worktreeProgress,
   workerMetadata,
@@ -301,7 +303,7 @@ async function runMain(activeDir: string, lane: Lane, seams: Partial<RunnerDeps>
   const envNudge = [process.env.LOBSTAH_NUDGE, wakeNote()].filter(Boolean).join('\n\n') || undefined;
   const planNudge = plan.cold && !envNudge ? coldNote(plan.cold, cwd, repo.trunk) : undefined;
   const promptWith = (nudge: string | undefined) =>
-    buildPrompt(brief, { id, nudge, attachments: descriptor.attachments, existingPr });
+    buildPrompt(brief, { id, nudge, attachments: descriptor.attachments, existingPr, reviewJob: descriptor.reviewTests !== undefined });
 
   const repoLayoutBinDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'bin');
   const pathWithRepoCliForWorker = fs.existsSync(path.join(repoLayoutBinDir, 'lobstah'))
@@ -345,6 +347,14 @@ async function runMain(activeDir: string, lane: Lane, seams: Partial<RunnerDeps>
     }
     return false;
   };
+  const reviewTests = descriptor.reviewTests;
+  let reviewToldToDraft = false;
+  const tellReviewToDraftAtReserve = (elapsedMs: number, windowMs: number): void => {
+    if (!reviewTests || reviewToldToDraft || !reviewDraftReserveReached(windowMs - elapsedMs, reviewTests)) return;
+    reviewToldToDraft = true;
+    appendEvent(id, lane, { at: new Date().toISOString(), type: 'runner', data: { reviewDraftReserve: 'reached' } });
+    current?.send(reviewDraftNowNote(id));
+  };
   const wallTimer = resolved.limits.wallClockSecs
     ? startWallClock({
         limitMs: resolved.limits.wallClockSecs * 1000,
@@ -357,7 +367,10 @@ async function runMain(activeDir: string, lane: Lane, seams: Partial<RunnerDeps>
           return workClockWaiting(id, lane, last) || isFinished(id, lane) || waitingInHeavyLine;
         },
         progress: madeProgress,
-        onTick: persistWall,
+        onTick: (elapsedMs, windowMs) => {
+          persistWall(elapsedMs, windowMs);
+          tellReviewToDraftAtReserve(elapsedMs, windowMs);
+        },
         onExpire: () => {
           if (isFinished(id, lane)) return;
           wallClockHit = true;
@@ -409,7 +422,8 @@ async function runMain(activeDir: string, lane: Lane, seams: Partial<RunnerDeps>
       lane,
       cwd,
       stopped: () => wallClockHit,
-      backgroundWaitMs: cfg.limits.backgroundWaitSecs * 1000,
+      backgroundWaitMs: (reviewTests ? Math.min(reviewTests.commandSecs, cfg.limits.backgroundWaitSecs) : cfg.limits.backgroundWaitSecs) * 1000,
+      ...(reviewTests ? { unreportedNudge: reviewDraftNowNote(id) } : {}),
       questionWaitMs: (cfg.limits.questionWaitSecs ?? DEFAULT_QUESTION_WAIT_SECS) * 1000,
       exitGraceMs: (cfg.limits.exitGraceSecs ?? DEFAULT_EXIT_GRACE_SECS) * 1000,
       onFinal: () => wallTimer?.stop(),
