@@ -8,6 +8,7 @@ import {
   branchOwnership,
   chainPr,
   enqueue,
+  draftingReviewRound,
   laneDirs,
   lastEventAt,
   listWatches,
@@ -435,6 +436,9 @@ export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_R
         });
       };
       if (watch.heldAt) return wait(watchHold(watch));
+      if (kind === 'conflict' && draftingReviewRound(pr.url)) {
+        return wait({ heldBy: 'review', reason: 'a review is drafting for this PR' });
+      }
       const ownerTrap = trapAddressOf(chainState(owner).latest);
       const holders = (workers ??= (opts.workerHolds ?? readWorkerHolds)()).filter((w) =>
         !(w.dispatchId === undefined && w.trapId !== undefined && `wt:${w.trapId}` === ownerTrap));
