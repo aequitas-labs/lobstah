@@ -101,6 +101,17 @@ const type = async (g: GlassDom, box: Element, value: string) => {
 const ok = () => ({ status: 201, body: { ok: true, id: 'r1' } });
 
 describe('glass: the decisions list', () => {
+  it('opens an attached PR with its configured review tool', async () => {
+    const d = fleet();
+    const pr = everyAttentionFleet().prs[0]!;
+    d.prs = [pr];
+    d.reviewTools = { [pr.forgeRepo.toLowerCase()]: 'linear-app' };
+    d.decisions[0]!.references = [{ kind: 'pr', key: pr.key }];
+    const g = await page(d, { post: ok });
+    await g.go('#decision/' + encodeURIComponent(KEY));
+    expect(g.$('.decision-embeds a[href^="linear://review/"]')?.getAttribute('href')).toBe(`linear://review/${pr.forgeRepo}/pull/${pr.number}`);
+  });
+
   it('embeds report and PR cards in reference order and keeps the decision draft across report visits', async () => {
     const d = fleet();
     const sample = everyAttentionFleet();

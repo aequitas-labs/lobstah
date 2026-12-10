@@ -20,6 +20,7 @@ import { withDirLock } from './dir-lock.js';
 import { answeredAt, commitQuestionAnswer } from './inbox.js';
 import { questionEntry, readStatusLog } from './status.js';
 import { liveHelms } from './helm.js';
+import { scanPullRequestReferences } from './pr-review.js';
 import { storageGrounds } from './grounds-name.js';
 
 export interface PermissionAsk {
@@ -414,6 +415,7 @@ export function runCardSettled(d: Pick<DecisionMeta, 'key' | 'run'>, now = Date.
 export interface AskOptions {
   thread?: string;
   references?: DecisionReference[];
+  reviewTools?: Readonly<Record<string, string>>;
   appStart?: DesktopAppStart;
   title: string;
   detailFile?: string;
@@ -432,6 +434,29 @@ export interface AskOptions {
   run?: { card: RunCard; script: Buffer };
   maxBytes: number;
   now?: Date;
+}
+
+export function decisionReferencesWithPrContext(references: readonly DecisionReference[], text: string, reviewTools: Readonly<Record<string, string>>): DecisionReference[] {
+  const merged: DecisionReference[] = [];
+  const prKeys = new Set<string>();
+  for (const reference of references) {
+    if (reference.kind === 'pr') {
+      const key = reference.key.toLowerCase();
+      if (prKeys.has(key)) continue;
+      prKeys.add(key);
+    }
+    merged.push({ ...reference });
+  }
+  let detected = 0;
+  for (const pr of scanPullRequestReferences(text, reviewTools)) {
+    if (detected >= 5 || merged.length >= 16) break;
+    const key = `pr:${pr.owner}/${pr.repo}#${pr.number}`;
+    if (prKeys.has(key.toLowerCase()) || key.length > 300) continue;
+    prKeys.add(key.toLowerCase());
+    merged.push({ kind: 'pr', key });
+    detected++;
+  }
+  return merged;
 }
 
 function checkTitle(raw: string): string {
@@ -479,6 +504,7 @@ export function askDecision(asked: AskOptions): { meta: DecisionMeta; replaced: 
     detail = fs.readFileSync(opts.detailFile, 'utf8');
   }
   if (Buffer.byteLength(detail) > DECISION_DETAIL_MAX) throw new DecisionError(`detail exceeds ${DECISION_DETAIL_MAX} bytes`);
+  const references = opts.reviewTools !== undefined ? decisionReferencesWithPrContext(opts.references ?? [], `${title}\n${detail}`, opts.reviewTools) : opts.references;
   const pageDir = opts.detailFile !== undefined ? path.dirname(path.resolve(opts.detailFile)) : process.cwd();
   let sources: string[];
   try {
@@ -516,7 +542,7 @@ export function askDecision(asked: AskOptions): { meta: DecisionMeta; replaced: 
     ...(opts.thread ? { thread: opts.thread } : {}),
     ...(opts.appStart ? { appStart: opts.appStart } : {}),
     options,
-    ...(opts.references?.length ? { references: opts.references.map(({ kind, key }) => ({ kind, key })) } : {}),
+    ...(references?.length ? { references: references.map(({ kind, key }) => ({ kind, key })) } : {}),
     ...(opts.optionNotes ? { optionNotes: Object.fromEntries(Object.entries(opts.optionNotes).filter(([o]) => options.includes(o))) } : {}),
     attachments: attached,
     ...(Object.keys(renamed).length ? { renamed } : {}),
