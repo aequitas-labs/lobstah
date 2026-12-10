@@ -1,6 +1,6 @@
 import { runSealKey } from './run-seal.js';
-import { answeredAt, cardCoversQuestion, decisionHandoff, handoffDecisions, archivedDecisionDir, decisionDir, decisionViewedAt, listDecisions, loadConfig, readDecision, readDecisionAck, readDecisionDetail, readRunAttempt, readStoredRunScript, scriptWarnings, standingDecisions, storageGrounds } from '@lobstah/core';
-import type { DecisionAnswerPayload, DecisionMeta, GlassDecision, GlassRunCard, LobstahRequest, TendAttention } from '@lobstah/core';
+import { ackDecision, sayThread, ThreadError, toonKV, answeredAt, cardCoversQuestion, decisionHandoff, handoffDecisions, archivedDecisionDir, decisionDir, decisionViewedAt, listDecisions, loadConfig, readDecision, readDecisionAck, readDecisionDetail, readRunAttempt, readStoredRunScript, scriptWarnings, standingDecisions, storageGrounds } from '@lobstah/core';
+import type { DecisionAck, DecisionAnswerPayload, DecisionMeta, GlassDecision, GlassRunCard, LobstahRequest, TendAttention, TodoCardAnswer } from '@lobstah/core';
 
 export function decisionAttention(now: number, decisions: DecisionMeta[] = standingDecisions()): TendAttention[] {
   return decisions.map((d) => {
@@ -87,25 +87,73 @@ export function glassDecisions(decisions: DecisionMeta[] = [...standingDecisions
   });
 }
 
-export function decisionEventFields(r: LobstahRequest): Record<string, string> {
+export function decisionEvent(r: LobstahRequest): string {
   const p = r.payload as unknown as DecisionAnswerPayload;
-  const discussion = decisionDiscussionNext({ ...p, thread: readDecision(p.key)?.thread ?? p.thread });
+  const thread = answeredCardThread(p);
+  const discussion = decisionDiscussionNext({ ...p, thread });
   const next = [discussion, decisionHandoff(p.key)?.state === 'answered' ? ackNext(p.key) : undefined].filter(Boolean).join('; ');
-  return {
+  const fields: Record<string, string> = {
     event: 'decision-answer',
     id: r.id,
     key: p.key,
     ...(p.dispatch ? { dispatch: p.dispatch } : {}),
     title: p.title,
-    ...(p.thread ? { thread: p.thread } : {}),
+    ...(thread ? { thread } : {}),
     option: p.option ?? '',
-    text: p.text ?? '',
+    ...(p.text?.trim() ? { text: p.text } : {}),
     ...(p.run ? { runState: p.run.state, exitCode: String(p.run.exitCode), tail: p.run.tail } : {}),
     attachments: (p.attachments ?? []).map((a) => a.path).join(', '),
     from: r.from,
     at: r.at,
     ...(next ? { next } : {}),
   };
+  const reply = threadReplyOffer({ text: p.text, thread });
+  return [toonKV(fields), ...(reply ? [`next: ${reply}`] : [])].join('\n');
+}
+
+export interface HelmCardAck {
+  ack: DecisionAck;
+  postedToThread?: string;
+  threadRefusal?: string;
+}
+
+export function ackHelmCard(key: string, note: string | undefined): HelmCardAck {
+  const ack = ackDecision(key, { note });
+  const thread = readDecision(key)?.thread;
+  const said = note?.trim();
+  if (!thread || !said) return { ack };
+  try {
+    sayThread(thread, { text: said });
+    return { ack, postedToThread: thread };
+  } catch (error) {
+    if (error instanceof ThreadError) return { ack, threadRefusal: `not posted to thread ${thread}: ${error.message}` };
+    throw error;
+  }
+}
+
+const answeredCardThread = (p: Pick<DecisionAnswerPayload, 'key' | 'thread'>): string | undefined => readDecision(p.key)?.thread ?? p.thread;
+
+export function threadReplyOffer(answer: { text?: string; thread?: string }): string | undefined {
+  if (!answer.text?.trim() || !answer.thread) return undefined;
+  return `to answer their words, reply in the thread: \`lobstah man say ${answer.thread} "<reply>"\``;
+}
+
+export function cardAnswerEvent(answer: TodoCardAnswer): string {
+  const reply = threadReplyOffer(answer);
+  return [
+    toonKV({ answer: answer.card, option: answer.option ?? '', text: answer.text, thread: answer.thread }),
+    ...(reply ? [`next: ${reply}`] : []),
+  ].join('\n');
+}
+
+export function cardAnswerLine(answer: TodoCardAnswer): string {
+  const what = [
+    answer.option && `option "${answer.option}"`,
+    answer.text && `text: ${answer.text}`,
+    answer.thread && `thread ${answer.thread}`,
+  ].filter(Boolean).join(' · ');
+  const reply = threadReplyOffer(answer);
+  return `  ${answer.card} answered${what ? `: ${what}` : ''}.${reply ? ` Next: ${reply}.` : ''}`;
 }
 
 export function decisionDiscussionNext(answer: { key: string; text?: string; option?: string; thread?: string }): string | undefined {
@@ -142,19 +190,23 @@ export function decisionLine(r: LobstahRequest): string {
   const decision = readDecision(p.key);
   const handoff = decisionHandoff(p.key);
   const delivered = !handoff && decision?.dispatch && decision.questionAt && answeredAt(decision.dispatch, decision.lane ?? 'work', decision.questionAt);
+  const thread = answeredCardThread(p);
   const what = [
     p.option && `option "${p.option}"`,
     p.text && `text: ${p.text}`,
     p.attachments?.length > 0 && `files: ${p.attachments.map((a) => a.path).join(', ')}`,
+    thread && `thread ${thread}`,
   ]
     .filter(Boolean)
     .join(' · ');
+  const reply = threadReplyOffer({ text: p.text, thread });
   return (
     `- decision-answer ${p.key}${p.dispatch ? ` (${p.dispatch})` : ''} — ${p.title} · ${what} (request ${r.id}). ` +
     (delivered
       ? 'The answer was delivered to the worker’s inbox.'
       : handoff?.state === 'answered'
         ? `Act on it (for a dispatch, usually \`lobstah send <dispatch> --for-decision ${p.key} "<instruction>"\`), then \`lobstah man ack ${p.key} "<what you did>"\` unless the send acked it.`
-        : 'Act on it; for a dispatch, usually `lobstah send <dispatch> "<instruction>"`.')
+        : 'Act on it; for a dispatch, usually `lobstah send <dispatch> "<instruction>"`.') +
+    (reply ? `\nnext: ${reply}` : '')
   );
 }

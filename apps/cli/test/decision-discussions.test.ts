@@ -35,6 +35,15 @@ function run(args: string[], input?: string): string {
   return result.stdout;
 }
 
+function answerWake(surface: 'wait' | 'stop'): string {
+  if (surface === 'wait') return run(['wait', '--timeout', '0']);
+  return run(['haul'], JSON.stringify({ session_id: session }))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { reason?: string }).reason ?? '')
+    .join('\n');
+}
+
 it.each(['wait', 'report', 'stop'])('nudges free-text answers into a new discussion in %s output', (surface) => {
   const card = askDecision({ title: 'Merge this PR?', options: ['Merge'], grounds: 'alpha', askedBy: 'helm', maxBytes: 100 }).meta;
   answerDecision({ key: card.key, text: 'What happens to the other work?', by: 'glass', maxBytes: 100 });
@@ -81,6 +90,44 @@ it('keeps option answers with explanatory text on the ordinary ack path', () => 
   answerDecision({ key: card.key, option: 'Merge', text: 'After the tests pass', by: 'glass', maxBytes: 100 });
   expect(run(['wait', '--timeout', '0'])).not.toContain('has become a discussion');
   expect(run(['haul'], JSON.stringify({ session_id: session }))).not.toContain('has become a discussion');
+});
+
+function answerThreadedCard(answer: { option?: string; text?: string }): string {
+  const thread = startHelmThread({ grounds: 'alpha', title: 'Merge approach' }).id;
+  const card: string = askDecision({ title: 'Merge?', options: ['Merge', 'Hold'], grounds: 'alpha', askedBy: 'helm', maxBytes: 100, thread }).meta.key;
+  answerDecision({ key: card, ...answer, by: 'glass', maxBytes: 100 });
+  return thread;
+}
+
+it('a decision-answer with an option only carries the option and the thread, and offers no reply', () => {
+  const thread = answerThreadedCard({ option: 'Merge' });
+  const output = answerWake('wait');
+  expect(output).toContain('option: Merge');
+  expect(output).toContain(`thread: ${thread}`);
+  expect(output).not.toMatch(/^text:/m);
+  expect(output).not.toContain('reply in the thread');
+  expect(answerWake('stop')).not.toContain('reply in the thread');
+});
+
+it('a decision-answer with text on a threaded card carries the words and offers a reply in the thread', () => {
+  const thread = answerThreadedCard({ text: 'What happens to the other work?' });
+  const offer = `to answer their words, reply in the thread: \`lobstah man say ${thread} "<reply>"\``;
+  const output = answerWake('wait');
+  expect(output).toContain('text: What happens to the other work?');
+  expect(output).toContain(`thread: ${thread}`);
+  expect(output).toContain(`next: ${offer}`);
+  expect(output).toContain(`man ask --thread ${thread}`);
+  expect(answerWake('stop')).toContain(offer);
+});
+
+it('an unthreaded card answered with text keeps the start-or-reuse line and offers no reply', () => {
+  const card = askDecision({ title: 'Merge?', grounds: 'alpha', askedBy: 'helm', maxBytes: 100 }).meta;
+  answerDecision({ key: card.key, text: 'Why now?', by: 'glass', maxBytes: 100 });
+  const output = run(['wait', '--timeout', '0']);
+  expect(output).toContain('text: Why now?');
+  expect(output).toContain(`--link ${card.key}`);
+  expect(output).toContain("man thread new --title");
+  expect(output).not.toContain('reply in the thread');
 });
 
 it.each(['open', 'acked', 'replaced'])('creates the card and prints advice when its title repeats an %s card', (state) => {

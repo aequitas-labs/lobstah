@@ -543,7 +543,8 @@ The glass shows it on the deck; \`lobstah attention ack <key>\` acks it.`,
   'man:ask': `A card for the human in the glass, until answered or withdrawn (--replace <key> swaps one); the answer wakes man wait. --detail images show inline (https, or --attach paths).
 --run <script>: a run card, which the glass runs once confirmed, --input values on stdin. Helm only.`,
   'man:ack': `Ack a card's answer: you took it up, and the note says what you did. Until then the answered
-card spins in the glass and blocks your turn end. The glass shows the ack, then clears the card. Helm only.`,
+card spins in the glass and blocks your turn end. The glass shows the ack, then clears the card. Helm only.
+On a card in a conversation, the note also posts there.`,
   'man:answer': `Answer a decision (or a raw question's <lane>:<id>) as the glass does.
 Stores the answer; the helm's man wait receives it as decision-answer.`,
   'man:threads': `List conversations on these grounds, or read one with its notes, rounds and cards.`,

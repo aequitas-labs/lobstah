@@ -268,7 +268,7 @@ import { livenessView } from './liveness-view.js';
 import { backgroundCuller, runCullWorker } from './background-cull.js';
 import { createChoreWorktreeHooks } from './chore-worktrees.js';
 import { MANUAL } from './manual.js';
-import { decisionEventFields, decisionLine, decisionThreadNext, reusedTitleCard } from './decisions.js';
+import { ackHelmCard, decisionEvent, decisionLine, decisionThreadNext, reusedTitleCard, type HelmCardAck } from './decisions.js';
 import { staleThreadNoticeFields, threadReplyNext } from './thread-notices.js';
 import { readHelmPassRequest, requestHelmPass } from '@lobstah/core';
 import { cardsDueAtStop, openCardsAtStop } from './open-cards.js';
@@ -733,7 +733,7 @@ function emitNotices(notices: Notice[], sessionId?: string): void {
       continue;
     }
     const answer = n.kind === 'decision-answer' && n.refId ? readRequest(n.refId) : undefined;
-    if (answer) console.log(toonKV(decisionEventFields(answer)));
+    if (answer) console.log(decisionEvent(answer));
     else console.log(toonKV(trapRequestFields(n) ?? { notice: n.kind, ...(n.refId ? { ref: n.refId } : {}), ...(n.url ? { url: n.url } : {}), text: n.text }));
   }
   console.log(
@@ -2395,14 +2395,22 @@ async function mainCli(): Promise<void> {
       const key = pos[0];
       if (!key || !key.startsWith('decision:') || pos.length > 2) throw new UsageError(`man ack requires one decision key and an optional note\n\n${usageFor('man:ack')!}`);
       gateHelm(callerSession(opt('--session')), opt('--grounds'));
-      let ack: ReturnType<typeof ackDecision>;
+      let acked: HelmCardAck;
       try {
-        ack = ackDecision(key, { note: pos[1] });
+        acked = ackHelmCard(key, pos[1]);
       } catch (err) {
         if (err instanceof DecisionError) throw new UsageError(err.message);
         throw err;
       }
-      console.log(toonKV({ key, acked: true, at: ack.ackedAt, ...(ack.note ? { note: ack.note } : {}) }));
+      const { ack } = acked;
+      console.log(toonKV({
+        key,
+        acked: true,
+        at: ack.ackedAt,
+        ...(ack.note ? { note: ack.note } : {}),
+        ...(acked.postedToThread ? { thread: acked.postedToThread } : {}),
+        ...(acked.threadRefusal ? { warning: acked.threadRefusal } : {}),
+      }));
       break;
     }
     case 'man:answer': {

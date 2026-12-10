@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { addWatch, answerDecision, askDecision, claimNext, enqueue, ensureLayout, fireDueTodos, listTodos, parsePrRef, prEvidence, readWatch, takeHelm, upsertPr, type GhPrView } from '@lobstah/core';
+import { addWatch, answerDecision, askDecision, claimNext, enqueue, ensureLayout, fireDueTodos, listTodos, parsePrRef, prEvidence, readWatch, startHelmThread, takeHelm, upsertPr, type GhPrView } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -176,6 +176,20 @@ describe('todo add --when: the verbs and views', () => {
     const woke = run(['man', 'wait', '--session', SESSION, '--timeout', '1']);
     expect(woke.stdout).toContain('event: todo-due');
     expect(woke.stdout).toContain(`card:${meta.key} answered`);
+  });
+
+  it('a todo-due fired by a threaded card answered with text carries the words, the thread and a reply offer', () => {
+    takeHelm({ sessionId: SESSION, grounds: { name: 'fleet', repos: [] }, ttlMs: 60_000, identity: { harness: 'claude' } });
+    const thread = startHelmThread({ grounds: 'home', title: 'Release plan' });
+    const { meta } = askDecision({ title: 'Ship?', options: ['Ship', 'Hold'], grounds: 'fleet', askedBy: 'helm', maxBytes: 1024, thread: thread.id });
+    expect(run(['todo', 'add', 'Tell Sam', '--when', `card:${meta.key}`, '--session', SESSION]).status).toBe(0);
+    answerDecision({ key: meta.key, text: 'What happens to the beta users?', by: 'glass', now: new Date(), maxBytes: 1024 });
+    const woke = run(['man', 'wait', '--session', SESSION, '--timeout', '1']);
+    const todoDue = woke.stdout.slice(woke.stdout.indexOf('event: todo-due'), woke.stdout.indexOf('`lobstah todo done 1`'));
+    expect(todoDue).toContain(`answer: ${meta.key}`);
+    expect(todoDue).toContain('text: What happens to the beta users?');
+    expect(todoDue).toContain(`thread: ${thread.id}`);
+    expect(todoDue).toContain(`next: to answer their words, reply in the thread: \`lobstah man say ${thread.id} "<reply>"\``);
   });
 
   it('a dispatch trigger resolves a real dispatch', () => {

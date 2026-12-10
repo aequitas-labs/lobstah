@@ -21,8 +21,10 @@ import {
   readDecisionAck,
   readDecisionAnswer,
   readRequest,
+  readThread,
   recordHelmPass,
   relieveHelm,
+  startHelmThread,
   takeHelm,
 } from '@lobstah/core';
 import type { AskOptions, DecisionMeta } from '@lobstah/core';
@@ -229,6 +231,37 @@ describe('the helm acks', () => {
     expect(sent.status, sent.stderr).toBe(0);
     expect(sent.stdout).toContain(`acked: ${card.key}`);
     expect(readDecisionAck(card.key)).toMatchObject({ note: `Sent to ${dispatchId.slice(0, 8)}: Ship it now`, by: 'send' });
+  }, 30_000);
+});
+
+describe('an ack on a card in a conversation', () => {
+  const helmMessages = (threadId: string): string[] =>
+    readThread(threadId)!.rounds.flatMap((round) => round.entries).flatMap((entry) => ('by' in entry && entry.by === 'helm' ? [entry.text] : []));
+
+  it('posts the note into the card thread as a helm message', () => {
+    const thread = startHelmThread({ grounds: 'alpha', title: 'Release plan' });
+    const card = askCard('Ship 0.9?', { options: ['Ship', 'Hold'], thread: thread.id });
+    answerDecision({ key: card.key, text: 'What about the beta users?', by: 'glass', maxBytes: 1024 });
+    const before = helmMessages(thread.id);
+
+    const ack = lobstah(['man', 'ack', card.key, 'Beta users stay on 0.8 until Friday', '--session', sessionId]);
+    expect(ack.status, ack.stderr).toBe(0);
+    expect(ack.stdout).toContain(`thread: ${thread.id}`);
+    expect(helmMessages(thread.id)).toEqual([...before, 'Beta users stay on 0.8 until Friday']);
+    expect(readDecisionAck(card.key)?.note).toBe('Beta users stay on 0.8 until Friday');
+  }, 30_000);
+
+  it('posts nowhere when the card has no thread', () => {
+    const elsewhere = startHelmThread({ grounds: 'alpha', title: 'Unrelated' });
+    const before = helmMessages(elsewhere.id);
+    const card = askCard('Ship 0.9?', { options: ['Ship'] });
+    answerDecision({ key: card.key, option: 'Ship', by: 'glass', maxBytes: 1024 });
+
+    const ack = lobstah(['man', 'ack', card.key, 'Shipped', '--session', sessionId]);
+    expect(ack.status, ack.stderr).toBe(0);
+    expect(ack.stdout).not.toContain('thread:');
+    expect(readDecisionAck(card.key)?.note).toBe('Shipped');
+    expect(helmMessages(elsewhere.id)).toEqual(before);
   }, 30_000);
 });
 
