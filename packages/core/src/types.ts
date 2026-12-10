@@ -90,6 +90,7 @@ export interface Evidence {
   commits?: string[];
   prUrl?: string;
   prUrls?: string[];
+  runnerPrUrl?: string;
   prPositions?: Record<string, DispatchPrPosition>;
   transcriptPath?: string;
   note?: string;

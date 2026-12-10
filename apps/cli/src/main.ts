@@ -15,6 +15,7 @@ import { selectRepoTrap } from '@lobstah/core';
 import {
   IdleWait,
   hiddenMarker,
+  retireRunnerPr,
   listReviews,
   latestRound,
   readRoundDraft,
@@ -1777,12 +1778,19 @@ async function mainCli(): Promise<void> {
       let reportPrs: string[] = [];
       let discovery: ReturnType<typeof dispatchPrDiscovery> | undefined;
       if (prUrl) {
+        const retiredPr = await retireRunnerPr(id, lane, reportedPrs).catch((error: unknown) => {
+          console.log(`warning: placeholder PR closure failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
         const ev = readEvidence(id, lane);
         const worktree = readSessionClaim(id, lane)?.worktree ?? ev.worktree;
         const branches = [...new Set([ev.branch, ...(ev.pushes ?? []).map((p) => p.branch)])].filter(
           (b): b is string => !!b && b !== 'HEAD',
         );
         discovery = dispatchPrDiscovery(reportedPrs, { cwd: worktree && fs.existsSync(worktree) ? worktree : process.cwd(), branches });
+        if (retiredPr) {
+          discovery.urls = discovery.urls.filter((url) => url !== retiredPr);
+          delete discovery.positions[retiredPr];
+        }
         reportPrs = discovery.urls;
         if (discovery.urls.length) recordDispatchPrs(id, lane, discovery, false);
         else mergeEvidence(id, lane, { prUrl });
