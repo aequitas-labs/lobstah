@@ -251,6 +251,8 @@ export interface ReviewRound {
   humanRequester?: ReviewPerson;
   draftOnly?: boolean;
   manualPublishOnly?: boolean;
+  humanEditedDraft?: boolean;
+  draftFingerprint?: string;
   identityHold?: string;
   refresh?: { attempts: number; retryAt: string; cancelledDispatch?: string };
   publish?: boolean;
@@ -301,6 +303,26 @@ export interface ReviewRound {
   reason?: string;
   lastFailure?: ReviewCallFailure;
   wharf?: { doc: string; mine: boolean; published?: string };
+}
+
+export type ReviewPublicationPolicy = Pick<ReviewRound, 'manualPublishOnly' | 'draftOnly' | 'publish' | 'onDemand' | 'autoPostApprove' | 'autoPostRequestChanges' | 'autoPostComment'>;
+
+export function reviewDraftFingerprint(key: string, roundId: string): string | undefined {
+  const dir = reviewRoundDir(key, roundId);
+  if (!dir) return undefined;
+  try { return createHash('sha256').update(JSON.stringify(['review.md', 'comments.json', 'verdict.json'].map(file => fs.readFileSync(path.join(dir, file), 'utf8')))).digest('hex'); }
+  catch { return undefined; }
+}
+
+export function reviewRefreshPolicy(round: ReviewRound, key?: string): ReviewPublicationPolicy {
+  const current = key && round.draftFingerprint ? reviewDraftFingerprint(key, round.id) : undefined;
+  const edited = current !== undefined && current !== round.draftFingerprint;
+  const automatic = round.onDemand === false && !round.byHand && !round.manualPublishOnly && !round.humanEditedDraft && !edited &&
+    !round.staged?.preservedBody && !round.pendingReview?.preservedBody;
+  if (!automatic) return { manualPublishOnly: true, draftOnly: true, publish: false, onDemand: round.onDemand,
+    autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'ask' };
+  return { manualPublishOnly: round.manualPublishOnly, draftOnly: round.draftOnly, publish: round.publish, onDemand: round.onDemand,
+    autoPostApprove: round.autoPostApprove, autoPostRequestChanges: round.autoPostRequestChanges, autoPostComment: round.autoPostComment };
 }
 
 export interface ReviewPr {
@@ -532,8 +554,7 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     ...(seen.pr.diffId ? { diffId: seen.pr.diffId } : {}),
     state: 'requested',
     ...(refreshPending ? { refresh: { attempts: (latest.refresh?.attempts ?? 0) + 1, retryAt: at },
-      manualPublishOnly: true, localRequest: true, draftOnly: true, publish: false,
-      autoPostApprove: 'ask' as const, autoPostRequestChanges: 'ask' as const, autoPostComment: 'ask' as const,
+      ...reviewRefreshPolicy(latest, item.key), humanEditedDraft: latest.humanEditedDraft, localRequest: true,
       ...((latest.staged ?? latest.pendingReview) ? { pendingReview: latest.staged ?? latest.pendingReview } : {}) } : {}),
     ...(latest && latest.headSha !== seen.pr.headSha ? { changesObservedAt: at } : {}),
     ...(seen.skip ? { reason: seen.skip } : {}),
