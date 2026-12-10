@@ -394,8 +394,7 @@ watch:<key>, report:<lane>:<uuid> or report:helm:<grounds>:<rid> (report). An un
 the same items and fields as man tend --json (the desktop pet reads it), less questions held on the helm's turn (the held column).`,
   cull: `Stop idle worktree servers and containers, then clean up old worktrees and archive old records.
 Dry run by default. --apply removes worktrees (--older-than defaults to 14 days) and archives records after [limits].recordRetentionDays (default 30) in ~/.lobstah/archive.
-Busy worktrees are kept. --idle-hours sets the external worktree edit window (default 12).
-The dry run lists each lobstah worktree as freed or kept, with the reason. A worktree freed with commits on no remote keeps them under refs/lobstah/released/<worktree> for [cull].releasedRefDays (default 14).
+Busy worktrees are kept. --idle-hours sets the external worktree edit window (default 12). The dry run lists each worktree as freed or kept, with why; commits on no remote stay under refs/lobstah/released/<worktree> for [cull].releasedRefDays (default 14).
 [cull].worktreeRoots adds agent worktree parents. Servers receive SIGTERM, then SIGKILL after 5 seconds; containers receive docker stop.
 Disk previews measure targets; --apply reports free-space changes. Simulators and AVDs outside [devices], older than 48 hours and not booted, are deleted too.
 Daemon disk cleanup uses [limits].retentionDays and [limits].releaseOnMerge.`,
