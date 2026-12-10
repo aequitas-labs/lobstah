@@ -245,5 +245,7 @@ export async function mergeLoop(
     }
   }
 
-  await recordMergeView(ms.forgeRepo(), observed, (n) => ms.disposition(n));
+  await recordMergeView(ms.forgeRepo(), observed, async (number) =>
+    candidates.some((pr) => pr.number === number && pr.eligible === false) ? 'open' : ms.disposition(number),
+  );
 }
