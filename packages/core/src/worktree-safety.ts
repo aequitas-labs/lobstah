@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { cleanupModifiedFiles } from './cleanup-worktree.js';
+import { commitsOnNoRemote, finishedPrHeadsForBranch, keepReleasedRevision } from './released-worktrees.js';
 
 function git(dir: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 });
@@ -12,6 +13,7 @@ export interface WorktreeSafety {
   branch: string;
   modifiedFiles?: number;
   unpushedCommits?: number;
+  publishedAsFinishedPrHead?: boolean;
   reason?: string;
 }
 
@@ -23,11 +25,15 @@ export function inspectTrapWorktree(dir: string): WorktreeSafety {
     result.modifiedFiles = modified;
     let upstream: string | undefined;
     try { upstream = git(dir, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}').trim(); } catch { }
-    result.unpushedCommits = Number(git(dir, 'rev-list', '--count', 'HEAD', '--not', ...(upstream ? [upstream] : ['--remotes'])).trim());
-    if (!Number.isFinite(result.unpushedCommits)) throw new Error('invalid commit count');
+    const pastUpstream = Number(git(dir, 'rev-list', '--count', 'HEAD', '--not', ...(upstream ? [upstream] : ['--remotes'])).trim());
+    if (!Number.isFinite(pastUpstream)) throw new Error('invalid commit count');
+    const prHeads = pastUpstream > 0 || !upstream ? finishedPrHeadsForBranch(result.branch) : [];
+    const atFinishedPrHead = prHeads.length > 0 && commitsOnNoRemote(dir, prHeads) === 0;
+    result.unpushedCommits = atFinishedPrHead ? 0 : pastUpstream;
+    if (atFinishedPrHead) result.publishedAsFinishedPrHead = true;
     if (modified > 0) result.reason = `${modified} modified or untracked file(s)`;
     else if (result.unpushedCommits > 0) result.reason = `${result.unpushedCommits} unpushed commit(s)`;
-    else if (!upstream) result.reason = 'branch has no upstream';
+    else if (!upstream && !atFinishedPrHead) result.reason = 'branch has no upstream';
   } catch {
     result.reason = 'cannot verify git status and upstream commits';
   }
@@ -94,6 +100,7 @@ export function removeGhostWorktree(dir: string): WorktreeSafety & { removed: bo
   if (safety.reason) return { ...safety, removed: false };
   const revision = trapId !== undefined ? protectTrapRevision(dir, trapId) : undefined;
   if (trapId !== undefined && !revision) return { ...safety, removed: false, reason: 'cannot keep the trap revision under a protected ref' };
+  if (!keepReleasedRevision(dir, path.basename(dir))) return { ...safety, removed: false, reason: 'cannot keep its commits under a released ref' };
   let saved: Buffer | undefined;
   try {
     const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();

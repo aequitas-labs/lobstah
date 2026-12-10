@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
-import { cleanupModifiedFiles, dispatchPrUrls, dispatchWorktree, followUpAncestors, laneDirs, loadConfig, parsePrRef, readEvidence, readPr, readPrs, storedDescriptor } from '@lobstah/core';
+import { cleanupModifiedFiles, dispatchPrUrls, dispatchWorktree, finishedChoreRelease, followUpAncestors, laneDirs, loadConfig, parsePrRef, readEvidence, readPr, readPrs, storedDescriptor } from '@lobstah/core';
+import type { FinishedChoreRelease, Lane } from '@lobstah/core';
 import { withRepoLockSync } from '@lobstah/worktree';
 
 const git = (dir: string, ...args: string[]): string | undefined => {
@@ -11,11 +12,12 @@ const git = (dir: string, ...args: string[]): string | undefined => {
   }
 };
 
-export function mergedWorktreeUnsafe(dir: string, heads: readonly string[], trunk: string, fetched: Map<string, boolean>): string | undefined {
+export function mergedWorktreeUnsafe(dir: string, heads: readonly string[], trunk: string, fetched: Map<string, boolean>, discardLocalCommits = false): string | undefined {
   let modified: number;
   try { modified = cleanupModifiedFiles(dir); }
   catch { return 'unknown (not a readable git checkout; retry next pass)'; }
   if (modified) return `dirty (${modified} files)`;
+  if (discardLocalCommits) return undefined;
   const head = git(dir, 'rev-parse', 'HEAD');
   const recorded = [...new Set(heads.filter((s) => /^[a-f0-9]{40,64}$/i.test(s)))];
   if (head && recorded.includes(head)) return undefined;
@@ -38,8 +40,22 @@ export function mergedWorktreeUnsafe(dir: string, heads: readonly string[], trun
   return 'unknown (recorded PR heads unavailable; retry next pass)';
 }
 
-export function mergedCullProofs(): Map<string, { heads: string[]; trunk: string; keys: Set<string>; users: Set<string> }> {
-  const proofs = new Map<string, { heads: string[]; trunk: string; keys: Set<string>; users: Set<string> }>();
+export interface MergedCullProof {
+  heads: string[];
+  trunk: string;
+  keys: Set<string>;
+  users: Set<string>;
+  choreRelease?: FinishedChoreRelease;
+  onlyFinishedChores: boolean;
+}
+
+export function choreReleaseForUsers(users: readonly { id: string; lane: Lane }[]): FinishedChoreRelease | undefined {
+  const releases = users.map((user) => finishedChoreRelease(user.id, user.lane));
+  return releases.length > 0 && releases.every(Boolean) ? releases[0] : undefined;
+}
+
+export function mergedCullProofs(): Map<string, MergedCullProof> {
+  const proofs = new Map<string, MergedCullProof>();
   const records = readPrs();
   const config = loadConfig();
   for (const lane of ['work', 'chore'] as const) {
@@ -55,15 +71,18 @@ export function mergedCullProofs(): Map<string, { heads: string[]; trunk: string
         const r = readPr(ref.key) ?? (ev.pr?.url === url ? { ...ev.pr, key: ref.key, observedHeadShas: [] } : undefined);
         if (r && !prs.some((p) => p.key === r.key)) prs.push(r as (typeof records)[number]);
       }
-      const proof = proofs.get(owner) ?? { heads: [], trunk: config.repos[storedDescriptor(id, lane)?.repo ?? '']?.trunk ?? 'main', keys: new Set<string>(), users: new Set<string>() };
+      const proof = proofs.get(owner) ?? { heads: [], trunk: config.repos[storedDescriptor(id, lane)?.repo ?? '']?.trunk ?? 'main', keys: new Set<string>(), users: new Set<string>(), onlyFinishedChores: true };
       for (const r of prs) {
         if (r.state !== 'MERGED') continue;
         proof.heads.push(...(r.observedHeadShas ?? []), r.headSha);
         proof.keys.add(r.key);
       }
+      const release = finishedChoreRelease(id, lane);
+      if (!release) proof.onlyFinishedChores = false;
+      proof.choreRelease ??= release;
       proof.users.add(id);
       proofs.set(owner, proof);
     }
   }
-  return new Map([...proofs].filter(([, p]) => p.keys.size > 0));
+  return new Map([...proofs].filter(([, p]) => p.keys.size > 0).map(([owner, p]) => [owner, p.onlyFinishedChores ? p : { ...p, choreRelease: undefined }]));
 }

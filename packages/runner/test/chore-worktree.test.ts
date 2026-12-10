@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { appendStatus, claimNext, complete, enqueue, ensureLayout, laneDirs, listNotices, readEvidence, readStatusLog, storedDescriptor } from '@lobstah/core';
+import { appendStatus, claimNext, complete, enqueue, ensureLayout, laneDirs, listNotices, mergeEvidence, prRecordFile, readEvidence, readReleasedRevisions, readStatusLog, storedDescriptor } from '@lobstah/core';
 import type { Descriptor, NormalizedEvent } from '@lobstah/core';
 import { AsyncQueue } from '@lobstah/adapters';
 import type { Adapter } from '@lobstah/adapters';
@@ -59,6 +59,15 @@ function repairOnPrBranch(id: string): string {
   return wt;
 }
 
+function finishedPr(n: number, state: 'OPEN' | 'MERGED' | 'CLOSED'): void {
+  const key = `pr:o/r#${n}`;
+  fs.mkdirSync(path.dirname(prRecordFile(key)), { recursive: true });
+  fs.writeFileSync(prRecordFile(key), JSON.stringify({
+    key, repo: 'o/r', url: `https://github.com/o/r/pull/${n}`, number: n, state, draft: false, reviewDecision: '', mergeStateStatus: 'UNKNOWN',
+    headSha: 'x', headRefName: 'feature', checks: { total: 0, passed: 0, failed: 0, pending: 0 }, dispatches: [], standingSince: {}, observedAt: new Date().toISOString(),
+  }));
+}
+
 const keptNotices = (id: string) => listNotices(50).filter((n) => n.kind === 'chore-worktree-kept' && n.refId === id);
 
 function terminalAdapter(verb: 'done' | 'failed'): Adapter {
@@ -103,9 +112,37 @@ describe('chore worktree release on finish', () => {
     expect(git(repo, 'branch', '--list', 'lobstah/repair1')).toContain('lobstah/repair1');
   });
 
-  it('keeps a repair chore whose commit is not on the PR branch and tells the helm once', async () => {
+  it('releases a done chore that pushed nothing and keeps its local commit under a released ref', async () => {
+    const wt = repairOnPrBranch('repair1');
+    const localMerge = git(wt, 'rev-parse', 'HEAD');
+    git(wt, 'push', '-q', 'origin', 'origin/main:refs/heads/feature');
+    finish('repair1');
+    expect(await releaseChoreWorktree('repair1', 'chore', () => {}, noProcesses)).toEqual({ outcome: 'removed' });
+    expect(fs.existsSync(wt)).toBe(false);
+    expect(git(repo, 'rev-parse', 'refs/lobstah/released/repair1')).toBe(localMerge);
+    expect(readReleasedRevisions()).toEqual([expect.objectContaining({ worktree: 'repair1', ref: 'refs/lobstah/released/repair1', head: localMerge })]);
+    expect(git(repo, 'branch', '--list', 'lobstah/repair1')).toContain('lobstah/repair1');
+  });
+
+  it('releases a done chore whose PR merged and whose branch is gone, keeping its local merge commit', async () => {
+    const wt = repairOnPrBranch('repair1');
+    git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/feature');
+    git(wt, 'commit', '-q', '--allow-empty', '-m', 'local merge of main');
+    const localMerge = git(wt, 'rev-parse', 'HEAD');
+    git(repo, 'push', '-q', 'origin', '--delete', 'feature');
+    mergeEvidence('repair1', 'chore', { pushes: [{ branch: 'feature', at: new Date().toISOString() }] });
+    finishedPr(1, 'MERGED');
+    finish('repair1');
+    expect(await releaseChoreWorktree('repair1', 'chore', () => {}, noProcesses)).toEqual({ outcome: 'removed' });
+    expect(fs.existsSync(wt)).toBe(false);
+    expect(git(repo, 'rev-parse', 'refs/lobstah/released/repair1')).toBe(localMerge);
+  });
+
+  it('keeps a done chore that pushed to an open PR but left a commit off the PR branch, and tells the helm once', async () => {
     const wt = repairOnPrBranch('repair1');
     git(wt, 'push', '-q', 'origin', 'origin/main:refs/heads/feature');
+    mergeEvidence('repair1', 'chore', { pushes: [{ branch: 'feature', at: new Date().toISOString() }] });
+    finishedPr(1, 'OPEN');
     finish('repair1');
     const result = await releaseChoreWorktree('repair1', 'chore', () => {}, noProcesses);
     expect(result.outcome).toBe('kept');
