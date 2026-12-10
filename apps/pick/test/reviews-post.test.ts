@@ -78,7 +78,7 @@ function github(calls: Call[], existing: Array<{ id: number; body: string; state
   };
 }
 
-const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && !c.url.endsWith('/graphql'));
+const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && /\/reviews(?:\/\d+\/events)?$/.test(c.url));
 
 function answerCalls(): void {
   const r = latestRound(readReview(KEY)!)!;
@@ -507,15 +507,26 @@ describe('posting from the reviews loop', () => {
     expect(latestRound(readReview(KEY)!)?.state).not.toBe('posted');
   });
 
-  it('refuses auto-post when the GitHub token is not the configured reviewer', async () => {
+  it('audit 9: stores a visible hold when the GitHub token is not the configured reviewer', async () => {
     drafted();
     enableAutoPost('request_changes');
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 1, body: 'Race' }] }));
     fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nidentity = "alex"\nmode = "auto-draft"\nautoPostRequestChanges = "auto-post"\n');
     const calls: Call[] = [];
-    const out = await postReview(KEY, { by: 'auto', token: tok, fetch: github(calls) });
+    const out = await postReview(KEY, { by: 'auto', identity: 'chris', token: tok, fetch: github(calls) });
     expect(out).toMatchObject({ posted: false, why: expect.stringContaining('not alex') });
+    expect(latestRound(readReview(KEY)!)?.identityHold).toContain('not alex');
     expect(posts(calls)).toEqual([]);
+  });
+
+  it('audit 9: uses the reviewer identity resolved at intake for automatic publication', async () => {
+    drafted();
+    enableAutoPost('request_changes');
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 1, body: 'Race' }] }));
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nmode = "auto-review"\nautoPostRequestChanges = "auto-post"\n');
+    const calls: Call[] = [];
+    expect(await postReview(KEY, { by: 'auto', identity: 'chris', token: tok, fetch: github(calls) })).toMatchObject({ posted: true });
+    expect(latestRound(readReview(KEY)!)?.identityHold).toBeUndefined();
   });
 
   it.each(['base-research-codeclaw[bot]', 'base-research-codeclaw'])('auto-posts with an App installation token when the configured identity is %s', async (identity) => {
@@ -531,7 +542,7 @@ describe('posting from the reviews loop', () => {
     expect(posts(calls).map(call => call.body?.event)).toEqual(['REQUEST_CHANGES']);
   });
 
-  it('names the token source when the GraphQL viewer has no login', async () => {
+  it('audit 9: stores the identity lookup failure and names the token source', async () => {
     drafted();
     enableAutoPost('request_changes');
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 1, body: 'Race' }] }));
@@ -541,6 +552,7 @@ describe('posting from the reviews loop', () => {
       : github(calls)(url, init);
     const out = await postReview(KEY, { by: 'auto', token: tok, fetch: fetcher });
     expect(out).toMatchObject({ posted: false, why: expect.stringContaining('cannot read the GitHub login for the supplied token: Bad credentials') });
+    expect(latestRound(readReview(KEY)!)?.identityHold).toContain('Bad credentials');
     expect(posts(calls)).toEqual([]);
   });
 
@@ -625,7 +637,8 @@ describe('posting from the reviews loop', () => {
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 2, body: 'Race' }] }));
     const calls: Call[] = [];
     await reviewsLoop('chris', tok, () => {}, { run: search, fetch: github(calls) });
-    expect(calls).toEqual([]);
+    expect(calls.filter(call => call.url.includes('/reviews'))).toEqual([]);
+    expect(calls.find(call => call.url.endsWith('/issues/7/comments') && call.method === 'POST')?.body?.body).toContain('requires manual publication');
 
     const repaired = latestRound(readReview(KEY)!)!;
     expect(repaired.manualPublishOnly).toBe(true);

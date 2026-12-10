@@ -251,6 +251,7 @@ export interface ReviewRound {
   humanRequester?: ReviewPerson;
   draftOnly?: boolean;
   manualPublishOnly?: boolean;
+  identityHold?: string;
   refresh?: { attempts: number; retryAt: string; cancelledDispatch?: string };
   publish?: boolean;
   autoPostApprove?: ReviewAutoPost;
@@ -337,6 +338,7 @@ export interface ReviewItem {
   rounds: ReviewRound[];
   threadReplySnapshot?: { signature: string; threadCount: number };
   heldDecisionNotice?: HeldDecisionNotice;
+  holdComment?: { id?: number; body: string };
   mutedAt?: string;
   unseenAt?: string;
   updatedAt: string;
