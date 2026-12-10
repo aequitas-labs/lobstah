@@ -9,6 +9,7 @@ import {
   reviewDraftCoversHead,
   latestRound,
   markReviewPosted,
+  recordReviewSuccess,
   readReview,
   readRoundDraft,
   recordGitHubResponse,
@@ -122,7 +123,9 @@ async function github<T>(f: FetchLike, token: string, method: string, url: strin
   res.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
   recordGitHubResponse(headers, { success: res.ok });
   if (!res.ok) throw new GitHubError(res.status, `GitHub ${method} ${url}: ${res.status} ${(await res.text()).slice(0, 300)}`);
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  const result = (res.status === 204 ? undefined : await res.json()) as T;
+  if (method === 'POST' && /\/reviews(?:\/\d+\/events)?$/.test(url) && (body as { event?: string } | undefined)?.event) recordReviewSuccess('post');
+  return result;
 }
 
 interface GitHubReview { id: number; state: string; body?: string | null; user?: { login: string } }

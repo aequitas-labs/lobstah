@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
   classifyGhError,
+  recordReviewSuccess,
   cancelQueued,
   reviewAutomationCutoff,
   reviewCanPublish,
@@ -199,7 +200,10 @@ export async function reviewsLoop(
   const w = { ...opts.wharf, now };
   if (!githubBlockedUntil(now)) {
     const found = await searchReviews(identity, token, log, opts.run ?? runGraphql, now, opts.fetch);
-    if (found) await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
+    if (found) {
+      recordReviewSuccess('search', now);
+      await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
+    }
   }
   await openAutomaticFollowupReviews(gh, log);
   if (wharf) await claimReviewDocs(log, w);
