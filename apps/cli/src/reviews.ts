@@ -1,4 +1,4 @@
-import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries,
+import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries, publishFailed,
   answerReviewDecision, heldReviews, readReview, reviewCanPublish, reviewHeldOnDecisions } from '@lobstah/core';
 import type { GlassReview, PrEvidence, ReviewDecision, ReviewDecisionAnswer, ReviewDecisionOption, ReviewsConfig } from '@lobstah/core';
 
@@ -76,16 +76,19 @@ export function reviewRows(all: boolean = false, now: number = Date.now()): Arra
     const r = latestRound(item);
     if (!r || (!all && !OPEN.has(r.state))) continue;
     const maxAttempts = maxReviewAttempts(config, item.pr.repoKey);
+    const publication = r.state === 'drafted' && publishFailed(r) ? r.publishRetry : undefined;
+    const retryAt = r.retryAt ?? publication?.retryAt;
     rows.push({
       key: item.key,
       url: item.pr.url,
       title: item.pr.title,
       author: item.pr.author,
       requestedBy: reviewAsker(item, r).login,
-      state: reviewOutOfRetries({ ...r, maxAttempts }) ? 'out of retries' : r.state,
+      state: reviewOutOfRetries({ ...r, maxAttempts }) ? 'out of retries' : publication ? `${publication.step} ${publication.retryAt ? 'retrying' : 'out of retries'}` : r.state,
       attempts: `${r.attempts ?? 0} of ${maxAttempts}`,
-      nextRetry: r.retryAt ? nextRetryLabel(r.retryAt, now) : '',
-      retryAt: r.retryAt ?? '',
+      ...(publication ? { publishAttempts: `${publication.attempts} of ${publication.maxAttempts}` } : {}),
+      nextRetry: retryAt ? nextRetryLabel(retryAt, now) : '',
+      retryAt: retryAt ?? '',
       requestedAt: r.requestedAt,
       reason: r.reason ?? '',
       ...(r.staged ? { stagedReviewUrl: `${item.pr.url}#pullrequestreview-${r.staged.reviewId}` } : {}),

@@ -31,7 +31,13 @@ import type { Config, FreeBytesReader, RepoConfig } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig, pickupPlan, resolveViewerLoginWithGh } from '@lobstah/pick';
 import type { GhViewerQuery } from '@lobstah/pick';
 import { codexTrapHooksRow } from './codex-startup.js';
-import { pickRunning } from './reviews-setup.js';
+import { pickRunning, pickStuckOperation } from './reviews-setup.js';
+
+export function pickCycleHealth(now: number = Date.now()): string {
+  const stuck = pickStuckOperation(now);
+  if (stuck) return `stuck in ${stuck}; restart it with lobstah pick restart`;
+  return pickRunning(now) ? 'running' : 'not running — lobstah setup reviews';
+}
 import { keptWorktreeSummary, planPressureCull } from './cull.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
@@ -366,7 +372,7 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     try {
       const pk = loadPickupConfig(tokenSource);
       push('pickup', pk.github.some((g) => g.issues || g.prFeedback) ? 'warn' : 'ok', pickupPlan(pk).join('; '));
-      if (cfg.reviews.enabled) push('reviews', pickRunning(now) ? 'ok' : 'warn', `${pk.reviews?.identity ?? 'unknown identity'}; mode ${cfg.reviews.mode}; ${Object.keys(cfg.repos).map(key => { const r = reviewSettings(cfg.reviews, key); return `${key}: ${r.mode} (${r.publish ? 'publish COMMENT' : 'draft'})`; }).join('; ')}${Object.keys(cfg.repos).length ? '; ' : ''}pick ${pickRunning(now) ? 'running' : 'not running — lobstah setup reviews'}`);
+      if (cfg.reviews.enabled) push('reviews', pickRunning(now) ? 'ok' : 'warn', `${pk.reviews?.identity ?? 'unknown identity'}; mode ${cfg.reviews.mode}; ${Object.keys(cfg.repos).map(key => { const r = reviewSettings(cfg.reviews, key); return `${key}: ${r.mode} (${r.publish ? 'publish COMMENT' : 'draft'})`; }).join('; ')}${Object.keys(cfg.repos).length ? '; ' : ''}pick ${pickCycleHealth(now)}`);
     } catch (err) {
       push('pickup', 'fail', err instanceof Error ? err.message : String(err));
       if (cfg.reviews.enabled) push('reviews', 'fail', err instanceof Error ? err.message : String(err));
