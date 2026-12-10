@@ -10,7 +10,7 @@ import {
 } from '@lobstah/core';
 import { attentionNow, captureWaitBaseline, freshWakeEvents } from '@lobstah/supervisor';
 import { armWatcher } from '../src/watchers.js';
-import { cardsDueAtStop, openCardsAtStop } from '../src/open-cards.js';
+import { answeredCardsDueAtStop, openItemsAtStop } from '../src/open-cards.js';
 import { buildTendReport, renderTend } from '../src/tend.js';
 import { buildGlassSnapshot } from '../src/glass.js';
 import { decisionLine } from '../src/decisions.js';
@@ -90,7 +90,7 @@ it('withdrawing a card after completion removes it from both tend and glass', ()
   expect(buildGlassSnapshot().decisions).toEqual([]);
 });
 
-it('re-arms man wait quietly and shows the human wait at Stop without blocking', () => {
+it('re-arms man wait quietly and counts the waiting card at Stop without blocking', () => {
   recordHelmPass('home', loadConfig().helm);
   takeHelm({ sessionId: session, grounds: { name: 'home', repos: ['r'] }, ttlMs: 60_000, identity: { harness: 'claude' } });
   appendStatus(id, 'work', 'needs-decision', 'Which version?');
@@ -103,18 +103,18 @@ it('re-arms man wait quietly and shows the human wait at Stop without blocking',
     expect(quiet.status, quiet.stdout + quiet.stderr).toBe(3);
     expect(quiet.stdout).toContain('timeout: true');
   }
-  const waiting = `waiting on human · card ${framed.key}`;
-  expect(renderTend(buildTendReport())).toContain(waiting);
+  expect(renderTend(buildTendReport())).toContain(`waiting on human · card ${framed.key}`);
+  const counted = 'open: 1 card, 0 threads — details: lobstah man tend';
   const watcher = armWatcher(session, 'man');
   try {
     const stopped = run('man', 'haul');
     expect(stopped.status, stopped.stderr).toBe(0);
-    expect(JSON.parse(stopped.stdout)).toMatchObject({ systemMessage: expect.stringContaining(waiting) });
+    expect(JSON.parse(stopped.stdout)).toMatchObject({ systemMessage: expect.stringContaining(counted) });
     expect(JSON.parse(stopped.stdout).decision).toBeUndefined();
   } finally { watcher.stop(); }
   const parked = run('man', 'haul', '--park', '--timeout', '0.01');
   expect(parked.status, parked.stderr).toBe(0);
-  expect(JSON.parse(parked.stdout)).toMatchObject({ systemMessage: expect.stringContaining(waiting) });
+  expect(JSON.parse(parked.stdout)).toMatchObject({ systemMessage: expect.stringContaining(counted) });
   expect(JSON.parse(parked.stdout).decision).toBeUndefined();
   answerDecision({ key: framed.key, text: 'Use A', by: 'glass', maxBytes: 1000 });
   const answer = run('man', 'wait', '--session', session, '--timeout', '0.01');
@@ -130,7 +130,7 @@ it('several cards on one question stay open without adding Stop blockers or dupl
   const helm = takeHelm({ sessionId: session, grounds: { name: 'home', repos: ['r'] }, ttlMs: 60_000 });
   if (!('ok' in helm)) throw new Error('Expected a fresh helm');
   attentionNow();
-  expect(cardsDueAtStop(helm.ok, loadConfig(), Date.now() + 86400_000)).toBe(false);
+  expect(answeredCardsDueAtStop(helm.ok, loadConfig(), Date.now() + 86400_000)).toBe(false);
   const report = buildTendReport();
   expect(report.openCards?.map(c => c.key).sort()).toEqual([first.key, second.key].sort());
   expect(renderTend(report).match(/waiting on human · card/g)).toHaveLength(1);
@@ -173,10 +173,10 @@ it.each([false, true])('keeps both helm cards through newer notes when the earli
     expect(stopped.status, stopped.stderr).toBe(0);
     for (const key of keys) {
       expect(renderTend(report)).toContain(key);
-      expect(openCardsAtStop(helm.ok, loadConfig(), false)).toContain(key);
       expect(deltaText.stdout).toContain(key);
-      expect(stopped.stdout).toContain(key);
     }
+    expect(openItemsAtStop(helm.ok, loadConfig())).toContain('open: 2 cards, 1 thread');
+    expect(stopped.stdout).toContain('open: 2 cards, 1 thread');
   };
   visible();
   appendStatus(id, 'work', 'needs-decision', `Still waiting on ${keys.join(' and ')}`);
