@@ -1,5 +1,65 @@
-import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries } from '@lobstah/core';
-import type { GlassReview, PrEvidence, ReviewsConfig } from '@lobstah/core';
+import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries,
+  answerReviewDecision, heldReviews, readReview, reviewCanPublish, reviewHeldOnDecisions } from '@lobstah/core';
+import type { GlassReview, PrEvidence, ReviewDecision, ReviewDecisionAnswer, ReviewDecisionOption, ReviewsConfig } from '@lobstah/core';
+
+export interface HeldDecisionRow {
+  key: string;
+  url: string;
+  title: string;
+  decision: string;
+  question: string;
+  options: Array<ReviewDecisionOption & { recommended: boolean }>;
+  answer: string;
+}
+
+export interface AnsweredReviewDecision {
+  key: string;
+  decision: string;
+  answer: string;
+  remaining: number;
+  next: string;
+}
+
+export const reviewAnswerCommand = (key: string, decision: Pick<ReviewDecision, 'id' | 'recommendation'>): string =>
+  `lobstah reviews answer '${key}' ${decision.id} --option ${decision.recommendation}`;
+
+export function heldDecisionRows(): HeldDecisionRow[] {
+  return heldReviews().flatMap(({ item, unanswered }) => unanswered.map((decision): HeldDecisionRow => ({
+    key: item.key,
+    url: item.pr.url,
+    title: item.pr.title,
+    decision: decision.id,
+    question: decision.question,
+    options: decision.options.map(option => ({ ...option, recommended: option.id === decision.recommendation })),
+    answer: reviewAnswerCommand(item.key, decision),
+  })));
+}
+
+export const heldDecisionOptionsText = (row: HeldDecisionRow): string =>
+  row.options.map(option => `${option.id}${option.recommended ? ' (recommended)' : ''}: ${option.label} — ${option.consequence}`).join('; ');
+
+export function answerHeldReviewDecision(key: string, decisionId: string, answer: ReviewDecisionAnswer): AnsweredReviewDecision {
+  const item = readReview(key);
+  const held = item && reviewHeldOnDecisions(item);
+  if (!item || !held) throw new Error(`${key} is not waiting on a decision. \`lobstah reviews decisions\` lists the reviews that are.`);
+  const decision = held.unanswered.find(candidate => candidate.id === decisionId);
+  if (!decision) throw new Error(`${key} has no open decision ${decisionId}. Open decisions: ${held.unanswered.map(candidate => candidate.id).join(', ')}.`);
+  if ('optionId' in answer && !decision.options.some(option => option.id === answer.optionId))
+    throw new Error(`${decisionId} has no option ${answer.optionId}. Options: ${decision.options.map(option => option.id).join(', ')}.`);
+  const why = answerReviewDecision(key, { roundId: held.round.id, headSha: held.round.headSha, draftedAt: held.round.draftedAt! }, decisionId, answer);
+  if (why) throw new Error(why);
+  const answered = readReview(key)!;
+  const round = latestRound(answered)!;
+  const remaining = reviewHeldOnDecisions(answered)?.unanswered.length ?? 0;
+  const draft = readRoundDraft(key, round.id);
+  const verdict = 'error' in draft ? round.verdict : draft.verdict;
+  const next = remaining ? 'lobstah reviews decisions lists the ones still open'
+    : reviewCanPublish(loadConfig().reviews, answered.pr.repoKey, round, verdict) ? 'the next lobstah pick cycle posts the review'
+      : round.staged ? 'send the staged review on GitHub or in the glass'
+        : 'the next lobstah pick cycle stages the review as your pending review on GitHub';
+  const option = 'optionId' in answer ? decision.options.find(candidate => candidate.id === answer.optionId) : undefined;
+  return { key, decision: decisionId, answer: option ? option.label : answer.text!.trim(), remaining, next };
+}
 
 const OPEN = new Set(['requested', 'drafting', 'drafted', 'stale', 'failed']);
 

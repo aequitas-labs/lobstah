@@ -23,8 +23,11 @@ import {
   reviewThreadReplies,
   sameGithubLogin,
   unansweredReviewDecisions,
+  heldDecisionNoticeBody,
+  heldDecisionNoticeMarker,
+  reviewHeldOnDecisions,
 } from '@lobstah/core';
-import type { ReviewCallFailure, ReviewComment, ReviewDecision, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
+import type { HeldDecisionNotice, ReviewCallFailure, ReviewComment, ReviewDecision, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
 import { loadPickupConfig } from './config.js';
 import { resolveViewerLogin } from './viewer-login.js';
 
@@ -689,4 +692,71 @@ export async function redraftReviewRound(key: string, opts: Opts & { newRound?: 
   if (r?.staged) fs.rmSync(path.join(reviewRoundDir(key, r.id)!, 'staged.json'), { force: true });
   const out = redraftReview(key, opts.now, opts.reviewerNotes);
   return typeof out === 'string' ? out : undefined;
+}
+
+export type HeldDecisionNoticeResult = 'posted' | 'updated' | 'removed' | 'unchanged' | { why: string };
+
+const ROUNDS_STILL_DRAFTING: readonly ReviewRound['state'][] = ['requested', 'drafting', 'stale', 'failed'];
+
+interface GitHubIssueComment { id: number; body?: string | null }
+
+function saveHeldDecisionNotice(key: string, notice: HeldDecisionNotice | undefined, at: string): void {
+  const fresh = readReview(key);
+  if (!fresh) return;
+  if (notice) fresh.heldDecisionNotice = notice;
+  else delete fresh.heldDecisionNotice;
+  writeReview({ ...fresh, updatedAt: at });
+}
+
+async function findHeldDecisionNotice(f: FetchLike, token: () => string, issue: string): Promise<GitHubIssueComment | undefined> {
+  const marker = heldDecisionNoticeMarker();
+  for (let page = 1; ; page++) {
+    const batch = await github<GitHubIssueComment[]>(f, token(), 'GET', `${issue}/comments?per_page=${REVIEWS_PER_PAGE}${page > 1 ? `&page=${page}` : ''}`);
+    const found = batch.find(comment => comment.body?.includes(marker));
+    if (found || batch.length < REVIEWS_PER_PAGE) return found;
+  }
+}
+
+export async function syncHeldDecisionNotice(key: string, glassRunning: () => Promise<boolean>, opts: Opts = {}): Promise<HeldDecisionNoticeResult> {
+  const item = readReview(key);
+  if (!item) return 'unchanged';
+  const notice = item.heldDecisionNotice;
+  const claimedElsewhere = latestRound(item)?.wharf?.mine === false;
+  if (claimedElsewhere && !notice) return 'unchanged';
+  const prOpen = (item.pr.state ?? 'OPEN') === 'OPEN';
+  const held = !item.mutedAt && prOpen ? reviewHeldOnDecisions(item) : undefined;
+  const stillDrafting = !item.mutedAt && prOpen && ROUNDS_STILL_DRAFTING.includes(latestRound(item)?.state ?? 'posted');
+  if (!notice && !held) return 'unchanged';
+  if (notice && !held && stillDrafting) return 'unchanged';
+  const body = held ? heldDecisionNoticeBody(held.unanswered) : undefined;
+  if (notice && body === notice.body) return 'unchanged';
+  if (!notice && await glassRunning()) return 'unchanged';
+  const c = context(key, opts);
+  if (typeof c === 'string') return { why: c };
+  const { token, f, at } = c;
+  const repo = `/repos/${item.pr.owner}/${item.pr.repo}`;
+  const issue = `${repo}/issues/${item.pr.number}`;
+  try {
+    if (!body) {
+      try { await github(f, token(), 'DELETE', `${repo}/issues/comments/${notice!.commentId}`); }
+      catch (err) { if (!(err instanceof GitHubError && err.status === 404)) throw err; }
+      saveHeldDecisionNotice(key, undefined, at);
+      return 'removed';
+    }
+    const existingId = notice?.commentId ?? (await findHeldDecisionNotice(f, token, issue))?.id;
+    if (existingId !== undefined) {
+      try {
+        await github(f, token(), 'PATCH', `${repo}/issues/comments/${existingId}`, { body });
+        saveHeldDecisionNotice(key, { commentId: String(existingId), body }, at);
+        return 'updated';
+      } catch (err) {
+        if (!(err instanceof GitHubError && err.status === 404)) throw err;
+      }
+    }
+    const posted = await github<GitHubIssueComment>(f, token(), 'POST', `${issue}/comments`, { body });
+    saveHeldDecisionNotice(key, { commentId: String(posted.id), body }, at);
+    return 'posted';
+  } catch (err) {
+    return { why: err instanceof Error ? err.message : String(err) };
+  }
 }

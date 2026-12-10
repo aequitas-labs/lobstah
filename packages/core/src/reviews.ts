@@ -320,11 +320,17 @@ export interface ReviewPr {
   repoKey?: string;
 }
 
+export interface HeldDecisionNotice {
+  commentId: string;
+  body: string;
+}
+
 export interface ReviewItem {
   key: string;
   pr: ReviewPr;
   rounds: ReviewRound[];
   threadReplySnapshot?: { signature: string; threadCount: number };
+  heldDecisionNotice?: HeldDecisionNotice;
   mutedAt?: string;
   unseenAt?: string;
   updatedAt: string;
@@ -865,6 +871,41 @@ export function hasReviewMarker(body: string | null | undefined, roundId: string
 
 export function unchangedReviewMarker(roundId: string): string {
   return roleMarker('reply', `review-unchanged=${roundId}`);
+}
+
+export function heldDecisionNoticeMarker(): string {
+  return roleMarker('reply', 'review-held');
+}
+
+export function heldDecisionNoticeBody(decisions: readonly ReviewDecision[]): string {
+  const lead = decisions.length === 1 ? 'This review posts once this decision is answered:' : 'This review posts once these decisions are answered:';
+  const questions = decisions.map(decision => [
+    `**${decision.question}**`,
+    ...decision.options.map(option => `- ${option.label}${option.id === decision.recommendation ? ' (recommended)' : ''}: ${option.consequence}`),
+  ].join('\n'));
+  return [lead, ...questions, heldDecisionNoticeMarker()].join('\n\n');
+}
+
+export interface HeldReview {
+  item: ReviewItem;
+  round: ReviewRound;
+  unanswered: ReviewDecision[];
+}
+
+export function reviewHeldOnDecisions(item: ReviewItem): HeldReview | undefined {
+  const round = latestRound(item);
+  if (round?.state !== 'drafted') return undefined;
+  const draft = readRoundDraft(item.key, round.id);
+  if ('error' in draft || !reviewDraftCoversHead(item, round, draft)) return undefined;
+  const unanswered = unansweredReviewDecisions({ ...round, decisions: draft.decisions });
+  return unanswered.length ? { item, round, unanswered } : undefined;
+}
+
+export function heldReviews(): HeldReview[] {
+  return listReviews().flatMap(item => {
+    const held = reviewHeldOnDecisions(item);
+    return held ? [held] : [];
+  });
 }
 
 export function dismissReview(key: string, by: string, now = Date.now()): ReviewItem | string {

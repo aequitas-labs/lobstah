@@ -140,7 +140,7 @@ export async function cycle(
   }
 }
 
-export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { reviewRun?: GhGraphql } = {}): Promise<void> {
+export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { reviewRun?: GhGraphql; glassRunning?: () => Promise<boolean> } = {}): Promise<void> {
   ensureLayout();
   const cfg = loadPickupConfig();
   const state = new PickupState();
@@ -163,7 +163,7 @@ export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { revi
 
   const notify = makeNotifier(cfg.notifyCommand, log);
   const reviewSearcher = cfg.reviews;
-  const reviews = reviewSearcher ? () => reviewsLoop(reviewSearcher.identity, reviewSearcher.token, log, { run: opts.reviewRun }) : undefined;
+  const reviews = reviewSearcher ? () => reviewsLoop(reviewSearcher.identity, reviewSearcher.token, log, { run: opts.reviewRun, glassRunning: opts.glassRunning }) : undefined;
   if (mode === 'once') {
     await cycle(sources, merges, state, cfg.pollSecs, log, notify, cfg.liveComment, cfg.pools, reviews, cfg.watches);
     return;

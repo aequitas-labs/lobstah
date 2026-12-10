@@ -55,7 +55,7 @@ import {
 import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
-import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview } from '../reviews-post.js';
+import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview, syncHeldDecisionNotice } from '../reviews-post.js';
 import { claimReviewDocs, publishReviewDocs, reviewScope, runReviewRequests } from '../reviews-wharf.js';
 import type { ReviewWharfOptions } from '../reviews-wharf.js';
 import type { FetchLike } from '../reviews-post.js';
@@ -188,7 +188,7 @@ export async function reviewsLoop(
   identity: string,
   token: () => string,
   log: (m: string) => void = () => {},
-  opts: { run?: GhGraphql; fetch?: FetchLike; now?: number; wharf?: ReviewWharfOptions; notify?: (event: { key: string; text: string; kind: string; url: string }) => void } = {},
+  opts: { run?: GhGraphql; fetch?: FetchLike; now?: number; wharf?: ReviewWharfOptions; notify?: (event: { key: string; text: string; kind: string; url: string }) => void; glassRunning?: () => Promise<boolean> } = {},
 ): Promise<void> {
   const cfg = loadConfig();
   reviewAutomationCutoff(cfg.reviews, undefined, opts.now ?? Date.now());
@@ -206,6 +206,7 @@ export async function reviewsLoop(
   await refreshReviewDrafts(gh, log);
   draftReviews(identity, log, now, undefined, { token, run: opts.run ?? runGraphql });
   if (!githubBlockedUntil(now)) await postOrStage(gh, log);
+  if (!githubBlockedUntil(now)) await syncHeldDecisionNotices(gh, opts.glassRunning ?? glassAssumedRunning, log);
   if (!githubBlockedUntil(now)) reopenUnaddressedThreads(identity, { token, run: opts.run ?? runGraphql }, now, log);
   if (!githubBlockedUntil(now)) await postUnchangedNotices(gh, log);
   await refreshReviewDrafts(gh, log);
@@ -495,6 +496,18 @@ async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: nu
       const out = await stageReview(item.key, gh);
       log(out.staged ? `${item.key}: draft staged as your pending review (${out.reviewId})` : `${item.key}: not staged: ${reviewFailureLogText(out)}`);
     }
+  }
+}
+
+const glassAssumedRunning = async (): Promise<boolean> => true;
+
+async function syncHeldDecisionNotices(gh: { token: () => string; fetch?: FetchLike; now: number }, glassRunning: () => Promise<boolean>, log: (m: string) => void): Promise<void> {
+  let probed: Promise<boolean> | undefined;
+  const glassRunningOnce = (): Promise<boolean> => (probed ??= glassRunning());
+  for (const item of listReviews()) {
+    const out = await syncHeldDecisionNotice(item.key, glassRunningOnce, gh);
+    if (typeof out === 'object') log(`${item.key}: held-decision comment not synced: ${out.why}`);
+    else if (out !== 'unchanged') log(`${item.key}: held-decision comment ${out}`);
   }
 }
 
