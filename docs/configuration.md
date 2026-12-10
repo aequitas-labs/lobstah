@@ -642,6 +642,8 @@ as that identity, with its token source, independently of `[pickup.github]`. Ide
 | `post` | legacy | `"draft"` stages pending; `"auto"` maps to auto-review. Explicit mode/publish wins. Legacy publishing does not enable either per-verdict auto-post setting. Comments-only drafts always wait for a person. All posting refuses stale drafts. |
 | `harness`, `model`, `effort` | `harness = "codex"`; model/effort inherit | The review job's worker. Headless Codex uses `[harness.codex].headless_sandbox` and `headless_model`; an explicit review model wins. |
 | `wallClockSecs`, `maxTurns`, `maxBudgetUsd` | `900`, `40`, unset | Cost bounds for one review job. |
+| `testCommandSecs` | `180` | The longest one test command may run in a review job. Review jobs run targeted tests with `lobstah review-test`, never full suites; a command that runs past this is stopped and the review notes "Tests did not finish in N min". |
+| `draftReserveSecs` | `180` | The end of the review job's window kept for drafting. A test still running when the job's time left falls to this is stopped, so the draft still lands. |
 | `maxRetries` | `3` | Automatic retries after a failed review job. `0` disables retries. |
 | `retryBackoffSecs` | `120` | Delay before the second retry, in seconds; later waits double. The first retry starts immediately. |
 | `trapWaitSecs` | `600` | With `work = "trap"`: how long a job waits for a free trap. |
