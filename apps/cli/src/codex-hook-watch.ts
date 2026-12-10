@@ -32,6 +32,12 @@ type PluginChangedAtByTrap = Record<string, string>;
 
 const pendingRestartsFile = (): string => path.join(lobstahHome(), PENDING_RESTARTS_FILE);
 
+export function rememberAutomaticPluginUpgrade(opts: { env?: NodeJS.ProcessEnv; home?: string } = {}): void {
+  const fingerprint = codexPluginFingerprint(opts);
+  if (fingerprint) fs.writeFileSync(path.join(lobstahHome(), FINGERPRINT_FILE), fingerprint);
+  fs.rmSync(pendingRestartsFile(), { force: true });
+}
+
 export function pendingCodexTrapRestarts(): PluginChangedAtByTrap {
   try {
     return JSON.parse(fs.readFileSync(pendingRestartsFile(), 'utf8')) as PluginChangedAtByTrap;

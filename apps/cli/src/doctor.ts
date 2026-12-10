@@ -36,6 +36,7 @@ import { keptWorktreeSummary, planPressureCull } from './cull.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
 import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, versionGap } from './plugin-version.js';
+import { readAutomaticUpgradeState, type AutomaticUpgradeState } from './automatic-upgrade.js';
 import { glassPort, glassUrl, probeGlass } from './glass-lifecycle.js';
 import { serviceFile } from './service.js';
 import { liveRepairer, repairChores, waitingRepairs } from './pr-repair.js';
@@ -50,6 +51,10 @@ export interface DoctorRow {
   check: string;
   status: 'ok' | 'warn' | 'fail' | 'skip';
   detail: string;
+}
+
+export function automaticUpgradeRow(state: AutomaticUpgradeState = readAutomaticUpgradeState()): DoctorRow | undefined {
+  return state.failure ? { check: 'automatic upgrade', status: 'warn', detail: `${state.failure} Run \`lobstah upgrade\` to retry now.` } : undefined;
 }
 
 export function removedHeavySlotsRow(config: Record<string, unknown>, file: string): DoctorRow | undefined {
@@ -271,6 +276,9 @@ export function mirrorRow(cfg: Config, now = Date.now()): DoctorRow | undefined 
 export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
   const rows: DoctorRow[] = [];
   const push = (check: string, status: DoctorRow['status'], detail: string) => rows.push({ check, status, detail });
+
+  const automaticUpgrade = automaticUpgradeRow();
+  if (automaticUpgrade) rows.push(automaticUpgrade);
 
   const major = Number(process.versions.node.split('.')[0]);
   push('node', major >= 20 ? 'ok' : 'fail', `v${process.versions.node}${major >= 20 ? '' : ' — lobstah needs >=20'}`);

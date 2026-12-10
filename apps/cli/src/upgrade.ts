@@ -43,6 +43,7 @@ export interface UpgradeFacts {
   daemonRestartRefusal: string | undefined;
   trustHooksOnUpgrade: boolean | undefined;
   interactive: boolean;
+  automaticVersion?: string;
 }
 
 export type UpgradeTarget = 'cli' | 'claudePlugin' | 'codexPlugin' | 'codexHooks' | 'codexTraps' | 'daemon';
@@ -66,7 +67,7 @@ export interface CodexHooksRefresh {
 export type DaemonRestart = { outcome: 'restarted'; version: string | undefined } | { outcome: 'failed'; detail: string };
 
 export interface UpgradeDeps {
-  run: (command: ShellCommand) => boolean;
+  run: (command: ShellCommand) => boolean | Promise<boolean>;
   installedCliVersion: () => string | undefined;
   installedPluginVersion: (harness: PluginHarness) => string | undefined;
   askTrustHooks: () => boolean;
@@ -156,10 +157,13 @@ export function pluginUpdateCommands(harness: PluginHarness): ShellCommand[] | u
 
 const skip = (target: UpgradeTarget, reason: string): UpgradeStep => ({ kind: 'skip', target, reason });
 
-function cliStep(cli: CliInstall): UpgradeStep {
+function cliStep(cli: CliInstall, version?: string): UpgradeStep {
   switch (cli.kind) {
     case 'package':
-      return { kind: 'install-cli', target: 'cli', manager: cli.manager, command: INSTALL_LATEST_CLI[cli.manager] };
+      return { kind: 'install-cli', target: 'cli', manager: cli.manager, command: {
+        file: INSTALL_LATEST_CLI[cli.manager].file,
+        args: INSTALL_LATEST_CLI[cli.manager].args.map((arg) => arg === 'lobstah@latest' && version ? `lobstah@${version}` : arg),
+      } };
     case 'standalone-binary':
       return skip('cli', 'This lobstah is a standalone binary. Download the latest release to upgrade it.');
     case 'source-checkout':
@@ -185,9 +189,11 @@ function codexHooksStep(trustHooksOnUpgrade: boolean | undefined, interactive: b
 }
 
 export function planUpgrade(facts: UpgradeFacts): UpgradeStep[] {
-  const steps: UpgradeStep[] = [cliStep(facts.cli), ...facts.plugins.map(pluginStep)];
-  if (facts.plugins.some((plugin) => plugin.harness === 'codex')) steps.push(codexHooksStep(facts.trustHooksOnUpgrade, facts.interactive));
-  steps.push(facts.daemonRestartRefusal ? skip('daemon', facts.daemonRestartRefusal) : { kind: 'restart-daemon', target: 'daemon' });
+  const steps: UpgradeStep[] = [cliStep(facts.cli, facts.automaticVersion), ...facts.plugins.map(pluginStep)];
+  if (!facts.automaticVersion) {
+    if (facts.plugins.some((plugin) => plugin.harness === 'codex')) steps.push(codexHooksStep(facts.trustHooksOnUpgrade, facts.interactive));
+    steps.push(facts.daemonRestartRefusal ? skip('daemon', facts.daemonRestartRefusal) : { kind: 'restart-daemon', target: 'daemon' });
+  }
   return steps;
 }
 
@@ -233,18 +239,19 @@ function trapRestartText(refresh: CodexHooksRefresh): string | undefined {
   return parts.length ? parts.join('; ') : undefined;
 }
 
-function runAll(commands: readonly ShellCommand[], run: UpgradeDeps['run']): ShellCommand | undefined {
-  return commands.find((command) => !run(command));
+async function runAll(commands: readonly ShellCommand[], run: UpgradeDeps['run']): Promise<ShellCommand | undefined> {
+  for (const command of commands) if (!await run(command)) return command;
+  return undefined;
 }
 
 async function carryOut(step: UpgradeStep, facts: UpgradeFacts, deps: UpgradeDeps): Promise<StepOutcome> {
   switch (step.kind) {
     case 'install-cli': {
-      if (!deps.run(step.command)) return { lines: [['cli', `${commandText(step.command)} failed. Its output is above.`]], failed: true };
+      if (!await deps.run(step.command)) return { lines: [['cli', `${commandText(step.command)} failed. Its output is above.`]], failed: true };
       return { lines: [['cli', versionChange(facts.cliVersion, deps.installedCliVersion())]], failed: false };
     }
     case 'update-plugin': {
-      const failedCommand = runAll(step.commands, deps.run);
+      const failedCommand = await runAll(step.commands, deps.run);
       if (failedCommand) return { lines: [[step.target, `${commandText(failedCommand)} failed. Its output is above.`]], failed: true };
       const after = deps.installedPluginVersion(step.harness);
       const reloadNote = step.harness === 'claude' && after !== undefined && after !== step.version ? '. Restart Claude Code to load it.' : '';
@@ -283,6 +290,7 @@ export async function upgradeLobstah(facts: UpgradeFacts, options: { dryRun: boo
     const outcome = await carryOut(step, facts, deps);
     lines.push(...outcome.lines.map(([target, text]) => `${target}: ${text}`));
     failed ||= outcome.failed;
+    if (failed && facts.automaticVersion) break;
   }
   return { lines, failed };
 }
