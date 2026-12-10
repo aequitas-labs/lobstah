@@ -39,6 +39,7 @@ import {
   repairBrief,
   withBriefHooks,
   repairKind,
+  reviewWaitState,
   repairLimit,
   repairableChecks,
   storedDescriptor,
@@ -363,6 +364,13 @@ export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_R
         if (previous?.status === 'waiting' && previous.heldBy === 'human-gate' && previous.reason === reason) return;
         const { until: _until, ...rest } = previous ?? { headSha: pr.headSha, kind: 'checks' as const, attempts };
         writePr({ ...pr, repair: { ...rest, headSha: pr.headSha, kind: 'checks', attempts, maxAttempts: limit, status: 'waiting', heldBy: 'human-gate', reason } });
+        return;
+      }
+      const reviewWait = !kind && reviewWaitState(pr);
+      if (reviewWait) {
+        if (previous?.status === 'repairing' && previous.dispatchId && !isTerminal(previous.dispatchId)) return;
+        writePr({ ...pr, repair: { headSha: pr.headSha, kind: 'review', attempts, status: 'waiting', heldBy: 'reviewer',
+          reason: `waiting on ${reviewWait.reviewers.join(', ')}` } });
         return;
       }
       if (!kind || (kind === 'conflict' && !cfg.conflicts) || (kind === 'checks' && !cfg.checks)) {

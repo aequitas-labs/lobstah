@@ -26,6 +26,7 @@ export interface DescriptorPr {
   headRefName?: string;
   headSha?: string;
   reviewThreadId?: number;
+  feedbackReviewers?: string[];
 }
 
 export type DispatchSessionMode = 'fresh' | 'continue';
