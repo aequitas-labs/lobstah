@@ -58,7 +58,10 @@ describe('review decisions', () => {
     expect(round.decisionAnswers).toEqual({ 'rollout-owner': { optionId: 'product' }, 'existing-users': { text: 'Ask each user before migrating.' } });
     expect(unansweredReviewDecisions(round)).toEqual([]);
     expect(answerReviewDecision(key, draft, 'rollout-owner', null)).toBeUndefined();
-    expect(unansweredReviewDecisions(latestRound(readReview(key)!)!)).toHaveLength(1);
+    expect(unansweredReviewDecisions(latestRound(readReview(key)!)!)).toHaveLength(0);
+    expect(answerReviewDecision(key, draft, 'rollout-owner', { optionId: 'platform' })).toBeUndefined();
+    expect(answerReviewDecision(key, draft, 'existing-users', { text: 'A later answer' })).toBeUndefined();
+    expect(latestRound(readReview(key)!)!.decisionAnswers).toEqual(round.decisionAnswers);
   });
 
   it('refuses unknown choices, empty answers, old drafts, and edits after posting starts', () => {

@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { answerReviewDecision, ensureLayout, heldDecisionNoticeMarker, latestRound, observeReviewRequest, readReview, reviewRoundDir, writeReview } from '@lobstah/core';
+import { syncHeldDecisionNotice } from '../src/reviews-post.js';
+import type { ReviewNotifyEvent } from '../src/review-notify.js';
 import type { FetchLike } from '../src/reviews-post.js';
 import { reviewsLoop } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
@@ -42,12 +44,16 @@ function heldDraft(decisions = REVIEW_DECISIONS): void {
   writeReview(item);
 }
 
-function github(calls: Call[]): FetchLike {
+interface Reply { id: number; body: string; user: { login: string; type?: string } }
+
+function github(calls: Call[], replies: Reply[] = [], permissions: Record<string, string> = {}): FetchLike {
   return async (url, init) => {
     calls.push({ method: init.method, url, ...(init.body ? { body: JSON.parse(init.body) } : {}) });
     if (/\/user$/.test(url)) return new Response('Resource not accessible by integration', { status: 403 });
     if (url.endsWith('/graphql')) return new Response(JSON.stringify({ data: { viewer: { login: 'chris' } } }));
     if (init.method === 'GET' && /\/pulls\/7$/.test(url)) return new Response(JSON.stringify({ head: { sha: 'aaaaaaa1' }, state: 'open' }));
+    if (init.method === 'GET' && url.includes('/permission')) return new Response(JSON.stringify({ permission: permissions[url.split('/').at(-2)!] ?? 'read' }));
+    if (init.method === 'GET' && url.includes('/issues/7/comments?')) return new Response(JSON.stringify(replies));
     if (init.method === 'GET') return new Response('[]');
     if (init.method === 'DELETE') return new Response(null, { status: 204 });
     if (/\/issues\/7\/comments$/.test(url) || /\/issues\/comments\/\d+$/.test(url)) return new Response(JSON.stringify({ id: COMMENT_ID }));
@@ -84,7 +90,8 @@ describe('held-decision comment', () => {
     expect(body).toContain('- Platform team: Platform schedules the release with infrastructure changes.');
     expect(body).not.toContain('@');
     expect(body.endsWith(heldDecisionNoticeMarker())).toBe(true);
-    expect(readReview(KEY)!.heldDecisionNotice).toEqual({ commentId: String(COMMENT_ID), body });
+    expect(readReview(KEY)!.heldDecisionNotice).toMatchObject({ commentId: String(COMMENT_ID), body });
+    expect(body).toContain('Reply with your choice or write an answer.');
   });
 
   it('posts nothing while the glass is running', async () => {
@@ -106,7 +113,7 @@ describe('held-decision comment', () => {
     expect(patched).toHaveLength(1);
     expect(patched[0]!.url).toBe(`https://api.github.com/repos/acme/web/issues/comments/${COMMENT_ID}`);
     expect(patched[0]!.body!.body).toContain('This review posts once this decision is answered:');
-    expect(patched[0]!.body!.body).not.toContain('Who should own the rollout?');
+    expect(patched[0]!.body!.body).toContain('Recorded: Platform team (already answered).');
   });
 
   it('reuses a marked comment it finds on the PR instead of posting a second one', async () => {
@@ -121,7 +128,7 @@ describe('held-decision comment', () => {
     expect(readReview(KEY)!.heldDecisionNotice?.commentId).toBe('777');
   });
 
-  it('removes the comment once the answered review posts', async () => {
+  it('keeps the recorded answers once the review posts', async () => {
     heldDraft();
     const calls: Call[] = [];
     await poll(calls, false);
@@ -129,8 +136,8 @@ describe('held-decision comment', () => {
     await poll(calls, false);
     expect(reviewPosts(calls)).toHaveLength(1);
     expect(reviewPosts(calls)[0]!.body!.body).toContain('Ask each user before migrating.');
-    expect(noticeCalls(calls).filter(call => call.method === 'DELETE').map(call => call.url)).toEqual([`https://api.github.com/repos/acme/web/issues/comments/${COMMENT_ID}`]);
-    expect(readReview(KEY)!.heldDecisionNotice).toBeUndefined();
+    expect(noticeCalls(calls).filter(call => call.method === 'DELETE')).toEqual([]);
+    expect(readReview(KEY)!.heldDecisionNotice?.body).toContain('Every question is answered.');
   });
 
   it('keeps the comment while the review is drafted again', async () => {
@@ -143,5 +150,106 @@ describe('held-decision comment', () => {
     await poll(calls, false);
     expect(noticeCalls(calls).filter(call => call.method === 'DELETE')).toEqual([]);
     expect(readReview(KEY)!.heldDecisionNotice?.commentId).toBe(String(COMMENT_ID));
+  });
+});
+
+
+describe('held-decision replies', () => {
+  const reply = (id: number, body: string, login = 'dana'): Reply => ({ id, body, user: { login } });
+  const sync = (calls: Call[], replies: Reply[] = [], permissions: Record<string, string> = {}) => syncHeldDecisionNotice(KEY, async () => false, { token: () => 'token', fetch: github(calls, replies, permissions) });
+
+  it('records the author’s option in the author’s words, then a written answer to the remaining question', async () => {
+    heldDraft();
+    const calls: Call[] = [];
+    await sync(calls);
+    await sync(calls, [reply(502, 'I think the product team should own the rollout.')]);
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers).toEqual({ 'rollout-owner': { optionId: 'product' } });
+    expect(readReview(KEY)!.heldDecisionNotice?.body).toContain('Recorded: Product team from @dana');
+    await sync(calls, [reply(502, 'I think the product team should own the rollout.'), reply(503, 'Ask each user before migrating.')]);
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers?.['existing-users']).toEqual({ text: 'Ask each user before migrating.' });
+    expect(readReview(KEY)!.heldDecisionNotice?.body).toContain('Recorded: Ask each user before migrating. from @dana');
+    await poll(calls, false);
+    expect(reviewPosts(calls)).toHaveLength(1);
+  });
+
+  it('accepts an eligible approver and ignores outsiders, bots, and comments older than the notice', async () => {
+    heldDraft();
+    const calls: Call[] = [];
+    await sync(calls);
+    await sync(calls, [reply(499, 'Product team'), reply(502, 'Product team', 'outsider'), { ...reply(503, 'Product team', 'release[bot]'), user: { login: 'release[bot]', type: 'Bot' } }, reply(504, 'Platform team', 'maintainer')], { maintainer: 'write' });
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers).toEqual({ 'rollout-owner': { optionId: 'platform' } });
+    expect(readReview(KEY)!.heldDecisionNotice?.body).toContain('from @maintainer');
+  });
+
+  it('asks again for an unclear answer and consumes each comment only once', async () => {
+    heldDraft([REVIEW_DECISIONS[0]!]);
+    const calls: Call[] = [];
+    await sync(calls);
+    await sync(calls, [reply(502, 'Thanks, I will take a look.')]);
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers ?? {}).toEqual({});
+    expect(readReview(KEY)!.heldDecisionNotice?.body).toContain('Please answer the open question');
+    const patches = calls.filter(call => call.method === 'PATCH').length;
+    await sync(calls, [reply(502, 'Thanks, I will take a look.')]);
+    expect(calls.filter(call => call.method === 'PATCH')).toHaveLength(patches);
+  });
+
+  it('takes the first PR answer and ignores a later glass answer', async () => {
+    heldDraft();
+    const calls: Call[] = [];
+    await sync(calls);
+    await sync(calls, [reply(503, 'Platform team'), reply(502, 'Product team')]);
+    const round = latestRound(readReview(KEY)!)!;
+    answerReviewDecision(KEY, { roundId: round.id, headSha: round.headSha, draftedAt: round.draftedAt! }, 'rollout-owner', { optionId: 'platform' });
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers?.['rollout-owner']).toEqual({ optionId: 'product' });
+    expect(readReview(KEY)!.heldDecisionNotice?.body).toContain('Recorded: Product team from @dana');
+  });
+
+  it('keeps a glass answer when a later PR reply chooses something else', async () => {
+    heldDraft();
+    const calls: Call[] = [];
+    await sync(calls);
+    const round = latestRound(readReview(KEY)!)!;
+    answerReviewDecision(KEY, { roundId: round.id, headSha: round.headSha, draftedAt: round.draftedAt! }, 'rollout-owner', { optionId: 'platform' });
+    await sync(calls, [reply(502, 'Product team')]);
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers?.['rollout-owner']).toEqual({ optionId: 'platform' });
+    expect(readReview(KEY)!.heldDecisionNotice?.body).toContain('Recorded: Platform team (already answered)');
+  });
+
+  it('does not reuse replies from the previous decision generation', async () => {
+    heldDraft();
+    const calls: Call[] = [];
+    await sync(calls);
+    const item = readReview(KEY)!;
+    item.rounds[0]!.draftedAt = '2026-12-10T10:00:00Z';
+    writeReview(item);
+    await sync(calls, [reply(502, 'Product team')]);
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers ?? {}).toEqual({});
+    await sync(calls, [reply(502, 'Product team'), reply(503, 'Platform team')]);
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers?.['rollout-owner']).toEqual({ optionId: 'platform' });
+  });
+});
+
+describe('held-decision notify event', () => {
+  it('notifies once per generation even with glass running, includes questions, and does not repeat for partial answers', async () => {
+    heldDraft();
+    const calls: Call[] = [];
+    const events: ReviewNotifyEvent[] = [];
+    const tick = () => reviewsLoop('chris', () => 'token', () => {}, { run, fetch: github(calls), glassRunning: async () => true, notify: event => events.push(event) });
+    await tick();
+    await tick();
+    expect(events).toHaveLength(1);
+    expect(events[0]!.env).toMatchObject({ LOBSTAH_VERB: 'needs-decision', LOBSTAH_KEY: KEY, LOBSTAH_PR_URL: 'https://github.com/acme/web/pull/7', LOBSTAH_PR_AUTHOR: 'dana', LOBSTAH_REQUESTED_BY: 'dana' });
+    expect(JSON.parse(events[0]!.env.LOBSTAH_DECISIONS!)).toEqual(REVIEW_DECISIONS.map(decision => ({ id: decision.id, question: decision.question, options: decision.options.map(option => ({ ...option, recommended: option.id === decision.recommendation })) })));
+    const item = readReview(KEY)!;
+    const round = latestRound(item)!;
+    answerReviewDecision(KEY, { roundId: round.id, headSha: round.headSha, draftedAt: round.draftedAt! }, 'rollout-owner', { optionId: 'product' });
+    await tick();
+    expect(events).toHaveLength(1);
+    const fresh = readReview(KEY)!;
+    fresh.rounds[0]!.draftedAt = '2026-12-10T11:00:00Z';
+    writeReview(fresh);
+    await tick();
+    expect(events).toHaveLength(2);
+    expect(JSON.parse(events[1]!.env.LOBSTAH_DECISIONS!)).toHaveLength(1);
   });
 });

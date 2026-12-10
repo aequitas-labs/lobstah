@@ -40,13 +40,16 @@ export const heldDecisionOptionsText = (row: HeldDecisionRow): string =>
 
 export function answerHeldReviewDecision(key: string, decisionId: string, answer: ReviewDecisionAnswer): AnsweredReviewDecision {
   const item = readReview(key);
+  const roundBefore = item && latestRound(item);
+  const currentDraft = roundBefore && readRoundDraft(key, roundBefore.id);
   const held = item && reviewHeldOnDecisions(item);
-  if (!item || !held) throw new Error(`${key} is not waiting on a decision. \`lobstah reviews decisions\` lists the reviews that are.`);
-  const decision = held.unanswered.find(candidate => candidate.id === decisionId);
-  if (!decision) throw new Error(`${key} has no open decision ${decisionId}. Open decisions: ${held.unanswered.map(candidate => candidate.id).join(', ')}.`);
-  if ('optionId' in answer && !decision.options.some(option => option.id === answer.optionId))
+  const saved = roundBefore?.decisionAnswers?.[decisionId];
+  if (!item || !roundBefore || !currentDraft || 'error' in currentDraft || (!held && !saved)) throw new Error(`${key} is not waiting on a decision. \`lobstah reviews decisions\` lists the reviews that are.`);
+  const decision = currentDraft.decisions.find(candidate => candidate.id === decisionId);
+  if (!decision) throw new Error(`${key} has no open decision ${decisionId}. Open decisions: ${held?.unanswered.map(candidate => candidate.id).join(', ') ?? ''}.`);
+  if (!saved && 'optionId' in answer && !decision.options.some(option => option.id === answer.optionId))
     throw new Error(`${decisionId} has no option ${answer.optionId}. Options: ${decision.options.map(option => option.id).join(', ')}.`);
-  const why = answerReviewDecision(key, { roundId: held.round.id, headSha: held.round.headSha, draftedAt: held.round.draftedAt! }, decisionId, answer);
+  const why = answerReviewDecision(key, { roundId: roundBefore.id, headSha: roundBefore.headSha, draftedAt: roundBefore.draftedAt! }, decisionId, answer);
   if (why) throw new Error(why);
   const answered = readReview(key)!;
   const round = latestRound(answered)!;
@@ -57,8 +60,9 @@ export function answerHeldReviewDecision(key: string, decisionId: string, answer
     : reviewCanPublish(loadConfig().reviews, answered.pr.repoKey, round, verdict) ? 'the next lobstah pick cycle posts the review'
       : round.staged ? 'send the staged review on GitHub or in the glass'
         : 'the next lobstah pick cycle stages the review as your pending review on GitHub';
-  const option = 'optionId' in answer ? decision.options.find(candidate => candidate.id === answer.optionId) : undefined;
-  return { key, decision: decisionId, answer: option ? option.label : answer.text!.trim(), remaining, next };
+  const recorded = round.decisionAnswers![decisionId]!;
+  const option = 'optionId' in recorded ? decision.options.find(candidate => candidate.id === recorded.optionId) : undefined;
+  return { key, decision: decisionId, answer: option ? option.label : recorded.text!.trim(), remaining, next };
 }
 
 const OPEN = new Set(['requested', 'drafting', 'drafted', 'stale', 'failed']);

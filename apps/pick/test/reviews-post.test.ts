@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { answerReviewDecision, cancelQueued, enqueue, claimNext, requestCancel, complete, ensureLayout, latestRound, muteReview, observeReviewRequest, readReview, reviewMarker, reviewRoundDir, writeReview } from '@lobstah/core';
 import * as net from 'node:net';
 import { dismissReviewRound, fetchFailureCause, GITHUB_UNREACHABLE, postReview, redraftReviewRound, reviewFailureLogText, stageReview } from '../src/reviews-post.js';
+import type { ReviewNotifyEvent } from '../src/review-notify.js';
 import type { FetchLike } from '../src/reviews-post.js';
 import { draftReviews, reviewsLoop } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
@@ -73,7 +74,7 @@ function github(calls: Call[], existing: Array<{ id: number; body: string; state
     if (init.method === 'GET') return new Response(JSON.stringify(existing), { status: 200 });
     if (init.method === 'DELETE') return new Response(JSON.stringify({}), { status: 200 });
     await new Promise((r) => setTimeout(r, 5));
-    return postStatus === 200 ? new Response(JSON.stringify({ id: 99 }), { status: 200 }) : new Response('Unprocessable: line not in diff', { status: postStatus });
+    return postStatus === 200 ? new Response(JSON.stringify({ id: 99, html_url: 'https://github.com/acme/web/pull/7#pullrequestreview-99' }), { status: 200 }) : new Response('Unprocessable: line not in diff', { status: postStatus });
   };
 }
 
@@ -183,7 +184,7 @@ describe('review decision posting gate', () => {
     expect(body.endsWith(MARKER)).toBe(true);
   });
 
-  it('uses the latest answers when submitting a staged review', async () => {
+  it('keeps the first answer when submitting a staged review', async () => {
     drafted();
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'comment', blocking: [], decisions: REVIEW_DECISIONS }));
     answerCalls();
@@ -193,7 +194,8 @@ describe('review decision posting gate', () => {
     expect(answerReviewDecision(KEY, { roundId: r.id, headSha: r.headSha, draftedAt: r.draftedAt! }, 'rollout-owner', { text: 'Chris will own the rollout.' })).toBeUndefined();
     expect(await postReview(KEY, { by: 'glass', token: tok, fetch: github(calls, [{ id: 99, state: 'PENDING', body: 'My edited summary' }]) })).toMatchObject({ posted: true });
     expect(posts(calls).at(-1)?.url).toContain('/99/events');
-    expect(posts(calls).at(-1)?.body?.body).toContain('Chris will own the rollout.');
+    expect(posts(calls).at(-1)?.body?.body).toContain('Product team — Product chooses when the feature goes live.');
+    expect(posts(calls).at(-1)?.body?.body).not.toContain('Chris will own the rollout.');
     expect(posts(calls).at(-1)?.body?.body).toContain('My edited summary');
   });
 
@@ -1051,4 +1053,56 @@ it('refuses a fresh round after dismiss when the PR is closed', async () => {
   writeReview(item);
   expect(await redraftReviewRound(KEY, { newRound: true })).toContain('closed');
   expect(readReview(KEY)!.rounds).toHaveLength(1);
+});
+
+
+describe('published review notifications', () => {
+  const publishedUrl = 'https://github.com/acme/web/pull/7#pullrequestreview-99';
+
+  it.each(['auto', 'cli', 'glass', 'slack'] as const)('a successful %s post sends exactly one published event', async by => {
+    drafted();
+    enableAutoPost('request_changes');
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'src/a.ts', line: 12, body: 'Race' }] }));
+    const events: ReviewNotifyEvent[] = [];
+    const calls: Call[] = [];
+    const options = { by, token: tok, fetch: github(calls), notify: (event: ReviewNotifyEvent) => events.push(event) };
+    expect(await postReview(KEY, options)).toMatchObject({ posted: true });
+    expect(await postReview(KEY, options)).toMatchObject({ posted: false });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ key: KEY, kind: 'published', url: publishedUrl, text: 'Reviewed acme/web#7: request changes · 1 blocking' });
+    expect(events[0]!.env).toMatchObject({ LOBSTAH_KEY: KEY, LOBSTAH_VERB: 'published', LOBSTAH_PR_URL: 'https://github.com/acme/web/pull/7', LOBSTAH_URL: publishedUrl, LOBSTAH_NOTE: 'Reviewed acme/web#7: request changes · 1 blocking' });
+    expect(events[0]!.env.LOBSTAH_GLASS_URL).toContain('/#review-');
+  });
+
+  it('the automatic loop emits published after submitting the review', async () => {
+    drafted();
+    enableAutoPost('approve');
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [] }));
+    const events: ReviewNotifyEvent[] = [];
+    const search: GhGraphql = () => ({ status: 0, stdout: JSON.stringify({ data: { search: { issueCount: 1, nodes: [] } } }) });
+    const options = { run: search, fetch: github([]), notify: (event: ReviewNotifyEvent) => events.push(event) };
+    await reviewsLoop('chris', tok, () => {}, options);
+    await reviewsLoop('chris', tok, () => {}, options);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.env).toMatchObject({ LOBSTAH_VERB: 'published', LOBSTAH_NOTE: 'Reviewed acme/web#7: approve · 0 blocking', LOBSTAH_URL: publishedUrl });
+  });
+
+  it('a failed post sends no event and a successful retry sends one', async () => {
+    drafted();
+    const events: ReviewNotifyEvent[] = [];
+    const notify = (event: ReviewNotifyEvent) => events.push(event);
+    expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github([], [], 422), notify })).toMatchObject({ posted: false });
+    expect(events).toEqual([]);
+    expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github([]), notify })).toMatchObject({ posted: true });
+    expect(events).toHaveLength(1);
+    expect(events[0]!.env.LOBSTAH_NOTE).toBe('Reviewed acme/web#7: comment · 0 blocking');
+  });
+
+  it('respects the published attention subscription', async () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["review"]\n[reviews]\nenabled = true\n');
+    drafted();
+    const events: ReviewNotifyEvent[] = [];
+    expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github([]), notify: event => events.push(event) })).toMatchObject({ posted: true });
+    expect(events).toEqual([]);
+  });
 });

@@ -5,6 +5,7 @@ import { uniqueTempPath, atomicRenameSync, lobstahHome } from './paths.js';
 import { loadConfig } from './config.js';
 import { prLabel } from './pr.js';
 import { roleMarker } from './marker.js';
+import { withDirLock } from './dir-lock.js';
 import type { DispatchLimits } from './types.js';
 import type { TendAttention } from './glass.js';
 import { carryReviewDecisionAnswers, isReviewDecisionAnswer, parseReviewDecisions, unansweredReviewDecisions } from './review-decisions.js';
@@ -219,7 +220,7 @@ export interface ReviewThread {
   comments: Array<{ id?: string; createdAt?: string; author: string; authorType?: string; body: string; url: string }>;
   resolvedBy?: string;
 }
-export interface ReviewNotification { kind: 'draft-ready' | 'needs-you' | 'published'; at: string; text: string }
+export interface ReviewNotification { kind: 'draft-ready' | 'needs-you' | 'needs-decision' | 'published'; at: string; text: string }
 
 export interface ReviewPerson {
   login: string;
@@ -262,6 +263,7 @@ export interface ReviewRound {
   blocking?: BlockingFinding[];
   decisions?: ReviewDecision[];
   decisionAnswers?: ReviewDecisionAnswers;
+  decisionAnsweredBy?: Record<string, string>;
   reReview?: { headSha: string; at: string };
   unchanged?: { sinceHeadSha: string; notice: UnchangedNotice };
   autoReapprovals?: Array<{ headSha: string; approvedHeadSha: string; reviewId: string; at: string }>;
@@ -270,6 +272,7 @@ export interface ReviewRound {
   acknowledgedAt?: string;
   notification?: ReviewNotification;
   notificationGeneration?: string;
+  decisionNotificationGeneration?: string;
   headSha: string;
   baseSha?: string;
   diffId?: string;
@@ -323,6 +326,9 @@ export interface ReviewPr {
 export interface HeldDecisionNotice {
   commentId: string;
   body: string;
+  generation?: string;
+  lastCommentId?: number;
+  clarification?: boolean;
 }
 
 export interface ReviewItem {
@@ -745,25 +751,32 @@ export function readRoundDraft(key: string, roundId: string): ReviewDraft | { er
   return { body: bodyWithRequirements, comments, verdict, blocking, decisions, threads, requirements };
 }
 
-export function answerReviewDecision(key: string, draft: { roundId: string; headSha: string; draftedAt: string }, decisionId: string, answer: ReviewDecisionAnswer | null, now = Date.now()): string | undefined {
-  const item = readReview(key);
-  const round = item && latestRound(item);
-  if (!item || !round) return 'This review is no longer available.';
-  if (round.id !== draft.roundId || round.headSha !== draft.headSha || round.draftedAt !== draft.draftedAt || round.state !== 'drafted')
-    return 'This draft has changed. Reload it before answering.';
-  if (fs.existsSync(path.join(reviewRoundDir(key, round.id)!, 'posted.json'))) return 'This review is already being posted.';
-  const current = readRoundDraft(key, round.id);
-  if ('error' in current) return 'This draft could not be read. Redraft the review.';
-  if (!reviewDraftCoversHead(item, round, current)) return 'This draft has changed. Reload it before answering.';
-  const decision = current.decisions.find(decision => decision.id === decisionId);
-  if (!decision) return 'This question is no longer in the draft. Reload it before answering.';
-  if (answer !== null && !isReviewDecisionAnswer(decision, answer)) return 'Choose an option or write an answer.';
-  round.decisions = current.decisions;
-  round.decisionAnswers = carryReviewDecisionAnswers(current.decisions, round.decisionAnswers);
-  if (answer === null) delete round.decisionAnswers[decisionId];
-  else round.decisionAnswers[decisionId] = 'text' in answer ? { text: answer.text!.trim() } : { optionId: answer.optionId };
-  writeReview({ ...item, updatedAt: new Date(now).toISOString() });
-  return undefined;
+export function answerReviewDecision(key: string, draft: { roundId: string; headSha: string; draftedAt: string }, decisionId: string, answer: ReviewDecisionAnswer | null, now = Date.now(), login?: string): string | undefined {
+  const directory = reviewRoundDir(key, draft.roundId);
+  if (!directory || !fs.existsSync(directory)) return 'This review is no longer available.';
+  return withDirLock(path.join(directory, 'decision-answer.lock'), () => {
+    const item = readReview(key);
+    const round = item && latestRound(item);
+    if (!item || !round) return 'This review is no longer available.';
+    if (round.id !== draft.roundId || round.headSha !== draft.headSha || round.draftedAt !== draft.draftedAt)
+      return 'This draft has changed. Reload it before answering.';
+    const current = readRoundDraft(key, round.id);
+    if ('error' in current) return 'This draft could not be read. Redraft the review.';
+    if (!reviewDraftCoversHead(item, round, current)) return 'This draft has changed. Reload it before answering.';
+    const decision = current.decisions.find(decision => decision.id === decisionId);
+    if (!decision) return 'This question is no longer in the draft. Reload it before answering.';
+    if (isReviewDecisionAnswer(decision, round.decisionAnswers?.[decisionId])) return undefined;
+    if (round.state !== 'drafted') return 'This draft has changed. Reload it before answering.';
+    if (fs.existsSync(path.join(reviewRoundDir(key, round.id)!, 'posted.json'))) return 'This review is already being posted.';
+    if (answer !== null && !isReviewDecisionAnswer(decision, answer)) return 'Choose an option or write an answer.';
+    round.decisions = current.decisions;
+    round.decisionAnswers = carryReviewDecisionAnswers(current.decisions, round.decisionAnswers);
+    if (answer === null) return undefined;
+    round.decisionAnswers[decisionId] = 'text' in answer ? { text: answer.text!.trim() } : { optionId: answer.optionId };
+    if (login) round.decisionAnsweredBy = { ...round.decisionAnsweredBy, [decisionId]: login };
+    writeReview({ ...item, updatedAt: new Date(now).toISOString() });
+    return undefined;
+  }, { staleMs: 30_000, waitMs: 1000, busy: () => new Error('This question is being answered. Try again.') });
 }
 
 function reviewMemory(item: ReviewItem, round: ReviewRound): ReviewMemory | undefined {
@@ -883,7 +896,11 @@ export function heldDecisionNoticeBody(decisions: readonly ReviewDecision[]): st
     `**${decision.question}**`,
     ...decision.options.map(option => `- ${option.label}${option.id === decision.recommendation ? ' (recommended)' : ''}: ${option.consequence}`),
   ].join('\n'));
-  return [lead, ...questions, heldDecisionNoticeMarker()].join('\n\n');
+  return [lead, ...questions, 'Reply with your choice or write an answer. For several questions, name the question in each answer.', heldDecisionNoticeMarker()].join('\n\n');
+}
+
+export function reviewDecisionGeneration(round: ReviewRound, decisions: readonly ReviewDecision[]): string {
+  return createHash('sha256').update(JSON.stringify([round.id, round.headSha, round.draftedAt, decisions])).digest('hex');
 }
 
 export interface HeldReview {
@@ -995,6 +1012,19 @@ export function refreshReviewNotifications(now = Date.now()): Array<{ key: strin
     if (clearFinishedReviewNotifications(item)) writeReview(item);
     const r = latestRound(item);
     if (!r || (item.unseenAt && !r.reReview) || r.refresh || r.reason?.startsWith('stage failed') || r.wharf || (!r.reReview && r.state !== 'drafted') || ['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) continue;
+    const held = reviewHeldOnDecisions(item);
+    if (held) {
+      const draft = readRoundDraft(item.key, r.id);
+      const generation = reviewDecisionGeneration(r, 'error' in draft ? r.decisions ?? held.unanswered : draft.decisions);
+      if (r.decisionNotificationGeneration === generation) continue;
+      r.decisionNotificationGeneration = generation;
+      r.notification = { kind: 'needs-decision', at: new Date(now).toISOString(), text: `Decision needed: ${prLabel(item.pr)} · ${held.unanswered.map(decision => decision.question).join(' ')}` };
+      r.needsYou = true;
+      delete r.seenAt;
+      writeReview(item);
+      events.push({ key: item.key, kind: 'review', notification: r.notification, hash: reviewHash(item.key) });
+      continue;
+    }
     const generation = `${r.reReview?.headSha ?? ''}:${r.id}:${r.dispatch ?? ''}:${r.state}:${r.postedAt ?? r.draftedAt ?? r.headSha}`;
     if (r.notificationGeneration === generation) continue;
     r.notificationGeneration = generation;

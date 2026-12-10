@@ -108,6 +108,10 @@ describe('lobstah reviews decisions and answer', () => {
       decisionAnswers: { 'rollout-owner': { optionId: 'product' }, 'existing-users': { text: 'Ask each user before migrating.' } },
     });
     expect(heldDecisionRows()).toEqual([]);
+    const later = lobstah('reviews', 'answer', KEY, 'rollout-owner', '--option', 'platform');
+    expect(later.status, later.stderr).toBe(0);
+    expect(later.stdout).toContain('Product team');
+    expect(latestRound(readReview(KEY)!)!.decisionAnswers?.['rollout-owner']).toEqual({ optionId: 'product' });
 
     const calls: Call[] = [];
     await reviewsLoop('chris', () => 'token', () => {}, { run: searchRun, fetch: github(calls), glassRunning: async () => true });

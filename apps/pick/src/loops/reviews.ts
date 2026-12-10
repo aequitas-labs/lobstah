@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -7,6 +6,7 @@ import {
   cancelQueued,
   reviewAutomationCutoff,
   reviewCanPublish,
+  reviewHeldOnDecisions,
   dispatchWasCancelled,
   backendScopes,
   enqueue,
@@ -60,6 +60,8 @@ import { claimReviewDocs, publishReviewDocs, reviewScope, runReviewRequests } fr
 import type { ReviewWharfOptions } from '../reviews-wharf.js';
 import type { FetchLike } from '../reviews-post.js';
 import { reapproveBaseUpdate, verifiedBaseUpdate } from '../reviews-reapprove.js';
+import { notifyReview } from '../review-notify.js';
+import type { ReviewNotifyEvent, ReviewNotifyOptions } from '../review-notify.js';
 import { currentReviewDiffId, reviewDiffId } from '../reviews-diff.js';
 
 const PRS_PER_GRAPHQL_BATCH = 50;
@@ -188,13 +190,13 @@ export async function reviewsLoop(
   identity: string,
   token: () => string,
   log: (m: string) => void = () => {},
-  opts: { run?: GhGraphql; fetch?: FetchLike; now?: number; wharf?: ReviewWharfOptions; notify?: (event: { key: string; text: string; kind: string; url: string }) => void; glassRunning?: () => Promise<boolean> } = {},
+  opts: { run?: GhGraphql; fetch?: FetchLike; now?: number; wharf?: ReviewWharfOptions; notify?: (event: ReviewNotifyEvent) => void; glassRunning?: () => Promise<boolean> } = {},
 ): Promise<void> {
   const cfg = loadConfig();
   reviewAutomationCutoff(cfg.reviews, undefined, opts.now ?? Date.now());
   if (!cfg.reviews.enabled) return;
   const now = opts.now ?? Date.now();
-  const gh = { token, ...(opts.fetch ? { fetch: opts.fetch } : {}), now };
+  const gh = { token, ...(opts.fetch ? { fetch: opts.fetch } : {}), now, notify: opts.notify, log };
   const wharf = Object.values(cfg.grounds).some((g) => g.wharf);
   const w = { ...opts.wharf, now };
   if (!githubBlockedUntil(now)) {
@@ -211,18 +213,9 @@ export async function reviewsLoop(
   if (!githubBlockedUntil(now)) await postUnchangedNotices(gh, log);
   await refreshReviewDrafts(gh, log);
   for (const event of refreshReviewNotifications(now)) {
-    if (!cfg.attentionKinds.includes(event.kind)) continue;
-    const port = Number(process.env.LOBSTAH_GLASS_PORT ?? cfg.glass.port);
-    const url = `http://127.0.0.1:${port}/${event.hash}`;
-    const notice = { key: event.key, text: event.notification.text, kind: event.notification.kind, url };
-    if (opts.notify) opts.notify(notice);
-    else if (cfg.hooks.notify?.command) {
-      const child = spawn(cfg.hooks.notify.command, { shell: true, detached: true, stdio: 'ignore', env: { ...process.env,
-        LOBSTAH_ID: event.key, LOBSTAH_KEY: event.key, LOBSTAH_LANE: 'chore', LOBSTAH_VERB: notice.kind,
-        LOBSTAH_NOTE: notice.text, LOBSTAH_AT: event.notification.at, LOBSTAH_URL: url, LOBSTAH_GLASS_URL: url, LOBSTAH_PR_URL: url,
-      } });
-      child.on('error', err => log(`review notify: ${err.message}`)); child.unref();
-    }
+    const item = readReview(event.key);
+    const held = item && reviewHeldOnDecisions(item);
+    notifyReview(event.key, event.notification, event.kind, { notify: opts.notify, log }, undefined, held?.unanswered);
   }
   if (wharf) {
     await runReviewRequests(log, { ...w, dismiss: (key) => dismissReviewRound(key, 'hosted', gh) });
@@ -475,7 +468,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
   }
 }
 
-async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: number }, log: (m: string) => void): Promise<void> {
+async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: number } & ReviewNotifyOptions, log: (m: string) => void): Promise<void> {
   for (const item of listReviews()) {
     if (item.mutedAt) continue;
     const r = latestRound(item);
