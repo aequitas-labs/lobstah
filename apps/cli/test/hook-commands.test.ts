@@ -15,6 +15,7 @@ import {
   FILE_REPORT_RULE,
   CARD_RULE,
   HELM_REMINDER,
+  HELM_STOP_REMINDER,
   RUN_CARD_RULE,
   REVIEW_DRAFT_RULE,
   DOCUMENT_REVIEW_RULE,
@@ -206,7 +207,9 @@ describe('lobstah hook user-prompt-submit', () => {
     expect(CARD_RULE).toBe('Every question, choice or action for the human (answer, approve, review, run a command, click, sign in, test) goes on a card, with exact steps and any command in the card. Saying it in chat too is fine; chat alone is not. When a card is answered, act on it in the same turn or put the follow-up on a todo.');
     expect(HELM_REMINDER).toContain(CARD_RULE);
     expect(HELM_REMINDER).toContain(RUN_CARD_RULE);
+    expect(HELM_STOP_REMINDER).toBe('If this reply requires human action, put it on a card.');
     expect(HELM_REMINDER).not.toContain(REVIEW_DRAFT_RULE);
+    expect(HELM_STOP_REMINDER).not.toContain(REVIEW_DRAFT_RULE);
     expect(charter({ name: 'fleet', repos: ['web'] }).split(REVIEW_DRAFT_RULE)).toHaveLength(2);
     expect(HELM_REMINDER).not.toContain(DOCUMENT_REVIEW_RULE);
     expect(charter({ name: 'fleet', repos: ['web'] }).split(DOCUMENT_REVIEW_RULE)).toHaveLength(2);
@@ -218,7 +221,7 @@ describe('lobstah hook user-prompt-submit', () => {
 describe('lobstah hook stop (alias: man haul)', () => {
   for (const harness of ['claude', 'codex'] as const) {
     for (const blocking of [false, true]) {
-      it(`${harness}: quotes a chat question on a ${blocking ? 'blocking' : 'quiet'} Stop unless a card was made during the reply`, () => {
+      it(`${harness}: swaps the card reminder for an uncarded chat question on a ${blocking ? 'blocking' : 'quiet'} Stop`, () => {
         takeHelm({ sessionId: HELM, grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000, identity: { harness } });
         if (blocking) {
           enqueue({ id: 'question-work', repo: 'web', brief: 'b' });
@@ -231,25 +234,26 @@ describe('lobstah hook stop (alias: man haul)', () => {
           ? { type: 'assistant', sessionId: HELM, timestamp: new Date(timestamp).toISOString(), message: { content: [{ type: 'text', text }] } }
           : { type: 'response_item', timestamp: new Date(timestamp).toISOString(), payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } };
         const writeReply = (text: string) => fs.writeFileSync(transcript, [assistant('I will inspect this.', startedAt), assistant(text, startedAt + 1000)].map((record) => JSON.stringify(record)).join('\n'));
-        const stop = () => {
+        const stop = (): string => {
           const result = hook(['hook', 'stop', '--timeout', '0'], { session_id: HELM, transcript_path: transcript });
           expect(result.status, result.stderr).toBe(0);
-          const output = result.stdout ? JSON.parse(result.stdout) : {};
-          return output.reason ?? output.systemMessage ?? '';
+          const output = JSON.parse(result.stdout);
+          if (harness === 'claude') expect(output.decision).toBe(blocking ? 'block' : undefined);
+          return output.reason ?? output.systemMessage;
         };
+        const uncardedAskLine = 'You may have posted a question without a card: "Want me to send a trap to add that?" — use lobstah man ask.';
         writeReply('The fix is ready. Want me to send a trap to add that?');
-        expect(stop()).toContain('Your reply asked in chat: "Want me to send a trap to add that?". Card it with lobstah man ask, or say it needs no answer.');
+        expect(stop().split('\n').at(-1)).toBe(uncardedAskLine);
+        expect(stop()).not.toContain(HELM_STOP_REMINDER);
         askDecision({ title: 'An old card', askedBy: 'helm', grounds: 'fleet', now: new Date(startedAt - 1000), maxBytes: 1024 });
-        expect(stop()).toContain('Your reply asked in chat:');
         askDecision({ title: 'A worker card', askedBy: 'worker', grounds: 'fleet', maxBytes: 1024 });
-        expect(stop()).toContain('Your reply asked in chat:');
+        expect(stop()).toContain(uncardedAskLine);
         writeReply('The fix is ready.');
-        expect(stop()).not.toMatch(/Your reply asked in chat:|If this reply requires human action/);
-        writeReply('```text\nWant me to dispatch a trap?\n```\n\n> Should I send it?\n\nDone.');
-        expect(stop()).not.toContain('Your reply asked in chat:');
+        expect(stop().split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
+        expect(stop()).not.toContain('without a card');
         writeReply('Should I send it?');
         askDecision({ title: 'Send the trap', askedBy: 'helm', grounds: 'fleet', now: new Date(startedAt + 500), maxBytes: 1024 });
-        expect(stop()).not.toContain('Your reply asked in chat:');
+        expect(stop().split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
       });
     }
   }
@@ -280,7 +284,8 @@ describe('lobstah hook stop (alias: man haul)', () => {
     const changeLines = first.split('\n').filter((line) => line.includes('trap-stowed'));
     expect(changeLines).toHaveLength(1);
     expect(changeLines[0]).toContain('amber-gull');
-    expect(hook(['hook', 'stop'], { session_id: HELM }).stdout).not.toContain('trap-stowed');
+    const second = JSON.parse(hook(['hook', 'stop'], { session_id: HELM }).stdout).reason ?? '';
+    expect(second).not.toContain('trap-stowed');
   });
 
   it('keeps acknowledgements and working reports in the same turn in both trap skills', () => {

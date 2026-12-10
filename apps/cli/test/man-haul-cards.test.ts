@@ -24,6 +24,7 @@ import {
 } from '@lobstah/core';
 import type { AskOptions, DecisionMeta } from '@lobstah/core';
 import { answeredCardsDueAtStop, openItemsAtStop } from '../src/open-cards.js';
+import { HELM_STOP_REMINDER } from '../src/charter.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -145,7 +146,7 @@ it('lists an unbound run and a paused dispatch card, excluding answered, settled
   expect(reason).not.toContain(run.key);
   expect(reason).not.toContain(regular.key);
   expect(reason).not.toMatch(/Finished run|Withdrawn card|Other grounds card/);
-  expect(reason).not.toContain('Your reply asked in chat:');
+  expect(reason.split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
   expect(stop()).toContain('open: 2 cards, 0 threads — details: lobstah man tend');
 });
 
@@ -158,7 +159,7 @@ it('open cards and open threads alone never block a Stop, and the turn end count
   resolveThread(resolved.id, 'answered', 'Settled');
   for (const turnEnd of [stopOutput(), stopOutput()]) {
     expect(turnEnd.decision).toBeUndefined();
-    expect(turnEnd.systemMessage).toBe('open: 2 cards, 1 thread — details: lobstah man tend');
+    expect(turnEnd.systemMessage).toBe(['open: 2 cards, 1 thread — details: lobstah man tend', HELM_STOP_REMINDER].join('\n'));
   }
 });
 

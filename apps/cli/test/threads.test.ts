@@ -8,6 +8,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ensureLayout, readThread, takeHelm, startThread, postThread, triageThread, noteThread, sayThread, askDecision, readDecision, readDecisionAnswer, listThreads, mirrorReadAllowed, mirrorWriteAllowed } from '@lobstah/core';
 import { buildGlassSnapshot, serveGlass } from '../src/glass.js';
+import { HELM_STOP_REMINDER } from '../src/charter.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 let home: string;
@@ -64,6 +65,7 @@ it('delivers a thread event and supports triage, notes, card answers, chat round
   const view = run('man', 'threads', item.id);
   expect(JSON.parse(view.stdout)).toMatchObject({ state: 'resolved', kind: 'thread', cards: [{ answer: { option: 'Yes' } }] });
   expect(readThread(item.id)?.rounds.at(-1)?.entries[0]).toMatchObject({ via: 'chat' });
+  expect(HELM_STOP_REMINDER).toBe('If this reply requires human action, put it on a card.');
 }, 20_000);
 it('lets the helm write in the conversation with man say, with attachments, and wakes it on the reply', () => {
   const item = startThread({ grounds: 'home', text: 'Is the deck too busy?' });

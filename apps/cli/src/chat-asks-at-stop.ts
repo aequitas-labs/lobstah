@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { listDecisions, loadConfig, storageGrounds } from '@lobstah/core';
 import type { HelmRegistration } from '@lobstah/core';
+import { HELM_STOP_REMINDER } from './charter.js';
 
 interface TranscriptText {
   type?: string;
@@ -79,25 +80,37 @@ function replyProse(text: string): string {
   return prose.join('\n');
 }
 
-export function chatAsksAtStop(helm: HelmRegistration, transcriptPath: string | undefined): string {
-  if (!transcriptPath) return '';
+const QUOTED_ASK_MAX_CHARS = 60;
+
+function helmCardedDuringReply(helm: HelmRegistration, reply: HelmReply): boolean {
+  const config = loadConfig();
+  const grounds = storageGrounds(helm.grounds, config);
+  const now = Date.now();
+  return listDecisions().some((card) => card.askedBy === 'helm' && !card.permission && !card.permissionsProposal &&
+    card.grounds !== undefined && storageGrounds(card.grounds, config) === grounds &&
+    Date.parse(card.askedAt) >= reply.startedAt && Date.parse(card.askedAt) <= now);
+}
+
+function firstUncardedChatAsk(helm: HelmRegistration, transcriptPath: string | undefined): string | undefined {
+  if (!transcriptPath) return undefined;
   try {
     const reply = lastHelmReply(transcriptPath, helm.sessionId);
-    if (!reply) return '';
-    const asks = replyProse(reply.text).split(/(?<=[.!?])\s+|\n+/)
+    if (!reply) return undefined;
+    const firstAsk = replyProse(reply.text).split(/(?<=[.!?])\s+|\n+/)
       .map((sentence) => sentence.replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)?/, '').replace(/\s+/g, ' ').trim())
-      .filter((sentence) => /\?["'”’)]*$/.test(sentence) || /\b(?:want me to|should i|let me know)\b|^(?:please\s+)?(?:pick|tap)\b/i.test(sentence))
-      .slice(0, 2);
-    if (!asks.length) return '';
-    const config = loadConfig();
-    const grounds = storageGrounds(helm.grounds, config);
-    const now = Date.now();
-    if (listDecisions().some((card) => card.askedBy === 'helm' && !card.permission && !card.permissionsProposal &&
-      card.grounds !== undefined && storageGrounds(card.grounds, config) === grounds &&
-      Date.parse(card.askedAt) >= reply.startedAt && Date.parse(card.askedAt) <= now)) return '';
-    const quotes = asks.map((ask) => JSON.stringify(ask.length > 120 ? `${ask.slice(0, 119)}…` : ask));
-    return `Your reply asked in chat: ${quotes.join('; ')}. Card it with lobstah man ask, or say it needs no answer.`;
+      .find((sentence) => /\?["'”’)]*$/.test(sentence) || /\b(?:want me to|should i|let me know)\b|^(?:please\s+)?(?:pick|tap)\b/i.test(sentence));
+    if (!firstAsk || helmCardedDuringReply(helm, reply)) return undefined;
+    return firstAsk;
   } catch {
-    return '';
+    return undefined;
   }
+}
+
+function quotedAsk(ask: string): string {
+  return JSON.stringify(ask.length > QUOTED_ASK_MAX_CHARS ? `${ask.slice(0, QUOTED_ASK_MAX_CHARS - 1)}…` : ask);
+}
+
+export function helmStopLine(helm: HelmRegistration, transcriptPath: string | undefined): string {
+  const ask = firstUncardedChatAsk(helm, transcriptPath);
+  return ask === undefined ? HELM_STOP_REMINDER : `You may have posted a question without a card: ${quotedAsk(ask)} — use lobstah man ask.`;
 }
