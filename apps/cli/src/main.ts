@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createCodexTrapWatch } from './codex-trap-watch.js';
 import { soakPark } from './trap-park.js';
+import { configuredReviewTools } from './review-tools.js';
 import { checklistSummary } from './checklists.js';
 import { validateAssistanceParent, configuredTrapViews, withConfiguredTrapSlot, backendScopes, refreshHostedViews } from '@lobstah/core';
 import * as fs from 'node:fs';
@@ -510,6 +511,8 @@ lobstah man (orchestrator sessions — bare \`lobstah man\` prints the manual):
                                   (--withdraw <key>). Asks stand side by side;
                                   --replace <key> replaces one. The answer
                                   wakes man wait as a decision-answer event.
+                                  PR links in the title or detail attach
+                                  up to five PRs as context; --pr adds more.
   man ack decision:<key> ["<what I did>"]
                                   ack a card's answer once you take it up.
                                   Until then the card spins in the glass and
@@ -2350,6 +2353,7 @@ async function mainCli(): Promise<void> {
           title,
           detailFile: opt('--detail'),
           references: decisionReferences(args),
+          reviewTools: configuredReviewTools(loadConfig()),
           thread: opt('--thread'),
           options: run ? [RUN_DECLINE_OPTION] : values('--option'),
           attach: values('--attach'),

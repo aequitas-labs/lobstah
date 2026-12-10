@@ -13,6 +13,8 @@ import { brokerBody, endBrokerAgent, waitBrokerAgent, wharfSoak } from './wharf-
 import { readHookStdin } from './soak-site.js';
 import { WharfSocket } from './wharf-socket.js';
 import { mirrorScope } from './wharf-mirror.js';
+import { decisionReferencesWithPrContext } from '@lobstah/core';
+import { configuredReviewTools } from './review-tools.js';
 import { markOtherBoatAcked, otherBoatsAttention, parseBoatItemKey } from './wharf-attention.js';
 
 const HELM_RENEW_MS = 60_000;
@@ -108,7 +110,8 @@ export async function wharfCommand(cmd: string | undefined, pos: string[], opts:
     const attached = opts.values('--attach').map((file) => ({ name: path.basename(file), bytes: readFile(file) }));
     if (attached.length > 32 || new Set(attached.map((f) => f.name)).size !== attached.length) throw new Error('at most 32 attachments, with different basenames');
     const base = key(), id = opts.opt('--id') ?? partKey(base, 'document').slice(0, 32);
-    await backend.request('documents', { id, kind, title, grounds: scope.grounds, options: kind === 'decision' ? opts.values('--option') : [], ...(kind === 'decision' && opts.opt('--thread') ? { thread: opts.opt('--thread') } : {}), ...(kind === 'decision' && opts.references?.length ? { references: opts.references } : {}), ...(kind === 'decision' && pos[0] ? { dispatch: pos[0] } : {}) }, partKey(base, 'create'));
+    const references = kind === 'decision' ? decisionReferencesWithPrContext(opts.references ?? [], `${title}\n${contents?.toString('utf8') ?? ''}`, configuredReviewTools(config)) : [];
+    await backend.request('documents', { id, kind, title, grounds: scope.grounds, options: kind === 'decision' ? opts.values('--option') : [], ...(kind === 'decision' && opts.opt('--thread') ? { thread: opts.opt('--thread') } : {}), ...(references.length ? { references } : {}), ...(kind === 'decision' && pos[0] ? { dispatch: pos[0] } : {}) }, partKey(base, 'create'));
     const detail = contents ? await backend.uploadDocument(id, kind === 'decision' ? 'detail.md' : 'report.md', contents, partKey(base, 'markdown')) : undefined;
     const files: string[] = [];
     for (const [i, file] of attached.entries()) files.push(await backend.uploadDocument(id, file.name, file.bytes, partKey(base, `file-${i}`)));
