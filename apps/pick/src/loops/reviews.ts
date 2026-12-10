@@ -55,7 +55,7 @@ import {
 import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
-import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview } from '../reviews-post.js';
+import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview, syncReviewHolds } from '../reviews-post.js';
 import { claimReviewDocs, publishReviewDocs, reviewScope, runReviewRequests } from '../reviews-wharf.js';
 import type { ReviewWharfOptions } from '../reviews-wharf.js';
 import type { FetchLike } from '../reviews-post.js';
@@ -194,7 +194,7 @@ export async function reviewsLoop(
   reviewAutomationCutoff(cfg.reviews, undefined, opts.now ?? Date.now());
   if (!cfg.reviews.enabled) return;
   const now = opts.now ?? Date.now();
-  const gh = { token, ...(opts.fetch ? { fetch: opts.fetch } : {}), now };
+  const gh = { token, identity, ...(opts.fetch ? { fetch: opts.fetch } : {}), now };
   const wharf = Object.values(cfg.grounds).some((g) => g.wharf);
   const w = { ...opts.wharf, now };
   if (!githubBlockedUntil(now)) {
@@ -209,6 +209,7 @@ export async function reviewsLoop(
   if (!githubBlockedUntil(now)) reopenUnaddressedThreads(identity, { token, run: opts.run ?? runGraphql }, now, log);
   if (!githubBlockedUntil(now)) await postUnchangedNotices(gh, log);
   await refreshReviewDrafts(gh, log);
+  if (!githubBlockedUntil(now)) await syncReviewHolds(identity, gh, log);
   for (const event of refreshReviewNotifications(now)) {
     if (!cfg.attentionKinds.includes(event.kind)) continue;
     const port = Number(process.env.LOBSTAH_GLASS_PORT ?? cfg.glass.port);
@@ -474,7 +475,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
   }
 }
 
-async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: number }, log: (m: string) => void): Promise<void> {
+async function postOrStage(gh: { identity?: string; token: () => string; fetch?: FetchLike; now: number }, log: (m: string) => void): Promise<void> {
   for (const item of listReviews()) {
     if (item.mutedAt) continue;
     const r = latestRound(item);
@@ -877,6 +878,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
           id,
           repo: item.pr.repoKey!,
           brief: withBriefHooks(reviewBrief(item, r, { identity, id, outDir, checkout: reviewCheckoutDir(item.key, r.id)! }), cfg, item.pr.repoKey, 'prReview'),
+          pr: { url: item.pr.url, headSha: r.headSha, headRefName: item.pr.headRefName },
           readOnly: true,
           sessionMode: 'fresh',
           ...(settings.harness ? { harness: settings.harness } : {}),
