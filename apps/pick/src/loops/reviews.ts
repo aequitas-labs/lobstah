@@ -51,10 +51,13 @@ import {
   sameGithubLogin,
   reviewOptInFor,
   sameReviewOptIn,
+  forgetWithdrawnMutedRequests,
+  recordReviewIntake,
 } from '@lobstah/core';
-import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
+import type { IgnoredReviewRequest, ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
+import { dailyCapReason, NO_CHECKOUT_REASON, requestedBeforeActivationReason, skipReason } from '../review-intake-holds.js';
 import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview, syncReviewHolds } from '../reviews-post.js';
 import { claimReviewDocs, publishReviewDocs, reviewScope, runReviewRequests } from '../reviews-wharf.js';
 import type { ReviewWharfOptions } from '../reviews-wharf.js';
@@ -199,7 +202,10 @@ export async function reviewsLoop(
   const w = { ...opts.wharf, now };
   if (!githubBlockedUntil(now)) {
     const found = await searchReviews(identity, token, log, opts.run ?? runGraphql, now, opts.fetch);
-    if (found) await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
+    if (found) {
+      forgetWithdrawnMutedRequests(found.seen, found.inScope, now);
+      await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
+    }
   }
   await openAutomaticFollowupReviews(gh, log);
   if (wharf) await claimReviewDocs(log, w);
@@ -677,6 +683,10 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
   return undefined;
 }
 
+function reviewOptInLabel(optIn: ReviewOptInIdentity): string {
+  return optIn.kind === 'user' ? optIn.login : `team ${optIn.combinedSlug}`;
+}
+
 async function searchReviews(identity: string, token: () => string, log: (m: string) => void, run: GhGraphql, now: number, fetch?: FetchLike): Promise<{ seen: Set<string>; inScope: (item: ReviewItem) => boolean } | undefined> {
   const rc = loadConfig().reviews;
   const optInOf = (repoKey?: string): ReviewOptInIdentity => reviewOptInFor(rc, identity, repoKey);
@@ -697,12 +707,22 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
   const repos = configuredRepos();
   const inScope = (nwo: string): boolean => rc.repos === 'any' || repos.has(nwo.toLowerCase());
   const seen = new Set<string>();
+  const ignored: IgnoredReviewRequest[] = [];
   for (const { pr, optIn } of requested) {
     const nwo = pr.repository?.nameWithOwner;
     const [owner, repo] = nwo?.split('/') ?? [];
-    if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid || !inScope(nwo)) continue;
+    if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid) continue;
+    if (!inScope(nwo)) {
+      ignored.push({ url: pr.url, reason: `${nwo} is not one of lobstah's repos and [reviews].repos is "configured"` });
+      continue;
+    }
     const repoKey = repos.get(nwo.toLowerCase());
-    if (!sameReviewOptIn(optInOf(repoKey), optIn)) continue;
+    const routedOptIn = optInOf(repoKey);
+    if (!sameReviewOptIn(routedOptIn, optIn)) {
+      if (!requested.some(other => other.pr.url === pr.url && sameReviewOptIn(other.optIn, routedOptIn)))
+        ignored.push({ url: pr.url, reason: `requested from ${reviewOptInLabel(optIn)}, but ${nwo} reviews requests to ${reviewOptInLabel(routedOptIn)}` });
+      continue;
+    }
     const directRequests = (pr.timelineItems?.nodes ?? [])
       .filter((e) => e.id && e.createdAt && requestsOptIn(e.requestedReviewer, optIn))
       .sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
@@ -713,7 +733,7 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
     const labels = (pr.labels?.nodes ?? []).map((l) => l.name ?? '').filter(Boolean);
     const settings = reviewSettings(rc, repoKey);
     const skipLabel = labels.find((l) => settings.skipLabels.includes(l));
-    const skip = settings.skipAuthors.includes(author) ? `skipped: author ${author} is in skipAuthors` : skipLabel ? `skipped: label ${skipLabel} is in skipLabels` : undefined;
+    const skip = settings.skipAuthors.includes(author) ? skipReason({ author }) : skipLabel ? skipReason({ label: skipLabel }) : undefined;
     const prior = readReview(reviewKey(owner, repo, pr.number));
     const round = prior && latestRound(prior);
     let previousDiffId = currentReviewDiffId(round?.diffId);
@@ -772,6 +792,7 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
       await reapproveBaseUpdate(readReview(item.key)!, identity, { token, fetch, now, log });
     if (opened) log(`${item.key}: review requested by ${reviewAsker(item, latestRound(item)!).login}${skip ? ` (${skip})` : ''}`);
   }
+  recordReviewIntake(ignored, now);
   if (searchTruncated) return undefined;
   return { seen, inScope: (item: ReviewItem): boolean => inScope(`${item.pr.owner}/${item.pr.repo}`) };
 }
@@ -789,12 +810,11 @@ function startedToday(items: ReviewItem[], now: number): number {
   return items.reduce((n, i) => n + i.rounds.reduce((m, r) => m + (r.draftStarts ?? (r.dispatchedAt ? [r.dispatchedAt] : [])).filter((at) => utcDayOf(at) === today).length, 0), 0);
 }
 
-function whyNoJob(item: ReviewItem, round: ReviewRound, jobsStartedToday: number, byHand: boolean): string | undefined {
+function whyNoJob(item: ReviewItem, round: ReviewRound, jobsStartedToday: number, byHand: boolean, now: number): string | undefined {
   const rc = loadConfig().reviews;
-  if (round.reason?.startsWith('skipped:')) return round.reason;
-  if (!item.pr.repoKey) return 'no job: not a configured repo, so there is no checkout to review in';
-  if (!byHand && jobsStartedToday >= rc.maxPerDay)
-    return `no job: the daily cap on automatic reviews ([reviews].maxPerDay = ${rc.maxPerDay}) is reached, so this one wasn't started. Start it by hand with Draft on the glass's Reviews tab.`;
+  if (!byHand && round.reason?.startsWith('skipped:')) return round.reason;
+  if (!item.pr.repoKey) return NO_CHECKOUT_REASON;
+  if (!byHand && jobsStartedToday >= rc.maxPerDay) return dailyCapReason(rc.maxPerDay, item.key, now);
   return undefined;
 }
 
@@ -853,7 +873,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       if (reviewScope(item, scopes) && !r.wharf?.mine) return;
       const cutoff = reviewAutomationCutoff(cfg.reviews, item.pr.repoKey, now);
       const oldRequest = !retry && !manual && !repairing && settings.work !== 'off' && Date.parse(r.requestedAt) < Date.parse(cutoff);
-      const why = oldRequest ? `no job: requested before ${cutoff}; start a draft from Reviews` : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing || retry);
+      const why = oldRequest ? requestedBeforeActivationReason(cutoff, item.key) : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing || retry, now);
       if ((!retry && settings.work === 'off') || why) {
         if (why && r.reason !== why) {
           r.reason = why;
@@ -1000,7 +1020,7 @@ export async function draftReviewOnDemand(key: string, now = Date.now()): Promis
   if (!item || !round) return `no review item ${key}`;
   if (reviewSettings(loadConfig().reviews, item.pr.repoKey).mode === 'notify' && round.state === 'requested') return 'reviews are in notify mode; switch to on-demand or an automatic mode to review';
   if (!['requested', 'stale', 'failed'].includes(round.state) || (round.state === 'requested' && round.dispatch)) return `${key}: this round is already ${round.state}`;
-  const why = whyNoJob(item, round, startedToday(listReviews(), now), true);
+  const why = whyNoJob(item, round, startedToday(listReviews(), now), true, now);
   if (why) return why;
   const identity = loadPickupConfig().reviews?.identity;
   if (!identity) return 'reviews are not enabled; run lobstah setup reviews';

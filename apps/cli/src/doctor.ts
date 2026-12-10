@@ -32,6 +32,7 @@ import { githubRepoFromOrigin, loadPickupConfig, pickupPlan, resolveViewerLoginW
 import type { GhViewerQuery } from '@lobstah/pick';
 import { codexTrapHooksRow } from './codex-startup.js';
 import { pickRunning } from './reviews-setup.js';
+import { reviewIntakeDoctorRow } from './review-intake-doctor.js';
 import { keptWorktreeSummary, planPressureCull } from './cull.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
@@ -357,6 +358,10 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
       push('pickup', 'fail', err instanceof Error ? err.message : String(err));
       if (cfg.reviews.enabled) push('reviews', 'fail', err instanceof Error ? err.message : String(err));
     }
+  }
+  if (cfg.reviews.enabled) {
+    const intake = reviewIntakeDoctorRow(cfg, now);
+    push('review requests', intake.status, intake.detail);
   }
   if (!cfg.reviews.enabled) push('reviews', 'skip', 'not set up — lobstah setup reviews');
 

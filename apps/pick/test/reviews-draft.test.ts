@@ -100,7 +100,7 @@ describe('starting a review job', () => {
     const item = readReview(KEY)!;
     item.rounds[0]!.state = 'dismissed'; writeReview(item);
     expect(requestNewReview(KEY, NOW, currentPr)).toBeUndefined();
-    expect(round()).toMatchObject({ state: 'requested', reason: expect.stringContaining('daily cap') });
+    expect(round()).toMatchObject({ state: 'requested', reason: expect.stringContaining('maxPerDay = 0') });
     expect(pendingIds('chore')).toEqual([]);
     expect(await draftReviewOnDemand(KEY, NOW)).toBeUndefined();
     expect(round().state).toBe('drafting');
@@ -424,8 +424,9 @@ describe('starting a review job', () => {
     expect(round('review:acme/web#2').reason).toContain('not a configured repo');
     const states = [round('review:acme/web#3'), round('review:acme/web#4')];
     expect(states.filter((r) => r.state === 'drafting')).toHaveLength(1);
-    expect(states.find((r) => r.state === 'requested')!.reason).toBe(
-      "no job: the daily cap on automatic reviews ([reviews].maxPerDay = 1) is reached, so this one wasn't started. Start it by hand with Draft on the glass's Reviews tab.",
+    const capped = [3, 4].find(n => round(`review:acme/web#${n}`).state === 'requested');
+    expect(round(`review:acme/web#${capped}`).reason).toBe(
+      `no job: the daily cap on automatic reviews ([reviews].maxPerDay = 1) is reached; it starts after 2026-10-16T00:00:00.000Z, or start it now with lobstah reviews draft review:acme/web#${capped}`,
     );
     expect(pendingIds('chore')).toHaveLength(1);
   });

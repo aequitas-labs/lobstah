@@ -127,6 +127,7 @@ export * from './configured-trap-health.js';
 export * from './permission-cards.js';
 
 export * from './review-automation.js';
+export * from './review-intake.js';
 export * from './turn-owner.js';
 export * from './review-waits.js';
 export * from './codex-idle-recovery.js';

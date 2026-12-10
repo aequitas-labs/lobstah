@@ -35,6 +35,7 @@ import {
 import type { ReviewCallFailure, ReviewComment, ReviewDecision, ReviewRound, ReviewMemory, ReviewItem, ReviewThreadCall } from '@lobstah/core';
 import { loadPickupConfig } from './config.js';
 import { resolveViewerLogin } from './viewer-login.js';
+import { reviewIntakeHold, reviewIntakeHoldText } from './review-intake-holds.js';
 
 const API = 'https://api.github.com';
 
@@ -719,6 +720,9 @@ export async function redraftReviewRound(key: string, opts: Opts & { newRound?: 
 }
 
 export function reviewHoldText(item: ReviewItem): string | undefined {
+  const intakeHold = reviewIntakeHold(item, loadConfig().reviews);
+  if (intakeHold) return reviewIntakeHoldText(item, intakeHold);
+  if (item.mutedAt) return undefined;
   const round = latestRound(item);
   if (!round || !['requested', 'drafting', 'drafted', 'stale', 'failed'].includes(round.state)) return undefined;
   if (round.state === 'drafting' && round.dispatch) {
@@ -753,7 +757,7 @@ interface ReviewHoldComment { id: number; body: string; user?: { login: string }
 export async function syncReviewHolds(identity: string, opts: Opts, log: (message: string) => void = () => {}): Promise<void> {
   const reviewerIdentity = loadConfig().reviews.identity ?? identity;
   for (const item of storedReviews()) {
-    if (item.mutedAt || latestRound(item)?.wharf && !latestRound(item)?.wharf?.mine) continue;
+    if (latestRound(item)?.wharf && !latestRound(item)?.wharf?.mine) continue;
     let text = reviewHoldText(item);
     if (!text && !item.holdComment) continue;
     const c = context(item.key, opts);
