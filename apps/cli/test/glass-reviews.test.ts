@@ -483,6 +483,21 @@ describe('the Reviews tab', () => {
       open.push(g);
       expect(g.$('#reviews [data-review="review:acme/web#7"] .rv-notes')?.textContent).toBe('Your notes: Focus on the retry loop.');
     });
+
+    it.each(['cards', 'table'] as const)('shows whether each note is met in %s', async view => {
+      const requirements = [
+        { id: 'note-1', note: 'Focus on the retry loop.', met: true, reason: 'The retry loop backs off.' },
+        { id: 'note-2', note: 'We do want screenshot evidence.', met: false, reason: 'The PR has no screenshots.', findingId: 'screenshots' },
+      ];
+      const g = await loadGlass(GLASS_PAGE, { ...emptyFleet(), focusToken: 'tok', reviews: [review(7, { state: 'drafted', verdict: 'request_changes', reviewerNotes: 'Focus on the retry loop.\nWe do want screenshot evidence.', requirements })] }, { now: NOW, hash: '#reviews', prefs: { view } });
+      open.push(g);
+      const row = '#reviews [data-review="review:acme/web#7"]';
+      expect(g.$(`${row} .rv-notes`)?.textContent).toBe('Your notes:');
+      expect([...g.$$(`${row} .rv-note-check`)].map(line => [line.textContent, line.classList.contains('ok') ? 'ok' : 'bad'])).toEqual([
+        ['Met: Focus on the retry loop. — The retry loop backs off.', 'ok'],
+        ['Not met: We do want screenshot evidence. — The PR has no screenshots.', 'bad'],
+      ]);
+    });
   });
 
   it.each(['cards', 'table', 'detail'].flatMap(view => ['approve', 'comment', 'request_changes'].map(verdict => [view, verdict])))('disables publishing while preparing a %s %s draft', async (view, verdict) => {

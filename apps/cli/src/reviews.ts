@@ -69,7 +69,7 @@ export function glassReviews(tools: Readonly<Record<string, string>> = {}): Glas
       roundId: r.id, decisions: r.decisions, decisionAnswers: r.decisionAnswers,
       ...(r.reviewerNotes ? { reviewerNotes: r.reviewerNotes } : {}),
       verdict: r.verdict, blocking: r.blocking, needsYou: r.needsYou, seenAt: r.seenAt, acknowledgedAt: r.acknowledgedAt, notification: r.notification,
-      ...(draft && !('error' in draft) ? { summary: draft.body, comments: draft.comments, decisions: draft.decisions } : {}),
+      ...(draft && !('error' in draft) ? { summary: draft.body, comments: draft.comments, decisions: draft.decisions, ...(draft.requirements.length ? { requirements: draft.requirements } : {}) } : {}),
       ...(threadHistory.length ? { threadHistory } : {}),
       mode: reviewSettings(config, item.pr.repoKey).mode,
       publish: reviewSettings(config, item.pr.repoKey).publish,
