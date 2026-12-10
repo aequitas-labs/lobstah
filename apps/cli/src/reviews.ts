@@ -1,4 +1,4 @@
-import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries } from '@lobstah/core';
+import { reviewFleetCauses, reviewFleetCauseText, queuedDescriptor, latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries } from '@lobstah/core';
 import type { GlassReview, PrEvidence, ReviewsConfig } from '@lobstah/core';
 
 const OPEN = new Set(['requested', 'drafting', 'drafted', 'stale', 'failed']);
@@ -23,7 +23,8 @@ export function reviewRows(all: boolean = false, now: number = Date.now()): Arra
       nextRetry: r.retryAt ? nextRetryLabel(r.retryAt, now) : '',
       retryAt: r.retryAt ?? '',
       requestedAt: r.requestedAt,
-      reason: r.reason ?? '',
+      reason: [r.reason, reviewFleetCauseText(reviewFleetCauses(item, loadConfig(), now))].filter(Boolean).join('\n'),
+      execution: r.dispatch && queuedDescriptor(r.dispatch, 'chore') ? 'queued' : r.state === 'drafting' ? 'executing' : '',
       ...(r.staged ? { stagedReviewUrl: `${item.pr.url}#pullrequestreview-${r.staged.reviewId}` } : {}),
     });
   }

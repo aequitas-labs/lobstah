@@ -502,16 +502,17 @@ describe('finishing a review job', () => {
     expect(round()).toMatchObject({ state: 'drafting', headSha: 'bbbbbbb2' });
   });
 
-  it('a trap job no trap took in time goes to the daemon', () => {
+  it('audit 21 leaves expired trap fallback to the daemon without rewriting the queue', () => {
     config('work = "trap"');
     request();
     draftReviews('chris', () => {}, NOW);
     const id = round().dispatch!;
     draftReviews('chris', () => {}, NOW + 599_000);
     expect(queuedDescriptor(id, 'chore')!.trapAny).toBe(true);
+    const queued = queuedDescriptor(id, 'chore');
     draftReviews('chris', () => {}, NOW + 600_000);
-    expect(queuedDescriptor(id, 'chore')).toMatchObject({ systemRepair: {} });
-    expect(queuedDescriptor(id, 'chore')!.trapAny).toBeUndefined();
+    expect(queuedDescriptor(id, 'chore')).toEqual(queued);
+    expect(queuedDescriptor(id, 'chore')!.trapAny).toBe(true);
   });
 
   it("a withdrawn round's running job is cancelled", () => {

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { ensureLayout, listWatches, loadConfig, lobstahHome, readWatch } from '@lobstah/core';
+import { ensureLayout, listWatches, loadConfig, lobstahHome, readWatch, reviewPickupFingerprint } from '@lobstah/core';
 import { loadPickupConfig } from './config.js';
 import { PickupState } from './state.js';
 import { GithubSource } from './sources/github.js';
@@ -142,6 +142,8 @@ export async function cycle(
 
 export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { reviewRun?: GhGraphql } = {}): Promise<void> {
   ensureLayout();
+  const configFingerprint = reviewPickupFingerprint();
+  const startedAt = new Date().toISOString();
   const cfg = loadPickupConfig();
   const state = new PickupState();
   const log = (m: string) => console.log(`[pickup] ${m}`);
@@ -163,7 +165,7 @@ export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { revi
 
   const notify = makeNotifier(cfg.notifyCommand, log);
   const reviewSearcher = cfg.reviews;
-  const reviews = reviewSearcher ? () => reviewsLoop(reviewSearcher.identity, reviewSearcher.token, log, { run: opts.reviewRun }) : undefined;
+  const reviews = reviewSearcher ? () => reviewsLoop(reviewSearcher.identity, reviewSearcher.token, log, { run: opts.reviewRun, fleetHolds: mode === 'daemon' }) : undefined;
   if (mode === 'once') {
     await cycle(sources, merges, state, cfg.pollSecs, log, notify, cfg.liveComment, cfg.pools, reviews, cfg.watches);
     return;
@@ -172,7 +174,14 @@ export async function runPickup(mode: 'once' | 'daemon' = 'daemon', opts: { revi
   const flight = new SingleFlight();
   const streamChildren = new Map<string, ChildProcess>();
   while (true) {
-    fs.writeFileSync(path.join(lobstahHome(), 'pick.json'), JSON.stringify({ pid: process.pid, heartbeat: new Date().toISOString(), pollSecs: cfg.pollSecs }));
+    const heartbeatFile = path.join(lobstahHome(), 'pick.json');
+    let lastIntakeAt: string | undefined;
+    try {
+      const prior = JSON.parse(fs.readFileSync(heartbeatFile, 'utf8'));
+      if (prior.pid === process.pid && prior.reviews?.startedAt === startedAt) lastIntakeAt = prior.reviews.lastIntakeAt;
+    } catch {}
+    fs.writeFileSync(heartbeatFile, JSON.stringify({ pid: process.pid, heartbeat: new Date().toISOString(), pollSecs: cfg.pollSecs,
+      reviews: { configFingerprint, enabled: !!reviewSearcher, identity: reviewSearcher?.identity, startedAt, lastIntakeAt } }));
     await flight.run(() => cycle(sources, merges, state, cfg.pollSecs, log, notify, cfg.liveComment, cfg.pools, reviews, cfg.watches));
     if (cfg.watches) syncHeldStreams(streamChildren, flight, log, notify);
     await new Promise((r) => setTimeout(r, cfg.pollSecs * 1000));

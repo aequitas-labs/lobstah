@@ -1383,8 +1383,8 @@ async function mainCli(): Promise<void> {
         console.log(toonTable('active', rows, ['id', 'lane', 'state', 'sessionMode', 'updated', 'waiting', 'activity']));
         const queued = (['work', 'chore'] as Lane[]).flatMap((lane) => rowsFor(lane, 'queue'));
         if (queued.length > 0) console.log(toonTable('queued', queued, ['id', 'lane', 'queueReason']));
-        const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt);
-        if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+        const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt || row.reason);
+        if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'execution', 'attempts', 'nextRetry', 'reason']));
         for (const p of dispatchProgress()) console.log(p.text);
         console.log(trapSummary(loadConfig()));
         const pools = poolViews(loadConfig());
@@ -2100,7 +2100,7 @@ async function mainCli(): Promise<void> {
         break;
       }
       const rows = reviewRows(has('--all'));
-      console.log(has('--json') ? JSON.stringify({ reviews: rows }) : toonTable('reviews', rows, ['key', 'title', 'author', 'requestedBy', 'state', 'attempts', 'nextRetry', 'requestedAt', 'reason']));
+      console.log(has('--json') ? JSON.stringify({ reviews: rows }) : toonTable('reviews', rows, ['key', 'title', 'author', 'requestedBy', 'state', 'execution', 'attempts', 'nextRetry', 'requestedAt', 'reason']));
       break;
     }
     case 'todo': {
@@ -4364,8 +4364,8 @@ wallClockSecs      = 3600
       console.log(`lobstah ${lobstahVersion()} — supervision for coding agents (home: ${lobstahHome()})`);
       console.log('');
       console.log(renderTend(buildTendReport()));
-      const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt);
-      if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+      const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt || row.reason);
+      if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'execution', 'attempts', 'nextRetry', 'reason']));
       console.log('');
       console.log(
         toonHelp([
