@@ -1,7 +1,7 @@
 import { cancelledTrapTool } from './trap-cancellation.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { beatTrap, loadConfig, lobstahHome, readTrap, recordToolProjects, shellCommandText, trapBySession, trapIdAbove } from '@lobstah/core';
+import { beatTrap, loadConfig, lobstahHome, readTrap, recordParkProjects, shellCommandText, trapBySession, trapIdAbove } from '@lobstah/core';
 import type { BeatResult } from '@lobstah/core';
 import { probeTrapPr } from './beat-pr.js';
 import type { ProbeRun } from './beat-pr.js';
@@ -36,11 +36,11 @@ function probePr(input: PostToolHookInput | undefined, opts: { now?: number; run
   }
 }
 
-function recordTrapToolProjects(input: PostToolHookInput | undefined, now: number | undefined): void {
+function recordTrapParkProjects(input: PostToolHookInput | undefined, now: number | undefined): void {
   try {
     const command = shellCommandText(input?.tool_input);
     if (!command || !input?.session_id || !trapBySession(input.session_id)) return;
-    recordToolProjects(input.session_id, command, now);
+    recordParkProjects(input.session_id, command, now);
   } catch (err) {
     logError(err);
   }
@@ -56,7 +56,7 @@ export function runBeat(
       console.log(JSON.stringify({ continue: false, stopReason: cancelled, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: cancelled } }));
       return undefined;
     }
-    recordTrapToolProjects(input, opts.now);
+    recordTrapParkProjects(input, opts.now);
     if (!loadConfig().soak.beat) return undefined;
     const result = beatTrap({
       cwd: input?.cwd ?? process.cwd(),

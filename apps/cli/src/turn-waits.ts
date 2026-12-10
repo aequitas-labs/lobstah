@@ -24,7 +24,7 @@ import {
   sendTrapMessage,
   storedDescriptor,
   TERMINAL_VERBS,
-  toolProjectEnv,
+  parkProjectEnv,
   trapLabel,
   turnWaitCommand,
   uniqueTempPath,
@@ -35,6 +35,8 @@ import { throwTrap } from './throw.js';
 
 export const STALE_MS = 15 * 60_000;
 const QUIET_EXITS: ReadonlySet<number> = new Set([0, 2]);
+const FAILED_WAIT_EXIT = 3;
+const REPORTED_NOT_OK = 'ok: false';
 const FAILED_WAIT_FIRST_BACKOFF_MS = 5_000;
 const FAILED_WAIT_MAX_BACKOFF_MS = 300_000;
 const backoffMs = (failures: number): number => Math.min(FAILED_WAIT_MAX_BACKOFF_MS, FAILED_WAIT_FIRST_BACKOFF_MS * 2 ** Math.max(0, failures - 1));
@@ -202,6 +204,20 @@ export function pointerText(r: Pick<TurnWaitRecord, 'from' | 'read'>, summary: s
   return `${r.from} has something new${summary ? `: ${summary}` : ''}. Run \`${r.read}\` to see it.`;
 }
 
+export function reportedFailure(line: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    if (/^ok:\s*false$/.test(line)) return REPORTED_NOT_OK;
+    const error = /^error:\s*(.+)$/.exec(line)?.[1];
+    return error === undefined ? undefined : error.replace(/^"(.*)"$/, '$1');
+  }
+  const report = parsed as { ok?: unknown; error?: unknown } | null;
+  if (report?.ok !== false) return undefined;
+  return typeof report.error === 'string' && report.error ? report.error : REPORTED_NOT_OK;
+}
+
 export function deliverTurnWaitLine(key: string, line: string, now = Date.now()): 'inbox' | 'trap' | 'dropped' {
   const r = readRecord(key);
   if (!r) return 'dropped';
@@ -251,8 +267,11 @@ export function noticeUnreadPointers(now = Date.now()): string[] {
   return noticed;
 }
 
-function turnWaitCommandLine(r: Pick<TurnWaitRecord, 'session' | 'from' | 'wait' | 'cursor'>): string {
-  const projectEnv = Object.entries(toolProjectEnv(r.session, r.from)).map(([variable, value]) => `${variable}=${value} `).join('');
+const waitProjectEnv = (r: Pick<TurnWaitRecord, 'session' | 'from' | 'wait' | 'read'>): Record<string, string> =>
+  parkProjectEnv(r.session, r.from, [r.wait, r.read]);
+
+function turnWaitCommandLine(r: Pick<TurnWaitRecord, 'session' | 'from' | 'wait' | 'read' | 'cursor'>): string {
+  const projectEnv = Object.entries(waitProjectEnv(r)).map(([variable, value]) => `${variable}=${value} `).join('');
   return `${projectEnv}${turnWaitCommand(r.wait, r.cursor)}`;
 }
 
@@ -322,20 +341,29 @@ export function createTurnWaits(start: SpawnWait = spawnWait, options: TurnWaitO
     }
     for (const r of readTurnWaitRecords()) {
       if (children.has(r.key) || (r.nextRunAt && Date.parse(r.nextRunAt) > now)) continue;
-      const child = start(turnWaitCommand(r.wait, r.cursor), r.cwd, toolProjectEnv(r.session, r.from));
+      const child = start(turnWaitCommand(r.wait, r.cursor), r.cwd, waitProjectEnv(r));
       children.set(r.key, child);
       let buffered = '';
       let printed = false;
+      let reportedError: string | undefined;
       let errText = '';
+      const takeLine = (line: string): void => {
+        if (!line) return;
+        const failure = reportedFailure(line);
+        if (failure !== undefined) {
+          if (reportedError === undefined || reportedError === REPORTED_NOT_OK) reportedError = failure;
+          return;
+        }
+        printed = true;
+        log(`turn wait ${r.key}: ${deliverTurnWaitLine(r.key, line)}`);
+      };
       child.stdout?.on('data', (chunk: Buffer) => {
         buffered += chunk.toString('utf8');
         let nl: number;
         while ((nl = buffered.indexOf('\n')) >= 0) {
           const line = buffered.slice(0, nl).trim();
           buffered = buffered.slice(nl + 1);
-          if (!line) continue;
-          printed = true;
-          log(`turn wait ${r.key}: ${deliverTurnWaitLine(r.key, line)}`);
+          takeLine(line);
         }
       });
       child.stderr?.on('data', (chunk: Buffer) => {
@@ -343,17 +371,14 @@ export function createTurnWaits(start: SpawnWait = spawnWait, options: TurnWaitO
       });
       child.on('close', (code, signal) => {
         children.delete(r.key);
-        if (buffered.trim()) {
-          printed = true;
-          log(`turn wait ${r.key}: ${deliverTurnWaitLine(r.key, buffered.trim())}`);
-        }
+        takeLine(buffered.trim());
         const current = readRecord(r.key);
         if (!current) return;
         const exited = signal === null && code !== null;
-        const failed = !printed && exited && !QUIET_EXITS.has(code);
+        const failed = exited && (reportedError !== undefined || code === FAILED_WAIT_EXIT || (!printed && !QUIET_EXITS.has(code)));
         if (failed) {
           const failures = (current.failures ?? 0) + 1;
-          const error = errText.trim().split('\n').at(-1) || `exit ${String(code)}`;
+          const error = errText.trim().split('\n').at(-1) || reportedError || `exit ${String(code)}`;
           const failing: TurnWaitRecord = { ...current, failures, failingSince: current.failingSince ?? new Date().toISOString(), lastError: error, nextRunAt: new Date(Date.now() + backoffMs(failures)).toISOString() };
           writeRecord(noticeFailingWait(failing));
           log(`turn wait ${r.key}: failed (${error}); retry in ${Math.round(backoffMs(failures) / 1000)}s`);
