@@ -58,6 +58,11 @@ import {
   recordReviewIntake,
   publishFailed,
   publishRetryDue,
+  reviewStorageProblems,
+  reviewDir,
+  reviewDependencyReady,
+  recordReviewDependencyFailure,
+  clearReviewDependencyFailure,
 } from '@lobstah/core';
 import { duringPickOperation } from '../pick-health.js';
 import type { IgnoredReviewRequest, ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
@@ -339,6 +344,25 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
     log(`${key}: review request gone; round ${latestRound(readReview(key)!)!.state}`);
 }
 
+async function reviewDiffs(item: ReviewItem, base: string, head: string,
+  gh: { token: () => string; fetch?: FetchLike; now: number }, log: (message: string) => void): Promise<{ previous?: string; current?: string }> {
+  const round = latestRound(item)!;
+  if (!reviewDependencyReady(item, 'comparison', gh.now)) return {};
+  const repo = `${item.pr.owner}/${item.pr.repo}`;
+  let failure: string | undefined;
+  const onFailure = (cause: string) => { failure = cause; };
+  const previous = currentReviewDiffId(round.diffId) ?? await reviewDiffId(repo, round.baseSha ?? base, round.headSha, { ...gh, log, onFailure });
+  const current = item.pr.headSha === head && item.pr.baseSha === base ? currentReviewDiffId(item.pr.diffId) : undefined;
+  const diffId = current ?? (round.headSha === head && (round.baseSha === undefined || round.baseSha === base) ? previous : undefined) ??
+    await reviewDiffId(repo, base, head, { ...gh, log, onFailure });
+  if (!previous || !diffId) recordReviewDependencyFailure(item, 'comparison', failure ?? 'The review diff could not be fingerprinted.', gh.now);
+  else {
+    round.diffId = previous;
+    clearReviewDependencyFailure(item, 'comparison', gh.now);
+  }
+  return { previous, current: diffId };
+}
+
 async function openAutomaticFollowupReviews(gh: { token: () => string; fetch?: FetchLike; now: number }, log: (message: string) => void): Promise<void> {
   const reviews = loadConfig().reviews;
   for (const item of listReviews()) {
@@ -348,9 +372,7 @@ async function openAutomaticFollowupReviews(gh: { token: () => string; fetch?: F
     if (!round?.reReview || round.reReview.headSha !== item.pr.headSha || round.headSha === item.pr.headSha ||
         item.mutedAt || item.pr.state !== 'OPEN' || item.pr.draft || !item.pr.baseSha || (round.wharf && !round.wharf.mine) ||
         !settings.mode.startsWith('auto-')) continue;
-    const repo = `${item.pr.owner}/${item.pr.repo}`;
-    const previousDiffId = currentReviewDiffId(round.diffId) ?? await reviewDiffId(repo, round.baseSha ?? item.pr.baseSha, round.headSha, { ...gh, log });
-    const diffId = currentReviewDiffId(item.pr.diffId) ?? await reviewDiffId(repo, item.pr.baseSha, item.pr.headSha, { ...gh, log });
+    const { previous: previousDiffId, current: diffId } = await reviewDiffs(item, item.pr.baseSha, item.pr.headSha, gh, log);
     if (!previousDiffId || !diffId || githubBlockedUntil(gh.now)) continue;
     const followup = observeReviewRequest({
       pr: { ...item.pr, diffId },
@@ -518,7 +540,15 @@ async function postOrStage(gh: { identity?: string; token: () => string; fetch?:
     if (r?.state !== 'drafted' || (publishFailed(r) && !publishRetryDue(r, gh.now))) continue;
     const retry = publishFailed(r) && r.publishRetry ? ` (retry ${r.publishRetry.attempts} of ${r.publishRetry.maxAttempts - 1})` : '';
     const draft = readRoundDraft(item.key, r.id);
-    if ('error' in draft) continue;
+    if ('error' in draft) {
+      if (r.artifactFailure !== draft.error) {
+        r.artifactFailure = draft.error;
+        writeReview({ ...item, updatedAt: new Date(gh.now).toISOString() });
+        log(`${item.key}: draft-artifact-unusable: ${draft.error}; restore the files or run lobstah reviews redraft ${item.key}`);
+      }
+      continue;
+    }
+    if (r.artifactFailure) { delete r.artifactFailure; writeReview(item); }
     if (r.verdict !== draft.verdict || JSON.stringify(r.blocking) !== JSON.stringify(draft.blocking) || JSON.stringify(r.decisions) !== JSON.stringify(draft.decisions)) {
       r.verdict = draft.verdict; r.blocking = draft.blocking; r.decisions = draft.decisions;
       r.decisionAnswers = carryReviewDecisionAnswers(draft.decisions, r.decisionAnswers);
@@ -678,13 +708,18 @@ interface GitHubReviewThread {
 interface ReviewThreadsResponse { repository?: { pullRequest?: { reviewThreads: ReviewConnection<GitHubReviewThread> } } }
 
 export function readReviewThreads(item: ReviewItem, token: () => string, run: GhGraphql, now: number,
-  log: (message: string) => void): { open: ReviewThread[]; resolved: ReviewThread[] } | undefined {
+  log: (message: string) => void, opts: { trackDependency?: boolean } = {}): { open: ReviewThread[]; resolved: ReviewThread[] } | undefined {
+  if (opts.trackDependency !== false && !reviewDependencyReady(item, 'threads', now)) return undefined;
+  const failed = (cause: string): undefined => {
+    if (opts.trackDependency !== false) recordReviewDependencyFailure(item, 'threads', cause, now);
+    return undefined;
+  };
   const threads = { open: [] as ReviewThread[], resolved: [] as ReviewThread[] };
   const commentFields = 'pageInfo { hasNextPage endCursor } nodes { id createdAt author { login __typename } body url }';
   let cursor: string | null = null;
   const visited = new Set<string>();
   do {
-    if (githubBlockedUntil(now)) return undefined;
+    if (githubBlockedUntil(now)) return failed('GitHub is rate limited; complete thread context is unavailable.');
     const data: ReviewThreadsResponse | undefined = reviewQuery<ReviewThreadsResponse>({
       query: `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) { rateLimit { cost } repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
         reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { id path line isResolved isOutdated resolvedBy { login } comments(first: 100) { ${commentFields} } } }
@@ -692,7 +727,7 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
       variables: { owner: item.pr.owner, repo: item.pr.repo, number: item.pr.number, cursor },
     }, token, run, now, log, 'review threads');
     const page: ReviewConnection<GitHubReviewThread> | undefined = data?.repository?.pullRequest?.reviewThreads;
-    if (!page?.pageInfo || !Array.isArray(page.nodes)) return undefined;
+    if (!page?.pageInfo || !Array.isArray(page.nodes)) return failed('GitHub did not return a complete review thread page. Restore access and retry.');
     for (const thread of page.nodes) {
       let comments = thread.comments;
       const replies: ThreadComment[] = [];
@@ -701,16 +736,16 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
         replies.push(...comments.nodes);
         if (!comments.pageInfo.hasNextPage) break;
         const after = comments.pageInfo.endCursor;
-        if (!after || replyCursors.has(after) || githubBlockedUntil(now)) return undefined;
+        if (!after || replyCursors.has(after) || githubBlockedUntil(now)) return failed('Review reply pagination stopped before all replies were read.');
         replyCursors.add(after);
         const next = reviewQuery<{ node?: { comments: ReviewConnection<ThreadComment> } }>({
           query: `query($id: ID!, $cursor: String!) { rateLimit { cost } node(id: $id) { ... on PullRequestReviewThread { comments(first: 100, after: $cursor) { ${commentFields} } } } }`,
           variables: { id: thread.id, cursor: after },
         }, token, run, now, log, 'review replies');
-        if (!next?.node?.comments) return undefined;
+        if (!next?.node?.comments) return failed('GitHub did not return the remaining review replies.');
         comments = next.node.comments;
       }
-      if (!comments?.pageInfo || !Array.isArray(comments.nodes)) return undefined;
+      if (!comments?.pageInfo || !Array.isArray(comments.nodes)) return failed('GitHub returned an invalid review reply page.');
       const read: ReviewThread = { id: thread.id, path: thread.path, line: thread.line, isOutdated: thread.isOutdated,
         comments: replies.map(comment => ({ author: comment.author?.login ?? 'deleted user', body: comment.body, url: comment.url,
           ...(comment.id ? { id: comment.id } : {}), ...(comment.createdAt ? { createdAt: comment.createdAt } : {}),
@@ -718,9 +753,12 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
       if (thread.isResolved) threads.resolved.push({ ...read, resolvedBy: thread.resolvedBy?.login ?? 'deleted user' });
       else threads.open.push(read);
     }
-    if (!page.pageInfo.hasNextPage) return threads;
+    if (!page.pageInfo.hasNextPage) {
+      if (opts.trackDependency !== false) clearReviewDependencyFailure(item, 'threads', now);
+      return threads;
+    }
     cursor = page.pageInfo.endCursor;
-    if (!cursor || visited.has(cursor)) return undefined;
+    if (!cursor || visited.has(cursor)) return failed('Review thread pagination stopped before all threads were read.');
     visited.add(cursor);
   } while (cursor);
   return undefined;
@@ -786,6 +824,7 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
     else log(`${reviewKey(pending.owner, pending.repo, pending.number)}: current review request has no matching request event; retrying on the next search sweep`);
   }
   const ignored: IgnoredReviewRequest[] = [];
+  const invalidFiles = new Set(reviewStorageProblems().map(problem => problem.file));
   for (const { pr, optIn } of requested) {
     const nwo = pr.repository?.nameWithOwner;
     const [owner, repo] = nwo?.split('/') ?? [];
@@ -820,15 +859,20 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
     const settings = reviewSettings(rc, repoKey);
     const skipLabel = labels.find((l) => settings.skipLabels.includes(l));
     const skip = settings.skipAuthors.includes(author) ? skipReason({ author }) : skipLabel ? skipReason({ label: skipLabel }) : undefined;
-    const prior = readReview(reviewKey(owner, repo, pr.number));
+    if (invalidFiles.has(`${reviewDir(key)}/review.json`)) {
+      log(`${key}: invalid review metadata; restore a verified backup before retrying`);
+      continue;
+    }
+    const prior = readReview(key);
     const round = prior && latestRound(prior);
     let previousDiffId = currentReviewDiffId(round?.diffId);
     let diffId = prior?.pr.headSha === pr.headRefOid && prior.pr.baseSha === pr.baseRefOid ? currentReviewDiffId(prior.pr.diffId) : undefined;
     if (!prior?.mutedAt && pr.baseRefOid) {
-      if (round && round.headSha !== pr.headRefOid)
-        previousDiffId ??= await reviewDiffId(nwo, round.baseSha ?? pr.baseRefOid, round.headSha, { token, fetch, now, log });
-      diffId ??= await reviewDiffId(nwo, pr.baseRefOid, pr.headRefOid, { token, fetch, now, log });
-      if (round?.headSha === pr.headRefOid) previousDiffId ??= diffId;
+      if (prior && round) {
+        const diffs = await reviewDiffs(prior, pr.baseRefOid, pr.headRefOid, { token, fetch, now }, log);
+        previousDiffId = diffs.previous;
+        diffId = diffs.current;
+      } else diffId ??= await reviewDiffId(nwo, pr.baseRefOid, pr.headRefOid, { token, fetch, now, log });
     }
     const submitted = [...(pr.reviews?.nodes ?? [])].sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).at(-1);
     const reapprovableBaseUpdate: boolean = prior && round && repoKey && settings.autoReapproveBaseOnly && pr.baseRefOid && round.headSha !== pr.headRefOid &&
@@ -970,7 +1014,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
         return;
       }
       if (github && (!r.replyIds?.length || retry) && (item.rounds.length > 1 || r.previousReviews?.length)) {
-        const threads = readReviewThreads(item, github.token, github.run, now, log);
+        const threads = readReviewThreads(item, github.token, github.run, now, log, { trackDependency: false });
         r.openThreads = threads?.open;
         r.resolvedThreads = threadsToRecheck(threads?.resolved, identity, r.headSha, item.rounds.flatMap(round => round.confirmedThreads ?? []));
       }

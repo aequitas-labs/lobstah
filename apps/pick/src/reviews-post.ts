@@ -39,6 +39,7 @@ import {
   reviewDecisionGeneration,
   heldDecisionNoticeMarker,
   reviewHeldOnDecisions,
+  reviewMechanicsDiagnostics,
 } from '@lobstah/core';
 import type { PublishRetry, HeldDecisionNotice, ReviewCallFailure, ReviewComment, ReviewDecision, ReviewDecisionAnswer, ReviewItem, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
 import { configuredReviewApprovers, loadPickupConfig } from './config.js';
@@ -499,12 +500,31 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
     const drafts = existing.filter(review => review.state === 'PENDING');
     const personal = drafts.filter(review => !isLobstahReview(review));
     if (personal.length) {
-      const identity = loadConfig().reviews.identity ?? await resolveViewerLogin(token(), tokenSource, f);
+      let identity: string;
+      try { identity = loadConfig().reviews.identity ?? await resolveViewerLogin(token(), tokenSource, f); }
+      catch (error) {
+        const why = `Reviewer identity lookup failed: ${error instanceof Error ? error.message : String(error)}`;
+        saveRound(key, r.id, round => {
+          round.stagingHold = { cause: 'identity-lookup', recovery: 'Restore reviewer credentials, then wait for staging to retry. Keep the personal pending review.' };
+          round.reason = why;
+        }, at);
+        fs.rmSync(lock, { force: true });
+        return { staged: false, why };
+      }
       if (personal.some(review => review.user && sameGithubLogin(review.user.login, identity))) {
         fs.rmSync(lock, { force: true });
-        return { staged: false, why: 'You have a pending review on this PR. Send or delete it before staging a new draft.' };
+        const why = 'You have a pending review on this PR. Send or delete it before staging a new draft.';
+        saveRound(key, r.id, round => {
+          round.stagingHold = { cause: 'pending-review-conflict', recovery: 'The reviewer must explicitly send or delete the personal pending review on GitHub. Staging retries afterwards.' };
+          round.reason = why;
+        }, at);
+        return { staged: false, why };
       }
     }
+    if (r.stagingHold) saveRound(key, r.id, round => {
+      delete round.stagingHold;
+      delete round.reason;
+    }, at);
     const pending = prior && isLobstahReview(prior) ? prior : drafts.find(isLobstahReview);
     let generatedBody = reviewBody(draft.body, r, draft.decisions, draft.threads);
     let created = false;
@@ -568,6 +588,7 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
       (x) => {
         x.staged = { reviewId: String(id), at, generatedBody, generatedComments: !created ? [] : inlineComments(placedComments, r).map(comment => comment.body) };
         delete x.pendingReview;
+        delete x.stagingHold;
         delete x.refresh;
         delete x.reason;
         delete x.publishRetry;
@@ -721,9 +742,9 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   const event = opts.event ?? (opts.by === 'auto' && draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT');
   if (!['COMMENT', 'REQUEST_CHANGES', 'APPROVE'].includes(event)) return { posted: false, why: 'invalid review event' };
   const expected = draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT';
-  if ((opts.by === 'glass' || opts.by === 'slack') && event !== expected) return { posted: false, why: 'the action does not match the draft verdict' };
+  if ((opts.by === 'glass' || opts.by === 'slack' || opts.by === 'cli') && event !== expected) return { posted: false, why: 'the action does not match the draft verdict' };
   if (opts.by === 'auto' && event !== expected) return { posted: false, why: 'automatic posting must follow the draft verdict' };
-  if (event === 'APPROVE' && (!['glass', 'slack', 'auto'].includes(opts.by) || draft.verdict !== 'approve' || draft.blocking.length)) return { posted: false, why: 'approval requires an approve verdict with no blocking findings' };
+  if (event === 'APPROVE' && (!['glass', 'slack', 'auto', ...(opts.event === 'APPROVE' ? ['cli'] : [])].includes(opts.by) || draft.verdict !== 'approve' || draft.blocking.length)) return { posted: false, why: 'approval requires an approve verdict with no blocking findings' };
   if (event === 'REQUEST_CHANGES' && !draft.blocking.length) return { posted: false, why: 'request changes requires blocking findings' };
   if (opts.by === 'auto' && r.draftFingerprint && reviewDraftFingerprint(key, r.id) !== r.draftFingerprint) {
     holdEditedReview(key, r.id, at);
@@ -1005,6 +1026,19 @@ export async function syncHeldDecisionNotice(key: string, glassRunning: () => Pr
 }
 
 export function reviewHoldText(item: ReviewItem): string | undefined {
+  const hold = reviewStateHoldText(item);
+  if (item.mutedAt) return hold;
+  const diagnostics = reviewMechanicsDiagnostics(item).map(diagnostic => [
+    `${diagnostic.cause}: ${diagnostic.detail}`,
+    diagnostic.owner ? `Owner: ${diagnostic.owner}.` : undefined,
+    diagnostic.link ? `Link: ${diagnostic.link}` : undefined,
+    diagnostic.until ? `Until: ${diagnostic.until}.` : undefined,
+    diagnostic.recovery,
+  ].filter(Boolean).join(' '));
+  return [hold, ...diagnostics].filter(Boolean).join('\n\n') || undefined;
+}
+
+function reviewStateHoldText(item: ReviewItem): string | undefined {
   const intakeHold = reviewIntakeHold(item, loadConfig().reviews);
   if (intakeHold) return reviewIntakeHoldText(item, intakeHold);
   if (item.mutedAt) return undefined;

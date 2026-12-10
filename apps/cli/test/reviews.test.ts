@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ensureLayout, executorPath, loadConfig, recordReviewIntake, latestRound, observeReviewRequest, readReview, reviewBrief, reviewRoundDir, writeReview, withdrawUnseenReviews } from '@lobstah/core';
 import { buildTendReport } from '../src/tend.js';
-import { ignoredReviewRequestRows, reviewRows, glassReviews, statusReviewRows } from '../src/reviews.js';
+import { ignoredReviewRequestRows, reviewRows, glassReviews, statusReviewRows, explainReview } from '../src/reviews.js';
 import { reviewIntakeDoctorRow } from '../src/review-intake-doctor.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -192,4 +193,22 @@ describe('held and ignored review requests in status and doctor', () => {
     fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nmode = "auto-review"\nmaxPerDay = 0\n[repos.web]\npath = "/w"\n');
     expect(reviewIntakeDoctorRow(loadConfig())).toEqual({ status: 'warn', detail: '[reviews].maxPerDay = 0 starts no review automatically' });
   });
+});
+
+it('audit 30 explains captured and current policy, unanswered decisions, owner and manual holds', () => {
+  request(7);
+  const item = readReview('review:acme/web#7')!;
+  Object.assign(latestRound(item)!, { manualPublishOnly: true, publish: false, autoPostApprove: 'ask', wharf: { doc: 'doc', mine: false }, dispatch: 'draft', verdict: 'approve' });
+  item.mutedAt = new Date().toISOString();
+  writeReview(item);
+  expect(explainReview(item.key)).toMatchObject({ roundId: 'RRE_7', dispatch: 'draft', manualPublishOnly: true, muted: true,
+    wharf: { mine: false }, capturedPolicy: { publish: false, autoPostApprove: 'ask' }, currentPolicy: { autoPostApprove: 'ask' },
+    automaticPublicationPolicyAllows: false, recovery: { publish: `lobstah reviews post ${item.key} --event APPROVE` } });
+  expect(reviewRows()).toMatchObject([{ roundId: 'RRE_7', dispatch: 'draft', manualPublishOnly: 'true', muted: 'true', wharfOwner: 'another installation' }]);
+});
+
+it('audit 30 exposes explain as a CLI command with structured JSON', () => {
+  request(7);
+  const text = execFileSync(process.execPath, ['apps/cli/dist/main.js', 'reviews', 'explain', 'review:acme/web#7', '--json'], { encoding: 'utf8' });
+  expect(JSON.parse(text)).toMatchObject({ key: 'review:acme/web#7', roundId: 'RRE_7', state: 'requested', capturedPolicy: {}, currentPolicy: { mode: 'notify' }, unansweredDecisions: [] });
 });
