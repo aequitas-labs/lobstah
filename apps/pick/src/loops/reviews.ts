@@ -69,8 +69,10 @@ import { reapproveBaseUpdate, verifiedBaseUpdate } from '../reviews-reapprove.js
 import { notifyReview } from '../review-notify.js';
 import type { ReviewNotifyEvent, ReviewNotifyOptions } from '../review-notify.js';
 import { currentReviewDiffId, reviewDiffId } from '../reviews-diff.js';
+import { readReviewIntakeProgress, writeReviewIntakeProgress } from '../reviews-intake.js';
 
 const PRS_PER_GRAPHQL_BATCH = 50;
+const REQUEST_HISTORY_PAGES_PER_CYCLE = 5;
 
 function threadReplySnapshotFields(threadCount: number): string {
   return `reviewThreads(first: ${Math.max(1, Math.min(100, threadCount))}) {
@@ -92,33 +94,54 @@ interface ThreadReplySnapshot {
   }>;
 }
 
-export const REVIEW_SEARCH = `query($q: String!, $identity: String!) {
+const REQUEST_EVENT_FIELDS = `nodes { ... on ReviewRequestedEvent { id createdAt actor { __typename login avatarUrl ... on User { name } } requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }`;
+const REQUEST_HISTORY_FIELDS = `pageInfo { hasPreviousPage startCursor } ${REQUEST_EVENT_FIELDS}`;
+const REVIEW_PR_FIELDS = `number url title isDraft headRefOid baseRefOid headRefName baseRefName isCrossRepository
+  author { login avatarUrl ... on User { name } }
+  repository { nameWithOwner }
+  labels(first: 20) { nodes { name } }
+  reviews(last: 100, author: $identity, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) {
+    nodes { databaseId state submittedAt commit { oid } }
+  }`;
+
+export const REVIEW_SEARCH = `query($q: String!, $identity: String!, $cursor: String) {
   rateLimit { cost }
-  search(query: $q, type: ISSUE, first: 50) {
+  search(query: $q, type: ISSUE, first: 50, after: $cursor) {
     issueCount
+    pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
-        number url title isDraft headRefOid baseRefOid headRefName baseRefName isCrossRepository
-        author { login avatarUrl ... on User { name } }
-        repository { nameWithOwner }
-        labels(first: 20) { nodes { name } }
-        reviews(last: 100, author: $identity, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) {
-          nodes { databaseId state submittedAt commit { oid } }
-        }
-        timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) {
-          nodes { ... on ReviewRequestedEvent { id createdAt actor { __typename login avatarUrl ... on User { name } } requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
-        }
+        ${REVIEW_PR_FIELDS}
+        timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { ${REQUEST_HISTORY_FIELDS} }
       }
     }
   }
 }`;
 
+const REVIEW_REQUEST_HISTORY = `query($owner: String!, $repo: String!, $number: Int!, $identity: String!, $before: String!) {
+  rateLimit { cost }
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+    ${REVIEW_PR_FIELDS}
+    state
+    reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
+    latestRequests: timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { ${REQUEST_EVENT_FIELDS} }
+    timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20, before: $before) { ${REQUEST_HISTORY_FIELDS} }
+  } }
+}`;
+
 export function reviewSearchQuery(optIn: ReviewOptInIdentity): string {
   const requested = optIn.kind === 'team' ? `team-review-requested:${optIn.combinedSlug}` : `user-review-requested:${optIn.login}`;
-  return `is:pr is:open ${requested} archived:false`;
+  return `is:pr is:open ${requested} archived:false sort:created-asc`;
 }
 
 type RequestedReviewer = { __typename?: string; login?: string; combinedSlug?: string };
+
+interface ReviewRequestEvent {
+  id?: string;
+  createdAt?: string;
+  actor?: { __typename?: string; login?: string; name?: string; avatarUrl?: string } | null;
+  requestedReviewer?: RequestedReviewer | null;
+}
 
 function requestsOptIn(reviewer: RequestedReviewer | null | undefined, optIn: ReviewOptInIdentity): boolean {
   if (optIn.kind === 'team') return reviewer?.__typename === 'Team' && reviewer.combinedSlug?.toLowerCase() === optIn.combinedSlug;
@@ -139,8 +162,10 @@ interface SearchPr {
   repository?: { nameWithOwner?: string };
   labels?: { nodes?: Array<{ name?: string }> };
   reviews?: { nodes?: SubmittedReview[] };
+  latestRequests?: SearchPr['timelineItems'];
   timelineItems?: {
-    nodes?: Array<{ id?: string; createdAt?: string; actor?: { __typename?: string; login?: string; name?: string; avatarUrl?: string } | null; requestedReviewer?: RequestedReviewer | null }>;
+    pageInfo?: { hasPreviousPage: boolean; startCursor: string | null };
+    nodes?: ReviewRequestEvent[];
   };
 }
 
@@ -693,37 +718,80 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
   return undefined;
 }
 
+function matchingRequestEvents(pr: SearchPr, optIn: ReviewOptInIdentity): ReviewRequestEvent[] {
+  return [...(pr.timelineItems?.nodes ?? []), ...(pr.latestRequests?.nodes ?? [])]
+    .filter((event) => event.id && event.createdAt && requestsOptIn(event.requestedReviewer, optIn))
+    .sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
+}
+
 async function searchReviews(identity: string, token: () => string, log: (m: string) => void, run: GhGraphql, now: number, fetch?: FetchLike): Promise<{ seen: Set<string>; inScope: (item: ReviewItem) => boolean } | undefined> {
   const rc = loadConfig().reviews;
   const optInOf = (repoKey?: string): ReviewOptInIdentity => reviewOptInFor(rc, identity, repoKey);
   const optIns: ReviewOptInIdentity[] = [];
   for (const optIn of [optInOf(), ...Object.keys(rc.perRepo).map(optInOf)]) if (!optIns.some((known) => sameReviewOptIn(known, optIn))) optIns.push(optIn);
   const requested: Array<{ pr: SearchPr; optIn: ReviewOptInIdentity }> = [];
-  let searchTruncated = false;
+  const progress = readReviewIntakeProgress(identity);
+  const queries = optIns.map(reviewSearchQuery);
+  progress.searches = Object.fromEntries(Object.entries(progress.searches).filter(([query]) => queries.includes(query)));
+  progress.requests = progress.requests.filter((request) => optIns.some((optIn) => sameReviewOptIn(optIn, request.optIn)));
   for (const optIn of optIns) {
-    const answer = reviewQuery<{ search?: { issueCount?: number; nodes?: SearchPr[] } }>(
-      { query: REVIEW_SEARCH, variables: { q: reviewSearchQuery(optIn), identity } }, token, run, now, log, 'search');
+    if (githubBlockedUntil(now)) break;
+    const q = reviewSearchQuery(optIn);
+    const cursor = progress.searches[q] ?? null;
+    const answer = reviewQuery<{ search?: { issueCount?: number; nodes?: SearchPr[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } }>(
+      { query: REVIEW_SEARCH, variables: { q, identity, cursor } }, token, run, now, log, 'search');
     const search = answer?.search;
     if (!search) return undefined;
     const nodes = search.nodes ?? [];
-    if ((search.issueCount ?? nodes.length) > nodes.length) searchTruncated = true;
+    if (search.pageInfo?.hasNextPage && search.pageInfo.endCursor && search.pageInfo.endCursor !== cursor)
+      progress.searches[q] = search.pageInfo.endCursor;
+    else delete progress.searches[q];
+    if ((!cursor && (search.issueCount ?? nodes.length) > PRS_PER_GRAPHQL_BATCH) || search.pageInfo?.hasNextPage)
+      log(`reviews: request search has ${search.issueCount ?? 'more than 50'} PRs for ${q}; reading 50 per cycle and saving progress for the next cycle`);
     for (const pr of nodes) requested.push({ pr, optIn });
   }
 
   const repos = configuredRepos();
   const inScope = (nwo: string): boolean => rc.repos === 'any' || repos.has(nwo.toLowerCase());
   const seen = new Set<string>();
+  for (let page = 0, pendingCount = progress.requests.length; page < REQUEST_HISTORY_PAGES_PER_CYCLE && pendingCount > 0; page++, pendingCount--) {
+    if (githubBlockedUntil(now)) break;
+    const pending = progress.requests.shift()!;
+    const repoKey = repos.get(`${pending.owner}/${pending.repo}`.toLowerCase());
+    if (!inScope(`${pending.owner}/${pending.repo}`) || !sameReviewOptIn(optInOf(repoKey), pending.optIn)) continue;
+    const answer = reviewQuery<{ repository?: { pullRequest?: SearchPr & Pick<ReviewPrSnapshot, 'state' | 'reviewRequests'> } }>(
+      { query: REVIEW_REQUEST_HISTORY, variables: { owner: pending.owner, repo: pending.repo, number: pending.number, identity, before: pending.before } },
+      token, run, now, log, 'request history');
+    if (!answer) {
+      progress.requests.push(pending);
+      continue;
+    }
+    const pr = answer.repository?.pullRequest;
+    if (!pr || pr.state !== 'OPEN' || !pr.reviewRequests?.nodes?.some((request) => requestsOptIn(request.requestedReviewer, pending.optIn))) continue;
+    if (matchingRequestEvents(pr, pending.optIn).length) requested.push({ pr, optIn: pending.optIn });
+    else if (pr.timelineItems?.pageInfo?.hasPreviousPage && pr.timelineItems.pageInfo.startCursor && pr.timelineItems.pageInfo.startCursor !== pending.before)
+      progress.requests.push({ ...pending, before: pr.timelineItems.pageInfo.startCursor });
+    else log(`${reviewKey(pending.owner, pending.repo, pending.number)}: current review request has no matching request event; retrying on the next search sweep`);
+  }
   for (const { pr, optIn } of requested) {
     const nwo = pr.repository?.nameWithOwner;
     const [owner, repo] = nwo?.split('/') ?? [];
     if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid || !inScope(nwo)) continue;
     const repoKey = repos.get(nwo.toLowerCase());
     if (!sameReviewOptIn(optInOf(repoKey), optIn)) continue;
-    const directRequests = (pr.timelineItems?.nodes ?? [])
-      .filter((e) => e.id && e.createdAt && requestsOptIn(e.requestedReviewer, optIn))
-      .sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
+    const key = reviewKey(owner, repo, pr.number);
+    seen.add(key);
+    const directRequests = matchingRequestEvents(pr, optIn);
     const request = directRequests.at(-1);
-    if (!request) continue;
+    const pendingIndex = progress.requests.findIndex((pending) => reviewKey(pending.owner, pending.repo, pending.number) === key && sameReviewOptIn(pending.optIn, optIn));
+    if (!request) {
+      const before = pr.timelineItems?.pageInfo?.startCursor;
+      if (pr.timelineItems?.pageInfo?.hasPreviousPage && before) {
+        if (pendingIndex < 0) progress.requests.push({ owner, repo, number: pr.number, optIn, before });
+      } else log(`${key}: current review request has no matching request event; retrying on the next search sweep`);
+      continue;
+    }
+    if (pendingIndex >= 0) progress.requests.splice(pendingIndex, 1);
     const humanRequester = directRequests.filter((event) => event.actor?.login && !isReviewBot(event.actor.login, event.actor.__typename)).at(-1)?.actor;
     const author = pr.author?.login ?? '';
     const labels = (pr.labels?.nodes ?? []).map((l) => l.name ?? '').filter(Boolean);
@@ -788,7 +856,9 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
       await reapproveBaseUpdate(readReview(item.key)!, identity, { token, fetch, now, log });
     if (opened) log(`${item.key}: review requested by ${reviewAsker(item, latestRound(item)!).login}${skip ? ` (${skip})` : ''}`);
   }
-  if (searchTruncated) return undefined;
+  if (progress.requests.length)
+    log(`reviews: ${progress.requests.length} review request histories need more pages; reading up to ${REQUEST_HISTORY_PAGES_PER_CYCLE} per cycle and saving progress for the next cycle`);
+  writeReviewIntakeProgress(identity, progress);
   return { seen, inScope: (item: ReviewItem): boolean => inScope(`${item.pr.owner}/${item.pr.repo}`) };
 }
 
