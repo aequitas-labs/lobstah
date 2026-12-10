@@ -84,6 +84,7 @@ export * from './cache-cleanup.js';
 export * from './cache-paths.js';
 export * from './worktrees.js';
 export * from './worktree-safety.js';
+export * from './released-worktrees.js';
 export { checkoutRepos, classifyCheckoutChanges, cleanupModifiedFiles } from './cleanup-worktree.js';
 export * from './roster.js';
 export * from './throw-plan.js';

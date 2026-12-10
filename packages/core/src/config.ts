@@ -315,8 +315,15 @@ export interface CodexConfig {
   trustHooksOnUpgrade?: boolean;
 }
 
+export const DEFAULT_RELEASED_REF_DAYS = 14;
+
+export interface CullConfig {
+  worktreeRoots: string[];
+  releasedRefDays: number;
+}
+
 export interface Config {
-  cull?: { worktreeRoots: string[] };
+  cull?: CullConfig;
   codex?: CodexConfig;
   traps?: Record<string, ConfiguredTrapProfile>;
   repos: Record<string, RepoConfig>;
@@ -581,11 +588,14 @@ export function loadConfig(): Config {
   const questionWaitSecs = (raw.limits as Partial<LimitsConfig> | undefined)?.questionWaitSecs;
   if (questionWaitSecs !== undefined && (typeof questionWaitSecs !== 'number' || !Number.isFinite(questionWaitSecs) || questionWaitSecs < 0)) throw new Error('[limits].questionWaitSecs must be a non-negative number');
 
-  const cull = raw.cull as { worktreeRoots?: unknown } | undefined;
+  const cull = raw.cull as { worktreeRoots?: unknown; releasedRefDays?: unknown } | undefined;
   if (cull !== undefined && (!cull || typeof cull !== 'object' || Array.isArray(cull))) throw new Error('[cull] must be a table');
   if (cull?.worktreeRoots !== undefined && (!Array.isArray(cull.worktreeRoots) || cull.worktreeRoots.some((root) => typeof root !== 'string' || !root.trim() || (!path.isAbsolute(root) && !root.startsWith('~/'))))) {
     throw new Error('[cull].worktreeRoots must contain absolute paths or paths starting with ~/');
   }
+  const releasedRefDays = cull?.releasedRefDays ?? DEFAULT_RELEASED_REF_DAYS;
+  if (typeof releasedRefDays !== 'number' || !Number.isFinite(releasedRefDays) || releasedRefDays < 0)
+    throw new Error('[cull].releasedRefDays must be a non-negative number');
   const cacheMinFreeGB = (raw.limits as Partial<LimitsConfig> | undefined)?.cacheMinFreeGB ?? DEFAULT_LIMITS.cacheMinFreeGB;
   if (typeof cacheMinFreeGB !== 'number' || !Number.isFinite(cacheMinFreeGB) || cacheMinFreeGB < 0)
     throw new Error('[limits].cacheMinFreeGB must be a non-negative number');
@@ -687,7 +697,7 @@ export function loadConfig(): Config {
     repos,
     harness: parseHarness(raw.harness, '[harness]') ?? {},
     limits: { ...DEFAULT_LIMITS, ...((raw.limits as Partial<LimitsConfig>) ?? {}) },
-    cull: { worktreeRoots: (cull?.worktreeRoots as string[] | undefined) ?? [] },
+    cull: { worktreeRoots: (cull?.worktreeRoots as string[] | undefined) ?? [], releasedRefDays },
     soak: parseSoak(raw.soak),
     codex: parseCodex(raw.codex),
     heavy: parseHeavy(raw.heavy),

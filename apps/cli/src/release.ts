@@ -17,7 +17,7 @@ import {
   writeKeptWorktrees,
 } from '@lobstah/core';
 import type { Evidence, KeptWorktree, Lane } from '@lobstah/core';
-import { mergedWorktreeUnsafe } from './merged-worktree-safety.js';
+import { choreReleaseForUsers, mergedWorktreeUnsafe } from './merged-worktree-safety.js';
 import { applyCull, trapWorktreeIds, worktreeUsage } from './cull.js';
 import type { CullItem } from './cull.js';
 
@@ -183,7 +183,7 @@ export function planMergeRelease(now = Date.now()): ReleasePlan {
     if (![...c.chain].every((id) => finished(all.get(id))) || !users.every((k) => finished(k))) continue;
     const dir = worktreePath(o);
     const repoKey = users.map((k) => storedDescriptor(k.id, k.lane)?.repo).find(Boolean);
-    const why = mergedWorktreeUnsafe(dir, c.pr.heads, loadConfig().repos[repoKey ?? '']?.trunk ?? 'main', fetched);
+    const why = mergedWorktreeUnsafe(dir, c.pr.heads, loadConfig().repos[repoKey ?? '']?.trunk ?? 'main', fetched, choreReleaseForUsers(users) !== undefined);
     if (why) {
       plan.kept.push({ id: o, reason: why, pr: c.pr.key, at: new Date(now).toISOString() });
       continue;

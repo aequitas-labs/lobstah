@@ -1927,11 +1927,26 @@ instead of waiting out `retentionDays`. When a PR watch records `merged`, the
 next cull pass removes the worktree of the dispatch that owns the PR and of
 every dispatch in its follow-up chain that ran on that PR. It checks first:
 every dispatch in the chain is finished, the worktree is clean, and its HEAD
-is on the remote after a fetch. A worktree that fails a check is kept and
+is on the remote or is a head the merged PR had. A squash merge that deleted
+the branch still counts. A worktree with commits past the PR head is kept and
 listed as `kept: unpushed work`. A PR closed without merge releases nothing,
 and a trap's worktree is never released. Branches and the dispatch record
 stay; `lobstah catch` says `worktree: released on merge (<time>)`. One
 `worktree-released` notice per pass lists what went.
+
+A rebase or repair chore that ends `done` can leave a local merge commit that
+is on no remote. Cleanup frees that chore's worktree anyway when it pushed
+nothing or when its PR merged or closed. Before cleanup frees any worktree
+whose HEAD is on no remote, it writes `refs/lobstah/released/<worktree>` in
+the repo's main clone, so the commits stay recoverable with
+`git checkout refs/lobstah/released/<worktree>`. Cleanup deletes the ref after
+`[cull].releasedRefDays` (default 14).
+
+`lobstah cull` lists each worktree with whether it would be freed or kept and
+why: `merged-pr-head`, `on-remote`, `chore-no-push`, `chore-pr-merged`,
+`chore-pr-closed` or `finished-dispatch` for freed ones; `live-trap`,
+`active-dispatch`, `open-pr`, `within-retention`, `configured-folder`,
+`dirty`, `unpushed-work`, `no-upstream` or `unknown-git-state` for kept ones.
 
 Under `minFreeGB` or `cacheMinFreeGB` pressure, cleanup first clears
 configured `cacheDirs` in finished checkouts whose PRs only await review,

@@ -3,9 +3,9 @@ import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
-  acquireWorktreeLock, activeIds, configuredFolderOverlaps, dispatchWorktree, followUpAncestors, laneDirs, laneRoot,
-  listTraps, mergeEvidence, pendingIds, postNotice, readEvidence, readStatusLog, releaseWorktreeLock, reviewDispatchIds,
-  storedDescriptor, worktreePath,
+  acquireWorktreeLock, activeIds, configuredFolderOverlaps, dispatchWorktree, finishedChoreRelease, followUpAncestors,
+  keepReleasedRevision, laneDirs, laneRoot, listTraps, mergeEvidence, pendingIds, postNotice, readEvidence, readStatusLog,
+  releasedRef, releaseWorktreeLock, reviewDispatchIds, storedDescriptor, worktreePath,
 } from '@lobstah/core';
 import type { Lane } from '@lobstah/core';
 
@@ -141,26 +141,16 @@ async function releaseFinishedChore(
     if (directories.some((dir) => inside(wt.path, dir))) return retry(id, log, 'a process is still running in it');
     const git = async (...args: string[]) => (await exec('git', args, { cwd: wt.path, timeout: 60_000 })).stdout.trim();
     if (await git('status', '--porcelain', '--untracked-files=all')) return kept(id, log, 'it has uncommitted or untracked changes');
-    const branch = review ? undefined : prBranch(id, lane);
-    if (branch) {
-      try {
-        await git('fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
-      } catch {
-        return kept(id, log, `origin/${branch} could not be fetched`);
-      }
-      const head = await git('rev-parse', 'HEAD');
-      try {
-        await git('merge-base', '--is-ancestor', head, `refs/remotes/origin/${branch}`);
-      } catch {
-        return kept(id, log, `its last commit ${head.slice(0, 8)} is not on origin/${branch}`);
-      }
-    } else {
-      const count = await git('rev-list', '--count', 'HEAD', '--not', '--remotes');
-      if (count !== '0') return kept(id, log, `${count} commit(s) are on no remote branch`);
+    const unpublished = await unpublishedWork(git, review ? undefined : prBranch(id, lane));
+    if (unpublished) {
+      const release = finishedChoreRelease(id, lane);
+      if (!release) return kept(id, log, unpublished);
+      log(`chore worktree: ${id} ${unpublished}; released as ${release}, commits kept under ${releasedRef(id)}`);
     }
     const common = await git('rev-parse', '--path-format=absolute', '--git-common-dir');
     const own = await git('rev-parse', '--path-format=absolute', '--git-dir');
     if (same(common, own)) return outOfScope('not a linked worktree');
+    if (!keepReleasedRevision(wt.path, id)) return kept(id, log, `its commits could not be kept under ${releasedRef(id)}`);
     if (inside(wt.path, process.cwd())) process.chdir(path.dirname(common));
     try {
       await exec('git', ['--git-dir', common, 'worktree', 'remove', wt.path]);
@@ -180,6 +170,25 @@ async function releaseFinishedChore(
     return { outcome: 'removed' };
   } finally {
     releaseWorktreeLock(wt.path, lockId);
+  }
+}
+
+async function unpublishedWork(git: (...args: string[]) => Promise<string>, branch: string | undefined): Promise<string | undefined> {
+  if (!branch) {
+    const count = await git('rev-list', '--count', 'HEAD', '--not', '--remotes');
+    return count === '0' ? undefined : `${count} commit(s) are on no remote branch`;
+  }
+  try {
+    await git('fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+  } catch {
+    return `origin/${branch} could not be fetched`;
+  }
+  const head = await git('rev-parse', 'HEAD');
+  try {
+    await git('merge-base', '--is-ancestor', head, `refs/remotes/origin/${branch}`);
+    return undefined;
+  } catch {
+    return `its last commit ${head.slice(0, 8)} is not on origin/${branch}`;
   }
 }
 
