@@ -1,3 +1,4 @@
+import { reviewWaitState } from './pr.js';
 import { loadConfig } from './config.js';
 import { readEvidence } from './evidence.js';
 import { markRepliesRule } from './marker.js';
@@ -74,7 +75,7 @@ export function unrepairedChecks(candidates: readonly string[], repairedAtHead: 
 export function repairKind(pr: PrRecord, gates: readonly string[] = []): RepairKind | undefined {
   if (pr.mergeStateStatus === 'DIRTY') return 'conflict';
   if (pr.checks.failed > 0 && (!pr.failingChecks?.length || repairableChecks(pr, gates).length > 0)) return 'checks';
-  if (pr.review?.changesRequested) return 'review';
+  if ((pr.review?.changesRequested || pr.reviewDecision === 'CHANGES_REQUESTED') && !reviewWaitState(pr)) return 'review';
   return undefined;
 }
 
