@@ -257,7 +257,7 @@ import { createCodexHookWatch } from './codex-hook-watch.js';
 import { createPrQuestionWatch, publishDispatchQuestions } from './pr-questions.js';
 import { questionPark } from '@lobstah/core';
 import { deliverHelmPass, helmPassNotice } from './helm-pass.js';
-import { charter, HELM_REMINDER, HELM_STOP_REMINDER, helmChatRule } from './charter.js';
+import { charter, HELM_REMINDER, helmChatRule } from './charter.js';
 import { buildBriefContext, titleReminder } from './brief.js';
 import { attentionKindLabel, answeredCardRows, buildTendReport, openCardRows, renderAnsweredCards, renderOpenCards, renderTend, poolRows, POOL_COLUMNS, walkingAttention } from './tend.js';
 import { runCullWithServers } from './cull.js';
@@ -272,6 +272,7 @@ import { ackHelmCard, decisionEvent, decisionLine, decisionThreadNext, reusedTit
 import { staleThreadNoticeFields, threadReplyNext } from './thread-notices.js';
 import { readHelmPassRequest, requestHelmPass } from '@lobstah/core';
 import { cardsDueAtStop, openCardsAtStop } from './open-cards.js';
+import { chatAsksAtStop } from './chat-asks-at-stop.js';
 import { answerKey } from './decision-answer.js';
 import { runDoctor } from './doctor.js';
 import { serveGlass } from './glass.js';
@@ -3140,10 +3141,12 @@ async function mainCli(): Promise<void> {
     case 'man:haul': {
       let stopHelm: ReturnType<typeof helmOf>;
       let stopBlocked = false;
+      let chatAskReminder = '';
       try {
         const hook = readHookStdin();
         const trapReg = hook?.session_id ? trapBySession(hook.session_id) : undefined;
         stopHelm = !trapReg && hook?.session_id ? helmOf(hook.session_id) : undefined;
+        if (stopHelm) chatAskReminder = chatAsksAtStop(stopHelm, hook?.transcript_path);
         if (trapReg) {
           if (hasOpenCatch(trapReg)) {
             const last = readStatusLog(trapReg.claimed!, findLane(trapReg.claimed!)).at(-1);
@@ -3181,7 +3184,7 @@ async function mainCli(): Promise<void> {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
           const rule = helmChatRule(helmNow?.grounds);
           stopBlocked = true;
-          console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), rule, helmNow ? HELM_STOP_REMINDER : ''].filter(Boolean).join('\n') }));
+          console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), rule, helmNow ? chatAskReminder : ''].filter(Boolean).join('\n') }));
         };
         const relievedNotice = hook?.session_id ? consumeRelievedNotice(hook.session_id) : undefined;
         if (relievedNotice) {
@@ -3373,7 +3376,10 @@ async function mainCli(): Promise<void> {
         );
       } catch {
       } finally {
-        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [openCardsAtStop(stopHelm, loadConfig(), false), HELM_STOP_REMINDER].filter(Boolean).join('\n') }));
+        if (stopHelm && !stopBlocked) {
+          const systemMessage = [openCardsAtStop(stopHelm, loadConfig(), false), chatAskReminder].filter(Boolean).join('\n');
+          if (systemMessage) console.log(JSON.stringify({ systemMessage }));
+        }
       }
       break;
     }

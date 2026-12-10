@@ -22,7 +22,6 @@ import {
 } from '@lobstah/core';
 import type { AskOptions, DecisionMeta } from '@lobstah/core';
 import { cardsDueAtStop, openCardsAtStop } from '../src/open-cards.js';
-import { HELM_STOP_REMINDER } from '../src/charter.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -137,7 +136,7 @@ it('lists an unbound run and a paused dispatch card, excluding answered, settled
   expect(reason).toContain(`card,${regular.key},Choose the release,`);
   expect(reason).toContain(`http://127.0.0.1:4949/#decision/decision%3A${run.key.slice('decision:'.length)}`);
   expect(listedCards).not.toMatch(/Already answered|Finished run|Withdrawn card|Other grounds card/);
-  expect(reason.split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
+  expect(reason).not.toContain('Your reply asked in chat:');
   const again = stop();
   expect(again).toContain(`run,${run.key},Publish the package,`);
   expect(again).toContain(`card,${regular.key},Choose the release,`);

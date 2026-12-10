@@ -1,4 +1,3 @@
-import { HELM_STOP_REMINDER } from '../src/charter.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -198,7 +197,7 @@ describe('man haul and an unanswered send', () => {
     expect(lobstah(['man', 'wait', '--session', helmSession, '--timeout', '1']).stdout).toContain('event: reply');
     const settled = haul();
     expect(settled.stdout).not.toContain('sent · ');
-    expect(settled.stdout.replace(HELM_STOP_REMINDER, '')).not.toContain('reply ');
+    expect(settled.stdout).not.toContain('reply ');
   }, 20_000);
 
   it('with a live watcher, a send alone lets the stop pass', () => {
@@ -208,7 +207,7 @@ describe('man haul and an unanswered send', () => {
     try {
       const res = haul();
       expect(res.status).toBe(0);
-      expect(JSON.parse(res.stdout)).toEqual({ systemMessage: HELM_STOP_REMINDER });
+      expect(res.stdout).toBe('');
     } finally {
       watcher.stop();
     }

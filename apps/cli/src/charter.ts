@@ -7,7 +7,6 @@ export const REVIEW_DRAFT_RULE = 'Review drafts live on the glass Reviews page f
 export const DOCUMENT_REVIEW_RULE = 'A document under review in its own tool, such as a plan (a worker paused --waiting-on review with its link), is not a card: that tool shows it to the person and wakes the worker.';
 export const THREAD_RULE = 'Triage messages; keep live discussion in chat; record it if it stays open; card a question left behind; resolve finished items.';
 export const HELM_REMINDER = `Helm reminder: ${CARD_RULE} ${RUN_CARD_RULE} ${CARD_LINK_RULE} ${THREAD_RULE}`;
-export const HELM_STOP_REMINDER = 'If this reply requires human action, put it on a card.';
 export const FILE_REPORT_RULE = "File your own reports, plans and step lists with `lobstah man file` so they show on the glass deck; a chat file alone doesn't reach it.";
 export const DESK_ROUTING_RULE = 'For a bounded browser, app or computer step a repo worker cannot do, dispatch --for trap:<profile> --assist <original-id>. The original worker keeps repo and PR ownership. Use man throw trap:<profile> for an absent desk; point at its app-start card instead of starting a terminal session.';
 export const TRAP_REUSE_RULE = 'Reuse a free trap, then resume a stowed one; create a new trap only when neither fits, and say why.';
