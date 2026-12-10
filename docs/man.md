@@ -906,8 +906,8 @@ the same rule.
   stores `ack.json` beside `answer.json`. The claimed helm alone acks, and
   only once. Until then, the glass shows the run card's spinner on the card
   and nothing more. The Stop hook lists the card under `answered-cards` with
-  its answer and blocks every helm turn end on it; it is not paced like an
-  open card. `man tend` and `man report` list it too; neither acks it. Once
+  its answer and blocks every helm turn end on it. An open card is only
+  counted at Stop and never blocks. `man tend` and `man report` list it too; neither acks it. Once
   acked, the card shows the run card's check for two minutes, then leaves the
   glass, as a finished run card does. The note stays in `ack.json` and the
   CLI; the glass doesn't show it. Three other moves also ack the card:
@@ -1107,14 +1107,17 @@ before the worker reads it; `man tend` then shows the dispatch as
 A newer `needs-decision` from the worker stands again. Set `remindSecs = 0`
 for pure at-most-once.
 
-The helm's Stop block lists standing items that need action, every open card
-on the grounds, and one-line trap state changes since the previous block. A
-card missing from `open-cards` was answered or withdrawn. Cards alone block a
-Stop only when one is new or changed, or was last listed `remindSecs` ago. A paused dispatch is reported once, then again every `remindSecs` while
+The helm's Stop block lists standing items that need action and one-line trap
+state changes since the previous block. It also counts the grounds' open cards
+and open threads in one line, such as
+`open: 2 cards, 1 thread — details: lobstah man tend`, and leaves the line out
+when both are 0. The same line appears at a turn end that does not block. Open
+cards and threads never block a Stop alone; an answered card waiting for the
+helm's ack does. `man tend` lists each open card and thread. A paused dispatch is reported once, then again every `remindSecs` while
 it remains paused. A question covered by an unanswered card, through its
 dispatch id or the question’s `--link` to the card, wakes the helm once.
-After that, tend and Stop show `waiting on human · card <key>` without
-blocking on that question or reminding the helm to answer it. A new worker
+After that, tend shows `waiting on human · card <key>`, and neither tend nor
+Stop blocks on that question or reminds the helm to answer it. A new worker
 question still wakes, and a card answer wakes as usual. Withdrawing the card
 restores question reminders. Use `lobstah man tend` for the full trap roster.
 
@@ -2063,7 +2066,9 @@ returns the thread to the open list, unread, when a link stalls: a dispatch
 failed, blocked or waiting on a decision, a PR closed without merging, or an
 overdue or stale todo. A message from the person also reopens it. Each new person
 message or explicit reopen wakes the helm once. Linking a card never adds a thread
-wake: cards keep their own open-cards listing and dispatch-question reminders.
+wake: cards keep their own open-cards listing in `man tend` and their dispatch-question reminders.
+`man tend` lists every open thread under `open-threads`, after the open
+cards, with its short id, title, time since its last update and glass link.
 Card answers use their own `decision-answer` event. Discussion threads with no new
 message for seven days and no standing card close as dropped; bait and standing
 questions remain open. Reads never run this maintenance; the helm wait does.
