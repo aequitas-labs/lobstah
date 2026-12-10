@@ -52,8 +52,8 @@ function finish(id: string, verb: 'done' | 'failed' = 'done'): void {
   complete(id, 'chore');
 }
 
-function repairOnPrBranch(id: string): string {
-  chore(id, { brief: 'fix the failing check', pr: { url: 'https://github.com/o/r/pull/1', headRefName: 'feature' } });
+function repairOnPrBranch(id: string, fields: Partial<Descriptor> = {}): string {
+  chore(id, { brief: 'fix the failing check', pr: { url: 'https://github.com/o/r/pull/1', headRefName: 'feature' }, ...fields });
   const wt = worktreePath(id);
   git(wt, 'commit', '-q', '--allow-empty', '-m', 'fix the check');
   return wt;
@@ -89,6 +89,44 @@ describe('chore worktree release on finish', () => {
     expect(readStatusLog('review1', 'chore').at(-1)?.verb).toBe(verb);
     expect(fs.readFileSync(path.join(laneDirs('chore').state, 'review1', 'report.md'), 'utf8')).toBe('Review findings');
     expect(git(repo, 'branch', '--list', 'lobstah/review1')).toContain('lobstah/review1');
+  });
+
+  describe.each(['rebase', 'repair'] as const)('%s chore runner cleanup', (kind) => {
+    const descriptor: Partial<Descriptor> = kind === 'repair'
+      ? { systemRepair: {} }
+      : { brief: 'Bring the PR branch up to date with its base' };
+
+    it('releases a completed and pushed checkout while keeping its branch', async () => {
+      const id = `${kind}1`;
+      const wt = repairOnPrBranch(id, descriptor);
+      git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/feature');
+      const head = git(wt, 'rev-parse', 'HEAD');
+      await main(path.join(laneDirs('chore').active, id), 'chore', {
+        loadAdapter: () => terminalAdapter('done'),
+        collectEvidence: async () => ({}),
+        prState: () => 'OPEN',
+      });
+      expect(fs.existsSync(wt)).toBe(false);
+      expect(readEvidence(id, 'chore').worktreeFreed).toBeDefined();
+      expect(git(repo, 'rev-parse', `refs/heads/lobstah/${id}`)).toBe(head);
+      expect(git(repo, 'rev-parse', 'refs/remotes/origin/feature')).toBe(head);
+    });
+
+    it.each(['done', 'failed'] as const)('keeps the checkout after a rejected push, even when reported %s', async (verb) => {
+      const id = `${kind}1`;
+      const wt = repairOnPrBranch(id, descriptor);
+      git(repo, 'commit', '-q', '--allow-empty', '-m', 'remote work');
+      git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/feature');
+      expect(() => git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/feature')).toThrow();
+      await main(path.join(laneDirs('chore').active, id), 'chore', {
+        loadAdapter: () => terminalAdapter(verb),
+        collectEvidence: async () => ({}),
+        prState: () => 'OPEN',
+      });
+      expect(fs.existsSync(wt)).toBe(true);
+      expect(readEvidence(id, 'chore').worktreeFreed).toBeUndefined();
+      expect(readStatusLog(id, 'chore').at(-1)?.verb).toBe(verb);
+    });
   });
 
   it('removes a repair chore whose commit is on the PR branch and records it', async () => {
