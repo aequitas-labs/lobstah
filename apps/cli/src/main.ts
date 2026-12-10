@@ -271,7 +271,7 @@ import { MANUAL } from './manual.js';
 import { ackHelmCard, decisionEvent, decisionLine, decisionThreadNext, reusedTitleCard, type HelmCardAck } from './decisions.js';
 import { staleThreadNoticeFields, threadReplyNext } from './thread-notices.js';
 import { readHelmPassRequest, requestHelmPass } from '@lobstah/core';
-import { cardsDueAtStop, openCardsAtStop } from './open-cards.js';
+import { answeredCardsDueAtStop, openItemsAtStop } from './open-cards.js';
 import { answerKey } from './decision-answer.js';
 import { runDoctor } from './doctor.js';
 import { serveGlass } from './glass.js';
@@ -3171,11 +3171,11 @@ async function mainCli(): Promise<void> {
         }
         const cardsAtStop = (): string => {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
-          return helmNow ? openCardsAtStop(helmNow, loadConfig(), true) : '';
+          return helmNow ? openItemsAtStop(helmNow, loadConfig()) : '';
         };
-        const cardsDue = (): boolean => {
+        const answeredCardsDue = (): boolean => {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
-          return helmNow ? cardsDueAtStop(helmNow, loadConfig()) : false;
+          return helmNow ? answeredCardsDueAtStop(helmNow, loadConfig()) : false;
         };
         const emit = (reason: string) => {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
@@ -3250,7 +3250,7 @@ async function mainCli(): Promise<void> {
           }
           const d = dueDigest();
           if (d) blockDigest(d);
-          else if (cardsDue()) emit('');
+          else if (answeredCardsDue()) emit('');
           break;
         }
         const remindMs = (cfgHaul.remindSecs ?? 900) * 1000;
@@ -3273,7 +3273,7 @@ async function mainCli(): Promise<void> {
           const notices = unseenNotices(false, helmNoticeFilter, helmWakes, STOP_TRAP_CHANGES).filter((n) => n.by === undefined || n.by !== hook.session_id);
           const replies = takeReplies(false, matchHelm);
           const progress = progressLines();
-          const blocking = evs.length > 0 || watched.length > 0 || notices.length > 0 || replies.length > 0 || progress.length > 0 || cardsDue();
+          const blocking = evs.length > 0 || watched.length > 0 || notices.length > 0 || replies.length > 0 || progress.length > 0 || answeredCardsDue();
           const unanswered = blocking ? dueUnanswered(true, remindMs, Date.now(), matchHelm) : [];
           if (blocking) {
             new IdleWait(hook.session_id, cfgHaul.wait).woke(helmWakeKeys({ events: evs, watches: watched, notices, replies }));
@@ -3319,7 +3319,7 @@ async function mainCli(): Promise<void> {
         let replies = takeReplies(true, matchHelm);
         let unanswered = dueUnanswered(true, remindMs, Date.now(), matchHelm);
         const quiet = () =>
-          evs.length === 0 && watched.length === 0 && fleetNotices.length === 0 && replies.length === 0 && unanswered.length === 0 && progressLines().length === 0 && !cardsDue();
+          evs.length === 0 && watched.length === 0 && fleetNotices.length === 0 && replies.length === 0 && unanswered.length === 0 && progressLines().length === 0 && !answeredCardsDue();
         if (quiet()) {
           const baseline = captureWaitBaseline();
           while (!idle.expired()) {
@@ -3373,7 +3373,7 @@ async function mainCli(): Promise<void> {
         );
       } catch {
       } finally {
-        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [openCardsAtStop(stopHelm, loadConfig(), false), HELM_STOP_REMINDER].filter(Boolean).join('\n') }));
+        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [openItemsAtStop(stopHelm, loadConfig()), HELM_STOP_REMINDER].filter(Boolean).join('\n') }));
       }
       break;
     }

@@ -16,12 +16,14 @@ import {
   loadConfig,
   prepareRunCard,
   recordHelmPass,
+  resolveThread,
   RUN_DONE_GRACE_MS,
+  startHelmThread,
   takeHelm,
   withdrawDecision,
 } from '@lobstah/core';
 import type { AskOptions, DecisionMeta } from '@lobstah/core';
-import { cardsDueAtStop, openCardsAtStop } from '../src/open-cards.js';
+import { answeredCardsDueAtStop, openItemsAtStop } from '../src/open-cards.js';
 import { HELM_STOP_REMINDER } from '../src/charter.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -60,7 +62,13 @@ function askRun(title: string): DecisionMeta {
   return askCard(title, { run: prepareRunCard({ scriptFile, cwd: home }) });
 }
 
-function stop(...args: string[]): string {
+interface StopOutput {
+  decision?: string;
+  reason?: string;
+  systemMessage?: string;
+}
+
+function stopOutput(...args: string[]): StopOutput {
   const result = spawnSync(process.execPath, [cli, 'man', 'haul', ...args], {
     encoding: 'utf8',
     env: { ...process.env, LOBSTAH_HOME: home },
@@ -68,7 +76,11 @@ function stop(...args: string[]): string {
     timeout: 10_000,
   });
   expect(result.status, result.stderr).toBe(0);
-  return JSON.parse(result.stdout).reason ?? '';
+  return JSON.parse(result.stdout) as StopOutput;
+}
+
+function stop(...args: string[]): string {
+  return stopOutput(...args).reason ?? '';
 }
 
 function tend(...args: string[]): string {
@@ -129,56 +141,64 @@ it('lists an unbound run and a paused dispatch card, excluding answered, settled
   askCard('Other grounds card', { grounds: 'beta' });
 
   const reason = stop();
-  const listedCards = reason
-    .split('\n')
-    .filter((line) => /^  (run|card),/.test(line))
-    .join('\n');
-  expect(reason).toContain(`run,${run.key},Publish the package,`);
-  expect(reason).toContain(`card,${regular.key},Choose the release,`);
-  expect(reason).toContain(`http://127.0.0.1:4949/#decision/decision%3A${run.key.slice('decision:'.length)}`);
-  expect(listedCards).not.toMatch(/Already answered|Finished run|Withdrawn card|Other grounds card/);
+  expect(reason).toContain('open: 2 cards, 0 threads — details: lobstah man tend');
+  expect(reason).not.toContain('open-cards');
+  expect(reason).not.toContain(run.key);
+  expect(reason).not.toContain(regular.key);
+  expect(reason).not.toMatch(/Finished run|Withdrawn card|Other grounds card/);
   expect(reason.split('\n').at(-1)).toBe(HELM_STOP_REMINDER);
-  const again = stop();
-  expect(again).toContain(`run,${run.key},Publish the package,`);
-  expect(again).toContain(`card,${regular.key},Choose the release,`);
+  expect(stop()).toContain('open: 2 cards, 0 threads — details: lobstah man tend');
 });
 
-it('lists a run card even when no dispatch is in flight, then lets the next quiet Stop end', () => {
-  const run = askRun('Run the local check');
-  expect(stop()).toContain(`run,${run.key},Run the local check,`);
-  expect(stop()).toBe('');
+it('open cards and open threads alone never block a Stop, and the turn end counts them', () => {
+  askRun('Run the local check');
+  askCard('Choose the release');
+  startHelmThread({ grounds: 'alpha', title: 'Release plan' });
+  startHelmThread({ grounds: 'beta', title: 'Other grounds plan' });
+  const resolved = startHelmThread({ grounds: 'alpha', title: 'Settled plan' });
+  resolveThread(resolved.id, 'answered', 'Settled');
+  for (const turnEnd of [stopOutput(), stopOutput()]) {
+    expect(turnEnd.decision).toBeUndefined();
+    expect(turnEnd.systemMessage).toBe(['open: 2 cards, 1 thread — details: lobstah man tend', HELM_STOP_REMINDER].join('\n'));
+  }
 });
 
-it('paces card-only blocks across Stop processes, and peeking does not consume its next reminder', () => {
-  const now = Date.now();
-  const card = askCard('Read this card', { now: new Date(now - 120_000) });
+it('counts only the helm grounds open cards and threads, and leaves the line out when both are 0', () => {
   const helm = helmOf(sessionId)!;
   const config = loadConfig();
-  expect(cardsDueAtStop(helm, config, now)).toBe(true);
-  expect(openCardsAtStop(helm, config, true, now)).toContain(card.title);
-  expect(cardsDueAtStop(helm, config, now + 59_999)).toBe(false);
-  expect(cardsDueAtStop(helm, config, now + 60_000)).toBe(true);
-  expect(openCardsAtStop(helm, config, true, now + 60_000)).toContain(card.title);
-  expect(cardsDueAtStop(helm, config, now + 60_001)).toBe(false);
+  expect(openItemsAtStop(helm, config)).toBe('');
+  askCard('Other grounds card', { grounds: 'beta' });
+  startHelmThread({ grounds: 'beta', title: 'Other grounds plan' });
+  expect(openItemsAtStop(helm, config)).toBe('');
+  startHelmThread({ grounds: 'alpha', title: 'Release plan' });
+  expect(openItemsAtStop(helm, config)).toBe('open: 0 cards, 1 thread — details: lobstah man tend');
+  askCard('Choose the release');
+  expect(openItemsAtStop(helm, config)).toBe('open: 1 card, 1 thread — details: lobstah man tend');
+  expect(answeredCardsDueAtStop(helm, config)).toBe(false);
 });
 
-it('lists every open card at each emitted Stop, even ones listed moments ago', () => {
-  const now = Date.now();
-  const first = askCard('First card', { now: new Date(now - 120_000) });
-  const helm = helmOf(sessionId)!;
-  const config = loadConfig();
-  openCardsAtStop(helm, config, true, now);
-  const second = askCard('Second card', { now: new Date(now - 60_000) });
-  expect(cardsDueAtStop(helm, config, now + 1000)).toBe(true);
-  const listed = openCardsAtStop(helm, config, true, now + 1000);
-  expect(listed).toContain(first.title);
-  expect(listed).toContain(second.title);
-  expect(openCardsAtStop(helm, config, false, now + 2000)).toContain(first.title);
+it('man tend lists each open thread after the open cards, with its short id, title, age and glass link', () => {
+  const card = askCard('Choose the release');
+  const open = startHelmThread({ grounds: 'alpha', title: 'Release plan' });
+  const resolved = startHelmThread({ grounds: 'alpha', title: 'Settled plan' });
+  resolveThread(resolved.id, 'answered', 'Settled');
+
+  const text = tend();
+  expect(text).toContain('open-threads[1]{id,title,age,link}:');
+  expect(text).toContain(`${open.id.slice(0, 8)},Release plan,`);
+  expect(text).toContain(`http://127.0.0.1:4949/#thread/${open.id}`);
+  expect(text).not.toContain('Settled plan');
+  expect(text.indexOf('open-threads[')).toBeGreaterThan(text.indexOf(`card,${card.key},`));
+
+  const report = JSON.parse(tend('--json')) as { openThreads?: Array<{ id: string; title: string; link: string }> };
+  expect(report.openThreads?.map((thread) => [thread.id, thread.title, thread.link])).toEqual([
+    [open.id, 'Release plan', `http://127.0.0.1:4949/#thread/${open.id}`],
+  ]);
 });
 
-it('wakes a parked helm when an open run card appears', async () => {
+it('leaves a parked helm parked when an open run card appears', async () => {
   enqueue({ id: dispatchId, repo: 'web', brief: 'Queued work keeps the park active' });
-  const child = spawn(process.execPath, [cli, 'man', 'haul', '--park', '--timeout', '5'], {
+  const child = spawn(process.execPath, [cli, 'man', 'haul', '--park', '--timeout', '2'], {
     env: { ...process.env, LOBSTAH_HOME: home },
     stdio: 'pipe',
   });
@@ -198,8 +218,9 @@ it('wakes a parked helm when an open run card appears', async () => {
     const run = askRun('Check the queued release');
     await ended;
     expect(child.exitCode).toBe(0);
-    expect(JSON.parse(output).reason).toContain(`run,${run.key},Check the queued release,`);
-    expect(cardsDueAtStop(helmOf(sessionId)!, loadConfig())).toBe(false);
+    expect(output).not.toContain('"decision":"block"');
+    expect(output).not.toContain(run.key);
+    expect(output).toContain('open: 1 card, 0 threads — details: lobstah man tend');
   } finally {
     if (child.exitCode === null) {
       child.kill();
