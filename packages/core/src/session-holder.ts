@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { harnessProcessAlive } from './harness-process.js';
+import { SYSTEM_TOOL_PATHS } from './system-tools.js';
 import { validRemoteLink } from './remote-link.js';
 import { listRoster } from './roster.js';
 import type { RosterEntry } from './roster.js';
@@ -158,7 +159,7 @@ export function codexThreadHolders(threadId: string, env: NodeJS.ProcessEnv = pr
   const lock = codexThreadLockFile(threadId, env);
   if (process.platform === 'win32' || !fs.existsSync(lock)) return [];
   try {
-    const out = execFileSync('lsof', ['-t', lock], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = execFileSync(SYSTEM_TOOL_PATHS.lsof, ['-t', lock], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
     return out.split('\n').map((line) => Number(line.trim())).filter((pid) => Number.isInteger(pid) && pid > 0 && pidRunning(pid));
   } catch {
     const noProcessHasTheLockOpen: number[] = [];
