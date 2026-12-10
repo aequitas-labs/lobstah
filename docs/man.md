@@ -18,9 +18,12 @@ The liaison never watches the workers — the daemon does that with no model in
 the loop. The liaison reads `lobstah status` when you ask, which is the
 token-efficiency point: supervision is a filesystem read, not a conversation.
 Headless runners preserve new-chain committed work on `origin` as HEAD moves
-and open one draft PR when `gh` is available, titled `lobstah <short id>`
-(never from the brief; the worker gives it its real title). On a nonterminal
-stop they checkpoint eligible worktree files and push once more. A follow-up
+while the worker opens or adopts a PR and reports its URL. After the worker
+stops, the runner allows up to 30 seconds after the last push for that report.
+If no PR was reported, it checks every pushed branch for an open PR before
+opening a fallback draft titled `lobstah <short id>` when `gh` is available.
+A later report with the real PR closes the placeholder and moves its watch.
+On a nonterminal stop, runners checkpoint eligible worktree files and push once more. A follow-up
 whose chain already has a PR, and a dispatch that names a PR with `--pr`,
 keeps that PR and its watch. It does not push or open a second PR
 automatically; its worker pushes to the existing PR's head branch. The final status note names the saved branch, commit, and PR, so the
