@@ -30,7 +30,7 @@ import {
   reviewHeldOnDecisions,
 } from '@lobstah/core';
 import type { HeldDecisionNotice, ReviewCallFailure, ReviewComment, ReviewDecision, ReviewDecisionAnswer, ReviewItem, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
-import { loadPickupConfig } from './config.js';
+import { configuredReviewApprovers, loadPickupConfig } from './config.js';
 import { reviewReplyAnswers } from './review-reply.js';
 import { notifyReview } from './review-notify.js';
 import type { ReviewNotifyOptions } from './review-notify.js';
@@ -759,7 +759,7 @@ async function eligibleDecisionAuthor(item: ReviewItem, comment: GitHubIssueComm
   const login = comment.user?.login;
   if (!login || comment.user?.type === 'Bot') return false;
   if (sameGithubLogin(login, item.pr.author)) return true;
-  const configured = loadPickupConfig().github.find(repo => sameGithubLogin(repo.repo, `${item.pr.owner}/${item.pr.repo}`))?.merge.approvers ?? [];
+  const configured = configuredReviewApprovers(`${item.pr.owner}/${item.pr.repo}`, item.pr.repoKey);
   if (configured.some(approver => sameGithubLogin(approver, login))) return true;
   try {
     const permission = await github<{ permission: string }>(f, token(), 'GET', `/repos/${item.pr.owner}/${item.pr.repo}/collaborators/${encodeURIComponent(login)}/permission`);

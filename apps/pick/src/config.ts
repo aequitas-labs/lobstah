@@ -31,6 +31,20 @@ export function githubRepoFromOrigin(origin: string): string | undefined {
   return repo && repo.split('/').length === 2 ? repo : undefined;
 }
 
+export function configuredReviewApprovers(forgeRepo: string, repoKey?: string): string[] {
+  const file = configPath();
+  if (!fs.existsSync(file)) return [];
+  const raw = parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  const pickup = raw.pickup as { github?: { repo?: string; merge?: Partial<MergePolicy>; overrides?: Record<string, { merge?: Partial<MergePolicy> }> } } | undefined;
+  const github = pickup?.github;
+  if (!github) return [];
+  if (github.repo && github.repo.toLowerCase() !== forgeRepo.toLowerCase()) return [];
+  const repo = repoKey ? loadConfig().repos[repoKey] : undefined;
+  if (!github.repo && (!repo?.pickup || !repo.origin || githubRepoFromOrigin(repo.origin)?.toLowerCase() !== forgeRepo.toLowerCase())) return [];
+  const policy = { ...github.merge, ...(!github.repo && repoKey ? github.overrides?.[repoKey]?.merge : {}) };
+  return Array.isArray(policy.approvers) ? policy.approvers.filter((login): login is string => typeof login === 'string') : [];
+}
+
 export function resolveTokenSource(section: Record<string, unknown>, label: string): () => string {
   const command = section.tokenCommand ? String(section.tokenCommand) : undefined;
   const file = section.tokenFile ? String(section.tokenFile) : undefined;

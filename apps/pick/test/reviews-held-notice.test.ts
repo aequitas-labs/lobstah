@@ -174,11 +174,24 @@ describe('held-decision replies', () => {
 
   it('accepts an eligible approver and ignores outsiders, bots, and comments older than the notice', async () => {
     heldDraft();
+    fs.appendFileSync(path.join(home, 'config.toml'), 'tokenCommand = "node -e process.exit(1)"\n');
     const calls: Call[] = [];
     await sync(calls);
     await sync(calls, [reply(499, 'Product team'), reply(502, 'Product team', 'outsider'), { ...reply(503, 'Product team', 'release[bot]'), user: { login: 'release[bot]', type: 'Bot' } }, reply(504, 'Platform team', 'maintainer')], { maintainer: 'write' });
     expect(latestRound(readReview(KEY)!)?.decisionAnswers).toEqual({ 'rollout-owner': { optionId: 'platform' } });
     expect(readReview(KEY)!.heldDecisionNotice?.body).toContain('from @maintainer');
+  });
+
+  it.each(['single repository', 'repository override'])('accepts a configured approver for a %s without resolving credentials', async mode => {
+    heldDraft();
+    fs.appendFileSync(path.join(home, 'config.toml'), mode === 'single repository'
+      ? 'tokenCommand = "node -e process.exit(1)"\n[pickup.github]\nrepo = "acme/web"\nkey = "web"\nidentity = "chris"\n[pickup.github.merge]\napprovers = ["release-owner"]\n'
+      : 'tokenCommand = "node -e process.exit(1)"\n[repos.web]\npath = "/w"\norigin = "git@github.com:acme/web.git"\npickup = true\n[pickup.github]\nidentity = "chris"\n[pickup.github.merge]\napprovers = ["other-owner"]\n[pickup.github.overrides.web.merge]\napprovers = ["release-owner"]\n');
+    const calls: Call[] = [];
+    await sync(calls);
+    await sync(calls, [reply(502, 'Platform team', 'release-owner')]);
+    expect(latestRound(readReview(KEY)!)?.decisionAnswers?.['rollout-owner']).toEqual({ optionId: 'platform' });
+    expect(calls.some(call => call.url.includes('/permission'))).toBe(false);
   });
 
   it('asks again for an unclear answer and consumes each comment only once', async () => {
