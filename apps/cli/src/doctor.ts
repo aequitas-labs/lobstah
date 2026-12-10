@@ -48,6 +48,7 @@ import type { GlassInfo } from './glass-lifecycle.js';
 import { serviceFile } from './service.js';
 import { liveRepairer, repairChores, waitingRepairs } from './pr-repair.js';
 import { petRow } from './pet.js';
+import { headlessReviewRows } from './doctor-reviews.js';
 import { listCodexHooks } from './codex-hook-list.js';
 import { claudeHooks, codexHooks, hookRow, listenerRow } from './hook-readiness.js';
 import { turnWaitsRow } from './turn-doctor.js';
@@ -311,10 +312,12 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     codexPath ? 'on PATH' : codexSdk ? 'vendored SDK (attach uses it too)' : 'neither codex nor the SDK — codex dispatches will fail',
   );
 
+  let glassAvailable = false;
   try {
     const port = glassPort();
     const info = await probeGlass(port);
     const installed = process.platform === 'win32' ? false : fs.existsSync(serviceFile('glass'));
+    glassAvailable = !!info;
     rows.push(glassRow(port, info, installed));
   } catch (err) {
     push('glass', 'warn', err instanceof Error ? err.message : String(err));
@@ -376,6 +379,17 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     } catch (err) {
       push('pickup', 'fail', err instanceof Error ? err.message : String(err));
       if (cfg.reviews.enabled) push('reviews', 'fail', err instanceof Error ? err.message : String(err));
+    }
+  }
+  if (cfg.reviews.enabled && !glassAvailable) {
+    let preflight: DoctorRow[];
+    try { preflight = headlessReviewRows(cfg, parsed, githubRepos(cfg.repos), { now }); }
+    catch { preflight = [{ check: 'reviews preflight', status: 'fail', detail: 'cannot read the review service environment — check pick and daemon service definitions and credential access, then restart the services' }]; }
+    rows.push(...preflight);
+    const reviews = rows.find(row => row.check === 'reviews');
+    if (reviews && preflight.some(row => row.status === 'fail' || row.status === 'warn')) {
+      if (reviews.status !== 'fail') reviews.status = preflight.some(row => row.status === 'fail') ? 'fail' : 'warn';
+      reviews.detail += '; headless preflight needs attention — see reviews checks below';
     }
   }
   if (!cfg.reviews.enabled) push('reviews', 'skip', 'not set up — lobstah setup reviews');

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { addWatch, appendStatus, claimNext, complete, dismissReview, dispatchWasCancelled, ensureLayout, latestRound, listReviews, newReviewRound, pendingIds, queuedDescriptor, readReview, recordGitHubRateLimit, reviewAsker, reviewAttention, reviewRoundDir, writeReview } from '@lobstah/core';
+import { addWatch, appendStatus, claimNext, complete, dismissReview, dispatchWasCancelled, ensureLayout, latestRound, listReviews, readReviewHealth, newReviewRound, pendingIds, queuedDescriptor, readReview, recordGitHubRateLimit, reviewAsker, reviewAttention, reviewRoundDir, writeReview } from '@lobstah/core';
 import { runPickup } from '../src/run.js';
 import { REVIEW_SEARCH, reviewsLoop } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
@@ -745,4 +745,14 @@ describe('the review opt-in identity', () => {
     const { parseReviews } = await import('@lobstah/core');
     expect(() => parseReviews({ reviewRequestedIdentity: value })).toThrow('[reviews].reviewRequestedIdentity must be a GitHub login or "org/team-slug"');
   });
+});
+
+
+it('audit 11: records successful request search without treating a failed search as success', async () => {
+  config();
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  await reviewsLoop(ME, tok, () => {}, { run: () => ({ status: 1, stdout: '', stderr: 'Bad credentials' }), now });
+  expect(readReviewHealth().lastSearchAt).toBeUndefined();
+  await reviewsLoop(ME, tok, () => {}, { run: gh([], []), now });
+  expect(readReviewHealth().lastSearchAt).toBe('2026-12-10T12:00:00.000Z');
 });
