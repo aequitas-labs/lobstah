@@ -161,6 +161,7 @@ kind and `all`.
 
 | Key | Appended to |
 |---|---|
+| `issue` | A Linear or GitHub issue job. |
 | `conflict` | A daemon repair of a PR with a merge conflict. |
 | `checks` | A daemon repair of a PR with failing checks. |
 | `review` | A daemon repair of a PR with requested changes, and a pickup review-feedback round. |
