@@ -7,6 +7,8 @@ import {
   cancelQueued,
   reviewAutomationCutoff,
   reviewCanPublish,
+  reviewRefreshPolicy,
+  reviewDraftFingerprint,
   dispatchWasCancelled,
   backendScopes,
   enqueue,
@@ -451,7 +453,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
     if (job && job.verb !== 'done' && job.verb !== 'failed' && !cancelQueued(round.dispatch!, job.lane)) {
       round.refresh ??= { attempts: 0, retryAt: new Date(gh.now).toISOString() };
       round.refresh.cancelledDispatch = round.dispatch;
-      round.manualPublishOnly = true;
+      Object.assign(round, reviewRefreshPolicy(round, item.key));
       delete round.notification;
       delete round.needsYou;
       writeReview(item);
@@ -461,13 +463,13 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
     }
     const attempts = (round.refresh?.attempts ?? 0) + 1;
     const delay = stageFailed || round.state === 'failed' ? Math.min(30_000 * 2 ** Math.min(attempts - 1, 5), 15 * 60_000) : 0;
+    const publicationPolicy = reviewRefreshPolicy(round, item.key);
     const why = await redraftReviewRound(item.key, gh);
     if (why) { log(`${item.key}: draft refresh deferred: ${why}`); continue; }
     const fresh = readReview(item.key)!;
     const next = latestRound(fresh)!;
     Object.assign(next, { refresh: { attempts, retryAt: new Date(gh.now + delay).toISOString() },
-      manualPublishOnly: true, localRequest: true, draftOnly: true, publish: false,
-      autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'ask' });
+      ...publicationPolicy, localRequest: true });
     delete next.byHand;
     delete next.reReview;
     writeReview(fresh);
@@ -894,14 +896,15 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       Object.assign(r, { state: 'drafting', dispatch: id, dispatchedAt: at });
       r.attempts = (r.attempts ?? 0) + 1;
       delete r.retryAt;
-      if (!retry) {
+      delete r.draftFingerprint;
+      if (!retry && !repairing) {
         r.onDemand = manual;
         delete r.byHand;
-        r.publish = repairing ? false : settings.publish;
-        r.draftOnly = repairing || !settings.publish;
-        r.autoPostApprove = repairing ? 'ask' : settings.autoPostApprove;
-        r.autoPostRequestChanges = repairing ? 'ask' : settings.autoPostRequestChanges;
-        r.autoPostComment = repairing ? 'ask' : settings.autoPostComment;
+        r.publish = settings.publish;
+        r.draftOnly = !settings.publish;
+        r.autoPostApprove = settings.autoPostApprove;
+        r.autoPostRequestChanges = settings.autoPostRequestChanges;
+        r.autoPostComment = settings.autoPostComment;
       }
       delete r.reason;
       save();
@@ -977,6 +980,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       continue;
     } else {
       Object.assign(r, { verdict: draft.verdict, blocking: draft.blocking, state: 'drafted', draftedAt: job.at ?? new Date(now).toISOString() });
+      r.draftFingerprint = reviewDraftFingerprint(item.key, r.id);
       r.decisions = draft.decisions;
       r.decisionAnswers = carryReviewDecisionAnswers(draft.decisions, r.decisionAnswers);
       if (unansweredReviewDecisions(r).length) delete r.refresh;
