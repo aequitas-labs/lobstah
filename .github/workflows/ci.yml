@@ -37,6 +37,7 @@ jobs:
           node scripts/ci-windows.mjs "$RUNNER_TEMP/changed.txt" >> "$GITHUB_OUTPUT" || echo "windows=true" >> "$GITHUB_OUTPUT"
 
   test:
+    if: ${{ !cancelled() }}
     needs: changes
     strategy:
       matrix:
@@ -45,6 +46,10 @@ jobs:
     env:
       RUN_TESTS: ${{ matrix.os != 'windows-latest' || needs.changes.outputs.windows == 'true' }}
     steps:
+      - name: Require the changed-path decision to succeed
+        if: needs.changes.result != 'success'
+        shell: bash
+        run: exit 1
       - name: Skip Windows (no change here can affect it)
         if: env.RUN_TESTS != 'true'
         shell: bash
