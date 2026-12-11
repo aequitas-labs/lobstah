@@ -58,6 +58,7 @@ function writeConfig(extra = ''): void {
       `path = ${JSON.stringify(repo)}`,
       `origin = ${JSON.stringify(path.join(root, 'origin.git'))}`,
       'trunk = "main"',
+      'draftPr = false',
       'scratch = ["tmp"]',
       `setup = [${JSON.stringify(`node -e "require('fs').appendFileSync(process.env.SETUP_LOG,'x')"`)}]`,
       '[repos.r.env]',
