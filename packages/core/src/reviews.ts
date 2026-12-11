@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { uniqueTempPath, atomicRenameSync, lobstahHome } from './paths.js';
 import { loadConfig } from './config.js';
-import { prLabel } from './pr.js';
+import { parsePrRef, prLabel } from './pr.js';
 import { roleMarker } from './marker.js';
 import { withDirLock } from './dir-lock.js';
 import type { DispatchLimits } from './types.js';
@@ -464,6 +464,12 @@ export function readReview(key: string): ReviewItem | undefined {
     if (fs.existsSync(file)) reviewStorageProblem(file, error);
     return undefined;
   }
+}
+
+export function draftingReviewRound(prUrl: string): ReviewRound | undefined {
+  const ref = parsePrRef(prUrl);
+  if (!ref) return undefined;
+  return readReview(reviewKey(ref.owner, ref.repo, ref.number))?.rounds.find(round => round.state === 'drafting');
 }
 
 export function writeReview(item: ReviewItem): ReviewItem {

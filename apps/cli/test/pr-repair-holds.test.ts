@@ -18,6 +18,9 @@ import {
   loadConfig,
   listNotices,
   mergeEvidence,
+  observeReviewRequest,
+  parsePrRef,
+  prEvidence,
   readEvidence,
   readPr,
   readWatch,
@@ -29,6 +32,7 @@ import {
   soakingDir,
   upsertPr,
   writePr,
+  writeReview,
 } from '@lobstah/core';
 import type { Descriptor, PrEvidence, PrRecord } from '@lobstah/core';
 import { pumpClaudeMessage } from '../../../packages/adapters/src/claude.js';
@@ -37,6 +41,7 @@ import type { LatestChecks } from '../src/pr-repair.js';
 import { buildTendReport, humanPrAttention, renderTend } from '../src/tend.js';
 import { prStateHash } from '../src/acks.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+import { cancelPrMerge, requestPrMerge } from '../src/pr-merge.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const T0 = Date.parse('2026-09-29T14:00:00.000Z');
@@ -146,6 +151,180 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.LOBSTAH_HOME;
   removeTempDir(dir);
+});
+
+describe('merge-when-green repair waits', () => {
+  const P = STACK[0]!;
+  const configure = (extra = '', settle = 120) => fs.writeFileSync(path.join(dir, 'config.toml'),
+    `[watch]\nrepairSettleSecs = 3600\nrepairCooldownSecs = 3600\n${extra}\n[repairs]\nmergeWhenGreenSettleSecs = ${settle}\n`);
+  const authorize = () => requestPrMerge(key(P.n), 'decision:merge', { authorized: true, method: 'merge', now: T0 });
+  const recentRepair = () => writePr({ ...readPr(key(P.n))!, repairCooldown: { dispatchId: uuid('f'), endedAt: iso(T0) } });
+  const feedback: Partial<PrEvidence> = { mergeStateStatus: 'CLEAN', review: {
+    changesRequested: false, unresolvedThreads: 2, lastReviewAt: iso(T0), lastInlineCommentAt: iso(T0),
+  } };
+
+  it('uses the short settle and skips the cooldown for conflicts, showing the wait in tend and the record', () => {
+    configure('', 30);
+    standFresh(P);
+    authorize();
+    recentRepair();
+    expect(repair(3, { now: T0 + 29_000 })).toBe(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ heldBy: 'settle', until: iso(T0 + 30_000), reason: expect.stringContaining('merge-when-green settle 0.5m') });
+    expect(renderTend(buildTendReport())).toContain('merge-when-green settle 0.5m');
+    expect(repair(3, { now: T0 + 30_000 })).toBe(1);
+  });
+
+  it('keeps the normal settle and cooldown without merge-when-green', () => {
+    configure();
+    standFresh(P);
+    writePr({ ...readPr(key(P.n))!, repairCooldown: { dispatchId: uuid('f'), endedAt: iso(T0 + 3_500_000) } });
+    expect(repair(3, { now: T0 + 120_000 })).toBe(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ heldBy: 'settle', until: iso(T0 + 3_600_000) });
+    expect(repair(3, { now: T0 + 3_600_000 })).toBe(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ heldBy: 'cooldown', until: iso(T0 + 7_100_000) });
+    expect(repair(3, { now: T0 + 7_100_000 })).toBe(1);
+  });
+
+  it('queues one repair after a burst of base changes settles', () => {
+    configure();
+    standFresh(P);
+    authorize();
+    for (const [offset, base, probe] of [[30_000, 'c', 99_000], [100_000, 'd', 199_000], [200_000, 'e', 319_000]] as const) {
+      upsertPr(observed(P, { baseSha: sha(base), observedAt: iso(T0 + offset) }), P.owner);
+      expect(repair(3, { now: T0 + probe })).toBe(0);
+    }
+    expect(repair(3, { now: T0 + 320_000 })).toBe(1);
+    expect(repair(3, { now: T0 + 321_000 })).toBe(0);
+    expect(queued()).toHaveLength(1);
+  });
+
+  it('restores the normal waits when the merge request is cleared', () => {
+    configure();
+    standFresh(P);
+    authorize();
+    recentRepair();
+    expect(repair(3, { now: T0 + 119_000 })).toBe(0);
+    expect(cancelPrMerge(key(P.n))).toBe(true);
+    expect(repair(3, { now: T0 + 120_000 })).toBe(0);
+    expect(readPr(key(P.n))?.repair?.until).toBe(iso(T0 + 3_600_000));
+    writePr({ ...readPr(key(P.n))!, headSince: iso(T0 - 3_600_000), baseSince: iso(T0 - 3_600_000) });
+    expect(repair(3, { now: T0 + 120_000 })).toBe(0);
+    expect(readPr(key(P.n))?.repair?.heldBy).toBe('cooldown');
+  });
+
+  it.each([false, true])('repairs inline COMMENTED feedback with reviews disabled and autoRepair = %s', (autoRepair) => {
+    configure(`reviews = false\nautoRepair = ${autoRepair}\n`);
+    stand(P, feedback);
+    authorize();
+    recentRepair();
+    expect(repair(3, { now: T0 + 119_000 })).toBe(0);
+    stampRepairerBeat(T0 + 119_000);
+    expect(humanPrAttention(readPr(key(P.n))!, 'pr:review', loadConfig(), true, T0 + 119_000)).toMatchObject({
+      show: false, reason: expect.stringContaining('repair waits: merge-when-green settle 2m'),
+    });
+    expect(repair(3, { now: T0 + 120_000 })).toBe(1);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ kind: 'review', attempts: 1 });
+    expect(queued()[0]?.brief).toContain('gh api --paginate repos/acme/web/pulls/1/comments');
+  });
+
+  it('also expedites submitted changes requests', () => {
+    configure('reviews = false\n');
+    stand(P, { ...feedback, review: { changesRequested: true, lastChangesRequestedAt: iso(T0) } });
+    authorize();
+    recentRepair();
+    expect(repair(3, { now: T0 + 120_000 })).toBe(1);
+    expect(readPr(key(P.n))?.repair?.kind).toBe('review');
+  });
+
+  it('queues the homebase#3463 CodeClaw COMMENTED review with two inline comments after two minutes', () => {
+    configure('reviews = false\n');
+    const at = Date.parse('2026-12-10T16:49:38Z');
+    const ref = parsePrRef('https://github.com/base-research-ai/homebase/pull/3463')!;
+    const view = { state: 'OPEN', isDraft: false, headRefOid: P.sha, headRefName: P.head, baseRefName: 'main',
+      baseRefOid: sha('b'), mergeStateStatus: 'CLEAN', unresolvedThreads: 2, lastInlineCommentAt: iso(at),
+      reviews: [{ author: { login: 'base-research-codeclaw[bot]' }, state: 'COMMENTED', submittedAt: iso(at) }] };
+    doneDispatch(P.owner, [P.sha]);
+    addWatch(ref.key, 'echo {}', { owner: `dispatch:${P.owner}` });
+    upsertPr(prEvidence(ref, { ...view, reviews: [], unresolvedThreads: 0, lastInlineCommentAt: undefined }, iso(at - 3_600_000)), P.owner);
+    upsertPr(prEvidence(ref, view, iso(at)), P.owner);
+    requestPrMerge(ref.key, 'decision:b4d7a8d3', { authorized: true, method: 'merge', now: at });
+    writePr({ ...readPr(ref.key)!, repairCooldown: { dispatchId: uuid('f'), endedAt: iso(at - 60_000) } });
+    expect(readPr(ref.key)?.review?.changesRequested).toBe(false);
+    expect(repair(3, { now: at + 119_000 })).toBe(0);
+    expect(repair(3, { now: at + 120_000 })).toBe(1);
+    expect(readPr(ref.key)?.repair).toMatchObject({ kind: 'review', status: 'repairing', attempts: 1 });
+  });
+
+  it.each([false, true])('respects watch.reviews = %s without a merge request', (reviews) => {
+    configure(`reviews = ${reviews}\n`);
+    stand(P, feedback);
+    expect(repair(3, { now: T0 + 120_000 })).toBe(0);
+    expect(repair(3, { now: T0 + 3_600_000 })).toBe(reviews ? 1 : 0);
+  });
+
+  it('ignores resolved inline comments and approval-only reviews', () => {
+    configure('reviews = true\n');
+    stand(P, { ...feedback, review: { ...feedback.review!, unresolvedThreads: 0 } });
+    authorize();
+    expect(repair()).toBe(0);
+    upsertPr(observed(P, { mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', review: { changesRequested: false, lastReviewAt: iso(T0) } }), P.owner);
+    expect(repair()).toBe(0);
+  });
+
+  it.each(['conflict', 'review'] as const)('retains the active review draft and worker guards for %s', (kind) => {
+    configure();
+    stand(P, kind === 'review' ? feedback : {});
+    authorize();
+    const { item } = observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number: P.n, url: observed(P).url,
+      title: 'Change', author: 'author', headSha: P.sha }, round: { id: 'round', requestedAt: iso(T0) } });
+    item.rounds[0]!.state = 'drafting';
+    writeReview(item);
+    expect(repair()).toBe(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ heldBy: 'review', attempts: 0 });
+    item.rounds[0]!.state = 'drafted';
+    writeReview(item);
+    activeDispatch(uuid('e'), { prUrl: observed(P).url });
+    expect(repair()).toBe(0);
+    expect(readPr(key(P.n))?.repair?.heldBy).toBe('dispatch:eeeeeeee');
+    appendStatus(uuid('e'), 'work', 'done', 'finished');
+    expect(repair()).toBe(1);
+  });
+
+  it.each(['conflict', 'review'] as const)('retains both repair limits for %s', (kind) => {
+    configure('maxRepairsPerPr = 1\nmaxRepairsWithoutProgress = 1\n');
+    stand(P, kind === 'review' ? feedback : {});
+    authorize();
+    writePr({ ...readPr(key(P.n))!, repair: { headSha: P.sha, kind, attempts: 1, status: 'waiting' } });
+    expect(repair()).toBe(0);
+    expect(readPr(key(P.n))?.repair?.status).toBe('gave-up');
+    writePr({ ...readPr(key(P.n))!, repair: undefined, repairStreak: { count: 1 } });
+    expect(repair()).toBe(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ status: 'gave-up', reason: expect.stringContaining('no merge progress') });
+  });
+
+  it('keeps check-failure waits even with merge-when-green', () => {
+    configure();
+    standFresh(P);
+    upsertPr(observed(P, { mergeStateStatus: 'BLOCKED', checks: { total: 1, passed: 0, pending: 0, failed: 1 },
+      failingChecks: [{ name: 'test' }], observedAt: iso(T0) }), P.owner);
+    authorize();
+    expect(repair(3, { now: T0 + 120_000 })).toBe(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ kind: 'checks', heldBy: 'settle', until: iso(T0 + 3_600_000) });
+    writePr({ ...readPr(key(P.n))!, repairCooldown: { dispatchId: uuid('f'), endedAt: iso(T0 + 3_500_000) } });
+    expect(repair(3, { now: T0 + 3_600_000, readChecks: p => ({ headSha: p.headSha, checks: [{ name: 'test', outcome: 'failed' }] }) })).toBe(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ kind: 'checks', heldBy: 'cooldown' });
+  });
+
+  it('keeps conflict opt-outs and the cycle repair cap', () => {
+    configure('conflicts = false\n');
+    stand(P);
+    authorize();
+    expect(repair()).toBe(0);
+    configure();
+    expect(repair(0)).toBe(0);
+    expect(queued()).toHaveLength(0);
+    expect(repair(1)).toBe(1);
+  });
 });
 
 describe('the per-PR repair cooldown', () => {

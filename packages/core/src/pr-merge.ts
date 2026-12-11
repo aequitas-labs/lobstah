@@ -26,6 +26,10 @@ export interface PrMergeRequest {
   stack?: ChainedStackRun;
 }
 
+export function activeMergeWhenGreen(pr: Pick<PrRecord, 'state' | 'mergeRequest'>): boolean {
+  return pr.state === 'OPEN' && !!pr.mergeRequest && pr.mergeRequest.status !== 'merged';
+}
+
 export interface ChainedStackRun {
   defaultBranch: string;
   numbers: number[];
@@ -98,6 +102,7 @@ export function prMergeStep(pr: PrRecord, belowOpen: boolean): PrMergeStep {
   if ((pr.checks?.failed ?? 0) > 0) return { kind: 'repair', why: 'checks' };
   if (pr.draft) return { kind: 'wait', why: 'a draft' };
   if ((pr.checks?.pending ?? 0) > 0) return { kind: 'wait', why: 'checks running' };
+  if (pr.review?.changesRequested || (pr.review?.unresolvedThreads ?? 0) > 0) return { kind: 'wait', why: 'review feedback' };
   if (belowOpen) return { kind: 'wait', why: STACK_BELOW_MERGES_FIRST };
   if (!isMergeable(pr.mergeStateStatus)) return { kind: 'wait', why: `GitHub says ${pr.mergeStateStatus.toLowerCase().replace(/_/g, ' ')}` };
   return { kind: 'merge' };
