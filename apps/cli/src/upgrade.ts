@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { codexInvocation, COMPILED_BINARY, lobstahHome, onPath, readTrap, trapLabel } from '@lobstah/core';
+import { COMPILED_BINARY, lobstahHome, onPath, readTrap, trapLabel } from '@lobstah/core';
+import { codexPluginInstallCommands } from './codex-plugin-install.js';
 import {
   askTrustHooksOnUpgradeOnce, refreshLobstahCodexHookTrust, saveTrustHooksOnUpgrade, trustHooksOnUpgradeChoice, TRUST_HOOKS_QUESTION,
   type LobstahHookTrustRefresh,
@@ -70,6 +71,7 @@ export interface UpgradeDeps {
   run: (command: ShellCommand) => boolean | Promise<boolean>;
   installedCliVersion: () => string | undefined;
   installedPluginVersion: (harness: PluginHarness) => string | undefined;
+  codexPluginCommands: (version: string) => ShellCommand[] | undefined;
   askTrustHooks: () => boolean;
   refreshCodexHooks: () => Promise<CodexHooksRefresh>;
   restartDaemon: () => Promise<DaemonRestart>;
@@ -147,12 +149,9 @@ export function detectCliInstall(location: CliLocation, npmGlobalRoot: () => str
   return { kind: 'unrecognized', packageRoot };
 }
 
-export function pluginUpdateCommands(harness: PluginHarness): ShellCommand[] | undefined {
+export function pluginUpdateCommands(harness: PluginHarness, version: string): ShellCommand[] | undefined {
   if (harness === 'claude') return onPath('claude') ? CLAUDE_PLUGIN_UPDATE : undefined;
-  const upgradeMarketplace = codexInvocation(['plugin', 'marketplace', 'upgrade', 'lobstah']);
-  const addPlugin = codexInvocation(['plugin', 'add', 'lobstah@lobstah']);
-  if (!upgradeMarketplace || !addPlugin) return undefined;
-  return [upgradeMarketplace, addPlugin].map(({ file, argv }) => ({ file, args: argv }));
+  return codexPluginInstallCommands(version);
 }
 
 const skip = (target: UpgradeTarget, reason: string): UpgradeStep => ({ kind: 'skip', target, reason });
@@ -251,7 +250,9 @@ async function carryOut(step: UpgradeStep, facts: UpgradeFacts, deps: UpgradeDep
       return { lines: [['cli', versionChange(facts.cliVersion, deps.installedCliVersion())]], failed: false };
     }
     case 'update-plugin': {
-      const failedCommand = await runAll(step.commands, deps.run);
+      const commands = step.harness === 'codex' ? deps.codexPluginCommands(deps.installedCliVersion() ?? facts.cliVersion) : step.commands;
+      if (!commands) return { lines: [[step.target, PLUGIN_UPDATE_BY_HAND[step.harness]]], failed: true };
+      const failedCommand = await runAll(commands, deps.run);
       if (failedCommand) return { lines: [[step.target, `${commandText(failedCommand)} failed. Its output is above.`]], failed: true };
       const after = deps.installedPluginVersion(step.harness);
       const reloadNote = step.harness === 'claude' && after !== undefined && after !== step.version ? '. Restart Claude Code to load it.' : '';
@@ -310,7 +311,7 @@ export function gatherUpgradeFacts(options: { scriptPath: string; cliVersion: st
   const dispatches = activeDispatchCounts();
   const plugins = (['claude', 'codex'] as const).flatMap((harness): InstalledPluginFacts[] => {
     const plugin = installedPlugin(harness);
-    return plugin ? [{ harness, version: plugin.version, updateCommands: pluginUpdateCommands(harness) }] : [];
+    return plugin ? [{ harness, version: plugin.version, updateCommands: pluginUpdateCommands(harness, options.cliVersion) }] : [];
   });
   return {
     cliVersion: options.cliVersion,
@@ -382,6 +383,7 @@ export function upgradeDeps(scriptPath: string): UpgradeDeps {
     run: runShown,
     installedCliVersion: () => packageVersion(cliPackageRoot(scriptPath)),
     installedPluginVersion: (harness) => installedPlugin(harness)?.version,
+    codexPluginCommands: codexPluginInstallCommands,
     askTrustHooks: () =>
       askTrustHooksOnUpgradeOnce({ interactive: true, codexInstalled: true, currentChoice: undefined, ask: confirm, save: saveTrustHooksOnUpgrade }) === true,
     refreshCodexHooks: refreshCodexHooksAndRestartTraps,

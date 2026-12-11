@@ -52,6 +52,7 @@ import { keptWorktreeSummary, planPressureCull } from './cull.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
 import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, versionGap } from './plugin-version.js';
+import { lobstahCodexMarketplace } from './codex-plugin-install.js';
 import { readAutomaticUpgradeState, type AutomaticUpgradeState } from './automatic-upgrade.js';
 import { glassPort, glassUrl, probeGlass } from './glass-lifecycle.js';
 import type { GlassInfo } from './glass-lifecycle.js';
@@ -112,6 +113,14 @@ export function pluginRows(cliVersion: string, opts: { env?: NodeJS.ProcessEnv; 
   ] as const) {
     const check = `plugin ${harness}`;
     const p = find(opts);
+    if (harness === 'codex') {
+      const marketplace = lobstahCodexMarketplace(opts);
+      if (marketplace?.source_type === 'git') rows.push(
+        /^(?:plugin-)?v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(marketplace.ref ?? '')
+          ? { check: 'Codex marketplace', status: 'ok', detail: `pinned to ${marketplace.ref}` }
+          : { check: 'Codex marketplace', status: 'warn', detail: `not pinned to a release (${marketplace.ref ?? 'default branch'}). Run \`lobstah upgrade --codex-plugin\`.` },
+      );
+    }
     if (!p) {
       rows.push({ check, status: 'skip', detail: 'not installed' });
       continue;
