@@ -95,6 +95,14 @@ describe('notifications', () => {
     expect(pendingNotifications('review-job', 'chore')).toEqual([]);
   });
 
+  it.each(['needs-decision', 'blocked', 'failed'])('audit 5: sends review-linked %s events through the normal notify hook once', verb => {
+    const item = observeReviewRequest({ pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 'Review', author: 'author', headSha: 'abc' }, round: { id: 'round', requestedAt: new Date().toISOString() } }).item;
+    item.rounds[0]!.dispatch = 'review-job'; writeReview(item);
+    appendStatus('review-job', 'chore', verb, 'Review needs help');
+    expect(pendingNotifications('review-job', 'chore')).toMatchObject([{ entry: { verb, note: 'Review needs help' } }]);
+    expect(pendingNotifications('review-job', 'chore')).toEqual([]);
+  });
+
   it('a pause before arming wakes once, then reminds on the configured cadence', () => {
     fs.mkdirSync(path.join(home, 'active', 'pause'));
     appendStatus('pause', 'work', 'paused', 'CI pending', undefined, { waitingOn: 'pr', link: 'https://github.com/o/r/pull/1' });

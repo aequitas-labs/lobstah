@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import * as path from 'node:path';
 import { atomicRenameSync, lobstahHome, uniqueTempPath } from './paths.js';
+import { systemToolPaths } from './system-tools.js';
+import { recordSystemProbe, systemProbeError } from './system-probes.js';
 
 export type MemoryPressure = 'normal' | 'warning' | 'critical' | 'unknown';
 
@@ -46,31 +48,41 @@ export function cpuBusyPercent(before: HostCpuTicks, after: HostCpuTicks): numbe
 
 export function memoryPressure(platform: NodeJS.Platform = process.platform): MemoryPressure {
   try {
-    if (platform === 'darwin') {
-      const level = execFileSync('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      return level === '1' ? 'normal' : level === '2' ? 'warning' : level === '4' ? 'critical' : 'unknown';
-    }
-    if (platform === 'linux') {
-      const info = fs.readFileSync('/proc/meminfo', 'utf8');
-      const available = Number(/^MemAvailable:\s+(\d+)/m.exec(info)?.[1]);
-      const total = Number(/^MemTotal:\s+(\d+)/m.exec(info)?.[1]);
-      if (!(total > 0) || !Number.isFinite(available)) return 'unknown';
-      if (available / total < 0.05) return 'critical';
-      if (available / total < 0.1) return 'warning';
-      try {
-        const pressure = fs.readFileSync('/proc/pressure/memory', 'utf8');
-        const full = Number(/^full avg10=([\d.]+)/m.exec(pressure)?.[1]);
-        const some = Number(/^some avg10=([\d.]+)/m.exec(pressure)?.[1]);
-        if (full > 0 || some >= 10) return 'warning';
-      } catch {
-      }
-      return 'normal';
-    }
-    const free = os.freemem() / os.totalmem();
-    return free >= 0.1 ? 'normal' : free >= 0.05 ? 'warning' : 'critical';
-  } catch {
+    const pressure = probeMemoryPressure(platform);
+    recordSystemProbe('heavy-memory');
+    return pressure;
+  } catch (error) {
+    recordSystemProbe('heavy-memory', `${systemProbeError(error)}; heavy jobs keep the normal running cap`);
     return 'unknown';
   }
+}
+
+function probeMemoryPressure(platform: NodeJS.Platform): MemoryPressure {
+  if (platform === 'darwin') {
+    const level = execFileSync(systemToolPaths(platform).sysctl, ['-n', 'kern.memorystatus_vm_pressure_level'], { encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (level === '1') return 'normal';
+    if (level === '2') return 'warning';
+    if (level === '4') return 'critical';
+    throw new Error(`Memory probe returned an unrecognized pressure level: ${JSON.stringify(level)}`);
+  }
+  if (platform === 'linux') {
+    const info = fs.readFileSync('/proc/meminfo', 'utf8');
+    const available = Number(/^MemAvailable:\s+(\d+)/m.exec(info)?.[1]);
+    const total = Number(/^MemTotal:\s+(\d+)/m.exec(info)?.[1]);
+    if (!(total > 0) || !Number.isFinite(available)) throw new Error('/proc/meminfo is missing usable MemTotal or MemAvailable');
+    if (available / total < 0.05) return 'critical';
+    if (available / total < 0.1) return 'warning';
+    try {
+      const pressure = fs.readFileSync('/proc/pressure/memory', 'utf8');
+      const full = Number(/^full avg10=([\d.]+)/m.exec(pressure)?.[1]);
+      const some = Number(/^some avg10=([\d.]+)/m.exec(pressure)?.[1]);
+      if (full > 0 || some >= 10) return 'warning';
+    } catch {
+    }
+    return 'normal';
+  }
+  const free = os.freemem() / os.totalmem();
+  return free >= 0.1 ? 'normal' : free >= 0.05 ? 'warning' : 'critical';
 }
 
 export function readHeavyAdmission(): HeavyAdmissionState {
@@ -128,6 +140,6 @@ export function heavyHostView(state: HeavyAdmissionState, now: number): HeavyHos
 
 export function heavyAdmissionAllowed(state: HeavyAdmissionState, now: number, running: number, limit: { cpuBusyPercent: number; maxRunning: number }): boolean {
   const host = heavyHostView(state, now);
-  return host.cpuBusyPercent !== undefined && host.cpuBusyPercent < limit.cpuBusyPercent && host.memoryPressure === 'normal' &&
+  return host.cpuBusyPercent !== undefined && host.cpuBusyPercent < limit.cpuBusyPercent && (host.memoryPressure === 'normal' || host.memoryPressure === 'unknown') &&
     running < limit.maxRunning && (state.lastAdmissionAt === undefined || now - state.lastAdmissionAt >= HEAVY_CPU_WINDOW_MS);
 }

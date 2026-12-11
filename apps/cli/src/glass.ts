@@ -81,6 +81,7 @@ import {
   slotUsage,
   readPrs,
   listReports,
+  readReport,
   readReportMarkdown,
   resolveReportFile,
   resolveDecisionFile,
@@ -411,12 +412,13 @@ function attentionSnapshot(): { attention: TendAttention[]; landed: LandedCatch[
 }
 
 export function reportRow(key: string): GlassReport | undefined {
-  return reportRows().find((r) => r.key === key);
+  const report = readReport(key);
+  return report ? reportRows([report])[0] : undefined;
 }
 
-function reportRows(): GlassReport[] {
+function reportRows(reports = listReports()): GlassReport[] {
   const cfg = loadConfig();
-  return listReports().map((r) => {
+  return reports.map((r) => {
     const acked = reportAck(r);
     return {
       key: r.key,

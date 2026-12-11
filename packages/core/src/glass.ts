@@ -127,6 +127,7 @@ export interface GlassPr {
   repairWait?: { heldBy: string; reason: string; until?: string };
   author?: string;
   mine?: boolean;
+  mergeQueue?: PrEvidence['mergeQueue'];
   mergeRequest?: PrMergeRequest & { summary?: string };
   mergeMethod?: 'merge' | 'squash' | 'rebase';
 }

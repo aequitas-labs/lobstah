@@ -78,6 +78,7 @@ export function deriveGlassPrs(
       ...(record?.firstSeenAt ? { firstSeenAt: record.firstSeenAt } : {}),
       updatedAt: pr.updatedAt, mergedAt: pr.mergedAt, closedAt: pr.closedAt,
       badge: prBadge(pr),
+      ...(pr.mergeQueue ? { mergeQueue: pr.mergeQueue } : {}),
       stackId: ref.key, floor: pr.baseRefName ?? '?', position: 0, nextMergeable: false,
       dispatchIds: ids,
       gate: freshestObservation?.prGate ?? sources.find((d) => d.prGate)?.prGate,

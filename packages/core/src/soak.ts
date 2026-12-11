@@ -840,8 +840,6 @@ export function sweepGhostTraps(ttlMs: number, now = Date.now(), pausedTtlMs = D
     if (!dead && trapUsageLimit(reg)) continue;
     const parkedOrBeatRecently = now - trapLastSeen(reg) <= quietMs;
     if (parkedOrBeatRecently) continue;
-    const harnessStillOpen = liveness === 'alive';
-    if (harnessStillOpen) continue;
     const waitingForOrRunningInHeavySlot = !dead && liveHeavyTickets({ trap: reg.trapId }, now).length > 0;
     if (waitingForOrRunningInHeavySlot) continue;
     const neverParked = reg.firstParkedAt === undefined;
@@ -859,6 +857,7 @@ export function sweepGhostTraps(ttlMs: number, now = Date.now(), pausedTtlMs = D
       if (posted) actions.push({ trapId: reg.trapId, defective: true });
       continue;
     }
+    if (liveness === 'alive') continue;
     let pauseExpired = false;
     if (hasOpenCatch(reg)) {
       const last = readStatusLog(reg.claimed!, laneOf(reg.claimed!) ?? 'work').at(-1);

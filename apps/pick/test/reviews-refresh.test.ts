@@ -53,11 +53,12 @@ it('automatically redrafts a stale on-demand review at the new head, even after 
   expect(pendingIds('chore')).toEqual([dispatch]);
 });
 
-it.each(['approve', 'request_changes'] as const)('stages repaired %s drafts and requires a click even if automatic posting is enabled', async verdict => {
+it.each(['approve', 'request_changes'] as const)('audit 1: stages repaired %s drafts and requires a click even if automatic posting is enabled', async verdict => {
   await refreshReviewDrafts({ now: NOW }); draftReviews('chris', () => {}, NOW); finish(verdict);
   fs.appendFileSync(path.join(home, 'config.toml'), '\n[repos.web.reviews]\nmode = "auto-review"\nautoPostApprove = "auto-post"\nautoPostRequestChanges = "auto-post"\n');
   const writes: Array<{ url: string; body: Record<string, unknown> }> = [];
   const fetcher: FetchLike = async (url, init) => {
+    if (url.endsWith('/graphql')) return Response.json({ data: { viewer: { login: 'chris' } } });
     if (init.method === 'GET') return new Response('[]');
     writes.push({ url, body: JSON.parse(init.body!) });
     return new Response('{"id":99}');
@@ -69,9 +70,10 @@ it.each(['approve', 'request_changes'] as const)('stages repaired %s drafts and 
   Object.assign(latestRound(upgraded)!, { autoPostApprove: 'auto-post', autoPostRequestChanges: 'auto-post', onDemand: true }); writeReview(upgraded);
   expect(reviewCanPublish(loadConfig().reviews, 'web', round(), verdict)).toBe(false);
   await reviewsLoop('chris', () => 'fixture', () => {}, { run: truncated, fetch: fetcher, now: NOW + 2000 });
-  expect(writes).toHaveLength(1);
-  expect(writes[0]!.url).toMatch(/\/reviews$/);
-  expect(writes[0]!.body).not.toHaveProperty('event');
+  const submissions = writes.filter(write => /\/reviews$/.test(write.url));
+  expect(submissions).toHaveLength(1);
+  expect(submissions[0]!.body).not.toHaveProperty('event');
+  expect(writes.find(write => write.url.endsWith('/issues/7/comments'))?.body.body).toContain('requires manual publication');
 });
 
 it('automatically redrafts staging failures with persisted backoff and no attention notice', async () => {

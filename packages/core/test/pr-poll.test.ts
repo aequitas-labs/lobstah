@@ -109,6 +109,24 @@ describe('repository PR batch', () => {
     expect(cachedPrView(ref(1))?.lastInlineCommentAt).toBe('2026-10-09T08:00:00Z');
   });
 
+  it('carries the head commit date and unresolved reviewer comment date in the existing batch', () => {
+    register(1);
+    const raw = snapshot(1);
+    const commit = { ...raw.commits.nodes[0]!.commit, committedDate: '2026-10-09T07:00:00Z' };
+    const run = vi.fn(() => response({ pr1: { ...raw, author: { login: 'worker' },
+      reviews: { nodes: [{ author: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', submittedAt: '2026-10-09T06:00:00Z' }] },
+      commits: { nodes: [{ commit }] }, reviewThreads: { nodes: [{ isResolved: false, comments: { nodes: [
+        { createdAt: '2026-10-09T06:00:00Z', author: { login: 'reviewer' } },
+        { createdAt: '2026-10-09T08:00:00Z', author: { login: 'worker' } },
+      ] } }] },
+    } }));
+    const detail = vi.fn(() => view(1));
+    preparePrWatchBatch(45, T, { run, detail });
+    expect(cachedPrView(ref(1))).toMatchObject({ headCommittedAt: '2026-10-09T07:00:00Z', lastUnresolvedCommentAt: '2026-10-09T06:00:00Z' });
+    expect(run).toHaveBeenCalledOnce();
+    expect(detail).not.toHaveBeenCalled();
+  });
+
   it('40 watches make 80 batch calls/hour, not 6400 legacy view/thread calls; unchanged snapshots need no details', () => {
     const repo: Record<string, unknown> = {};
     for (let n = 1; n <= 40; n++) {
