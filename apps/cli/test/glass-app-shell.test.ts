@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Window } from 'happy-dom';
-import { WEB_BRIDGE_VERSION, decisionBadge, readShellInfo, readingSurfaceShown, supports, versionLine, whenSupported } from '../../../services/wharf/glass/src/app-shell.js';
+import { APP_SHELL_ATTRIBUTE, WEB_BRIDGE_VERSION, coverAppViewport, decisionBadge, readShellInfo, readingSurfaceShown, supports, versionLine, whenSupported } from '../../../services/wharf/glass/src/app-shell.js';
 import type { ShellInfo } from '../../../services/wharf/glass/src/app-shell.js';
 
 const shell = (capabilities: ShellInfo['capabilities'], bridgeVersion = WEB_BRIDGE_VERSION): ShellInfo => ({ shellVersion: '0.1.0', shellBuild: '1', bridgeVersion, capabilities });
@@ -34,6 +34,17 @@ describe('the native shell adapter', () => {
 
   it('names the shell, bridge and web builds separately', () => {
     expect(versionLine(shell(['sign-in']))).toMatch(/^spyglass 0\.1\.0 \(1\) · bridge 1 · web \S+$/);
+  });
+});
+
+describe('the app viewport', () => {
+  it('lets the page reach under the system bars once, and marks the page as the app', () => {
+    const page = new Window().document as unknown as Document;
+    page.head.innerHTML = '<meta name="viewport" content="width=device-width,initial-scale=1">';
+    coverAppViewport(page);
+    coverAppViewport(page);
+    expect(page.querySelector<HTMLMetaElement>('meta[name="viewport"]')!.content).toBe('width=device-width,initial-scale=1,viewport-fit=cover');
+    expect(page.documentElement.hasAttribute(APP_SHELL_ATTRIBUTE)).toBe(true);
   });
 });
 
