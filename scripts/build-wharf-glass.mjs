@@ -1,4 +1,5 @@
 import * as esbuild from 'esbuild';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,9 @@ export async function buildWharfGlass() {
     format: 'iife', platform: 'browser', target: 'es2020', minify: true, write: false, legalComments: 'none' });
   const styles = ['packages/glass-ui/ui/glass.css', 'services/wharf/glass/glass.css'].map((p) => readFileSync(resolve(root, p), 'utf8').replace(/\r\n/g, '\n')).join('\n');
   const css = await esbuild.transform(styles, { loader: 'css', minifyWhitespace: true, legalComments: 'none' });
-  const script = js.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+  const bundled = js.outputFiles[0].text;
+  const webBuild = createHash('sha256').update(bundled).digest('hex').slice(0, 12);
+  const script = bundled.replaceAll('glass-web-build-pending', webBuild).replace(/<\/script/gi, '<\\/script');
   const style = css.code.replace(/<\/style/gi, '<\\/style');
   const iconDir = resolve(root, 'services/wharf/glass/icons');
   const icons = Object.fromEntries(readdirSync(iconDir).filter((f) => f.endsWith('.png')).sort()
