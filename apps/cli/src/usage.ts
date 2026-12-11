@@ -424,9 +424,8 @@ acked. \`lobstah attention ack <key>\` acks one.`,
   reviews: `PRs that ask for your review ([reviews]), newest round each; --all adds closed rounds.
 A draft is staged as your pending review; post sends it comment-only (--stale for a stale one),
 dismiss deletes it, redraft re-drafts a stale or failed round (--new starts a fresh one).
-A draft that asks you a decision is held: decisions lists each with its exact answer command,
-answer records it as the glass does, and the review posts once all are answered.
-draft starts a held request (skipped, capped, or before automatic reviews); unmute resumes a muted PR. lobstah never approves.`,
+draft starts a held request (skipped, capped, or before automatic reviews); unmute resumes a muted PR.
+A draft that asks you decisions posts once you answer them all: decisions lists them, answer records one. lobstah never approves.`,
   watch: `Stand watch on something external; bare \`watch\` lists. \`watch add pr:<o>/<r>#<n>\`
 installs the shipped PR check; with --for, a check that fails after the first
 (baseline) check forks a CI-fix continuation (pick only). Only \`watch add\`,
