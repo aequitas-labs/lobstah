@@ -421,11 +421,20 @@ harness's blocking Stop-hook timeout too.
 | `autoRepair` | `true` | On a dispatch-owned PR, queue a repair chore for a conflict, failed current check, or requested review changes. `false` leaves check-event delivery and attention as before. |
 | `conflicts` | `true` | Repair conflicts when `autoRepair` is on. Set `false` to show conflict attention without a repair. |
 | `checks` | `true` | Repair failed current checks when `autoRepair` is on. Set `false` to show check attention without a repair. |
+| `reviews` | `true` | Repair submitted requests for changes and unresolved inline reviewer comments on dispatch-owned PRs when `autoRepair` is on. Set `false` to leave review feedback for the helm. An active merge-when-green request repairs review feedback even when `reviews` or `autoRepair` is off. |
 | `maxRepairsPerPr` | `2` | Maximum repair follow-ups for one PR head SHA. New submitted requests for changes and inline reviewer comments reset this budget once per new input. When the limit is reached and the issue remains, `pr:conflict`, `pr:checks`, or `pr:review` attention names the limit. A repair that waits is not an attempt. Below this limit, each failing check gets at most one repair round per PR and head SHA: a check that had its round and still fails on the same head waits for a new commit, with `repair.status: waiting` and `heldBy: repaired`, and raises `pr:checks` attention. A CI-fix continuation from `lobstah pick` (`autoRepair = false`) follows the same rule. Human gates (`[repos.<key>].humanGateChecks`, `report --human-gate`) get no round. |
 | `repairSettleSecs` | `600` | A repair is queued only after the PR's head, its base branch's head, and its failing checks have been unchanged for this many seconds. A conflict repair also waits this many seconds after the PR's latest approval. Until then the PR record shows `repair.status: waiting` with `heldBy: settle` and `until`. |
 | `repairCooldownSecs` | `0` (off) | Minimum seconds between daemon repairs of the same PR, measured from the end of its last repair (conflict, checks or review), across head changes. During the window the PR record and tend show `repair waits: cooldown until <time>`; no attention wake is raised. `lobstah watch release <key>` (or `--all`) also skips the remaining cooldown once, while still resetting stopped repairs; settle time and repair caps still apply. A repair the helm dispatches by hand is never delayed by this setting. |
 | `maxRepairsWithoutProgress` | `2` | Maximum repairs in a row on one PR that end `done` while the PR stays at the head the repair pushed and does not merge. Past the cap, lobstah stops repairing that PR: the PR record shows `repair.status: gave-up`, `pr:conflict` (or `pr:checks`, `pr:review`) attention names the cap, one `repair-stopped` notice is posted, and a PR comment alerts the requested reviewers or owner with the release command or the option to address it by hand. The count resets on a new submitted request for changes or inline reviewer comment, when the PR merges or closes, when a push that is not the repair's moves the head, and on `lobstah watch release <key>` (or `--all`). |
 | `repairTrapWaitSecs` | `600` | A daemon repair chore addressed to the PR-owning trap waits this many seconds for that trap. If still queued, it becomes headless. A person's addressed work never falls back. |
+
+For conflicts and review feedback, merge-when-green PRs use `[repairs].mergeWhenGreenSettleSecs` instead of `repairSettleSecs` and skip `repairCooldownSecs`. Checks keep the normal waits. Clearing the merge-when-green request restores the normal waits.
+
+## `[repairs]` — merge-when-green repair waits
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mergeWhenGreenSettleSecs` | `120` | Seconds that a merge-when-green PR's head and base head must stay unchanged before a conflict or review repair. Conflict repairs also settle after the latest approval; review repairs settle after new requested changes or inline reviewer comments. Repair limits, worker and review drafting holds, and conflict/check settings still apply. |
 
 ## `[grounds.*]` — helm territories
 

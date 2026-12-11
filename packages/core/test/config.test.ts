@@ -165,6 +165,24 @@ describe('config precedence: descriptor > repo > global > default', () => {
       expect(() => loadConfig()).toThrow(/repairCooldownSecs must be a non-negative number/);
     }
   });
+  it('keeps review repairs enabled by default and accepts a boolean override', () => {
+    expect(loadConfig().watch.reviews).toBe(true);
+    fs.writeFileSync(path.join(home, 'config.toml'), '[watch]\nreviews = false\n');
+    expect(loadConfig().watch.reviews).toBe(false);
+    fs.writeFileSync(path.join(home, 'config.toml'), '[watch]\nreviews = "yes"\n');
+    expect(() => loadConfig()).toThrow('[watch].reviews must be true or false');
+  });
+  it('defaults merge-when-green settling to two minutes and validates overrides', () => {
+    expect(loadConfig().repairs.mergeWhenGreenSettleSecs).toBe(120);
+    for (const secs of [0, 30]) {
+      fs.writeFileSync(path.join(home, 'config.toml'), `[repairs]\nmergeWhenGreenSettleSecs = ${secs}\n`);
+      expect(loadConfig().repairs.mergeWhenGreenSettleSecs).toBe(secs);
+    }
+    for (const value of ['-1', '"soon"', 'true', 'inf', 'nan']) {
+      fs.writeFileSync(path.join(home, 'config.toml'), `[repairs]\nmergeWhenGreenSettleSecs = ${value}\n`);
+      expect(() => loadConfig()).toThrow('[repairs].mergeWhenGreenSettleSecs must be a non-negative number');
+    }
+  });
   it('defaults ready settling to 600 seconds, accepts 0, and rejects invalid periods', () => {
     expect(loadConfig().readySettleSecs).toBe(600);
     for (const secs of [0, 30]) {
