@@ -4,7 +4,7 @@ import { loadConfig, type Config } from './config.js';
 import { configuredFolderOverlaps } from './configured-trap-slots.js';
 import { laneDirs } from './paths.js';
 import { worktreesDir } from './disk.js';
-import { dispatchPrUrls, parsePrRef } from './pr.js';
+import { dispatchPrUrls, parsePrRef, reviewWaitState } from './pr.js';
 import { readPrs, type PrRecord } from './prs.js';
 import { readEvidence } from './evidence.js';
 import { storedDescriptor } from './queue.js';
@@ -24,9 +24,9 @@ function onlyWaitingForReview(pr: PrRecord): boolean {
   return !!pr.checks && pr.state === 'OPEN' && !pr.draft && !pr.discoveryPending &&
     !pr.checks.unknown && pr.checks.failed === 0 && pr.checks.pending === 0 &&
     pr.checks.passed === pr.checks.total &&
-    pr.reviewDecision === 'REVIEW_REQUIRED' &&
+    (pr.reviewDecision === 'REVIEW_REQUIRED' || reviewWaitState(pr) !== undefined) &&
     ['CLEAN', 'BLOCKED'].includes(pr.mergeStateStatus) &&
-    pr.review?.unresolvedThreads === 0 && !pr.review.changesRequested &&
+    (reviewWaitState(pr) !== undefined || (pr.review?.unresolvedThreads === 0 && !pr.review.changesRequested)) &&
     pr.repair === undefined;
 }
 

@@ -1,4 +1,4 @@
-import { GOAL_WORDING_RULE } from '@lobstah/core';
+import { GOAL_WORDING_RULE, resolveReportReference } from '@lobstah/core';
 import type { DecisionReference } from '@lobstah/core';
 
 export function decisionReferences(args: readonly string[]): DecisionReference[] {
@@ -8,7 +8,7 @@ export function decisionReferences(args: readonly string[]): DecisionReference[]
     if (flag === '--') break;
     if (flag === '--report' || flag === '--pr') {
       const raw = args[i + 1]!;
-      const key = flag === '--report' && /^(helm|work|chore):/.test(raw) ? `report:${raw}` : raw;
+      const key = flag === '--report' ? resolveReportReference(raw) ?? (/^(helm|work|chore):/.test(raw) ? `report:${raw}` : raw) : raw;
       references.push({ kind: flag === '--pr' ? 'pr' : 'report', key });
     }
     if (COMMANDS['man:ask']!.flags[flag]?.value) i++;
@@ -74,6 +74,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   run: { flags: { '--hosted': {} }, positionals: 'passkey add', maxPositionals: 2 },
   tmux: { flags: {}, positionals: '[<repo>]', maxPositionals: 1 },
   heavy: { flags: { '--bg': {}, '--json': {}, '--history': {} }, positionals: '[-- <command>]' },
+  'review-test': { flags: {}, positionals: '<uuid> -- <command>' },
   device: { subverbs: ['ls', 'claim', 'release'], flags: { '--session': { value: '<id>' } }, positionals: '[<name>]', maxPositionals: 2 },
   logs: { flags: { '--follow': {}, '--full': {} }, positionals: '<uuid>' },
   send: { flags: { '--compact': {}, '--session': { value: '<id>' }, '--attach': { value: '<file>', repeatable: true }, '--no-reply': {}, '--pr': { value: '<url|number>' }, '--for-decision': { value: '<key>' }, '--thread': { value: '<thread-id>' } }, positionals: '<uuid>|<trap-name>|wt:<trap> [<message...>]' },
@@ -96,9 +97,9 @@ export const COMMANDS: Record<string, CommandSpec> = {
   },
   reports: { flags: { '--json': {} } },
   reviews: {
-    subverbs: ['ls', 'redraft', 'post', 'dismiss', 'decisions', 'answer'],
-    flags: { '--json': {}, '--all': {}, '--stale': {}, '--new': {}, '--option': { value: '<option-id>' }, '--text': { value: '<answer>' } },
-    flagSubverbs: { '--all': ['ls', ''], '--json': ['ls', '', 'decisions'], '--stale': ['post'], '--new': ['redraft'], '--option': ['answer'], '--text': ['answer'] },
+    subverbs: ['ls', 'explain', 'draft', 'unmute', 'redraft', 'post', 'dismiss', 'decisions', 'answer'],
+    flags: { '--json': {}, '--all': {}, '--stale': {}, '--new': {}, '--event': { value: 'COMMENT|APPROVE|REQUEST_CHANGES' }, '--option': { value: '<option-id>' }, '--text': { value: '<answer>' } },
+    flagSubverbs: { '--all': ['ls', ''], '--json': ['ls', 'explain', '', 'decisions'], '--stale': ['post'], '--new': ['redraft'], '--event': ['post'], '--option': ['answer'], '--text': ['answer'] },
     positionals: '[<key>] [<decision>]',
   },
   todo: {
@@ -207,7 +208,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   daemon: { subverbs: ['install', 'uninstall', 'restart', 'status'], flags: { '--interval': { value: '<ms>' }, '--force': {} }, flagSubverbs: { '--force': ['restart'] } },
   pick: { subverbs: ['once', 'install', 'uninstall', 'restart'], flags: {} },
   doctor: { flags: {} },
-  upgrade: { flags: { '--dry-run': {}, '--force': {} }, maxPositionals: 0 },
+  upgrade: { flags: { '--dry-run': {}, '--force': {}, '--codex-plugin': {} }, maxPositionals: 0 },
   telemetry: { subverbs: ['status', 'enable', 'disable', 'show'], flags: { '--json': {} }, flagSubverbs: { '--json': ['status'] }, maxPositionals: 1 },
   glass: {
     subverbs: ['stop', 'status', 'install', 'uninstall', 'restart', 'show', 'deliver'],
@@ -300,7 +301,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
       '--option': { value: '<label>', repeatable: true },
       '--attach': { value: '<file>', repeatable: true },
       '--withdraw': { value: '<key>' },
-      '--report': { value: '<report-key>', repeatable: true },
+      '--report': { value: '<path|dispatch-id|report-key>', repeatable: true },
       '--pr': { value: '<pr-key>', repeatable: true },
       '--show': { value: '<card-or-report-key>' },
       '--replace': { value: '<key>' },
@@ -361,6 +362,9 @@ and memory pressure is normal. Starts are 30 seconds apart, up to maxRunning (de
 With no command, shows the line. --history shows 30 days of runs, wait, duration and host CPU.
 For a trap, --bg returns at once and posts the exit code and log to this dispatch's inbox.
 A headless run with --bg runs in the foreground, since its session ends with its turn.`,
+  'review-test': `For review jobs: run one targeted test command in the foreground. It stops the command
+after [reviews].testCommandSecs (default 180), or when the job's time left falls to
+[reviews].draftReserveSecs, adds "Tests did not finish in N min" to the review, and exits 124.`,
   device: `The machine's fixed device pool from [devices.ios] and [devices.android]. ls shows each device and who holds it.
 claim erases and boots an iOS simulator and leases it to this trap; a leased one is refused.
 An Android claim prints a -read-only emulator command and its adb serial; several traps may share one.
@@ -421,11 +425,9 @@ Todos are for the helm or the user, for the next few days. A repeating todo can 
   reports: `Every filed report, newest first: key, title, author (trap name, headless,
 or helm), the dispatch or helm grounds, when it was filed, and whether it is
 acked. \`lobstah attention ack <key>\` acks one.`,
-  reviews: `PRs that ask for your review ([reviews]), newest round each; --all adds closed rounds.
-A draft is staged as your pending review; post sends it comment-only (--stale for a stale one),
-dismiss deletes it, redraft re-drafts a stale or failed round (--new starts a fresh one).
-A draft that asks you a decision is held: decisions lists each with its exact answer command,
-answer records it as the glass does, and the review posts once all are answered. lobstah never approves.`,
+  reviews: `List requests; --all adds history. explain shows holds; decisions lists questions; answer records your choice.
+draft starts held requests; unmute resumes muted PRs; redraft retries (--new starts a new round); dismiss deletes drafts.
+post --event sends the matching verdict (default COMMENT). Answer every decision first; approvals require no blockers.`,
   watch: `Stand watch on something external; bare \`watch\` lists. \`watch add pr:<o>/<r>#<n>\`
 installs the shipped PR check; with --for, a check that fails after the first
 (baseline) check forks a CI-fix continuation (pick only). Only \`watch add\`,
@@ -467,7 +469,8 @@ failures.`,
 lobstah's Claude Code and Codex plugins, trust its Codex hooks again and
 restart idle Codex traps when [codex] trustHooksOnUpgrade is on (asks once in
 a terminal while unset), then restart the daemon. --dry-run prints the plan
-and changes nothing. --force restarts the daemon during headless dispatches.`,
+and changes nothing. --force restarts the daemon during headless dispatches.
+--codex-plugin installs only the Codex plugin, pinned to this CLI's release.`,
   pet: `The desktop pet (macOS): attention questions crawl across the screen as
 the lobster, each with its question in a speech bubble; clicking one opens
 the helm. install builds it from its sources (swift build), stamps it with

@@ -142,3 +142,54 @@ it('delivers a session send without an open catch and leaves Claude traps alone'
   await createCodexTrapWatch({ tmux })(now, () => {});
   expect(tmux).not.toHaveBeenCalled();
 });
+
+it('logs blocked sends and notices each unread message once across daemon restarts', async () => {
+  sendMessage(ID, 'work', 'steering', 'helm');
+  const tmux = pane('Hooks need review');
+  const log: string[] = [];
+  const watch = createCodexTrapWatch({ tmux });
+  await watch(now, line => log.push(line));
+  await watch(now + 1000, line => log.push(line));
+  await createCodexTrapWatch({ tmux })(now + 2000, line => log.push(line));
+  expect(log.every(line => line.includes('cannot wake Codex trap'))).toBe(true);
+  expect(listNotices().filter(notice => notice.kind === 'codex-wake-blocked')).toHaveLength(1);
+  sendMessage(ID, 'work', 'second instruction', 'helm');
+  await watch(now + 3000, () => {});
+  expect(listNotices().filter(notice => notice.kind === 'codex-wake-blocked')).toHaveLength(2);
+  expect(tmux.mock.calls.every(call => call[0][0] === 'capture-pane')).toBe(true);
+});
+
+it('does not type a wake for messages delivered in a fresh session brief', async () => {
+  const { soakPark } = await import('../src/trap-park.js');
+  sendMessage(ID, 'work', 'scope already included in brief', 'helm');
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try { expect(await soakPark(trap.trapId, '0')).toBe('woke'); }
+  finally { output.mockRestore(); }
+  const tmux = pane();
+  await createCodexTrapWatch({ tmux })(now, () => {});
+  expect(tmux).not.toHaveBeenCalled();
+  expect(unhandled(ID, 'work')).toHaveLength(1);
+  sendMessage(ID, 'work', 'later steering', 'helm');
+  await createCodexTrapWatch({ tmux })(now + 1000, () => {});
+  expect(tmux.mock.calls.some(call => call[0][0] === 'send-keys')).toBe(true);
+});
+
+it('waits for a fresh trap to receive its first brief before attempting send wakes', async () => {
+  const { soakPark } = await import('../src/trap-park.js');
+  const folder = path.join(home, 'fresh');
+  fs.mkdirSync(folder);
+  const signed = signOnTrap({ worktree: folder, cwd: folder, repo: 'r', harness: 'codex', sessionId: 'fresh-thread', ttlMs: 600_000, window: { tmuxPane: '%8', tmuxSocket: '/tmp/tmux-501/lobstah' } });
+  if (!('ok' in signed)) throw new Error('held');
+  const freshId = 'fresh-dispatch';
+  enqueue({ id: freshId, repo: 'r', for: `wt:${signed.ok.trapId}`, brief: 'fresh task' });
+  claimBait(signed.ok);
+  sendMessage(freshId, 'work', 'scope in first brief', 'helm');
+  const tmux = pane();
+  await createCodexTrapWatch({ tmux })(now, () => {});
+  expect(tmux).not.toHaveBeenCalled();
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try { expect(await soakPark(signed.ok.trapId, '0')).toBe('woke'); }
+  finally { output.mockRestore(); }
+  await createCodexTrapWatch({ tmux })(now + 1000, () => {});
+  expect(tmux).not.toHaveBeenCalled();
+});

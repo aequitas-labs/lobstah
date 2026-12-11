@@ -60,3 +60,31 @@ it('drafts a review once per head when GitHub refuses to stage it, however many 
   expect(round().draftStarts).toHaveLength(2);
   expect(pendingIds('chore')).toHaveLength(1);
 });
+
+it('audit 28 records a corrupt drafted artifact without redrafting or deleting publication receipts', async () => {
+  await tick(NOW);
+  finishDraftWithInlineFinding();
+  const review = readReview(KEY)!;
+  Object.assign(latestRound(review)!, { state: 'drafted', draftedAt: new Date(NOW).toISOString() });
+  writeReview(review);
+  const directory = reviewRoundDir(KEY, round().id)!;
+  fs.writeFileSync(path.join(directory, 'verdict.json'), '{');
+  fs.writeFileSync(path.join(directory, 'posted.json'), '{"startedAt":"2026-12-10T12:00:00Z"}');
+  await tick(NOW + 1000);
+  expect(round()).toMatchObject({ state: 'drafted', artifactFailure: expect.stringContaining('verdict.json') });
+  expect(fs.existsSync(path.join(directory, 'posted.json'))).toBe(true);
+  expect(pendingIds('chore')).toEqual([]);
+  fs.writeFileSync(path.join(directory, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: '.build/debug.yaml', line: 16, body: 'Remove the build cache.' }] }));
+  await tick(NOW + 2000);
+  expect(round().artifactFailure).toBeUndefined();
+});
+
+it('audit 26 lets the draft worker fetch context after an optional thread prefetch fails without leaving a followup hold', async () => {
+  const review = readReview(KEY)!;
+  latestRound(review)!.previousReviews = [{ headSha: 'old-head', body: 'Prior review', comments: [], blocking: [] }];
+  writeReview(review);
+  await tick(NOW);
+  expect(round().state).toBe('drafting');
+  expect(pendingIds('chore')).toHaveLength(1);
+  expect(round().dependencyFailures?.threads).toBeUndefined();
+});

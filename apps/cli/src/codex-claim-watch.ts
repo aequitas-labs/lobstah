@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import {
   loadConfig,
+  postNotice,
   recordClaimWake,
   releaseUnacknowledgedClaim,
   unacknowledgedCodexClaims,
@@ -87,6 +88,16 @@ export function createCodexClaimWatch(deps: CodexClaimWatchDeps = {}): (now: num
           const result = await wakeCodexTrap(step.trap, text, deps);
           if (result === 'busy') continue;
           recordClaimWake(step.trap, step.dispatchId, claimAt, now);
+          if (typeof result === 'object') {
+            postNotice({
+              kind: 'codex-wake-blocked',
+              text: `Cannot wake Codex trap ${name} for dispatch ${step.dispatchId}: ${result.blocked}. Check its pane before restoring the claim.`,
+              refId: step.dispatchId,
+              repo: step.trap.repo,
+              grounds: step.trap.configured?.grounds,
+              dedupeKey: `codex-claim-blocked-${step.trap.trapId}-${step.trap.sessionId}-${step.dispatchId}-${claimAt}`,
+            });
+          }
           const why = typeof result === 'object' ? result.blocked : undefined;
           log(why ? `cannot wake Codex trap ${name} for ${step.dispatchId}: ${why}` : `woke Codex trap ${name} for its unread ${step.dispatchId}`);
         } catch (error) {

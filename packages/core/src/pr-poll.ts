@@ -22,13 +22,13 @@ interface Connection<T> {
   nodes?: T[];
   pageInfo?: { hasNextPage?: boolean; hasPreviousPage?: boolean; endCursor?: string };
 }
-interface Snapshot extends Omit<GhPrView, 'reviews'> {
+interface Snapshot extends Omit<GhPrView, 'reviews' | 'commits'> {
   number: number;
   url: string;
   reviews?: Connection<NonNullable<GhPrView['reviews']>[number]>;
   comments?: Connection<{ id: string; updatedAt: string }>;
   reviewThreads?: Connection<{ isResolved: boolean; comments?: Connection<{ createdAt: string; author?: { login?: string } }> }>;
-  commits?: Connection<{ commit: { statusCheckRollup?: { contexts?: Connection<NonNullable<GhPrView['statusCheckRollup']>[number]> } } }>;
+  commits?: Connection<{ commit: { committedDate?: string; statusCheckRollup?: { contexts?: Connection<NonNullable<GhPrView['statusCheckRollup']>[number]> } } }>;
 }
 interface Cached {
   fingerprint: string;
@@ -71,11 +71,11 @@ export function cachedPrView(ref: PrRef): GhPrView | undefined {
   return cached ? { ...cached.view, fetchedAt: new Date(cached.at).toISOString() } : undefined;
 }
 
-const fields = `number url title author{login} state isDraft isCrossRepository headRefOid baseRefName baseRefOid headRefName mergeStateStatus reviewDecision createdAt mergedAt closedAt updatedAt autoMergeRequest{enabledAt mergeMethod enabledBy{login}}
+const fields = `id isMergeQueueEnabled mergeQueueEntry{id state} number url title author{login} state isDraft isCrossRepository headRefOid baseRefName baseRefOid headRefName mergeStateStatus reviewDecision createdAt mergedAt closedAt updatedAt autoMergeRequest{enabledAt mergeMethod enabledBy{login}}
   reviews(last:100){nodes{author{login} state submittedAt} pageInfo{hasPreviousPage endCursor}}
   comments(last:1){nodes{id updatedAt} pageInfo{endCursor}}
   reviewThreads(first:100){nodes{isResolved comments(last:10){nodes{createdAt author{login}} pageInfo{hasPreviousPage}}} pageInfo{hasNextPage endCursor}}
-  commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename
+  commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(first:100){nodes{__typename
     ... on CheckRun{name status conclusion detailsUrl startedAt completedAt checkSuite{app{name slug} workflowRun{workflow{name}}}}
     ... on StatusContext{context state targetUrl createdAt}} pageInfo{hasNextPage endCursor}}}}}}`;
 
@@ -109,6 +109,10 @@ function toView(s: Snapshot): GhPrView {
   const view: GhPrView = {
     ...s,
     reviews: s.reviews?.nodes ?? [],
+    commits: undefined,
+    headCommittedAt: s.commits?.nodes?.[0]?.commit.committedDate,
+    lastUnresolvedCommentAt: s.reviewThreads?.nodes?.filter((t) => !t.isResolved).flatMap((t) => t.comments?.nodes ?? [])
+      .filter((c) => !s.author?.login || c.author?.login !== s.author.login).map((c) => c.createdAt).sort().at(-1),
     statusCheckRollup: contexts?.nodes ?? [],
     unresolvedThreads: s.reviewThreads?.nodes?.filter((t) => !t.isResolved).length,
     lastInlineCommentAt: s.reviewThreads?.nodes?.flatMap((t) => t.comments?.nodes ?? [])

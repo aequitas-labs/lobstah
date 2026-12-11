@@ -2,6 +2,16 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   dismissReview,
+  answeredAt,
+  listReviews as storedReviews,
+  readStatusLog,
+  standingQuestion,
+  reviewSettings,
+  reviewRefreshPolicy,
+  reviewDraftFingerprint,
+  roleMarker,
+  reviewDir,
+  tryDirLock,
   newReviewRound,
   dispatchWasCancelled,
   loadConfig,
@@ -9,6 +19,7 @@ import {
   reviewDraftCoversHead,
   latestRound,
   markReviewPosted,
+  recordReviewSuccess,
   readReview,
   readRoundDraft,
   recordGitHubResponse,
@@ -28,19 +39,22 @@ import {
   reviewDecisionGeneration,
   heldDecisionNoticeMarker,
   reviewHeldOnDecisions,
+  reviewMechanicsDiagnostics,
 } from '@lobstah/core';
-import type { HeldDecisionNotice, ReviewCallFailure, ReviewComment, ReviewDecision, ReviewDecisionAnswer, ReviewItem, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
+import type { PublishRetry, HeldDecisionNotice, ReviewCallFailure, ReviewComment, ReviewDecision, ReviewDecisionAnswer, ReviewItem, ReviewRound, ReviewMemory, ReviewThreadCall } from '@lobstah/core';
 import { configuredReviewApprovers, loadPickupConfig } from './config.js';
 import { reviewReplyAnswers } from './review-reply.js';
 import { notifyReview } from './review-notify.js';
 import type { ReviewNotifyOptions } from './review-notify.js';
 import { resolveViewerLogin } from './viewer-login.js';
+import { GITHUB_CALL_DEADLINE_MS, recordRateLimitedResponse, responseHeaders } from './github-rate-limit.js';
+import { reviewIntakeHold, reviewIntakeHoldText } from './review-intake-holds.js';
 
 const API = 'https://api.github.com';
 
 export type ReviewEvent = 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE';
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<Response>;
 
 export type PostResult = { posted: true; reviewId: string; by: string } | { posted: false; why: string; failure?: ReviewCallFailure };
 
@@ -48,7 +62,7 @@ export type StageResult = { staged: true; reviewId: string } | { staged: false; 
 
 export type PostBy = 'cli' | 'auto' | 'glass' | 'slack';
 
-type Opts = ReviewNotifyOptions & { token?: () => string; fetch?: FetchLike; now?: number };
+type Opts = ReviewNotifyOptions & { identity?: string; token?: () => string; fetch?: FetchLike; now?: number; callDeadlineMs?: number };
 
 class GitHubError extends Error {
   constructor(
@@ -101,6 +115,16 @@ function callFailure(err: unknown, step: ReviewCallFailure['step'], at: string):
   return err instanceof GitHubUnreachable ? { at, step, call: err.call, cause: err.networkCause } : undefined;
 }
 
+export class GitHubRateLimited extends GitHubError {
+  constructor(status: number, message: string, public readonly retryAt: number | undefined) {
+    super(status, message);
+  }
+}
+
+export function withCallDeadline(f: FetchLike, deadlineMs: number = GITHUB_CALL_DEADLINE_MS): FetchLike {
+  return (url, init) => f(url, { ...init, signal: AbortSignal.timeout(deadlineMs) });
+}
+
 async function github<T>(f: FetchLike, token: string, method: string, url: string, body?: unknown): Promise<T> {
   const init = {
     method,
@@ -126,11 +150,50 @@ async function github<T>(f: FetchLike, token: string, method: string, url: strin
       throw new GitHubUnreachable(`${method} ${url}`, fetchFailureCause(err));
     }
   }
-  const headers: Record<string, string> = {};
-  res.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
+  const headers = responseHeaders(res);
   recordGitHubResponse(headers, { success: res.ok });
-  if (!res.ok) throw new GitHubError(res.status, `GitHub ${method} ${url}: ${res.status} ${(await res.text()).slice(0, 300)}`);
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  try {
+    if (!res.ok) {
+      const text = await res.text();
+      const message = `GitHub ${method} ${url}: ${res.status} ${text.slice(0, 300)}`;
+      const limited = recordRateLimitedResponse(res.status, headers, text);
+      throw limited ? new GitHubRateLimited(res.status, message, limited.retryAt) : new GitHubError(res.status, message);
+    }
+    const result = (res.status === 204 ? undefined : await res.json()) as T;
+    if (method === 'POST' && /\/reviews(?:\/\d+\/events)?$/.test(url) && (body as { event?: string } | undefined)?.event) recordReviewSuccess('post');
+    return result;
+  } catch (err) {
+    if (err instanceof GitHubError) throw err;
+    throw new GitHubUnreachable(`${method} ${url}`, fetchFailureCause(err));
+  }
+}
+
+const MAX_PUBLISH_ATTEMPTS = 5;
+const FIRST_PUBLISH_RETRY_MS = 60_000;
+const LONGEST_PUBLISH_RETRY_MS = 30 * 60_000;
+
+function transientFailure(err: unknown): boolean {
+  return err instanceof GitHubUnreachable || err instanceof GitHubRateLimited || (err instanceof GitHubError && (err.status >= 500 || err.status === 408));
+}
+
+function nextPublishRetry(round: ReviewRound, step: PublishRetry['step'], err: unknown, now: number): PublishRetry | undefined {
+  if (!transientFailure(err)) return undefined;
+  const attempts = (round.publishRetry?.step === step ? round.publishRetry.attempts : 0) + 1;
+  if (attempts >= MAX_PUBLISH_ATTEMPTS) return { step, attempts, maxAttempts: MAX_PUBLISH_ATTEMPTS };
+  const backoff = Math.min(FIRST_PUBLISH_RETRY_MS * 2 ** (attempts - 1), LONGEST_PUBLISH_RETRY_MS);
+  const rateLimitEnds = err instanceof GitHubRateLimited ? err.retryAt ?? 0 : 0;
+  return { step, attempts, maxAttempts: MAX_PUBLISH_ATTEMPTS, retryAt: new Date(Math.max(now + backoff, rateLimitEnds)).toISOString() };
+}
+
+function publishFailureReason(step: PublishRetry['step'], why: string, retry: PublishRetry | undefined): string {
+  return retry && !retry.retryAt ? `${step} failed after ${retry.attempts} attempts: ${why}` : `${step} failed: ${why}`;
+}
+
+function recordPublishFailure(round: ReviewRound, retry: PublishRetry | undefined, step: PublishRetry['step'], why: string, failure: ReviewCallFailure | undefined): void {
+  round.reason = publishFailureReason(step, why, retry);
+  if (failure) round.lastFailure = failure;
+  if (retry) round.publishRetry = retry;
+  else delete round.publishRetry;
 }
 
 interface GitHubReview { id: number; html_url?: string; state: string; body?: string | null; user?: { login: string } }
@@ -156,7 +219,7 @@ function context(key: string, opts: Opts): { r: ReviewRound; token: () => string
   const token = opts.token ?? config?.reviews?.token ?? config?.githubIdentity?.token;
   if (!token) return 'reviews need an identity and token source';
   const tokenSource = opts.token ? 'supplied' : config?.reviews ? 'reviews' : 'pickup.github';
-  return { r, token, tokenSource, f: opts.fetch ?? (fetch as FetchLike), at: new Date(opts.now ?? Date.now()).toISOString(), base: `/repos/${item.pr.owner}/${item.pr.repo}/pulls/${item.pr.number}/reviews` };
+  return { r, token, tokenSource, f: withCallDeadline(opts.fetch ?? (fetch as FetchLike), opts.callDeadlineMs), at: new Date(opts.now ?? Date.now()).toISOString(), base: `/repos/${item.pr.owner}/${item.pr.repo}/pulls/${item.pr.number}/reviews` };
 }
 
 function saveRound(key: string, roundId: string, change: (r: ReviewRound) => void, at: string): void {
@@ -167,15 +230,76 @@ function saveRound(key: string, roundId: string, change: (r: ReviewRound) => voi
   writeReview({ ...fresh, updatedAt: at });
 }
 
-function claimOnceOnlyReceipt(key: string, roundId: string, name: string, by: string, at: string): string | undefined {
-  const file = path.join(reviewRoundDir(key, roundId)!, name);
+function recordReviewerIdentityHold(key: string, roundId: string, why: string, at: string): void {
+  saveRound(key, roundId, round => {
+    if (!round.reason || round.reason === round.identityHold) round.reason = why;
+    round.identityHold = why;
+  }, at);
+}
+
+function clearReviewerIdentityHold(key: string, roundId: string, at: string): void {
+  saveRound(key, roundId, round => {
+    if (round.reason === round.identityHold) delete round.reason;
+    delete round.identityHold;
+  }, at);
+}
+
+export const RECEIPT_LEASE_MS = 15 * 60_000;
+
+interface ReceiptRecord {
+  by: string;
+  startedAt: string;
+  pid?: number;
+  reviewId?: string;
+  recoveredFrom?: Omit<ReceiptRecord, 'recoveredFrom'>;
+}
+
+function processAlive(pid: number): boolean {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ by, startedAt: at }), { flag: 'wx' });
-    return file;
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function readReceipt(file: string): ReceiptRecord | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as ReceiptRecord;
   } catch {
     return undefined;
   }
+}
+
+function writeNewReceipt(file: string, record: ReceiptRecord): boolean {
+  try {
+    fs.writeFileSync(file, JSON.stringify(record), { flag: 'wx' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function receiptOrphaned(file: string, record: ReceiptRecord | undefined, completedCounts: boolean, now: number): boolean {
+  if (!record) return Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) >= RECEIPT_LEASE_MS;
+  if (record.reviewId) return !completedCounts;
+  const startedAt = Date.parse(record.startedAt);
+  if (!Number.isFinite(startedAt) || now - startedAt >= RECEIPT_LEASE_MS) return true;
+  return record.pid !== undefined && !processAlive(record.pid);
+}
+
+function claimOnceOnlyReceipt(key: string, roundId: string, name: string, by: string, at: string, completedCounts = false): string | undefined {
+  const file = path.join(reviewRoundDir(key, roundId)!, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const claim: ReceiptRecord = { by, startedAt: at, pid: process.pid };
+  if (writeNewReceipt(file, claim)) return file;
+  const orphan = readReceipt(file);
+  if (!fs.existsSync(file) || !receiptOrphaned(file, orphan, completedCounts, Date.parse(at))) return undefined;
+  const parked = `${file}.orphan-${process.pid}-${Date.now()}`;
+  try { fs.renameSync(file, parked); }
+  catch { return undefined; }
+  fs.rmSync(parked, { force: true });
+  return writeNewReceipt(file, { ...claim, ...(orphan ? { recoveredFrom: { by: orphan.by, startedAt: orphan.startedAt, ...(orphan.pid ? { pid: orphan.pid } : {}), ...(orphan.reviewId ? { reviewId: orphan.reviewId } : {}) } } : {}) }) ? file : undefined;
 }
 
 interface InlineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
@@ -319,6 +443,24 @@ async function pendingComments(reviewId: number, gh: { f: FetchLike; token: () =
   }
 }
 
+function pendingReviewHasHumanEdits(key: string, reviewId: number, body: string, comments: readonly PendingComment[]): boolean {
+  const generated = generatedDraftContent(key);
+  const item = readReview(key)!;
+  const receipt = item.rounds.flatMap(round => [round.staged, round.pendingReview]).find(candidate => candidate?.reviewId === String(reviewId));
+  const bodies = receipt?.generatedBody === undefined ? generated.bodies : [receipt.generatedBody];
+  if (!bodies.some(candidate => candidate.trim() === body.trim())) return true;
+  if (comments.some(comment => !generated.comments.has(comment.body.trim()))) return true;
+  const expected = receipt?.generatedComments;
+  return expected !== undefined && JSON.stringify(expected.map(text => text.trim()).sort()) !== JSON.stringify(comments.map(comment => comment.body.trim()).sort());
+}
+
+function holdEditedReview(key: string, roundId: string, at: string): void {
+  saveRound(key, roundId, round => {
+    round.humanEditedDraft = true;
+    Object.assign(round, reviewRefreshPolicy(round));
+  }, at);
+}
+
 async function clearGeneratedComments(key: string, round: ReviewRound, reviewId: number, known: ReadonlySet<string>,
   gh: { f: FetchLike; token: () => string; base: string }): Promise<void> {
   const endpoint = gh.base.replace(/\/pulls\/\d+\/reviews$/, '/pulls/comments');
@@ -358,12 +500,31 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
     const drafts = existing.filter(review => review.state === 'PENDING');
     const personal = drafts.filter(review => !isLobstahReview(review));
     if (personal.length) {
-      const identity = loadConfig().reviews.identity ?? await resolveViewerLogin(token(), tokenSource, f);
+      let identity: string;
+      try { identity = loadConfig().reviews.identity ?? await resolveViewerLogin(token(), tokenSource, f); }
+      catch (error) {
+        const why = `Reviewer identity lookup failed: ${error instanceof Error ? error.message : String(error)}`;
+        saveRound(key, r.id, round => {
+          round.stagingHold = { cause: 'identity-lookup', recovery: 'Restore reviewer credentials, then wait for staging to retry. Keep the personal pending review.' };
+          round.reason = why;
+        }, at);
+        fs.rmSync(lock, { force: true });
+        return { staged: false, why };
+      }
       if (personal.some(review => review.user && sameGithubLogin(review.user.login, identity))) {
         fs.rmSync(lock, { force: true });
-        return { staged: false, why: 'You have a pending review on this PR. Send or delete it before staging a new draft.' };
+        const why = 'You have a pending review on this PR. Send or delete it before staging a new draft.';
+        saveRound(key, r.id, round => {
+          round.stagingHold = { cause: 'pending-review-conflict', recovery: 'The reviewer must explicitly send or delete the personal pending review on GitHub. Staging retries afterwards.' };
+          round.reason = why;
+        }, at);
+        return { staged: false, why };
       }
     }
+    if (r.stagingHold) saveRound(key, r.id, round => {
+      delete round.stagingHold;
+      delete round.reason;
+    }, at);
     const pending = prior && isLobstahReview(prior) ? prior : drafts.find(isLobstahReview);
     let generatedBody = reviewBody(draft.body, r, draft.decisions, draft.threads);
     let created = false;
@@ -392,6 +553,8 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
         return { staged: false, why: `${key}: already sent (review ${pending.id})` };
       }
       const generated = generatedDraftContent(key);
+      if (r.refresh && !r.manualPublishOnly && pendingReviewHasHumanEdits(key, pending.id, live.body ?? '', await pendingComments(pending.id, { f, token, base })))
+        holdEditedReview(key, r.id, at);
       if (live.commit_id && live.commit_id !== readReview(key)!.pr.headSha) {
         const comments = await pendingComments(pending.id, { f, token, base });
         const handwritten = comments.filter(comment => comment.path && !generated.comments.has(comment.body.trim()));
@@ -425,8 +588,10 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
       (x) => {
         x.staged = { reviewId: String(id), at, generatedBody, generatedComments: !created ? [] : inlineComments(placedComments, r).map(comment => comment.body) };
         delete x.pendingReview;
+        delete x.stagingHold;
         delete x.refresh;
         delete x.reason;
+        delete x.publishRetry;
       },
       at,
     );
@@ -435,7 +600,8 @@ export async function stageReview(key: string, opts: Opts = {}): Promise<StageRe
     fs.rmSync(lock, { force: true });
     const why = err instanceof Error ? err.message : String(err);
     const failure = callFailure(err, 'stage', at);
-    saveRound(key, r.id, (x) => { x.reason = `stage failed: ${why}`; if (failure) x.lastFailure = failure; }, at);
+    const retry = nextPublishRetry(r, 'stage', err, Date.parse(at));
+    saveRound(key, r.id, (x) => recordPublishFailure(x, retry, 'stage', why, failure), at);
     return { staged: false, why, ...(failure ? { failure } : {}) };
   }
 }
@@ -462,7 +628,7 @@ async function approveWithoutDraft(key: string, opts: Opts & { by: PostBy }): Pr
   const { r, token, f, at, base } = c;
   const item = readReview(key)!;
   if (['CLOSED', 'MERGED'].includes(item.pr.state ?? '')) return { posted: false, why: 'This PR is closed or merged.' };
-  const lock = claimOnceOnlyReceipt(key, r.id, 'approved.json', 'glass', at);
+  const lock = claimOnceOnlyReceipt(key, r.id, 'approved.json', 'glass', at, true);
   if (!lock) return { posted: false, why: 'An approval of this round is already in flight or done.' };
   const marker = reviewMarker(`${r.id}-approve`);
   const finish = (reviewId: string, head: string, htmlUrl?: string): PostResult => {
@@ -576,24 +742,39 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
   const event = opts.event ?? (opts.by === 'auto' && draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT');
   if (!['COMMENT', 'REQUEST_CHANGES', 'APPROVE'].includes(event)) return { posted: false, why: 'invalid review event' };
   const expected = draft.verdict === 'approve' ? 'APPROVE' : draft.blocking.length ? 'REQUEST_CHANGES' : 'COMMENT';
-  if ((opts.by === 'glass' || opts.by === 'slack') && event !== expected) return { posted: false, why: 'the action does not match the draft verdict' };
+  if ((opts.by === 'glass' || opts.by === 'slack' || opts.by === 'cli') && event !== expected) return { posted: false, why: 'the action does not match the draft verdict' };
   if (opts.by === 'auto' && event !== expected) return { posted: false, why: 'automatic posting must follow the draft verdict' };
-  if (event === 'APPROVE' && (!['glass', 'slack', 'auto'].includes(opts.by) || draft.verdict !== 'approve' || draft.blocking.length)) return { posted: false, why: 'approval requires an approve verdict with no blocking findings' };
+  if (event === 'APPROVE' && (!['glass', 'slack', 'auto', ...(opts.event === 'APPROVE' ? ['cli'] : [])].includes(opts.by) || draft.verdict !== 'approve' || draft.blocking.length)) return { posted: false, why: 'approval requires an approve verdict with no blocking findings' };
   if (event === 'REQUEST_CHANGES' && !draft.blocking.length) return { posted: false, why: 'request changes requires blocking findings' };
+  if (opts.by === 'auto' && r.draftFingerprint && reviewDraftFingerprint(key, r.id) !== r.draftFingerprint) {
+    holdEditedReview(key, r.id, at);
+    return { posted: false, why: 'The local draft was edited. Inspect and send it manually.' };
+  }
   if (opts.by === 'auto') {
-    const identity = loadConfig().reviews.identity;
-    if (!identity) return { posted: false, why: 'automatic posting needs a configured reviewer identity' };
+    const holdIdentity = (why: string): PostResult => {
+      recordReviewerIdentityHold(key, r.id, why, at);
+      return { posted: false, why };
+    };
     try {
+      const identity = loadConfig().reviews.identity ?? opts.identity ?? loadPickupConfig().reviews?.identity;
+      if (!identity) return holdIdentity('Automatic posting needs a reviewer identity. Configure reviews.identity and retry.');
       const author = await resolveViewerLogin(token(), tokenSource, f);
-      if (!sameGithubLogin(author, identity)) return { posted: false, why: `automatic posting is disabled because the GitHub token belongs to ${author}, not ${identity}` };
+      if (!sameGithubLogin(author, identity)) return holdIdentity(`automatic posting is disabled because the GitHub token belongs to ${author}, not ${identity}. Configure a token for ${identity} to resume.`);
+      clearReviewerIdentityHold(key, r.id, at);
     } catch (err) {
-      return { posted: false, why: `automatic posting could not confirm the configured reviewer identity: ${err instanceof Error ? err.message : String(err)}` };
+      return holdIdentity(`automatic posting could not confirm the configured reviewer identity: ${err instanceof Error ? err.message : String(err)}. Restore reviewer credentials to resume.`);
     }
   }
   const lock = claimOnceOnlyReceipt(key, r.id, 'posted.json', opts.by, at);
   if (!lock) return { posted: false, why: `${key}: a post of this round is already in flight or done` };
   try {
     const existing = await github<Array<{ id: number; html_url?: string; state?: string; body?: string | null }>>(f, token(), 'GET', `${base}?per_page=100`);
+    const pending = r.staged && existing.find(review => String(review.id) === r.staged!.reviewId && review.state === 'PENDING');
+    if (opts.by === 'auto' && pending && pendingReviewHasHumanEdits(key, Number(pending.id), pending.body ?? '', await pendingComments(Number(pending.id), { f, token, base }))) {
+      holdEditedReview(key, r.id, at);
+      fs.rmSync(lock, { force: true });
+      return { posted: false, why: 'The pending review was edited. Inspect and send it manually.' };
+    }
     const prior = existing.find((x) => hasReviewMarker(x.body, r.id) && x.state !== 'PENDING');
     if (prior) {
       fs.writeFileSync(lock, JSON.stringify({ reviewId: String(prior.id), by: 'another boat', at }));
@@ -604,7 +785,7 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
     const current = await github<{ head?: { sha?: string }; state?: string }>(f, token(), 'GET', base.replace(/\/reviews$/, ''));
     if (current.head?.sha !== targetHead || (current.state !== undefined && current.state !== 'open')) {
       fs.rmSync(lock, { force: true });
-      saveRound(key, r.id, (x) => { x.state = 'stale'; x.reason = 'the PR head changed or closed before publishing; re-draft it'; }, at);
+      saveRound(key, r.id, (x) => { x.state = 'stale'; x.reason = 'the PR head changed or closed before publishing; re-draft it'; delete x.publishRetry; }, at);
       return { posted: false, why: `${key}: the PR head changed or closed before publishing; re-draft it` };
     }
     const refused = postRefusal(key, r, opts.by);
@@ -635,7 +816,8 @@ export async function postReview(key: string, opts: Opts & { by: PostBy; stale?:
     fs.rmSync(lock, { force: true });
     const why = err instanceof Error ? err.message : String(err);
     const failure = callFailure(err, 'post', at);
-    saveRound(key, r.id, (x) => { x.reason = `post failed: ${why}`; if (failure) x.lastFailure = failure; }, at);
+    const retry = opts.by === 'auto' ? nextPublishRetry(r, 'post', err, Date.parse(at)) : undefined;
+    saveRound(key, r.id, (x) => recordPublishFailure(x, retry, 'post', why, failure), at);
     return { posted: false, why, ...(failure ? { failure } : {}) };
   }
 }
@@ -840,5 +1022,110 @@ export async function syncHeldDecisionNotice(key: string, glassRunning: () => Pr
     return 'posted';
   } catch (err) {
     return { why: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function reviewHoldText(item: ReviewItem): string | undefined {
+  const hold = reviewStateHoldText(item);
+  if (item.mutedAt) return hold;
+  const diagnostics = reviewMechanicsDiagnostics(item).map(diagnostic => [
+    `${diagnostic.cause}: ${diagnostic.detail}`,
+    diagnostic.owner ? `Owner: ${diagnostic.owner}.` : undefined,
+    diagnostic.link ? `Link: ${diagnostic.link}` : undefined,
+    diagnostic.until ? `Until: ${diagnostic.until}.` : undefined,
+    diagnostic.recovery,
+  ].filter(Boolean).join(' '));
+  return [hold, ...diagnostics].filter(Boolean).join('\n\n') || undefined;
+}
+
+function reviewStateHoldText(item: ReviewItem): string | undefined {
+  const intakeHold = reviewIntakeHold(item, loadConfig().reviews);
+  if (intakeHold) return reviewIntakeHoldText(item, intakeHold);
+  if (item.mutedAt) return undefined;
+  const round = latestRound(item);
+  if (!round || !['requested', 'drafting', 'drafted', 'stale', 'failed'].includes(round.state)) return undefined;
+  if (round.state === 'drafting' && round.dispatch) {
+    const log = readStatusLog(round.dispatch, 'chore');
+    const latest = log.at(-1);
+    const permission = latest?.permissionRequest && !answeredAt(round.dispatch, 'chore', latest.at, { permissionAnswers: true }) ? latest : undefined;
+    const question = permission ?? standingQuestion(round.dispatch, 'chore')?.entry;
+    if (question) {
+      const action = question.permissionRequest
+        ? `A repository operator must resolve the permission request for draft job ${round.dispatch} in glass, or approve it at a terminal with lobstah grant. A PR reply cannot grant permission.`
+        : `Answer the draft job with \`lobstah send ${round.dispatch} "<answer>"\` to resume.`;
+      return `Review drafting waits for ${question.permissionRequest ? 'permission' : 'an answer'}: ${question.note ?? 'The draft worker needs help.'}\n\n${action}`;
+    }
+  }
+  if (round.state === 'failed' && !round.retryAt && round.attempts !== undefined) {
+    return `Review drafting stopped after ${round.attempts} ${round.attempts === 1 ? 'attempt' : 'attempts'}: ${round.reason ?? 'No usable draft was produced.'}\n\nAfter fixing the cause, retry with \`lobstah reviews redraft ${item.key}\`.`;
+  }
+  if (round.identityHold) return `Review publication waits for reviewer credentials. ${round.identityHold}`;
+  if (round.humanEditedDraft) return 'This draft was edited. The reviewer must inspect and send it manually on GitHub or from Reviews.';
+  if (round.manualPublishOnly) {
+    return 'The PR changed while this review was being drafted. This round requires manual publication. The reviewer must inspect the refreshed draft and send the pending review on GitHub, or publish it from Reviews.';
+  }
+  if (round.state !== 'drafted' || unansweredReviewDecisions(round).length) return undefined;
+  const settings = reviewSettings(loadConfig().reviews, item.pr.repoKey);
+  const verdict = round.verdict;
+  const gate = verdict === 'approve' ? 'autoPostApprove' : verdict === 'request_changes' ? 'autoPostRequestChanges' : 'autoPostComment';
+  if (settings.mode !== 'auto-review' || (settings[gate] === 'auto-post' && round[gate] === 'auto-post')) return undefined;
+  return `Review publication waits for approval of the ${verdict ?? 'comment'} verdict. The current or captured ${gate} policy is ask. The reviewer must inspect and send the pending review on GitHub, or publish it from Reviews. Changing policy does not approve this existing draft.`;
+}
+
+interface ReviewHoldComment { id: number; body: string; user?: { login: string } }
+
+export async function syncReviewHolds(identity: string, opts: Opts, log: (message: string) => void = () => {}): Promise<void> {
+  const reviewerIdentity = loadConfig().reviews.identity ?? identity;
+  for (const item of storedReviews()) {
+    if (latestRound(item)?.wharf && !latestRound(item)?.wharf?.mine) continue;
+    let text = reviewHoldText(item);
+    if (!text && !item.holdComment) continue;
+    const c = context(item.key, opts);
+    if (typeof c === 'string') { log(c); continue; }
+    const { token, tokenSource, f } = c;
+    const lock = tryDirLock(path.join(reviewDir(item.key)!, 'hold-comment-lock'), { staleMs: 30_000 });
+    if (!lock) continue;
+    try {
+      const author = await resolveViewerLogin(token(), tokenSource, f);
+      if (!sameGithubLogin(author, reviewerIdentity)) {
+        recordReviewerIdentityHold(item.key, c.r.id, `The GitHub token belongs to ${author}, not ${reviewerIdentity}. Configure a token for ${reviewerIdentity} to resume.`, c.at);
+        log(`${item.key}: cannot publish the review hold as ${reviewerIdentity} with the token for ${author}`);
+        continue;
+      }
+      if (c.r.identityHold) {
+        clearReviewerIdentityHold(item.key, c.r.id, c.at);
+        text = reviewHoldText(readReview(item.key)!);
+      }
+      const marker = roleMarker('reply', `review-hold=${item.key}`);
+      const body = text ? `Review on hold\n\n${text.replace(/@/g, '＠')}\n\n${marker}` : undefined;
+      if (body && !item.holdComment) {
+        const fresh = readReview(item.key);
+        if (fresh) { fresh.holdComment = { body }; writeReview(fresh); }
+      }
+      const base = `/repos/${item.pr.owner}/${item.pr.repo}/issues`;
+      const comments: ReviewHoldComment[] = [];
+      for (let page = 1; ; page++) {
+        const batch = await github<ReviewHoldComment[]>(f, token(), 'GET', `${base}/${item.pr.number}/comments?per_page=100&page=${page}`);
+        comments.push(...batch);
+        if (batch.length < 100) break;
+      }
+      const own = comments.filter(comment => comment.body?.includes(marker) && sameGithubLogin(comment.user?.login ?? '', reviewerIdentity));
+      let receipt: ReviewItem['holdComment'];
+      if (body) {
+        const existing = own[0];
+        const id = existing ? existing.id : (await github<{ id: number }>(f, token(), 'POST', `${base}/${item.pr.number}/comments`, { body })).id;
+        if (existing && existing.body !== body) await github(f, token(), 'PATCH', `${base}/comments/${id}`, { body });
+        receipt = { id, body };
+      }
+      for (const comment of body ? own.slice(1) : own) await github(f, token(), 'DELETE', `${base}/comments/${comment.id}`);
+      const fresh = readReview(item.key);
+      if (fresh) {
+        if (receipt) fresh.holdComment = receipt;
+        else delete fresh.holdComment;
+        writeReview(fresh);
+      }
+    } catch (error) {
+      log(`${item.key}: review hold comment failed: ${describeError(error)}`);
+    } finally { lock.release(); }
   }
 }

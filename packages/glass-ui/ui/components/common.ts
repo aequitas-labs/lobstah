@@ -612,7 +612,8 @@ export function prReview(p: Pick<GlassPr, 'review' | 'reviewDecision'>): string 
   );
 }
 
-export function prMerge(p: Pick<GlassPr, 'mergeStateStatus' | 'nextMergeable' | 'blockedBy'>) {
+export function prMerge(p: Pick<GlassPr, 'mergeStateStatus' | 'nextMergeable' | 'blockedBy' | 'mergeQueue'>) {
+  if (p.mergeQueue?.entry) return 'In merge queue';
   return [
     p.mergeStateStatus,
     p.nextMergeable ? [' · ', html`<span class="ok">next mergeable</span>`] : p.blockedBy ? ' · blocked by #' + p.blockedBy : '',

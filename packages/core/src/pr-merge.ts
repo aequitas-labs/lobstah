@@ -16,6 +16,8 @@ export interface PrMergeRequest {
   note?: string;
   hold?: string;
   status?: 'waiting' | 'failed' | 'conflict' | 'merging' | 'merged';
+  queue?: { entryId: string; headSha: string };
+  queueStopped?: boolean;
   asyncMerge?: { id?: string; expectedHeadSha: string };
   mergeSha?: string;
   mergedAt?: string;
@@ -33,7 +35,7 @@ export function activeMergeWhenGreen(pr: Pick<PrRecord, 'state' | 'mergeRequest'
 export interface ChainedStackRun {
   defaultBranch: string;
   numbers: number[];
-  merging?: { number: number; headSha: string; asyncId?: string };
+  merging?: { number: number; headSha: string; asyncId?: string; queueEntryId?: string };
   stopped?: { number: number; why: string };
 }
 
@@ -104,7 +106,7 @@ export function prMergeStep(pr: PrRecord, belowOpen: boolean): PrMergeStep {
   if ((pr.checks?.pending ?? 0) > 0) return { kind: 'wait', why: 'checks running' };
   if (pr.review?.changesRequested || (pr.review?.unresolvedThreads ?? 0) > 0) return { kind: 'wait', why: 'review feedback' };
   if (belowOpen) return { kind: 'wait', why: STACK_BELOW_MERGES_FIRST };
-  if (!isMergeable(pr.mergeStateStatus)) return { kind: 'wait', why: `GitHub says ${pr.mergeStateStatus.toLowerCase().replace(/_/g, ' ')}` };
+  if (!isMergeable(pr.mergeStateStatus) && !(pr.mergeQueue?.enabled && pr.mergeStateStatus === 'BLOCKED')) return { kind: 'wait', why: `GitHub says ${pr.mergeStateStatus.toLowerCase().replace(/_/g, ' ')}` };
   return { kind: 'merge' };
 }
 
@@ -113,6 +115,8 @@ export function prMergeStatus(pr: PrRecord): string {
   if (!request) return '';
   if (pr.state === 'MERGED' || request.status === 'merged') return 'Merged';
   if (request.stack?.stopped) return `Stack merge stopped at #${request.stack.stopped.number}: ${request.stack.stopped.why}`;
+  if (request.queueStopped) return `Merge queue stopped: ${request.error}`;
+  if (request.queue || request.stack?.merging?.queueEntryId || pr.mergeQueue?.entry) return 'In merge queue';
   if (pr.mergeStateStatus === 'DIRTY') return 'Conflict';
   if ((pr.checks?.failed ?? 0) > 0) return 'CI failed';
   if (request.status === 'merging') return 'Merging';

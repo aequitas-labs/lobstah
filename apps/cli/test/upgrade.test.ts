@@ -9,7 +9,8 @@ const claudeUpdate: ShellCommand[] = [
   { file: 'claude', args: ['plugin', 'update', 'lobstah@lobstah'] },
 ];
 const codexUpdate: ShellCommand[] = [
-  { file: 'codex', args: ['plugin', 'marketplace', 'upgrade', 'lobstah'] },
+  { file: 'codex', args: ['plugin', 'marketplace', 'remove', 'lobstah'] },
+  { file: 'codex', args: ['plugin', 'marketplace', 'add', 'aequitas-labs/lobstah', '--ref', 'plugin-v0.8.24'] },
   { file: 'codex', args: ['plugin', 'add', 'lobstah@lobstah'] },
 ];
 const npmRoot = path.join(path.sep, 'usr', 'local', 'lib', 'node_modules');
@@ -46,6 +47,7 @@ function recordingDeps(overrides: Partial<UpgradeDeps> = {}): UpgradeDeps & { ra
     },
     installedCliVersion: () => '0.8.25',
     installedPluginVersion: () => '0.8.25',
+    codexPluginCommands: (version) => codexUpdate.map((command) => ({ ...command, args: command.args.map((arg) => arg === 'plugin-v0.8.24' ? `plugin-v${version}` : arg) })),
     askTrustHooks: () => true,
     refreshCodexHooks: async () => codexHooksRefreshed,
     restartDaemon: async () => ({ outcome: 'restarted', version: '0.8.25' }),
@@ -140,7 +142,7 @@ describe('upgradeLobstah', () => {
       throw new Error('a dry run changed something');
     };
     const deps: UpgradeDeps = {
-      run: forbidden, installedCliVersion: forbidden, installedPluginVersion: forbidden,
+      run: forbidden, installedCliVersion: forbidden, installedPluginVersion: forbidden, codexPluginCommands: forbidden,
       askTrustHooks: forbidden, refreshCodexHooks: forbidden, restartDaemon: forbidden,
     };
     const report = await upgradeLobstah(facts({ trustHooksOnUpgrade: undefined }), { dryRun: true }, deps);
@@ -150,7 +152,7 @@ describe('upgradeLobstah', () => {
         'plan (dry run, nothing changed):',
         '  cli: run npm install -g lobstah@latest (now v0.8.24)',
         '  claudePlugin: run claude plugin marketplace update lobstah && claude plugin update lobstah@lobstah (now v0.8.22)',
-        '  codexPlugin: run codex plugin marketplace upgrade lobstah && codex plugin add lobstah@lobstah (now v0.8.24)',
+        '  codexPlugin: run codex plugin marketplace remove lobstah && codex plugin marketplace add aequitas-labs/lobstah --ref plugin-v0.8.24 && codex plugin add lobstah@lobstah (now v0.8.24)',
         `  codexHooks: ask "Trust lobstah's Codex hooks automatically after upgrades?" If yes, trust lobstah's Codex hooks again and restart idle Codex traps on the new plugin`,
         '  daemon: restart',
       ],
@@ -164,7 +166,8 @@ describe('upgradeLobstah', () => {
       'npm install -g lobstah@latest',
       'claude plugin marketplace update lobstah',
       'claude plugin update lobstah@lobstah',
-      'codex plugin marketplace upgrade lobstah',
+      'codex plugin marketplace remove lobstah',
+      'codex plugin marketplace add aequitas-labs/lobstah --ref plugin-v0.8.25',
       'codex plugin add lobstah@lobstah',
     ]);
     expect(report).toEqual({

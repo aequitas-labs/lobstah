@@ -10,12 +10,13 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyHeavyHooks } from '@lobstah/core';
+import { applyHeavyHooks, unmuteReview } from '@lobstah/core';
 import type { Config, GrantIntent, RunCard } from '@lobstah/core';
 import { selectRepoTrap } from '@lobstah/core';
 import {
   IdleWait,
   hiddenMarker,
+  retireRunnerPr,
   listReviews,
   latestRound,
   readRoundDraft,
@@ -141,6 +142,8 @@ import {
   captureWindow,
   captureHarnessProcess,
   rememberReservationWindow,
+  captureProcess,
+  reapDeadTrapPanes,
   endingProcessOwnsTrap,
   harnessAncestorPid,
   rosterTrapForSession,
@@ -240,7 +243,7 @@ import {
 import type { Descriptor, HarnessEnding, Lane, Notice, NoticeKind, ReplyEvent, RepoConfig, ReportMeta, SentExpectation, TodoDueEvent, Watch, WatchAttention } from '@lobstah/core';
 import { removeIfSafe } from '@lobstah/worktree';
 import { attentionNow, captureWaitBaseline, daemon, freshWakeEvents, killGroup, pausedDecisionWakes, pidAlive, type PausedDecisionWait } from '@lobstah/supervisor';
-import { dismissReviewRound, postReview, redraftReviewRound, runPickup } from '@lobstah/pick';
+import { dismissReviewRound, draftReviewOnDemand, postReview, redraftReviewRound, runPickup } from '@lobstah/pick';
 import { mergeHaulHook } from './hooks.js';
 import { recordHookFailure } from './hook-failures.js';
 import { advanceCursor, buildDigest, dueHelmDigest, renderDigest, repoOf } from './digest.js';
@@ -323,7 +326,7 @@ import { ForgetRefusedError, forgetTrap } from './forget.js';
 import { setTerminalTitle, trapTabTitle } from './terminal-title.js';
 import { runBeat } from './beat.js';
 import { fileDispatchReport, fileHelmReport, reportRows, unattachedDecisionWarning, unattachedWarning } from './report-file.js';
-import { answerHeldReviewDecision, heldDecisionOptionsText, heldDecisionRows, reviewRows } from './reviews.js';
+import { answerHeldReviewDecision, heldDecisionOptionsText, heldDecisionRows, reviewRows, ignoredReviewRequestRows, statusReviewRows, explainReview } from './reviews.js';
 import { briefPrMentions, resolvePrTarget } from './pr-target.js';
 import { createTodoFiring, emitTodoDue, helmTimezone, prepareTodoTriggers, quietGoalsNudge, renderTodoList, takeTodoDue, todoDueLine, todoTable, todoViews, watchTriggerPr } from './todo.js';
 import { explainRefusal, resolveSessionId, type ResolvedSession } from './session-id.js';
@@ -591,6 +594,9 @@ heavy commands (one line per machine):
                                   The exit code is the command's. In a trap,
                                   --bg returns at once and posts the result to
                                   the inbox; headless, it runs in the foreground.
+  review-test <uuid> -- <command> a review job's targeted test, stopped at
+                                  [reviews].testCommandSecs or the drafting
+                                  reserve; the review notes it.
 
 devices (the machine's fixed simulator and emulator pool):
   device [ls]                     each pooled device: group, description,
@@ -781,7 +787,7 @@ function noticeLine(n: Notice, prefix = 'notice '): string {
 
 const STOP_TRAP_CHANGES: readonly NoticeKind[] = [
   'trap-signed-on', 'trap-listening', 'trap-available', 'trap-starting', 'trap-start-failed',
-  'trap-claim-idle', 'trap-claim-released', 'trap-not-receiving', 'trap-stowed', 'trap-defective', 'trap-ghosted',
+  'trap-claim-idle', 'trap-claim-released', 'trap-not-receiving', 'trap-stalled', 'codex-wake-blocked', 'trap-stowed', 'trap-defective', 'trap-ghosted',
 ];
 
 type StopAttention = ReturnType<typeof attentionNow>[number];
@@ -1248,6 +1254,10 @@ async function mainCli(): Promise<void> {
       await heavyCommand(pos, { bg: has('--bg'), json: has('--json'), history: has('--history') });
       break;
     }
+    case 'review-test': {
+      const { reviewTestCommand } = await import('./review-test.js');
+      process.exit(await reviewTestCommand(pos));
+    }
     case 'grants': {
       const { grantsCommand } = await import('./grants-cli.js');
       grantsCommand({ all: has('--all'), json: has('--json') });
@@ -1393,8 +1403,10 @@ async function mainCli(): Promise<void> {
         console.log(toonTable('active', rows, ['id', 'lane', 'state', 'sessionMode', 'updated', 'waiting', 'activity']));
         const queued = (['work', 'chore'] as Lane[]).flatMap((lane) => rowsFor(lane, 'queue'));
         if (queued.length > 0) console.log(toonTable('queued', queued, ['id', 'lane', 'queueReason']));
-        const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt);
-        if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+        const reviews = statusReviewRows();
+        if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'execution', 'attempts', 'nextRetry', 'reason']));
+        const ignoredRequests = ignoredReviewRequestRows();
+        if (ignoredRequests.length > 0) console.log(toonTable('ignoredReviewRequests', ignoredRequests, ['url', 'reason']));
         for (const p of dispatchProgress()) console.log(p.text);
         console.log(trapSummary(loadConfig()));
         const pools = poolViews(loadConfig());
@@ -1787,12 +1799,19 @@ async function mainCli(): Promise<void> {
       let reportPrs: string[] = [];
       let discovery: ReturnType<typeof dispatchPrDiscovery> | undefined;
       if (prUrl) {
+        const retiredPr = await retireRunnerPr(id, lane, reportedPrs).catch((error: unknown) => {
+          console.log(`warning: placeholder PR closure failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
         const ev = readEvidence(id, lane);
         const worktree = readSessionClaim(id, lane)?.worktree ?? ev.worktree;
         const branches = [...new Set([ev.branch, ...(ev.pushes ?? []).map((p) => p.branch)])].filter(
           (b): b is string => !!b && b !== 'HEAD',
         );
         discovery = dispatchPrDiscovery(reportedPrs, { cwd: worktree && fs.existsSync(worktree) ? worktree : process.cwd(), branches });
+        if (retiredPr) {
+          discovery.urls = discovery.urls.filter((url) => url !== retiredPr);
+          delete discovery.positions[retiredPr];
+        }
         reportPrs = discovery.urls;
         if (discovery.urls.length) recordDispatchPrs(id, lane, discovery, false);
         else mergeEvidence(id, lane, { prUrl });
@@ -2086,6 +2105,14 @@ async function mainCli(): Promise<void> {
       break;
     }
     case 'reviews': {
+      if (pos[0] === 'explain') {
+        const key = pos[1];
+        if (!key) throw new UsageError('reviews explain requires a review key');
+        const detail = explainReview(key);
+        if (!detail) throw new UsageError('No usable review metadata. Run lobstah doctor to inspect storage problems.');
+        console.log(JSON.stringify(detail, null, has('--json') ? undefined : 2));
+        break;
+      }
       if (pos[0] === 'seen') {
         if (!pos[1] || !markReviewSeen(pos[1])) throw new UsageError('no such review');
         console.log(toonKV({ key: pos[1], seen: true })); break;
@@ -2107,11 +2134,21 @@ async function mainCli(): Promise<void> {
         console.log(toonKV({ ...answered }));
         break;
       }
-      if (pos[0] === 'redraft' || pos[0] === 'post' || pos[0] === 'dismiss') {
+      if (pos[0] === 'redraft' || pos[0] === 'post' || pos[0] === 'dismiss' || pos[0] === 'draft' || pos[0] === 'unmute') {
         const key = pos[1];
         if (!key) throw new UsageError(`reviews ${pos[0]} requires a review key\n\n${usageFor('reviews')!}`);
+        if (pos[0] === 'unmute') {
+          const unmuted = unmuteReview(key);
+          if (typeof unmuted === 'string') throw new Error(unmuted);
+          console.log(toonKV({ key, muted: false, next: 'the next lobstah pick cycle reads its review requests again' }));
+          break;
+        }
         acknowledgeReview(key);
-        if (pos[0] === 'redraft') {
+        if (pos[0] === 'draft') {
+          const why = await draftReviewOnDemand(key);
+          if (why) throw new Error(why);
+          console.log(toonKV({ key, state: 'drafting' }));
+        } else if (pos[0] === 'redraft') {
           const why = await redraftReviewRound(key, { newRound: has('--new') });
           if (why) throw new Error(why);
           console.log(toonKV({ key, state: 'requested', next: 'the next lobstah pick cycle starts a draft job' }));
@@ -2120,14 +2157,16 @@ async function mainCli(): Promise<void> {
           if (why) throw new Error(why);
           console.log(toonKV({ key, state: 'dismissed' }));
         } else {
-          const out = await postReview(key, { by: 'cli', event: 'COMMENT' });
+          const event = opt('--event') ?? 'COMMENT';
+          if (event !== 'COMMENT' && event !== 'APPROVE' && event !== 'REQUEST_CHANGES') throw new UsageError('--event must be COMMENT, APPROVE or REQUEST_CHANGES');
+          const out = await postReview(key, { by: 'cli', event });
           if (!out.posted) throw new Error(out.why);
-          console.log(toonKV({ key, state: 'posted', reviewId: out.reviewId, event: 'COMMENT' }));
+          console.log(toonKV({ key, state: 'posted', reviewId: out.reviewId, event }));
         }
         break;
       }
       const rows = reviewRows(has('--all'));
-      console.log(has('--json') ? JSON.stringify({ reviews: rows }) : toonTable('reviews', rows, ['key', 'title', 'author', 'requestedBy', 'state', 'attempts', 'nextRetry', 'requestedAt', 'reason']));
+      console.log(has('--json') ? JSON.stringify({ reviews: rows }) : toonTable('reviews', rows, ['key', 'title', 'author', 'requestedBy', 'state', 'execution', 'attempts', 'nextRetry', 'requestedAt', 'reason']));
       break;
     }
     case 'todo': {
@@ -3427,7 +3466,7 @@ async function mainCli(): Promise<void> {
       if (pos[0] === 'remember-window') {
         const ticket = opt('--ticket');
         if (ticket === undefined) throw new UsageError(`soak remember-window requires --ticket <t>\n\n${usageFor('soak')!}`);
-        rememberReservationWindow(ticket, captureWindow());
+        if (!rememberReservationWindow(ticket, captureWindow(), captureProcess(process.ppid))) throw new Error('This start ticket is no longer valid. Ask the helm to throw the trap again.');
         break;
       }
       if (pos[0] === 'stop-listener') {
@@ -3473,7 +3512,7 @@ async function mainCli(): Promise<void> {
         if ((profile.surface === 'claude-desktop') !== desktop) throw new UsageError(`trap:${configuredName} requires surface ${profile.surface}; this session is ${desktop ? 'claude-desktop' : 'terminal'}`);
         const reg = withConfiguredTrapSlot(configuredName, profile, configuredSession, (slot) => {
           const result = signOnTrap({ worktree: slot.cwd, cwd: slot.cwd, configured: { profile: configuredName, grounds: profile.grounds, surface: profile.surface }, trapId: slot.trapId,
-            harness: profile.harness, sessionId: configuredSession, window, link: opt('--link'), ttlMs: cfg.soak.ttlSecs * 1000 });
+            harness: profile.harness, sessionId: configuredSession, window, harnessProcess: captureHarnessProcess(harness), link: opt('--link'), ttlMs: cfg.soak.ttlSecs * 1000 });
           if ('held' in result) throw new Error(`trap:${configuredName} is held by a live session`);
           return result.ok;
         });
@@ -3658,7 +3697,7 @@ async function mainCli(): Promise<void> {
           one: has('--one') || undefined,
           name: opt('--name'),
           window,
-          ...(!onCodexSharedServer && (resolved.harness === 'codex' || process.env.CLAUDE_CODE_SESSION_ID === sessionId) ? { harnessProcess: captureHarnessProcess() } : {}),
+          ...(!onCodexSharedServer ? { harnessProcess: captureHarnessProcess(resolved.harness) ?? reservation?.harnessProcess } : {}),
           ...(onCodexSharedServer ? { codexServer: true } : {}),
           link: linkIgnored ? undefined : linkFlag,
           ...(reservation ? { trapId: reservation.trapId, startDeadline: reservation.deadline } : {}),
@@ -3767,7 +3806,7 @@ async function mainCli(): Promise<void> {
       if (sessionEnd && readTrap(trapId)?.sessionId !== sessionId) break;
       if (!readTrap(trapId) && reservationByAddress(trapId)) {
         gateHelm(caller);
-        const withdrawn = withdrawReservation(trapId, sessionId)!;
+        const withdrawn = (await withdrawReservation(trapId, sessionId))!;
         if (!quiet) {
           console.log(
             toonKV({
@@ -3783,8 +3822,9 @@ async function mainCli(): Promise<void> {
       if ((quiet || sessionEnd) && readTrap(trapId) && readTrap(trapId)!.sessionId !== sessionId) break;
       if (sessionEnd && !endingProcessOwnsTrap(readTrap(trapId)?.harnessProcess, harnessAncestorPid())) break;
       const own =
-        (site && !site.primary && trapIdAt(site.worktree) === trapId) ||
-        (sessionId !== undefined && trapBySession(sessionId)?.trapId === trapId);
+        sessionId !== undefined
+          ? trapBySession(sessionId)?.trapId === trapId
+          : !!site && !site.primary && trapIdAt(site.worktree) === trapId;
       if (!own) {
         gateHelm(caller);
       }
@@ -3794,7 +3834,8 @@ async function mainCli(): Promise<void> {
       releaseTrapDevices(trapId);
       if (reg?.window) await setTerminalTitle(reg.window, '');
       const harnessEnding: HarnessEnding | undefined =
-        reg?.harness === 'codex' && reg.harnessProcess && !own && !sessionEnd ? await endHarnessProcess(reg.harnessProcess) : undefined;
+        reg?.harnessProcess && !own && !sessionEnd ? await endHarnessProcess(reg.harnessProcess) : undefined;
+      if (harnessEnding && harnessEnding !== 'survived') reapDeadTrapPanes();
       const threadStop: CodexThreadStop | undefined = reg?.codexServer && !own && !sessionEnd ? await stopCodexThread(reg.sessionId) : undefined;
       const released = reg ? releaseCatch(reg) : {};
       const graceSecs = loadConfig().soak.signOffGraceSecs;
@@ -3848,7 +3889,7 @@ async function mainCli(): Promise<void> {
           toonKV({
             ...(reg?.name ? { name: reg.name, label: trapLabel(reg) } : {}),
             ...(reg ? { stowed: `wt:${trapId}` } : { trap: `wt:${trapId}`, soaking: false }),
-            ...(harnessEnding ? { process: `${harnessEnding} (codex pid ${reg!.harnessProcess!.pid})` } : {}),
+            ...(harnessEnding ? { process: `${harnessEnding} (${reg!.harness} pid ${reg!.harnessProcess!.pid})` } : {}),
             ...(threadStop ? { thread: threadStop } : {}),
             ...(released.requeued ? { requeued: released.requeued } : {}),
             ...(released.finalized ? { finalized: released.finalized } : {}),
@@ -4121,6 +4162,19 @@ async function mainCli(): Promise<void> {
     case 'upgrade': {
       const { gatherUpgradeFacts, upgradeDeps, upgradeLobstah } = await import('./upgrade.js');
       const scriptPath = process.argv[1] ?? '';
+      if (has('--codex-plugin')) {
+        const { codexPluginInstallCommands } = await import('./codex-plugin-install.js');
+        const commands = codexPluginInstallCommands(lobstahVersion());
+        if (!commands) throw new Error('Codex is not installed. Install Codex, then run `lobstah upgrade --codex-plugin`.');
+        for (const command of commands) {
+          if (has('--dry-run')) console.log([command.file, ...command.args].join(' '));
+          else if (!await upgradeDeps(scriptPath).run(command)) {
+            process.exitCode = 1;
+            break;
+          }
+        }
+        break;
+      }
       const facts = gatherUpgradeFacts({ scriptPath, cliVersion: lobstahVersion(), force: has('--force') });
       const report = await upgradeLobstah(facts, { dryRun: has('--dry-run') }, upgradeDeps(scriptPath));
       console.log(report.lines.join('\n'));
@@ -4399,8 +4453,8 @@ wallClockSecs      = 3600
       console.log(`lobstah ${lobstahVersion()} — supervision for coding agents (home: ${lobstahHome()})`);
       console.log('');
       console.log(renderTend(buildTendReport()));
-      const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt);
-      if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+      const reviews = statusReviewRows();
+      if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'execution', 'attempts', 'nextRetry', 'reason']));
       console.log('');
       console.log(
         toonHelp([

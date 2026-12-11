@@ -8,6 +8,8 @@ import { postNotice } from './notices.js';
 import { pendingIds, queuedDescriptor } from './queue.js';
 import { newTrapId, readTrap, listTraps, trapLabel, trapRepoLabel } from './soak.js';
 import { reserveTrapName, trapIdForName } from './trap-names.js';
+import { captureLaunchedHarness, endHarnessProcess, type HarnessProcess } from './harness-process.js';
+import { rememberTrapPane, retireTrapPane } from './tmux-panes.js';
 
 export interface TrapReservation {
   trapId: string;
@@ -29,6 +31,8 @@ export interface TrapReservation {
   remoteControlSince?: string;
   codexServer?: true;
   window?: WindowRef;
+  launcherProcess?: HarnessProcess;
+  harnessProcess?: HarnessProcess;
 }
 
 export const TRAP_TICKET_RE = /^([0-9a-f]{8})-[0-9a-f]{32}$/;
@@ -204,11 +208,27 @@ export function reserveTrap(opts: {
   return { reservation, ticket };
 }
 
-export function rememberReservationWindow(ticket: string, window: WindowRef | undefined): boolean {
+export function rememberReservationWindow(ticket: string, window: WindowRef | undefined, launcherProcess?: HarnessProcess): boolean {
   const reservation = reservationForTicket(ticket);
   if (!reservation) return false;
-  if (window) writeReservation({ ...reservation, window });
+  writeReservation({ ...reservation, ...(window ? { window } : {}), ...(launcherProcess ? { launcherProcess } : {}) });
+  rememberTrapPane(reservation.trapId, window);
   return true;
+}
+
+export function rememberReservationHarness(ticket: string): void {
+  const reservation = reservationForTicket(ticket);
+  if (!reservation || reservation.harnessProcess || !reservation.launcherProcess) return;
+  const harnessProcess = captureLaunchedHarness(reservation.launcherProcess);
+  if (harnessProcess && reservationForTicket(ticket)?.ticketHash === reservation.ticketHash) writeReservation({ ...reservation, harnessProcess });
+}
+
+export async function endReservationLaunch(reservation: TrapReservation): Promise<void> {
+  const harnessProcess = reservation.harnessProcess ?? (reservation.launcherProcess ? captureLaunchedHarness(reservation.launcherProcess) : undefined);
+  const signedOn = readTrap(reservation.trapId)?.harnessProcess;
+  if (harnessProcess && signedOn?.pid === harnessProcess.pid && signedOn.startedAt === harnessProcess.startedAt) return;
+  if (harnessProcess && await endHarnessProcess(harnessProcess) === 'survived') return;
+  retireTrapPane(reservation.trapId, reservation.window);
 }
 
 export type ReservationRenewal =
@@ -249,9 +269,10 @@ export function dropReservation(trapId: string): TrapReservation | undefined {
   return r;
 }
 
-export function withdrawReservation(trapId: string, by?: string): TrapReservation | undefined {
+export async function withdrawReservation(trapId: string, by?: string): Promise<TrapReservation | undefined> {
   const r = dropReservation(trapId);
   if (!r) return undefined;
+  await endReservationLaunch(r);
   postNotice({
     kind: 'trap-stowed',
     text: `trap ${trapRepoLabel(r)} reservation withdrawn before sign-on — work addressed to it stays queued`,
@@ -266,7 +287,7 @@ function addressedCount(trapId: string): number {
   return pendingIds('work').filter((id) => queuedDescriptor(id, 'work')?.for === `wt:${trapId}`).length;
 }
 
-export function expireReservations(now = Date.now()): TrapReservation[] {
+export async function expireReservations(now = Date.now()): Promise<TrapReservation[]> {
   const failed: TrapReservation[] = [];
   for (const r of listReservations()) {
     if (r.failedAt || now <= (Date.parse(r.deadline) || 0)) continue;
@@ -286,5 +307,6 @@ export function expireReservations(now = Date.now()): TrapReservation[] {
     });
     failed.push(next);
   }
+  await Promise.all(failed.map(endReservationLaunch));
   return failed;
 }
