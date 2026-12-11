@@ -596,7 +596,10 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   }
   try { hooks.trapPanes?.(now, log); }
   catch (error) { log(`trap panes: ${error instanceof Error ? error.message : String(error)}`); }
-  for (const r of expireReservations(now)) log(`trap ${trapLabel(r)} did not start — ${r.reason}`);
+  void expireReservations(now).then(
+    (failed) => { for (const r of failed) log(`trap ${trapLabel(r)} did not start — ${r.reason}`); },
+    (error: unknown) => log(`trap start cleanup: ${error instanceof Error ? error.message : String(error)}`),
+  );
   try { hooks.trapStarts?.(cfg, now, log); }
   catch (err) { log(`trap starts: ${err instanceof Error ? err.message : String(err)}`); }
   const signOffGraceMs = cfg.soak.signOffGraceSecs * 1000;

@@ -141,6 +141,8 @@ import {
   captureWindow,
   captureHarnessProcess,
   rememberReservationWindow,
+  captureProcess,
+  reapDeadTrapPanes,
   endingProcessOwnsTrap,
   harnessAncestorPid,
   rosterTrapForSession,
@@ -3427,7 +3429,7 @@ async function mainCli(): Promise<void> {
       if (pos[0] === 'remember-window') {
         const ticket = opt('--ticket');
         if (ticket === undefined) throw new UsageError(`soak remember-window requires --ticket <t>\n\n${usageFor('soak')!}`);
-        rememberReservationWindow(ticket, captureWindow());
+        if (!rememberReservationWindow(ticket, captureWindow(), captureProcess(process.ppid))) throw new Error('This start ticket is no longer valid. Ask the helm to throw the trap again.');
         break;
       }
       if (pos[0] === 'stop-listener') {
@@ -3473,7 +3475,7 @@ async function mainCli(): Promise<void> {
         if ((profile.surface === 'claude-desktop') !== desktop) throw new UsageError(`trap:${configuredName} requires surface ${profile.surface}; this session is ${desktop ? 'claude-desktop' : 'terminal'}`);
         const reg = withConfiguredTrapSlot(configuredName, profile, configuredSession, (slot) => {
           const result = signOnTrap({ worktree: slot.cwd, cwd: slot.cwd, configured: { profile: configuredName, grounds: profile.grounds, surface: profile.surface }, trapId: slot.trapId,
-            harness: profile.harness, sessionId: configuredSession, window, link: opt('--link'), ttlMs: cfg.soak.ttlSecs * 1000 });
+            harness: profile.harness, sessionId: configuredSession, window, harnessProcess: captureHarnessProcess(harness), link: opt('--link'), ttlMs: cfg.soak.ttlSecs * 1000 });
           if ('held' in result) throw new Error(`trap:${configuredName} is held by a live session`);
           return result.ok;
         });
@@ -3658,7 +3660,7 @@ async function mainCli(): Promise<void> {
           one: has('--one') || undefined,
           name: opt('--name'),
           window,
-          ...(!onCodexSharedServer && (resolved.harness === 'codex' || process.env.CLAUDE_CODE_SESSION_ID === sessionId) ? { harnessProcess: captureHarnessProcess() } : {}),
+          ...(!onCodexSharedServer ? { harnessProcess: captureHarnessProcess(resolved.harness) ?? reservation?.harnessProcess } : {}),
           ...(onCodexSharedServer ? { codexServer: true } : {}),
           link: linkIgnored ? undefined : linkFlag,
           ...(reservation ? { trapId: reservation.trapId, startDeadline: reservation.deadline } : {}),
@@ -3767,7 +3769,7 @@ async function mainCli(): Promise<void> {
       if (sessionEnd && readTrap(trapId)?.sessionId !== sessionId) break;
       if (!readTrap(trapId) && reservationByAddress(trapId)) {
         gateHelm(caller);
-        const withdrawn = withdrawReservation(trapId, sessionId)!;
+        const withdrawn = (await withdrawReservation(trapId, sessionId))!;
         if (!quiet) {
           console.log(
             toonKV({
@@ -3783,8 +3785,9 @@ async function mainCli(): Promise<void> {
       if ((quiet || sessionEnd) && readTrap(trapId) && readTrap(trapId)!.sessionId !== sessionId) break;
       if (sessionEnd && !endingProcessOwnsTrap(readTrap(trapId)?.harnessProcess, harnessAncestorPid())) break;
       const own =
-        (site && !site.primary && trapIdAt(site.worktree) === trapId) ||
-        (sessionId !== undefined && trapBySession(sessionId)?.trapId === trapId);
+        sessionId !== undefined
+          ? trapBySession(sessionId)?.trapId === trapId
+          : !!site && !site.primary && trapIdAt(site.worktree) === trapId;
       if (!own) {
         gateHelm(caller);
       }
@@ -3794,7 +3797,8 @@ async function mainCli(): Promise<void> {
       releaseTrapDevices(trapId);
       if (reg?.window) await setTerminalTitle(reg.window, '');
       const harnessEnding: HarnessEnding | undefined =
-        reg?.harness === 'codex' && reg.harnessProcess && !own && !sessionEnd ? await endHarnessProcess(reg.harnessProcess) : undefined;
+        reg?.harnessProcess && !own && !sessionEnd ? await endHarnessProcess(reg.harnessProcess) : undefined;
+      if (harnessEnding && harnessEnding !== 'survived') reapDeadTrapPanes();
       const threadStop: CodexThreadStop | undefined = reg?.codexServer && !own && !sessionEnd ? await stopCodexThread(reg.sessionId) : undefined;
       const released = reg ? releaseCatch(reg) : {};
       const graceSecs = loadConfig().soak.signOffGraceSecs;
@@ -3848,7 +3852,7 @@ async function mainCli(): Promise<void> {
           toonKV({
             ...(reg?.name ? { name: reg.name, label: trapLabel(reg) } : {}),
             ...(reg ? { stowed: `wt:${trapId}` } : { trap: `wt:${trapId}`, soaking: false }),
-            ...(harnessEnding ? { process: `${harnessEnding} (codex pid ${reg!.harnessProcess!.pid})` } : {}),
+            ...(harnessEnding ? { process: `${harnessEnding} (${reg!.harness} pid ${reg!.harnessProcess!.pid})` } : {}),
             ...(threadStop ? { thread: threadStop } : {}),
             ...(released.requeued ? { requeued: released.requeued } : {}),
             ...(released.finalized ? { finalized: released.finalized } : {}),
@@ -4121,6 +4125,19 @@ async function mainCli(): Promise<void> {
     case 'upgrade': {
       const { gatherUpgradeFacts, upgradeDeps, upgradeLobstah } = await import('./upgrade.js');
       const scriptPath = process.argv[1] ?? '';
+      if (has('--codex-plugin')) {
+        const { codexPluginInstallCommands } = await import('./codex-plugin-install.js');
+        const commands = codexPluginInstallCommands(lobstahVersion());
+        if (!commands) throw new Error('Codex is not installed. Install Codex, then run `lobstah upgrade --codex-plugin`.');
+        for (const command of commands) {
+          if (has('--dry-run')) console.log([command.file, ...command.args].join(' '));
+          else if (!await upgradeDeps(scriptPath).run(command)) {
+            process.exitCode = 1;
+            break;
+          }
+        }
+        break;
+      }
       const facts = gatherUpgradeFacts({ scriptPath, cliVersion: lobstahVersion(), force: has('--force') });
       const report = await upgradeLobstah(facts, { dryRun: has('--dry-run') }, upgradeDeps(scriptPath));
       console.log(report.lines.join('\n'));
