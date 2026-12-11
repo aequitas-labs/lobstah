@@ -47,7 +47,8 @@ it('keeps a legacy session with a live process even after its heartbeat expires'
   fs.mkdirSync(path.join(claudeHome, 'sessions'), { recursive: true });
   fs.writeFileSync(path.join(claudeHome, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: reg.sessionId }));
   expect(trapSessionLiveness(reg)).toBe('alive');
-  expect(sweepGhostTraps(1800_000, Date.now() + 7200_000)).toEqual([]);
+  expect(sweepGhostTraps(1800_000, Date.now() + 7200_000)).toMatchObject([{ trapId: reg.trapId, defective: true }]);
+  expect(readTrap(reg.trapId)).toBeDefined();
 });
 
 it.each(['report', 'beat'] as const)('a fresh %s protects a dead session until it goes quiet', (signal) => {

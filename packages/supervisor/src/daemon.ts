@@ -40,6 +40,7 @@ import {
   trapLabel,
   trapNameForId,
   noticeOrphanedBait,
+  noticeStalledTraps,
   noticeIdleTrapClaims,
   noticeDispatchProgress,
   readSessionClaim,
@@ -514,7 +515,7 @@ function claimable(lane: Lane, skip?: (d: Descriptor) => boolean): boolean {
 }
 
 const daemonStartedAt = Date.now();
-const tickTimes = new Map<string, { last: number; resumed?: number }>();
+const tickTimes = new Map<string, { last: number; resumed?: number; ticksSinceResume: number }>();
 
 export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {}): void {
   const cfg = loadConfig();
@@ -528,7 +529,8 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   const timing = tickTimes.get(home);
   const tickDelayedPastLivenessLimit = timing && now - timing.last > Math.min(ttl, wedgeMs);
   const machineResumedAt = tickDelayedPastLivenessLimit ? now : timing?.resumed;
-  tickTimes.set(home, { last: now, resumed: machineResumedAt });
+  const ticksSinceResume = tickDelayedPastLivenessLimit ? 0 : (timing?.ticksSinceResume ?? 0) + 1;
+  tickTimes.set(home, { last: now, resumed: machineResumedAt, ticksSinceResume });
   const inWedgeGraceAfterResume = machineResumedAt !== undefined && now - machineResumedAt <= wedgeMs;
   writeHeartbeat(cfg);
   try { reconcileTrapQuestions(now, cfg.limits.questionWaitSecs ?? DEFAULT_QUESTION_WAIT_SECS); }
@@ -577,6 +579,8 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
 
   try { hooks.idleTraps?.(cfg, now, log); }
   catch (err) { log(`idle traps: ${err instanceof Error ? err.message : String(err)}`); }
+
+  noticeStalledTraps(now, cfg, { machineResumedAt, ticksSinceResume });
 
   for (const action of sweepGhostTraps(ttl, now, cfg.soak.pausedTtlSecs * 1000, { deadOnly: machineResumedAt !== undefined && now - machineResumedAt <= ttl })) {
     const label = trapLabel({ trapId: action.trapId, name: trapNameForId(action.trapId) });

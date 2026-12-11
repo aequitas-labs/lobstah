@@ -4,7 +4,8 @@ import {
   readTrap, resumeTrapTurn, stowTrap, toonHelp, toonKV, trapSessionTitle,
   TRAP_INSTRUCTION_RULE, unhandled, unhandledTrapMessages, unreportedTrapBait,
 } from '@lobstah/core';
-import type { Lane } from '@lobstah/core';
+import { recordCodexMessageDelivery } from './codex-wake-messages.js';
+import type { Lane, TrapRegistration } from '@lobstah/core';
 import { ClaudeTaskCompletions } from './claude-task-completions.js';
 
 export const HOOK_PARK_MS = 14_400_000;
@@ -12,8 +13,9 @@ export const PARK_RENEWAL_REASON = 'lobstah: this trap is still signed on. End t
 
 export type ParkEnd = 'woke' | 'gone' | 'timeout';
 
-function dispatchInboxInstruction(id: string, lane: Lane): string | undefined {
+function dispatchInboxInstruction(id: string, lane: Lane, trap: TrapRegistration): string | undefined {
   const messages = unhandled(id, lane);
+  if (trap.harness === 'codex' && messages.length > 0) recordCodexMessageDelivery(trap, messages.map(message => `dispatch:${id}:${message.file}`));
   return messages.length > 0 ? [
     `New instruction for your dispatch ${id}:`,
     ...messages.map(message => message.text),
@@ -76,8 +78,8 @@ export async function soakPark(trapId: string, timeout: string | undefined, plai
         return 'woke';
       }
       const pending = unreportedTrapBait(reg);
-      const instruction = dispatchInboxInstruction(id, lane);
       const awaitingFreshSession = pending && needsFreshTrapSession(pending.descriptor);
+      const instruction = awaitingFreshSession ? undefined : dispatchInboxInstruction(id, lane, reg);
       if (!awaitingFreshSession && (pending || instruction)) {
         block([instruction, pending ? baitBrief(id, pending.descriptor) : undefined].filter(Boolean).join('\n\n'));
         return 'woke';
@@ -93,7 +95,7 @@ export async function soakPark(trapId: string, timeout: string | undefined, plai
           const title = trapSessionTitle({ sessionId: reg.sessionId, cwd: reg.worktree })?.title;
           if (title) console.log(toonKV({ title }));
         }
-        block([baitBrief(caught.id, caught.descriptor), dispatchInboxInstruction(caught.id, caught.lane)].filter(Boolean).join('\n\n'));
+        block([baitBrief(caught.id, caught.descriptor), dispatchInboxInstruction(caught.id, caught.lane, reg)].filter(Boolean).join('\n\n'));
         return 'woke';
       }
     }

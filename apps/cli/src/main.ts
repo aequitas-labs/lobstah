@@ -781,7 +781,7 @@ function noticeLine(n: Notice, prefix = 'notice '): string {
 
 const STOP_TRAP_CHANGES: readonly NoticeKind[] = [
   'trap-signed-on', 'trap-listening', 'trap-available', 'trap-starting', 'trap-start-failed',
-  'trap-claim-idle', 'trap-claim-released', 'trap-not-receiving', 'trap-stowed', 'trap-defective', 'trap-ghosted',
+  'trap-claim-idle', 'trap-claim-released', 'trap-not-receiving', 'trap-stalled', 'codex-wake-blocked', 'trap-stowed', 'trap-defective', 'trap-ghosted',
 ];
 
 type StopAttention = ReturnType<typeof attentionNow>[number];
