@@ -334,6 +334,7 @@ export function DecisionModal({
           <span class="dmeta dim">${source(c)}${source(c).length ? ' · ' : ''}${Age(c.at)} ago</span>
           ${c.kind === 'decision' && html`<${DecisionPrTags} card=${c} />`}
         </div>
+        ${c.kind === 'decision' && !!c.references?.length && html`<${DecisionEmbeds} references=${c.references} />`}
         ${
           proposal
             ? html`<${PermissionsProposalCard} card=${c} draft=${draft} />`
@@ -342,7 +343,6 @@ export function DecisionModal({
                   c.detail.trim() &&
                   html`<${Markdown} text=${c.detail} documentKey=${c.key} readOnly=${c.readOnly || !!draft?.sent || !!handoff} fileUrl=${(name: string) => fileUrl({ kind: 'decision', key: c.key }, name)} />`,
                 c.kind === 'decision' && html`<${DecisionAttachments} cardKey=${c.key} files=${c.attachments} />`,
-                c.kind === 'decision' && !!c.references?.length && html`<${DecisionEmbeds} references=${c.references} />`,
                 c.kind === 'decision' && c.run && html`<${RunCardBody} cardKey=${c.key} run=${c.run} readOnly=${c.readOnly} />`,
               ]
         }

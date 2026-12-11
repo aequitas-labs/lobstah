@@ -1,4 +1,4 @@
-import { GOAL_WORDING_RULE } from '@lobstah/core';
+import { GOAL_WORDING_RULE, resolveReportReference } from '@lobstah/core';
 import type { DecisionReference } from '@lobstah/core';
 
 export function decisionReferences(args: readonly string[]): DecisionReference[] {
@@ -8,7 +8,7 @@ export function decisionReferences(args: readonly string[]): DecisionReference[]
     if (flag === '--') break;
     if (flag === '--report' || flag === '--pr') {
       const raw = args[i + 1]!;
-      const key = flag === '--report' && /^(helm|work|chore):/.test(raw) ? `report:${raw}` : raw;
+      const key = flag === '--report' ? resolveReportReference(raw) ?? (/^(helm|work|chore):/.test(raw) ? `report:${raw}` : raw) : raw;
       references.push({ kind: flag === '--pr' ? 'pr' : 'report', key });
     }
     if (COMMANDS['man:ask']!.flags[flag]?.value) i++;
@@ -301,7 +301,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
       '--option': { value: '<label>', repeatable: true },
       '--attach': { value: '<file>', repeatable: true },
       '--withdraw': { value: '<key>' },
-      '--report': { value: '<report-key>', repeatable: true },
+      '--report': { value: '<path|dispatch-id|report-key>', repeatable: true },
       '--pr': { value: '<pr-key>', repeatable: true },
       '--show': { value: '<card-or-report-key>' },
       '--replace': { value: '<key>' },
