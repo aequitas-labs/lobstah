@@ -23,6 +23,8 @@ import type { StoredFile } from './retention.js';
 import { CardChangeLog, DISPATCH_WINDOW } from './card-changes.js';
 import { DECISION_ALERT_KEEP_MS, decisionAlertSchema, decisionAlertTables, notifyDecision } from './push.js';
 import type { DecisionAlert } from './push.js';
+import { widgetFeed } from './widget.js';
+import type { WidgetFeed } from './widget.js';
 import { MIRROR_HELM_SEAT_LEASE_MS, MIRROR_SNAPSHOT_MAX_JSON_BYTES } from '../../../packages/core/src/backend-model.js';
 import { ANSWER_INLINE_MAX_BYTES, MINIMUM_SOCKET_CLIENT, PING_TEXT, PONG_TEXT, SOCKET_EVENTS_PER_MESSAGE, WHARF_SOCKET_PROTOCOL, decodeFrame, encodeFrame, offersSocketProtocol, parseClientMessage } from '../../../packages/core/src/wharf-socket.js';
 import type { CallMessage, CommandMessage, NudgeMessage, ServerSocketMessage, SocketFrame } from '../../../packages/core/src/wharf-socket.js';
@@ -288,6 +290,11 @@ export class Account extends DurableObject<Env> {
       if (!taken(candidate)) return candidate;
     }
     throw new ApiError(409, 'no available boat name; choose another name');
+  }
+  async widgetFeed(): Promise<WidgetFeed> {
+    const now = Date.now();
+    const cards = this.ctx.storage.transactionSync(() => { this.cards.project(now); return this.cards.store.list(now); });
+    return widgetFeed(cards, (boat) => this.boatNameOf(boat));
   }
   async handle(command: string): Promise<string> { return JSON.stringify(await this.request(JSON.parse(command))); }
   async request(c: Command): Promise<StoredResult> {

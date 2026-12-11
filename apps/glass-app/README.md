@@ -43,11 +43,11 @@ The Simulator runs the app without an Apple account, but iOS returns from sign-i
 
 ### Install on an iPhone
 
-The app target signs automatically with team `48XG52A93W` (aequitas labs LLC). Chris installs it on his own iPhone:
+The app and widget targets sign automatically with team `48XG52A93W` (aequitas labs LLC). Chris installs it on his own iPhone:
 
 1. On the Mac, run `pnpm install --frozen-lockfile` and `pnpm --filter @lobstah/glass-app sync` from the repository root, with no variables.
 2. Open `apps/glass-app/ios/App/App.xcodeproj` in Xcode. In Xcode › Settings › Apple Accounts, sign in with the Apple ID that belongs to the team.
-3. Select the App target › Signing & Capabilities. Check that "Automatically manage signing" is on and Team is aequitas labs LLC. Xcode registers `dev.lobstah.glass.debug` with Associated Domains and makes a development profile.
+3. Select the App target › Signing & Capabilities. Check that "Automatically manage signing" is on and Team is aequitas labs LLC. Xcode registers `dev.lobstah.glass.debug` with Associated Domains and makes a development profile. Do the same for the GlassWidget target, which registers `dev.lobstah.glass.debug.widget`. Both targets share the App Group `group.dev.lobstah.glass`.
 4. On the iPhone, turn on Settings › Privacy & Security › Developer Mode and restart when asked. Connect the iPhone by cable and tap Trust on the iPhone.
 5. In Xcode, choose the iPhone as the run destination, keep the Debug configuration, and press Run.
 6. If the iPhone says "Untrusted Developer", open Settings › General › VPN & Device Management, tap the aequitas labs developer app entry, then tap Trust.
@@ -68,3 +68,9 @@ The app opens `/app-auth/return`, `/passkey`, `/device`, `/report/…` and `/` (
 The app asks for notification permission only when you turn on notifications on the Boats page. Wharf then sends one notification when a decision is waiting for you, naming the boat but not the question. Tapping it opens that decision.
 
 Android needs the Firebase project's `google-services.json` in `android/app/` (git-ignored). Without it, the Android app offers no notifications. iOS needs Push Notifications enabled on the bundle ID and a team-signed build. Wharf needs the push secrets listed in its README.
+
+## Widget
+
+The Waiting on you widget shows how many decisions, questions, permissions and unread reports are waiting, with one at a time on rotation. Tapping an item opens that card. A decision notification also refreshes it. Add it from the home screen's widget picker on Android, or from the home screen or Lock Screen on iOS. The Lock Screen shows only the count.
+
+Once you sign in, the app gives the widget a read-only key for that sign-in. Signing out removes it, and the widget then asks you to sign in. On iOS, the app and the widget share it through the `group.dev.lobstah.glass` App Group, which needs that group on both bundle IDs and a team-signed build.

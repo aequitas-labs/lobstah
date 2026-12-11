@@ -19,7 +19,37 @@
 		A1D0C0DE00000000000000A2 /* GlassLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000A1 /* GlassLinks.swift */; };
 		A1D0C0DE00000000000000B2 /* GlassSignInPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000B1 /* GlassSignInPlugin.swift */; };
 		A1D0C0DE00000000000000D2 /* GlassShellPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000D1 /* GlassShellPlugin.swift */; };
+		A1D0C0DE00000000000000E2 /* GlassWidgetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000E1 /* GlassWidgetPlugin.swift */; };
+		A1D0C0DE00000000000000E4 /* GlassWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000E3 /* GlassWidgetStore.swift */; };
+		A1D0C0DE00000000000000E5 /* GlassWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000E3 /* GlassWidgetStore.swift */; };
+		A1D0C0DE00000000000000E7 /* GlassWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000E6 /* GlassWidget.swift */; };
+		A1D0C0DE00000000000000E9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000E8 /* Assets.xcassets */; };
+		A1D0C0DE00000000000000F1 /* GlassWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1D0C0DE00000000000000F0 /* GlassWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A1D0C0DE00000000000000F8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1D0C0DE00000000000000F2;
+			remoteInfo = GlassWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A1D0C0DE00000000000000FA /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A1D0C0DE00000000000000F1 /* GlassWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -37,6 +67,13 @@
 		A1D0C0DE00000000000000B1 /* GlassSignInPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassSignInPlugin.swift; sourceTree = "<group>"; };
 		A1D0C0DE00000000000000D1 /* GlassShellPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassShellPlugin.swift; sourceTree = "<group>"; };
 		A1D0C0DE00000000000000C1 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		A1D0C0DE00000000000000E1 /* GlassWidgetPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassWidgetPlugin.swift; sourceTree = "<group>"; };
+		A1D0C0DE00000000000000E3 /* GlassWidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassWidgetStore.swift; sourceTree = "<group>"; };
+		A1D0C0DE00000000000000E6 /* GlassWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassWidget.swift; sourceTree = "<group>"; };
+		A1D0C0DE00000000000000E8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A1D0C0DE00000000000000EA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A1D0C0DE00000000000000EB /* GlassWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GlassWidget.entitlements; sourceTree = "<group>"; };
+		A1D0C0DE00000000000000F0 /* GlassWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GlassWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -48,6 +85,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1D0C0DE00000000000000F4 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -56,14 +100,36 @@
 			children = (
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
+				A1D0C0DE00000000000000EC /* Shared */,
+				A1D0C0DE00000000000000ED /* GlassWidget */,
 				504EC3051FED79650016851F /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		A1D0C0DE00000000000000EC /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A1D0C0DE00000000000000E3 /* GlassWidgetStore.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		A1D0C0DE00000000000000ED /* GlassWidget */ = {
+			isa = PBXGroup;
+			children = (
+				A1D0C0DE00000000000000E6 /* GlassWidget.swift */,
+				A1D0C0DE00000000000000E8 /* Assets.xcassets */,
+				A1D0C0DE00000000000000EA /* Info.plist */,
+				A1D0C0DE00000000000000EB /* GlassWidget.entitlements */,
+			);
+			path = GlassWidget;
 			sourceTree = "<group>";
 		};
 		504EC3051FED79650016851F /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				A1D0C0DE00000000000000F0 /* GlassWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -75,6 +141,7 @@
 				A1D0C0DE00000000000000A1 /* GlassLinks.swift */,
 				A1D0C0DE00000000000000B1 /* GlassSignInPlugin.swift */,
 				A1D0C0DE00000000000000D1 /* GlassShellPlugin.swift */,
+				A1D0C0DE00000000000000E1 /* GlassWidgetPlugin.swift */,
 				A1D0C0DE00000000000000C1 /* App.entitlements */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -98,10 +165,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				A1D0C0DE00000000000000FA /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A1D0C0DE00000000000000F9 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -110,6 +179,23 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A1D0C0DE00000000000000F2 /* GlassWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1D0C0DE00000000000000F7 /* Build configuration list for PBXNativeTarget "GlassWidget" */;
+			buildPhases = (
+				A1D0C0DE00000000000000F3 /* Sources */,
+				A1D0C0DE00000000000000F4 /* Frameworks */,
+				A1D0C0DE00000000000000FB /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GlassWidget;
+			productName = GlassWidget;
+			productReference = A1D0C0DE00000000000000F0 /* GlassWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -123,6 +209,10 @@
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
+						ProvisioningStyle = Automatic;
+					};
+					A1D0C0DE00000000000000F2 = {
+						CreatedOnToolsVersion = 26.2;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -144,6 +234,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				A1D0C0DE00000000000000F2 /* GlassWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -162,6 +253,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1D0C0DE00000000000000FB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1D0C0DE00000000000000E9 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -174,10 +273,29 @@
 				A1D0C0DE00000000000000A2 /* GlassLinks.swift in Sources */,
 				A1D0C0DE00000000000000B2 /* GlassSignInPlugin.swift in Sources */,
 				A1D0C0DE00000000000000D2 /* GlassShellPlugin.swift in Sources */,
+				A1D0C0DE00000000000000E2 /* GlassWidgetPlugin.swift in Sources */,
+				A1D0C0DE00000000000000E4 /* GlassWidgetStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1D0C0DE00000000000000F3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1D0C0DE00000000000000E7 /* GlassWidget.swift in Sources */,
+				A1D0C0DE00000000000000E5 /* GlassWidgetStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A1D0C0DE00000000000000F9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1D0C0DE00000000000000F2 /* GlassWidget */;
+			targetProxy = A1D0C0DE00000000000000F8 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		504EC30B1FED79650016851F /* Main.storyboard */ = {
@@ -356,6 +474,60 @@
 			};
 			name = Release;
 		};
+		A1D0C0DE00000000000000F5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = NO;
+				CODE_SIGN_ENTITLEMENTS = GlassWidget/GlassWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 48XG52A93W;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = GlassWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = spyglass;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.lobstah.glass.debug.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A1D0C0DE00000000000000F6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = NO;
+				CODE_SIGN_ENTITLEMENTS = GlassWidget/GlassWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 48XG52A93W;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = GlassWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = spyglass;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.lobstah.glass.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -373,6 +545,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1D0C0DE00000000000000F7 /* Build configuration list for PBXNativeTarget "GlassWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1D0C0DE00000000000000F5 /* Debug */,
+				A1D0C0DE00000000000000F6 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

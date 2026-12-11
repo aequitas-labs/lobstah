@@ -18,10 +18,11 @@ Release builds use `dev.lobstah.glass`. Debug builds use `dev.lobstah.glass.debu
 1. Create the App Store Connect record for `dev.lobstah.glass`, an internal TestFlight group, the App Privacy answers and the export compliance answer.
 2. Put `<Team ID>.dev.lobstah.glass` in wharf's `APPLE_APP_IDS` and deploy wharf.
 3. Enable Push Notifications on the bundle ID and set the APNs secrets in wharf's README, with `APNS_HOST` unset for TestFlight.
+4. Register the widget's bundle ID, `dev.lobstah.glass.widget`, and the App Group `group.dev.lobstah.glass`. Add the group to both bundle IDs.
 
 ## Each upload
 
-1. Raise `versionCode` in `android/app/build.gradle` and `CURRENT_PROJECT_VERSION` in both Xcode configurations. Keep `versionName` and `MARKETING_VERSION` equal.
+1. Raise `versionCode` in `android/app/build.gradle` and `CURRENT_PROJECT_VERSION` in all four Xcode configurations, the app's and the widget's. Keep `versionName` and `MARKETING_VERSION` equal.
 2. From the repository root:
 
    ```sh

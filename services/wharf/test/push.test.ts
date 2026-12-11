@@ -124,15 +124,16 @@ it('signs an APNs request with the team key and sends no decision content', asyn
   const jwt = first!.headers.get('authorization')!.replace(/^bearer /, '');
   expect(await jwtVerifies(jwt, pair.publicKey, { name: 'ECDSA', hash: 'SHA-256' })).toBe(true);
   expect(jwtClaims(jwt)).toMatchObject({ iss: 'TEAM123456' });
-  expect(JSON.parse(first!.body)).toEqual({ aps: { alert: { title: 'Decision waiting', body: 'mac is waiting for your answer' }, sound: 'default' }, route: '#decision/decision%3Ahome1' });
+  expect(JSON.parse(first!.body)).toEqual({ aps: { alert: { title: 'Decision waiting', body: 'mac is waiting for your answer' }, sound: 'default', 'content-available': 1 }, route: '#decision/decision%3Ahome1' });
   expect(new Set(sent.map((r) => r.headers.get('authorization'))).size).toBe(1);
 });
 
-it('signs in to FCM with the service account, sends the decision notice, and treats an unregistered token as stale', async () => {
+it('signs in to FCM with the service account, sends the decision notice and a widget refresh, and treats an unregistered token as stale', async () => {
   const { pair, env: fcm } = await fcmCredentials();
   const replies: Reply[] = [
     () => Response.json({ access_token: 'fcm-access', expires_in: 3600 }),
     () => Response.json({ name: 'projects/lobstah-glass/messages/1' }),
+    () => Response.json({ name: 'projects/lobstah-glass/messages/2' }),
     () => Response.json({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 }),
   ];
   const { fetcher, sent } = recordingFetch((request) => replies.shift()!(request));
@@ -140,7 +141,8 @@ it('signs in to FCM with the service account, sends the decision notice, and tre
   const notice = await decisionNotice({ decisionKey: 'which-way', boat: 'fisher' });
   expect(await send({ platform: 'android', token: ANDROID_TOKEN }, notice)).toBe('sent');
   expect(await send({ platform: 'android', token: ANDROID_TOKEN }, notice)).toBe('stale-token');
-  expect(sent.map((r) => r.url)).toEqual(['https://oauth2.googleapis.com/token', 'https://fcm.googleapis.com/v1/projects/lobstah-glass/messages:send', 'https://fcm.googleapis.com/v1/projects/lobstah-glass/messages:send']);
+  const fcmSend = 'https://fcm.googleapis.com/v1/projects/lobstah-glass/messages:send';
+  expect(sent.map((r) => r.url)).toEqual(['https://oauth2.googleapis.com/token', fcmSend, fcmSend, fcmSend]);
   const assertion = new URLSearchParams(sent[0]!.body).get('assertion')!;
   expect(await jwtVerifies(assertion, pair.publicKey, { name: 'RSASSA-PKCS1-v1_5' })).toBe(true);
   expect(jwtClaims(assertion)).toMatchObject({ iss: 'push@lobstah-glass.iam.gserviceaccount.com', scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token' });
@@ -151,6 +153,7 @@ it('signs in to FCM with the service account, sends the decision notice, and tre
     data: { route: '#decision/which-way' },
     android: { priority: 'HIGH', collapse_key: notice.collapseId, notification: { tag: notice.collapseId, channel_id: 'decisions' } },
   } });
+  expect(JSON.parse(sent[2]!.body)).toEqual({ message: { token: ANDROID_TOKEN, data: { widget: 'refresh' }, android: { priority: 'NORMAL' } } });
 });
 
 it('sends nothing while the push service credentials are missing', async () => {
@@ -184,7 +187,7 @@ it('notifies the signed-in phone once when a run publishes a decision, without i
   expect((await call('documents/ship-it/publish', {}, helm.token)).status).toBe(200);
   expect((await call('documents/ship-it/publish', {}, helm.token)).status).not.toBe(200);
   await vi.waitFor(() => expect(apnsRequests).toHaveLength(1));
-  expect(JSON.parse(apnsRequests[0]!.body)).toEqual({ aps: { alert: { title: 'Decision waiting', body: 'A run is waiting for your answer' }, sound: 'default' }, route: '#decision/ship-it' });
+  expect(JSON.parse(apnsRequests[0]!.body)).toEqual({ aps: { alert: { title: 'Decision waiting', body: 'A run is waiting for your answer' }, sound: 'default', 'content-available': 1 }, route: '#decision/ship-it' });
   expect(apnsRequests[0]!.body).not.toContain('Ship');
 });
 

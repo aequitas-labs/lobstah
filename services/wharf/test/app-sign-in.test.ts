@@ -224,6 +224,21 @@ it('keeps an app session’s device token until the app signs out, and removes i
   expect((await pushDevices(session, 'POST')).status).toBe(401);
 });
 
+it('issues the app a widget token that stops reading the attention feed when the app signs out', async () => {
+  const attempt = await startAttempt();
+  const code = (await signInInBrowser(attempt)).searchParams.get('code')!;
+  const session = sessionCookies(await redeem(attempt, code))[0]!.split(';')[0]!;
+  const issue = (origin: string) => SELF.fetch(`${GLASS}/api/glass/widget-token`, { method: 'POST', headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' }, body: '{}' });
+  expect((await issue('https://evil.test')).status).toBe(403);
+  const issued = await (await issue(GLASS)).json<{ token: string; feed: string }>();
+  expect(issued.feed).toBe(`${GLASS}/api/widget/attention`);
+  const feed = () => SELF.fetch(issued.feed, { headers: { Authorization: `Bearer ${issued.token}` } });
+  expect((await feed()).status).toBe(200);
+  const signedOut = await SELF.fetch(`${GLASS}/api/auth/sign-out`, { method: 'POST', headers: { Cookie: session, Origin: GLASS, 'Content-Type': 'application/json' }, body: '{}' });
+  expect(signedOut.status).toBe(200);
+  expect((await feed()).status).toBe(401);
+});
+
 it('rejects an authenticated write from an untrusted HTTP origin', async () => {
   const attempt = await startAttempt();
   const code = (await signInInBrowser(attempt)).searchParams.get('code')!;

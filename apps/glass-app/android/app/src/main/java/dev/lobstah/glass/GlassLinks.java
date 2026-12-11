@@ -10,6 +10,7 @@ public final class GlassLinks {
     static final String SIGN_IN_BEGIN_PATH = "/app-auth/begin";
     static final String SIGN_IN_RETURN_PATH = "/app-auth/return";
     static final String PAIRING_PATH = "/passkey";
+    static final String WIDGET_FEED_PATH = "/api/widget/attention";
     private static final Set<String> APP_PATHS = Set.of("/", "/device", PAIRING_PATH, SIGN_IN_RETURN_PATH);
     private static final Pattern REPORT_PATH = Pattern.compile("^/report/[A-Za-z0-9._%-]{1,300}$");
 
@@ -31,6 +32,11 @@ public final class GlassLinks {
     public static boolean isPairingPage(String link, String serverUrl) {
         URI uri = sameOrigin(link, serverUrl);
         return uri != null && PAIRING_PATH.equals(uri.getRawPath());
+    }
+
+    public static boolean isWidgetFeed(String link, String serverUrl) {
+        URI uri = sameOrigin(link, serverUrl);
+        return uri != null && WIDGET_FEED_PATH.equals(uri.getRawPath()) && uri.getRawQuery() == null && uri.getRawFragment() == null;
     }
 
     private static URI sameOrigin(String link, String serverUrl) {

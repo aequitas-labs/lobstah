@@ -11,6 +11,7 @@ import { AuthScreen, authDestination, authEntry } from './auth-screen.js';
 import { coverAppViewport, decisionBadge, followReadingSurface, nativeShell, supports, versionLine } from './app-shell.js';
 import type { ShellInfo } from './app-shell.js';
 import { NotificationsSettings, followNotificationTaps, forgetNotifications, renewNotifications } from './app-push.js';
+import { connectWidget, disconnectWidget, refreshWidget } from './app-widget.js';
 import { APP_SIGN_IN_RETURN, finishAppSignIn, forgetAppSignIn, inGlassApp, pendingAppSignInMatches, startAppSignIn } from './app-sign-in.js';
 import type { AuthState } from './auth-screen.js';
 import { Boats } from './boats.js';
@@ -134,6 +135,7 @@ async function action(path: string, body: unknown): Promise<boolean> {
 async function signOut(): Promise<void> {
   forgetAppSignIn();
   forgetNotifications(shell);
+  disconnectWidget(shell);
   const live = session;
   live?.stop();
   session = undefined;
@@ -213,7 +215,10 @@ function start(mirror = false): void {
     boats: () =>
       html`<${Boats} boats=${backend.account()?.boats ?? []} mirrors=${mirror ? (backend as MirrorBackend).boats() : []} action=${action} deleteAccount=${deleteAccount} settings=${supports(shell, 'push') ? html`<${NotificationsSettings} notify=${notify} />` : null} />`,
     footer: shell ? `${WHARF_FOOTER} · ${versionLine(shell)}` : WHARF_FOOTER,
-    badge: decisionBadge(shell),
+    badge: (count: number) => {
+      refreshWidget(shell);
+      return decisionBadge(shell)(count);
+    },
     fleet: () =>
       'boats' in backend
         ? html`<${MirrorChips} backend=${backend} />`
@@ -272,6 +277,7 @@ async function boot(): Promise<void> {
     shell = await nativeShell();
     followNotificationTaps(shell);
     void renewNotifications(shell);
+    void connectWidget(shell);
     start(Array.isArray(mirrored?.boats) && mirrored.boats.length > 0);
   } catch (e) {
     showAuth(e instanceof HttpError ? (e.status === 403 ? 'denied' : e.status === 401 ? 'signin' : 'error') : 'error');
