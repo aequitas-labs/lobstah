@@ -61,3 +61,9 @@ Android needs the Firebase project's `google-services.json` in `android/app/` (g
 The Waiting on you widget shows how many decisions, questions, permissions and unread reports are waiting, with one at a time on rotation. Tapping an item opens that card. A decision notification also refreshes it. Add it from the home screen's widget picker on Android, or from the home screen or Lock Screen on iOS. The Lock Screen shows only the count.
 
 Once you sign in, the app gives the widget a read-only key for that sign-in. Signing out removes it, and the widget then asks you to sign in. On iOS, the app and the widget share it through the `group.dev.lobstah.glass` App Group, which needs that group on both bundle IDs and a team-signed build.
+
+## Share and shortcuts
+
+Share a link, text or one image to the helm from any app: pick **Send to the helm** on Android or **spyglass** on iOS, add a note if you like, and send. It arrives as a new message to the helm. If the app isn't signed in, the share sheet asks you to open spyglass and sign in, and sends nothing. Like the widget, sharing uses its own key that can only send new messages, and signing out removes it. On iOS it needs the `group.dev.lobstah.glass` App Group on the share extension too.
+
+On iOS, ask Siri "What's waiting on me in spyglass?" for the count, or say "Open the deck in spyglass" or "Message the helm in spyglass". The same shortcuts appear in Spotlight and the Shortcuts app, and can go on the Action button. On Android, long-press the app icon for **Deck** and **Message the helm**.
