@@ -5,7 +5,7 @@ describe('the glass app entry', () => {
   it('loads hosted glass over HTTPS with no extra navigation by default', () => {
     const config = glassAppConfig({});
     expect(config.appId).toBe('dev.lobstah.glass');
-    expect(config.server).toEqual({ url: 'https://glass.lobstah.dev', cleartext: false, allowNavigation: [] });
+    expect(config.server).toEqual({ url: 'https://glass.lobstah.dev', cleartext: false, allowNavigation: [], errorPath: 'offline.html' });
     expect(config.android?.allowMixedContent).toBe(false);
     expect(config.ios?.contentInset).toBe('never');
   });

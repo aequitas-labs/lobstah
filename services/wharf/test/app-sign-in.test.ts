@@ -188,6 +188,18 @@ it('starts an app sign-in only from the glass origin', async () => {
   expect(await env.AUTH_DB.prepare('SELECT COUNT(*) AS n FROM appSignIn').first<{ n: number }>()).toEqual({ n: 0 });
 });
 
+it('rejects every request from an app session after it signs out', async () => {
+  const attempt = await startAttempt();
+  const code = (await signInInBrowser(attempt)).searchParams.get('code')!;
+  const session = sessionCookies(await redeem(attempt, code))[0]!.split(';')[0]!;
+  expect((await SELF.fetch(`${GLASS}/api/glass`, { headers: { Cookie: session } })).status).toBe(200);
+  const signedOut = await SELF.fetch(`${GLASS}/api/auth/sign-out`, { method: 'POST', headers: { Cookie: session, Origin: GLASS, 'Content-Type': 'application/json' }, body: '{}' });
+  expect(signedOut.status).toBe(200);
+  expect((await SELF.fetch(`${GLASS}/api/glass`, { headers: { Cookie: session } })).status).toBe(401);
+  const write = await SELF.fetch(`${GLASS}/api/glass/requests`, { method: 'POST', headers: { Cookie: session, Origin: GLASS, 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'message-helm', text: 'hi' }) });
+  expect(write.status).toBe(401);
+});
+
 it('rejects an authenticated write from an untrusted HTTP origin', async () => {
   const attempt = await startAttempt();
   const code = (await signInInBrowser(attempt)).searchParams.get('code')!;

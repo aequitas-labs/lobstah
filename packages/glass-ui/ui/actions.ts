@@ -22,6 +22,7 @@ import { getState, setState, viewOf } from './store.js';
 import type { GlassState } from './store.js';
 import type { DecisionDraft, DraftFile } from './store.js';
 import { setDecisionBadge } from './app-badge.js';
+import { host } from './host.js';
 import { backend, can, type GlassVerdict } from './backend.js';
 import { newSubmissionId, submissionFingerprint, submit, takesSubmissions } from './submissions.js';
 import { showToast } from './components/toast.js';
@@ -38,7 +39,7 @@ export function receive(snapshot: GlassSnapshot): void {
   const { modal, drafts, older, detail, decisionModal } = getState();
   const initialLink = !getState().snapshot && decisionModal?.key;
   const cards = decisionCards(snapshot.attention || [], snapshot.decisions || []);
-  void setDecisionBadge(cards.filter(isOpenDecision).length);
+  void (host().badge ?? setDecisionBadge)(cards.filter(isOpenDecision).length);
   const live = new Set(cards.map((c) => c.key));
   const kept = Object.fromEntries(
     Object.entries(drafts).filter(([key]) => live.has(key) || key.startsWith('message:') || key.startsWith('thread:')),
