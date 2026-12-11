@@ -1,0 +1,82 @@
+name: Glass app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/glass-app/**'
+      - '.github/workflows/glass-app.yml'
+  pull_request:
+    paths:
+      - 'apps/glass-app/**'
+      - '.github/workflows/glass-app.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android unsigned release and lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @lobstah/glass-app run build
+      - run: pnpm --filter @lobstah/glass-app exec cap sync android
+      - name: Build, bundle, lint and test the release variant without a signing key
+        working-directory: apps/glass-app/android
+        run: ./gradlew --no-daemon assembleRelease bundleRelease lintRelease testReleaseUnitTest testDebugUnitTest
+      - name: Check the artifacts are unsigned
+        working-directory: apps/glass-app/android/app/build/outputs
+        run: |
+          test -f apk/release/app-release-unsigned.apk
+          test -f bundle/release/app-release.aab
+          if unzip -l bundle/release/app-release.aab | grep -qE 'META-INF/.*\.(RSA|DSA|EC)$'; then echo "the bundle is signed" >&2; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-lint
+          path: apps/glass-app/android/app/build/reports/lint-results-release.*
+
+  ios:
+    name: iOS Simulator build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Use the newest Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @lobstah/glass-app run build
+      - run: pnpm --filter @lobstah/glass-app exec cap sync ios
+      - name: Build Debug and Release for the Simulator without signing
+        working-directory: apps/glass-app/ios/App
+        run: |
+          for configuration in Debug Release; do
+            xcodebuild -project App.xcodeproj -scheme App -configuration "$configuration" -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/ios-$configuration" \
+              CODE_SIGNING_ALLOWED=NO build
+          done
