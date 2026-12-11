@@ -89,7 +89,15 @@ export interface GhReview {
   submittedAt?: string;
 }
 
+export interface MergeQueueEntry {
+  id: string;
+  state: 'QUEUED' | 'AWAITING_CHECKS' | 'MERGEABLE' | 'UNMERGEABLE' | 'LOCKED';
+}
+
 export interface GhPrView {
+  id?: string;
+  isMergeQueueEnabled?: boolean;
+  mergeQueueEntry?: MergeQueueEntry | null;
   author?: { login?: string };
   createdAt?: string;
   fetchedAt?: string;
@@ -228,6 +236,7 @@ export interface PrEvidence {
   mergedAt?: string;
   closedAt?: string;
   autoMerge?: PrAutoMerge;
+  mergeQueue?: { enabled: boolean; pullRequestId: string; entry: MergeQueueEntry | null };
 }
 
 export interface GhAutoMergeRequest {
@@ -374,6 +383,7 @@ export function prEvidence(ref: PrRef, view: GhPrView, observedAt: string): PrEv
     reviewDecision: view.reviewDecision ?? '',
     mergeStateStatus: view.mergeStateStatus ?? '',
     headSha: view.headRefOid,
+    ...(view.id && typeof view.isMergeQueueEnabled === 'boolean' ? { mergeQueue: { enabled: view.isMergeQueueEnabled, pullRequestId: view.id, entry: view.mergeQueueEntry ?? null } } : {}),
     headCommittedAt: view.headCommittedAt ?? view.commits?.at(-1)?.committedDate,
     ...(view.baseRefName ? { baseRefName: view.baseRefName } : {}),
     ...(view.baseRefOid ? { baseSha: view.baseRefOid } : {}),

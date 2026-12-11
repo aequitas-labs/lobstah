@@ -141,9 +141,12 @@ export * from './worktree-archive.js';
 
 export * from './repo-cache-config.js';
 
+export * from './report-references.js';
 export * from './review-fleet.js';
 export * from './review-mechanics.js';
 
 export * from './system-tools.js';
 export * from './system-probes.js';
 export * from './runner-pr.js';
+
+export * from './trap-stalls.js';

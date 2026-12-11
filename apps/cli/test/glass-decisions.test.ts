@@ -168,6 +168,28 @@ describe('glass: the decisions list', () => {
     expect(g.$('.dmodal .dprtag')).toBeNull();
   });
 
+  it('shows several report mini-cards under the title and opens the rendered report', async () => {
+    const d = fleet();
+    const reports = everyAttentionFleet().reports.slice(0, 2);
+    d.reports = reports;
+    d.decisions[0]!.references = reports.map((report) => ({ kind: 'report', key: report.key }));
+    const files = Object.fromEntries(reports.flatMap((report) => {
+      const base = '/report/' + encodeURIComponent(report.key);
+      return [[base + '/meta', JSON.stringify(report)], [base + '/md', '# Rendered findings\n\nRead this before deciding']];
+    }));
+    const g = await page(d, { files });
+    await g.go('#decision/' + encodeURIComponent(KEY));
+    const miniCards = g.$$('.dmodal .report-card');
+    expect(miniCards).toHaveLength(2);
+    expect(miniCards.map((card) => text(card.querySelector('.gtitle')))).toEqual(reports.map((report) => report.title));
+    expect(text(g.$('.decision-embeds'))).toContain('ago');
+    const body = g.$('.dmodal .dbody')!;
+    expect([...body.children].indexOf(g.$('.decision-embeds')!)).toBeLessThan([...body.children].indexOf(g.$('.dmodal .mdpage')!));
+    await click(g, miniCards[0]);
+    expect(g.$('.rsheet')).toBeTruthy();
+    expect(text(g.$('.rsheet'))).toContain('Rendered findings');
+  });
+
   it('keeps the answer controls when a reference is unavailable', async () => {
     const d = fleet();
     d.decisions[0]!.references = [{ kind: 'report', key: 'missing-report' }, { kind: 'pr', key: 'pr:acme/web#9999' }];

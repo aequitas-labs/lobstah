@@ -13,6 +13,7 @@ import {
 import type { GithubApi } from './pr-merge.js';
 
 export interface LiveHead {
+  mergeQueue?: PrRecord['mergeQueue'];
   number: number;
   state: string;
   draft: boolean;
@@ -43,6 +44,9 @@ interface GraphqlCheckContext extends GhRollupItem {
 }
 
 interface GraphqlPull {
+  id?: string;
+  isMergeQueueEnabled?: boolean;
+  mergeQueueEntry?: NonNullable<PrRecord['mergeQueue']>['entry'];
   number: number;
   state: string;
   isDraft: boolean;
@@ -65,7 +69,7 @@ const contextFields = (n: number) =>
 
 export function liveHeadsQuery(numbers: readonly number[]): string {
   const pulls = numbers.map(
-    (n) => `pr${n}:pullRequest(number:${n}){number state isDraft headRefOid baseRefName headRefName mergeStateStatus mergedAt
+    (n) => `pr${n}:pullRequest(number:${n}){id isMergeQueueEnabled mergeQueueEntry{id state} number state isDraft headRefOid baseRefName headRefName mergeStateStatus mergedAt
     commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{${contextFields(n)}} pageInfo{hasNextPage}}}}}}}`,
   );
   return `query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){defaultBranchRef{name}\n${pulls.join('\n')}}}`;
@@ -80,6 +84,7 @@ function liveHead(pull: GraphqlPull): LiveHead {
     ...(checkSuite?.workflowRun?.workflow?.name ? { workflowName: checkSuite.workflowRun.workflow.name } : {}),
   }));
   return {
+    ...(pull.id && typeof pull.isMergeQueueEnabled === 'boolean' ? { mergeQueue: { enabled: pull.isMergeQueueEnabled, pullRequestId: pull.id, entry: pull.mergeQueueEntry ?? null } } : {}),
     number: pull.number,
     state: pull.state,
     draft: pull.isDraft,
@@ -100,7 +105,7 @@ export function githubLiveHeads(api: GithubApi): ReadLiveHeads {
     if (!result.ok) return { error: result.why };
     const errors = result.json.errors as Array<{ message?: string }> | undefined;
     const repository = (result.json.data as { repository?: Record<string, unknown> } | undefined)?.repository;
-    if (!repository) return { error: errors?.map((e) => e.message).join('; ') || 'GitHub returned no repository.' };
+    if (errors?.length || !repository) return { error: errors?.map((e) => e.message).join('; ') || 'GitHub returned no repository.' };
     const defaultBranch = (repository.defaultBranchRef as { name?: string } | null)?.name;
     if (!defaultBranch) return { error: 'GitHub named no default branch.' };
     const heads = new Map<number, LiveHead>();
@@ -146,6 +151,7 @@ function liveEvidence(record: PrRecord, head: LiveHead, observedAt: string): PrE
     reviewDecision: record.reviewDecision,
     mergeStateStatus: observed.mergeStateStatus,
     headSha: observed.headSha,
+    ...(head.mergeQueue ? { mergeQueue: head.mergeQueue } : {}),
     ...(observed.baseRefName ? { baseRefName: observed.baseRefName } : {}),
     ...(observed.headRefName ? { headRefName: observed.headRefName } : {}),
     checks: head.rollupReadInFull ? observed.checks : { ...observed.checks, unknown: 'latest run' },

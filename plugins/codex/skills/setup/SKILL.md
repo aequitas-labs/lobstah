@@ -22,8 +22,9 @@ stops; read the guide for everything else. Skip a step that is already done.
 5. **Doctor**: run `lobstah doctor` and read every row, not the exit status
    (step 4).
 6. **Daemon**: ask first, then `lobstah daemon install` (step 5).
-7. **Plugin** (guide step 6). This skill runs from the Codex plugin, so it
-   is installed. Its hooks must be trusted in `/hooks` — **the person's
+7. **Plugin** (guide step 6). Run `lobstah upgrade --codex-plugin` to pin the
+   Codex plugin to the installed CLI's release. Use this command when adding
+   the Codex plugin too. Its hooks must be trusted in `/hooks` — **the person's
    step**; `lobstah doctor`'s `hooks codex` row says `trusted` once done.
    Add the Claude Code plugin only if the person also talks to Claude Code.
 8. **Report** what is done and what is left (step 7).

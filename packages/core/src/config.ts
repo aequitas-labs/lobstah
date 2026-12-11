@@ -285,6 +285,7 @@ export interface WaitConfig {
 }
 
 export interface WatchConfig {
+  stallSecs: number;
   maxForksPerCycle: number;
   autoRepair: boolean;
   conflicts: boolean;
@@ -540,7 +541,7 @@ function glassConfig(raw: unknown, wharves: Record<string, unknown>): GlassConfi
 }
 export const DEFAULT_WAIT: WaitConfig = { baseTimeoutSecs: 900, baseRepeats: 3, maxTimeoutSecs: 14400 };
 
-export const DEFAULT_WATCH: WatchConfig = { maxForksPerCycle: 3, autoRepair: true, conflicts: true, checks: true, reviews: true, maxRepairsPerPr: 2, maxRepairsWithoutProgress: 2, repairSettleSecs: 600, repairCooldownSecs: 0, repairTrapWaitSecs: 600 };
+export const DEFAULT_WATCH: WatchConfig = { stallSecs: 300, maxForksPerCycle: 3, autoRepair: true, conflicts: true, checks: true, reviews: true, maxRepairsPerPr: 2, maxRepairsWithoutProgress: 2, repairSettleSecs: 600, repairCooldownSecs: 0, repairTrapWaitSecs: 600 };
 export const DEFAULT_REPAIRS: RepairsConfig = { mergeWhenGreenSettleSecs: 120 };
 
 export const DEFAULT_LIMITS: LimitsConfig = {
@@ -643,6 +644,9 @@ export function loadConfig(): Config {
   }
   if (typeof watch.repairCooldownSecs !== 'number' || !Number.isFinite(watch.repairCooldownSecs) || watch.repairCooldownSecs < 0) {
     throw new Error(`[watch].repairCooldownSecs must be a non-negative number in ${configPath()}`);
+  }
+  if (typeof watch.stallSecs !== 'number' || !Number.isFinite(watch.stallSecs) || watch.stallSecs < 0) {
+    throw new Error(`[watch].stallSecs must be a non-negative number in ${configPath()}`);
   }
   const readySettleSecs = raw.readySettleSecs ?? 600;
   if (typeof readySettleSecs !== 'number' || !Number.isFinite(readySettleSecs) || readySettleSecs < 0) {

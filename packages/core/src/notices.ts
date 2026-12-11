@@ -32,6 +32,8 @@ export type NoticeKind =
   | 'trap-claim-idle'
   | 'trap-claim-released'
   | 'trap-not-receiving'
+  | 'trap-stalled'
+  | 'codex-wake-blocked'
   | 'codex-hooks-stale'
   | 'codex-plugin-hooks'
   | 'dispatch-progress'

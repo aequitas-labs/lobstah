@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.8.27 — 2026-12-11
+
+### Reviews
+
+- Start an incremental follow-up review when an automatically reviewed PR gets new commits (#711)
+- Resolve addressed threads opened by a GitHub App reviewer (#713)
+- Review new replies in the reviewer's threads even when the PR has no new commits (#714)
+- Check every redraft note as a requirement and request changes when one is unmet (#717)
+- Answer held review questions from the CLI or an authorized PR reply, with notifications for questions and posted reviews (#722)
+
+### Headless reviews and PR repairs (#728–#740)
+
+- Explain held, skipped, muted and capped reviews on the PR, with commands to resume them (#728, #732)
+- Recover failed review publication with bounded retries and preserve approval gates and human draft edits (#728, #729)
+- Diagnose review credentials, verdict gates, fleet holds and stuck operations, and keep macOS system probes working without sbin on PATH (#730, #733, #734, #736)
+- Find requested reviews and older request events across multiple pages (#731)
+- Bound review test commands so a hung test leaves time to finish the review (#737)
+- Wait for reviewers after feedback pushes and for active review drafts before repairing conflicts (#735, #738)
+- Avoid duplicate runner PRs, skip native stacks lobstah does not own and stop merge retries after their limit (#739, #740)
+
+### Helm and glass
+
+- Name the next command in helm wakes and help pages (#712)
+- Carry an answered card's words and thread into the helm's wake, and post acknowledgements in that thread (#715)
+- Show open card and thread counts at turn end and list open threads in `man tend` (#719)
+- Save helm findings as lobstah reports by default (#723)
+- Quote an uncarded chat question in the helm's turn-end reminder (#724)
+- Attach PR context from links in helm question cards (#725)
+- Show report mini-cards automatically on decision cards and accept report paths or dispatch IDs with `--report` (#751)
+
+### Fleet and maintenance
+
+- Apply global and repository brief hooks to Linear and GitHub issue pickup jobs (#716)
+- Run each ume review wait in the project recorded for that artifact (#720)
+- Reduce CLI subprocesses in question-card tests to avoid CI timeouts (#721)
+- Upgrade the installed CLI and plugins daily when the fleet is idle, restoring the previous installation if an upgrade fails (#726)
+- Free worktrees of squash-merged PRs and finished chores while saving unpublished revisions for recovery (#727)
+- Start authorized merge-when-green conflict and review repairs after a short settle, including unresolved inline feedback from comment-only reviews (#742)
+
 ## 0.8.22 — 2026-12-07
 
 - Keep each boat's phone passkeys when the hosted glass merges sources (#661)

@@ -1,4 +1,4 @@
-import { GOAL_WORDING_RULE } from '@lobstah/core';
+import { GOAL_WORDING_RULE, resolveReportReference } from '@lobstah/core';
 import type { DecisionReference } from '@lobstah/core';
 
 export function decisionReferences(args: readonly string[]): DecisionReference[] {
@@ -8,7 +8,7 @@ export function decisionReferences(args: readonly string[]): DecisionReference[]
     if (flag === '--') break;
     if (flag === '--report' || flag === '--pr') {
       const raw = args[i + 1]!;
-      const key = flag === '--report' && /^(helm|work|chore):/.test(raw) ? `report:${raw}` : raw;
+      const key = flag === '--report' ? resolveReportReference(raw) ?? (/^(helm|work|chore):/.test(raw) ? `report:${raw}` : raw) : raw;
       references.push({ kind: flag === '--pr' ? 'pr' : 'report', key });
     }
     if (COMMANDS['man:ask']!.flags[flag]?.value) i++;
@@ -208,7 +208,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   daemon: { subverbs: ['install', 'uninstall', 'restart', 'status'], flags: { '--interval': { value: '<ms>' }, '--force': {} }, flagSubverbs: { '--force': ['restart'] } },
   pick: { subverbs: ['once', 'install', 'uninstall', 'restart'], flags: {} },
   doctor: { flags: {} },
-  upgrade: { flags: { '--dry-run': {}, '--force': {} }, maxPositionals: 0 },
+  upgrade: { flags: { '--dry-run': {}, '--force': {}, '--codex-plugin': {} }, maxPositionals: 0 },
   telemetry: { subverbs: ['status', 'enable', 'disable', 'show'], flags: { '--json': {} }, flagSubverbs: { '--json': ['status'] }, maxPositionals: 1 },
   glass: {
     subverbs: ['stop', 'status', 'install', 'uninstall', 'restart', 'show', 'deliver'],
@@ -301,7 +301,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
       '--option': { value: '<label>', repeatable: true },
       '--attach': { value: '<file>', repeatable: true },
       '--withdraw': { value: '<key>' },
-      '--report': { value: '<report-key>', repeatable: true },
+      '--report': { value: '<path|dispatch-id|report-key>', repeatable: true },
       '--pr': { value: '<pr-key>', repeatable: true },
       '--show': { value: '<card-or-report-key>' },
       '--replace': { value: '<key>' },
@@ -469,7 +469,8 @@ failures.`,
 lobstah's Claude Code and Codex plugins, trust its Codex hooks again and
 restart idle Codex traps when [codex] trustHooksOnUpgrade is on (asks once in
 a terminal while unset), then restart the daemon. --dry-run prints the plan
-and changes nothing. --force restarts the daemon during headless dispatches.`,
+and changes nothing. --force restarts the daemon during headless dispatches.
+--codex-plugin installs only the Codex plugin, pinned to this CLI's release.`,
   pet: `The desktop pet (macOS): attention questions crawl across the screen as
 the lobster, each with its question in a speech bubble; clicking one opens
 the helm. install builds it from its sources (swift build), stamps it with
