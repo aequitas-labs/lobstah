@@ -3,7 +3,12 @@
     android:id="@+id/widget_item"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical">
+    android:orientation="vertical"
+    android:background="@drawable/widget_background"
+    android:paddingStart="4dp"
+    android:paddingTop="16dp"
+    android:paddingEnd="4dp"
+    android:paddingBottom="4dp">
 
     <TextView
         android:id="@+id/widget_item_label"
@@ -19,8 +24,18 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:maxLines="3"
+        android:maxLines="2"
         android:ellipsize="end"
         android:textColor="#F2F4F8"
         android:textSize="15sp" />
+    <TextView
+        android:id="@+id/widget_item_detail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#F2F4F8"
+        android:textSize="12sp" />
+
 </LinearLayout>

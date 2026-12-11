@@ -3,6 +3,7 @@ import Foundation
 struct WaitingItem: Decodable, Hashable {
     let kind: String
     let title: String
+    let detail: String?
     let boat: String?
     let route: String
 
@@ -21,7 +22,21 @@ struct WaitingItem: Decodable, Hashable {
 struct AttentionFeed: Decodable {
     let count: Int
     let items: [WaitingItem]
+
+    init(count: Int, items: [WaitingItem]) {
+        self.count = count
+        self.items = items
+    }
+
+    private enum CodingKeys: String, CodingKey { case total, decisions, count, items }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        count = try values.decodeIfPresent(Int.self, forKey: .total) ?? values.decode(Int.self, forKey: .count)
+        items = try values.decodeIfPresent([WaitingItem].self, forKey: .decisions) ?? values.decode([WaitingItem].self, forKey: .items)
+    }
 }
+
 
 enum AttentionRead {
     case signedOut(glassOrigin: URL?)

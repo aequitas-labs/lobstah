@@ -80,7 +80,7 @@ These files are git-ignored. The iOS build copies the Debug or Release plist int
 
 ## Widget
 
-The Waiting on you widget shows how many decisions, questions, permissions and unread reports are waiting, with one at a time on rotation. Tapping an item opens that card. A decision notification also refreshes it. Add it from the home screen's widget picker on Android, or from the home screen or Lock Screen on iOS. The Lock Screen shows only the count.
+The Waiting on you widget shows how many decisions, questions, permissions and unread reports are waiting, oldest first, up to 10 cards. Swipe up or down through cards on Android. On iOS, use the previous and next buttons; the position shows which card is open. Tapping a card opens it in spyglass. A decision notification also refreshes it. Add it from the home screen's widget picker on Android, or from the home screen or Lock Screen on iOS. The Lock Screen shows only the count.
 
 Once you sign in, the app gives the widget a read-only key for that sign-in. Signing out removes it, and the widget then asks you to sign in. On iOS, the app and the widget share it through the `group.dev.lobstah.glass` App Group, which needs that group on both bundle IDs and a team-signed build.
 
