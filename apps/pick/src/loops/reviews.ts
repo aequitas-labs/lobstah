@@ -7,6 +7,8 @@ import {
   reviewAutomationCutoff,
   reviewCanPublish,
   reviewHeldOnDecisions,
+  reviewRefreshPolicy,
+  reviewDraftFingerprint,
   dispatchWasCancelled,
   backendScopes,
   enqueue,
@@ -55,7 +57,7 @@ import {
 import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
-import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview, syncHeldDecisionNotice } from '../reviews-post.js';
+import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview, syncHeldDecisionNotice, syncReviewHolds } from '../reviews-post.js';
 import { claimReviewDocs, publishReviewDocs, reviewScope, runReviewRequests } from '../reviews-wharf.js';
 import type { ReviewWharfOptions } from '../reviews-wharf.js';
 import type { FetchLike } from '../reviews-post.js';
@@ -196,7 +198,7 @@ export async function reviewsLoop(
   reviewAutomationCutoff(cfg.reviews, undefined, opts.now ?? Date.now());
   if (!cfg.reviews.enabled) return;
   const now = opts.now ?? Date.now();
-  const gh = { token, ...(opts.fetch ? { fetch: opts.fetch } : {}), now, notify: opts.notify, log };
+  const gh = { token, identity, ...(opts.fetch ? { fetch: opts.fetch } : {}), now, notify: opts.notify, log };
   const wharf = Object.values(cfg.grounds).some((g) => g.wharf);
   const w = { ...opts.wharf, now };
   if (!githubBlockedUntil(now)) {
@@ -212,6 +214,7 @@ export async function reviewsLoop(
   if (!githubBlockedUntil(now)) reopenUnaddressedThreads(identity, { token, run: opts.run ?? runGraphql }, now, log);
   if (!githubBlockedUntil(now)) await postUnchangedNotices(gh, log);
   await refreshReviewDrafts(gh, log);
+  if (!githubBlockedUntil(now)) await syncReviewHolds(identity, gh, log);
   for (const event of refreshReviewNotifications(now)) {
     const item = readReview(event.key);
     const held = item && reviewHeldOnDecisions(item);
@@ -444,7 +447,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
     if (job && job.verb !== 'done' && job.verb !== 'failed' && !cancelQueued(round.dispatch!, job.lane)) {
       round.refresh ??= { attempts: 0, retryAt: new Date(gh.now).toISOString() };
       round.refresh.cancelledDispatch = round.dispatch;
-      round.manualPublishOnly = true;
+      Object.assign(round, reviewRefreshPolicy(round, item.key));
       delete round.notification;
       delete round.needsYou;
       writeReview(item);
@@ -454,13 +457,13 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
     }
     const attempts = (round.refresh?.attempts ?? 0) + 1;
     const delay = stageFailed || round.state === 'failed' ? Math.min(30_000 * 2 ** Math.min(attempts - 1, 5), 15 * 60_000) : 0;
+    const publicationPolicy = reviewRefreshPolicy(round, item.key);
     const why = await redraftReviewRound(item.key, gh);
     if (why) { log(`${item.key}: draft refresh deferred: ${why}`); continue; }
     const fresh = readReview(item.key)!;
     const next = latestRound(fresh)!;
     Object.assign(next, { refresh: { attempts, retryAt: new Date(gh.now + delay).toISOString() },
-      manualPublishOnly: true, localRequest: true, draftOnly: true, publish: false,
-      autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'ask' });
+      ...publicationPolicy, localRequest: true });
     delete next.byHand;
     delete next.reReview;
     writeReview(fresh);
@@ -468,7 +471,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
   }
 }
 
-async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: number } & ReviewNotifyOptions, log: (m: string) => void): Promise<void> {
+async function postOrStage(gh: { identity?: string; token: () => string; fetch?: FetchLike; now: number } & ReviewNotifyOptions, log: (m: string) => void): Promise<void> {
   for (const item of listReviews()) {
     if (item.mutedAt) continue;
     const r = latestRound(item);
@@ -883,6 +886,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
           id,
           repo: item.pr.repoKey!,
           brief: withBriefHooks(reviewBrief(item, r, { identity, id, outDir, checkout: reviewCheckoutDir(item.key, r.id)! }), cfg, item.pr.repoKey, 'prReview'),
+          pr: { url: item.pr.url, headSha: r.headSha, headRefName: item.pr.headRefName },
           readOnly: true,
           sessionMode: 'fresh',
           ...(settings.harness ? { harness: settings.harness } : {}),
@@ -898,14 +902,15 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       Object.assign(r, { state: 'drafting', dispatch: id, dispatchedAt: at });
       r.attempts = (r.attempts ?? 0) + 1;
       delete r.retryAt;
-      if (!retry) {
+      delete r.draftFingerprint;
+      if (!retry && !repairing) {
         r.onDemand = manual;
         delete r.byHand;
-        r.publish = repairing ? false : settings.publish;
-        r.draftOnly = repairing || !settings.publish;
-        r.autoPostApprove = repairing ? 'ask' : settings.autoPostApprove;
-        r.autoPostRequestChanges = repairing ? 'ask' : settings.autoPostRequestChanges;
-        r.autoPostComment = repairing ? 'ask' : settings.autoPostComment;
+        r.publish = settings.publish;
+        r.draftOnly = !settings.publish;
+        r.autoPostApprove = settings.autoPostApprove;
+        r.autoPostRequestChanges = settings.autoPostRequestChanges;
+        r.autoPostComment = settings.autoPostComment;
       }
       delete r.reason;
       save();
@@ -981,6 +986,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       continue;
     } else {
       Object.assign(r, { verdict: draft.verdict, blocking: draft.blocking, state: 'drafted', draftedAt: job.at ?? new Date(now).toISOString() });
+      r.draftFingerprint = reviewDraftFingerprint(item.key, r.id);
       r.decisions = draft.decisions;
       r.decisionAnswers = carryReviewDecisionAnswers(draft.decisions, r.decisionAnswers);
       if (unansweredReviewDecisions(r).length) delete r.refresh;

@@ -95,10 +95,10 @@ describe('review diffs', () => {
     expect(latestRound(readReview(KEY)!)).toMatchObject(state === 'stale'
       ? { state: 'drafting', headSha: h.merged, manualPublishOnly: true }
       : { state, headSha: h.head });
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.filter(([url]) => url.includes('/compare/'))).toHaveLength(2);
     expect(fetch.mock.calls[0]![0]).toContain(`${h.base}...${h.head}`);
     await poll(h.merged, h.nextBase);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.filter(([url]) => url.includes('/compare/'))).toHaveLength(2);
     await poll(h.rebased, h.nextBase);
     expect(readReview(KEY)!.rounds).toHaveLength(1);
     expect(latestRound(readReview(KEY)!)).toMatchObject(state === 'stale'
