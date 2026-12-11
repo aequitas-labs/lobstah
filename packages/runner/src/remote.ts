@@ -54,12 +54,14 @@ export function keepRemote(opts: {
   reportGraceMs?: number;
 }): RemoteRun {
   const { id, lane, cwd, trunk, policy, existingPrUrl } = opts;
-  const command = async (bin: string, args: string[], timeout = 120_000): Promise<string> => {
+  const command = async (bin: string, args: string[], timeout = 120_000, input?: string): Promise<string> => {
     const file = bin === 'gh' || bin === 'lobstah' ? (resolveOnPath(bin) ?? bin) : bin;
-    return (await exec(file, args, {
+    const running = exec(file, args, {
       cwd, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024,
       shell: process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(file),
-    })).stdout.trim();
+    });
+    if (input !== undefined) running.child.stdin?.end(input);
+    return (await running).stdout.trim();
   };
   const git = (...args: string[]) => command('git', args);
   const note = (message: string) => mergeEvidence(id, lane, { note: message.slice(0, 300) });
@@ -137,7 +139,7 @@ export function keepRemote(opts: {
     if (created) mergeEvidence(id, lane, { runnerPrUrl: match[0] });
     const reportedPr = readEvidence(id, lane).prUrl;
     if (reportedPr && reportedPr !== match[0]) {
-      await retireRunnerPr(id, lane, [reportedPr], (args) => command('gh', args));
+      await retireRunnerPr(id, lane, [reportedPr], (args, input) => command('gh', args, 120_000, input));
       await registerWatch(reportedPr).catch(() => {});
       return;
     }
