@@ -1,0 +1,32 @@
+{
+  "url": "http://localhost:8897/#deck",
+  "width": 393,
+  "height": 754,
+  "app": true,
+  "viewport": "width=device-width,initial-scale=1,viewport-fit=cover",
+  "header": {
+    "x": 16,
+    "y": 14,
+    "width": 361.0909118652344,
+    "height": 24,
+    "top": 14,
+    "right": 377.0909118652344,
+    "bottom": 38,
+    "left": 16
+  },
+  "title": {
+    "x": 16,
+    "y": 14,
+    "width": 353.0909118652344,
+    "height": 24,
+    "top": 14,
+    "right": 369.0909118652344,
+    "bottom": 38,
+    "left": 16
+  },
+  "font": "700 15px / 21.75px ui-monospace, SFMono-Regular, Menlo, monospace",
+  "paddingTop": "14px",
+  "paddingLeft": "16px",
+  "statusCover": "0px",
+  "safeArea": "0px"
+}

@@ -1,0 +1,53 @@
+{
+  "phone-web": [
+    {
+      "rect": {
+        "x": 16,
+        "y": 14,
+        "width": 361,
+        "height": 24,
+        "top": 14,
+        "right": 377,
+        "bottom": 38,
+        "left": 16
+      },
+      "font": "13px / 18.85px ui-monospace, SFMono-Regular, Menlo, monospace"
+    }
+  ],
+  "desktop-wharf": [
+    {
+      "rect": {
+        "x": 16,
+        "y": 14,
+        "width": 1248,
+        "height": 34,
+        "top": 14,
+        "right": 1264,
+        "bottom": 48,
+        "left": 16
+      },
+      "font": "13px / 18.85px ui-monospace, SFMono-Regular, Menlo, monospace"
+    }
+  ],
+  "desktop-local": [
+    {
+      "rect": {
+        "x": 16,
+        "y": 14,
+        "width": 1248,
+        "height": 34,
+        "top": 14,
+        "right": 1264,
+        "bottom": 48,
+        "left": 16
+      },
+      "font": "13px / 18.85px ui-monospace, SFMono-Regular, Menlo, monospace"
+    }
+  ],
+  "hosted-phone": [],
+  "hosted": {
+    "appCSS": false,
+    "appBridge": false,
+    "cssBytes": 73037
+  }
+}
