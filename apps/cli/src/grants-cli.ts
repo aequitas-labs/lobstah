@@ -39,8 +39,8 @@ import {
   toonTable,
   useGrant,
   answeredInGlass,
-  settlePermissionCards,
 } from '@lobstah/core';
+import { readHookStdin } from './soak-site.js';
 import type {
   AnswerSource,
   CheckoutRoot,
@@ -366,14 +366,7 @@ function intentGrantIds(requests: GrantRequest[], base: GrantRequest, call: Call
 }
 
 function readStdinJson(): Record<string, unknown> | undefined {
-  try {
-    const text = fs.readFileSync(0, 'utf8');
-    const input = text.trim() ? (JSON.parse(text) as Record<string, unknown>) : undefined;
-    if (input) settlePermissionCards(input);
-    return input;
-  } catch {
-    return undefined;
-  }
+  return readHookStdin() as Record<string, unknown> | undefined;
 }
 
 export function grantCheckHook(): void {
