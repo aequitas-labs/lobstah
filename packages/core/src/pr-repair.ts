@@ -3,6 +3,7 @@ import { readEvidence } from './evidence.js';
 import { markRepliesRule } from './marker.js';
 import { readPr, withPrLock, writePr } from './prs.js';
 import type { PrRecord } from './prs.js';
+import type { PrEvidence } from './pr.js';
 import type { Lane } from './types.js';
 
 export type RepairKind = 'conflict' | 'checks' | 'review';
@@ -71,10 +72,14 @@ export function unrepairedChecks(candidates: readonly string[], repairedAtHead: 
   return candidates.filter((name) => !(repairedAtHead ?? []).includes(name));
 }
 
+export function hasRepairableReview(pr: Pick<PrEvidence, 'review'>): boolean {
+  return pr.review?.changesRequested === true || ((pr.review?.unresolvedThreads ?? 0) > 0 && !!pr.review?.lastInlineCommentAt);
+}
+
 export function repairKind(pr: PrRecord, gates: readonly string[] = []): RepairKind | undefined {
   if (pr.mergeStateStatus === 'DIRTY') return 'conflict';
   if (pr.checks.failed > 0 && (!pr.failingChecks?.length || repairableChecks(pr, gates).length > 0)) return 'checks';
-  if (pr.review?.changesRequested) return 'review';
+  if (hasRepairableReview(pr)) return 'review';
   return undefined;
 }
 
@@ -178,5 +183,5 @@ export function repairBrief(
       `If a check cannot pass until a person approves the change, it is a human gate: do not change code for it, and name it on your report with --human-gate "<check name>", once per check. ${finish('rebase', 'merge')}`
     );
   }
-  return `${intro}\n${resolution} Read the requested review changes and comments with gh pr view --comments. Address the feedback. If a comment needs a person's decision, report needs-decision instead of guessing. ${markRepliesRule(opts.id)} ${finish('rebase', 'merge')}`;
+  return `${intro}\n${resolution} Read the requested review changes and comments with gh pr view --comments, and inline comments with gh api --paginate repos/${pr.repo}/pulls/${pr.number}/comments. Address the feedback. If a comment needs a person's decision, report needs-decision instead of guessing. ${markRepliesRule(opts.id)} ${finish('rebase', 'merge')}`;
 }
