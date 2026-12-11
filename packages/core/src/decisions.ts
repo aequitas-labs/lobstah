@@ -1,3 +1,4 @@
+import { decisionReportReferences } from './report-references.js';
 import { MESSAGE_FILE_TYPES, messageFileType } from './message-files.js';
 import { validDesktopStartLink, type DesktopAppStart } from './desktop-start-link.js';
 import type { GrantIntent } from './grants.js';
@@ -504,7 +505,8 @@ export function askDecision(asked: AskOptions): { meta: DecisionMeta; replaced: 
     detail = fs.readFileSync(opts.detailFile, 'utf8');
   }
   if (Buffer.byteLength(detail) > DECISION_DETAIL_MAX) throw new DecisionError(`detail exceeds ${DECISION_DETAIL_MAX} bytes`);
-  const references = opts.reviewTools !== undefined ? decisionReferencesWithPrContext(opts.references ?? [], `${title}\n${detail}`, opts.reviewTools) : opts.references;
+  const reports = decisionReportReferences(opts, detail);
+  const references = opts.reviewTools !== undefined ? decisionReferencesWithPrContext(reports, `${title}\n${detail}`, opts.reviewTools) : reports;
   const pageDir = opts.detailFile !== undefined ? path.dirname(path.resolve(opts.detailFile)) : process.cwd();
   let sources: string[];
   try {

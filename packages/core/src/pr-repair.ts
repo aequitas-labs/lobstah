@@ -1,3 +1,4 @@
+import { reviewWaitState } from './pr.js';
 import { loadConfig } from './config.js';
 import { readEvidence } from './evidence.js';
 import { markRepliesRule } from './marker.js';
@@ -79,7 +80,7 @@ export function hasRepairableReview(pr: Pick<PrEvidence, 'review'>): boolean {
 export function repairKind(pr: PrRecord, gates: readonly string[] = []): RepairKind | undefined {
   if (pr.mergeStateStatus === 'DIRTY') return 'conflict';
   if (pr.checks.failed > 0 && (!pr.failingChecks?.length || repairableChecks(pr, gates).length > 0)) return 'checks';
-  if (hasRepairableReview(pr)) return 'review';
+  if ((hasRepairableReview(pr) || pr.reviewDecision === 'CHANGES_REQUESTED') && !reviewWaitState(pr)) return 'review';
   return undefined;
 }
 

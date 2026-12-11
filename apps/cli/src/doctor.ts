@@ -5,6 +5,12 @@ import { spawnSync } from 'node:child_process';
 import { parse } from 'smol-toml';
 import {
   classifyGhError,
+  memoryPressure,
+  systemProbeFailures,
+  reviewFleetServiceCauses,
+  reviewFleetCauses,
+  reviewFleetCauseText,
+  listReviews,
   configPath,
   executorPath,
   firstMeaningfulLine,
@@ -23,6 +29,9 @@ import {
   worktreesDir,
   readKeptWorktrees,
   reviewSettings,
+  reviewMechanicsDiagnostics,
+  reviewHookDiagnostics,
+  reviewStorageProblems,
   mirrorFreshness,
   readMirrorStatus,
   wharfCredential,
@@ -31,17 +40,26 @@ import type { Config, FreeBytesReader, RepoConfig } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig, pickupPlan, resolveViewerLoginWithGh } from '@lobstah/pick';
 import type { GhViewerQuery } from '@lobstah/pick';
 import { codexTrapHooksRow } from './codex-startup.js';
-import { pickRunning } from './reviews-setup.js';
+import { pickRunning, pickStuckOperation } from './reviews-setup.js';
+import { reviewIntakeDoctorRow } from './review-intake-doctor.js';
+
+export function pickCycleHealth(now: number = Date.now()): string {
+  const stuck = pickStuckOperation(now);
+  if (stuck) return `stuck in ${stuck}; restart it with lobstah pick restart`;
+  return pickRunning(now) ? 'running' : 'not running — lobstah setup reviews';
+}
 import { keptWorktreeSummary, planPressureCull } from './cull.js';
 import { mirrorScope } from './wharf-mirror.js';
 import { parkedSummary } from './parked-view.js';
 import { installedClaudePlugin, installedCodexPlugin, isDevBuild, pluginDrift, versionGap } from './plugin-version.js';
+import { lobstahCodexMarketplace } from './codex-plugin-install.js';
 import { readAutomaticUpgradeState, type AutomaticUpgradeState } from './automatic-upgrade.js';
 import { glassPort, glassUrl, probeGlass } from './glass-lifecycle.js';
 import type { GlassInfo } from './glass-lifecycle.js';
 import { serviceFile } from './service.js';
 import { liveRepairer, repairChores, waitingRepairs } from './pr-repair.js';
 import { petRow } from './pet.js';
+import { headlessReviewRows } from './doctor-reviews.js';
 import { listCodexHooks } from './codex-hook-list.js';
 import { claudeHooks, codexHooks, hookRow, listenerRow } from './hook-readiness.js';
 import { turnWaitsRow } from './turn-doctor.js';
@@ -56,6 +74,14 @@ export interface DoctorRow {
 
 export function automaticUpgradeRow(state: AutomaticUpgradeState = readAutomaticUpgradeState()): DoctorRow | undefined {
   return state.failure ? { check: 'automatic upgrade', status: 'warn', detail: `${state.failure} Run \`lobstah upgrade\` to retry now.` } : undefined;
+}
+
+export function systemProbeRows(): DoctorRow[] {
+  return systemProbeFailures().map(failure => ({
+    check: failure.probe === 'heavy-memory' ? 'memory probe' : failure.probe === 'worktree-processes' ? 'worktree cleanup probe' : 'cache cleanup probe',
+    status: 'warn',
+    detail: `Probe failed: ${failure.reason}`,
+  }));
 }
 
 export function removedHeavySlotsRow(config: Record<string, unknown>, file: string): DoctorRow | undefined {
@@ -87,6 +113,14 @@ export function pluginRows(cliVersion: string, opts: { env?: NodeJS.ProcessEnv; 
   ] as const) {
     const check = `plugin ${harness}`;
     const p = find(opts);
+    if (harness === 'codex') {
+      const marketplace = lobstahCodexMarketplace(opts);
+      if (marketplace?.source_type === 'git') rows.push(
+        /^(?:plugin-)?v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(marketplace.ref ?? '')
+          ? { check: 'Codex marketplace', status: 'ok', detail: `pinned to ${marketplace.ref}` }
+          : { check: 'Codex marketplace', status: 'warn', detail: `not pinned to a release (${marketplace.ref ?? 'default branch'}). Run \`lobstah upgrade --codex-plugin\`.` },
+      );
+    }
     if (!p) {
       rows.push({ check, status: 'skip', detail: 'not installed' });
       continue;
@@ -305,10 +339,12 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     codexPath ? 'on PATH' : codexSdk ? 'vendored SDK (attach uses it too)' : 'neither codex nor the SDK — codex dispatches will fail',
   );
 
+  let glassAvailable = false;
   try {
     const port = glassPort();
     const info = await probeGlass(port);
     const installed = process.platform === 'win32' ? false : fs.existsSync(serviceFile('glass'));
+    glassAvailable = !!info;
     rows.push(glassRow(port, info, installed));
   } catch (err) {
     push('glass', 'warn', err instanceof Error ? err.message : String(err));
@@ -366,13 +402,38 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     try {
       const pk = loadPickupConfig(tokenSource);
       push('pickup', pk.github.some((g) => g.issues || g.prFeedback) ? 'warn' : 'ok', pickupPlan(pk).join('; '));
-      if (cfg.reviews.enabled) push('reviews', pickRunning(now) ? 'ok' : 'warn', `${pk.reviews?.identity ?? 'unknown identity'}; mode ${cfg.reviews.mode}; ${Object.keys(cfg.repos).map(key => { const r = reviewSettings(cfg.reviews, key); return `${key}: ${r.mode} (${r.publish ? 'publish COMMENT' : 'draft'})`; }).join('; ')}${Object.keys(cfg.repos).length ? '; ' : ''}pick ${pickRunning(now) ? 'running' : 'not running — lobstah setup reviews'}`);
+      if (cfg.reviews.enabled) push('reviews', pickRunning(now) ? 'ok' : 'warn', `${pk.reviews?.identity ?? 'unknown identity'}; mode ${cfg.reviews.mode}; ${Object.keys(cfg.repos).map(key => { const r = reviewSettings(cfg.reviews, key); return `${key}: ${r.mode} (${r.publish ? 'publish COMMENT' : 'draft'})`; }).join('; ')}${Object.keys(cfg.repos).length ? '; ' : ''}pick ${pickCycleHealth(now)}`);
     } catch (err) {
       push('pickup', 'fail', err instanceof Error ? err.message : String(err));
       if (cfg.reviews.enabled) push('reviews', 'fail', err instanceof Error ? err.message : String(err));
     }
   }
+  if (cfg.reviews.enabled && !glassAvailable) {
+    let preflight: DoctorRow[];
+    try { preflight = headlessReviewRows(cfg, parsed, githubRepos(cfg.repos), { now }); }
+    catch { preflight = [{ check: 'reviews preflight', status: 'fail', detail: 'cannot read the review service environment — check pick and daemon service definitions and credential access, then restart the services' }]; }
+    rows.push(...preflight);
+    const reviews = rows.find(row => row.check === 'reviews');
+    if (reviews && preflight.some(row => row.status === 'fail' || row.status === 'warn')) {
+      if (reviews.status !== 'fail') reviews.status = preflight.some(row => row.status === 'fail') ? 'fail' : 'warn';
+      reviews.detail += '; headless preflight needs attention — see reviews checks below';
+    }
+  }
+  if (cfg.reviews.enabled) {
+    const intake = reviewIntakeDoctorRow(cfg, now);
+    push('review requests', intake.status, intake.detail);
+  }
   if (!cfg.reviews.enabled) push('reviews', 'skip', 'not set up — lobstah setup reviews');
+
+  for (const cause of reviewFleetServiceCauses(cfg, now)) push(`reviews ${cause.code}`, 'warn', cause.detail);
+  for (const item of listReviews()) {
+    const causes = reviewFleetCauses(item, cfg, now);
+    if (causes.length) push(`review ${item.key}`, 'warn', reviewFleetCauseText(causes));
+  }
+  for (const problem of reviewStorageProblems()) push('review storage', 'fail', `${problem.file}: ${problem.cause}. ${problem.recovery}${problem.quarantine ? ` Quarantine copy: ${problem.quarantine}` : ''}`);
+  for (const item of listReviews()) for (const diagnostic of reviewMechanicsDiagnostics(item))
+    push(`review ${item.key}`, 'warn', `${diagnostic.cause}: ${diagnostic.detail} ${diagnostic.recovery}${diagnostic.owner ? ` Owner: ${diagnostic.owner}.` : ''}${diagnostic.link ? ` Link: ${diagnostic.link}.` : ''}${diagnostic.until ? ` Until: ${diagnostic.until}.` : ''}`);
+  if (cfg.reviews.enabled) for (const diagnostic of reviewHookDiagnostics()) push('review hooks', 'warn', `${diagnostic.detail} ${diagnostic.recovery}`);
 
   const hb = executorPath();
   const workSlots = slotUsage('work');
@@ -429,6 +490,8 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
       push('cache', 'warn', `${cache.repo} ${path.join(cache.worktree, cache.limit.path)}: ${formatGB(cache.bytes)} / ${cache.limit.maxGB} GB, ${cache.expiredFiles} file(s) older than ${cache.limit.maxDays}d${cache.skipped ? '; cleanup skipped while processes are running or cannot be inspected' : ''}`);
     }
   }
+  memoryPressure();
+  rows.push(...systemProbeRows());
   const disk = diskRow(cfg);
   push(disk.check, disk.status, disk.detail);
 

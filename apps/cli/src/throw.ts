@@ -3,6 +3,9 @@ import { promisify } from 'node:util';
 import * as path from 'node:path';
 import {
   dropReservation,
+  endReservationLaunch,
+  rememberReservationWindow,
+  rememberReservationHarness,
   guardNewTraps,
   repoTrapCount,
   selectRepoTrap,
@@ -64,7 +67,7 @@ export interface TerminalAdapter {
 
 export function launchShellText(launch: TerminalLaunch): string {
   const env = Object.entries(launch.env).map(([k, v]) => `${k}=${shellQuote(v)}`);
-  return [`cd ${shellQuote(launch.cwd)} &&`, ...(launch.preface ? [`{ ${launch.preface}; } ;`] : []), ...env, ...launch.argv.map(shellQuote)].join(' ');
+  return [`cd ${shellQuote(launch.cwd)} &&`, ...(launch.preface ? [`{ ${launch.preface}; } &&`] : []), ...env, ...launch.argv.map(shellQuote)].join(' ');
 }
 
 const execFileP = promisify(execFile);
@@ -274,9 +277,10 @@ function resolveAdapter(opts: ThrowOptions, terminal: unknown, label: string, fr
   return terminal === 'tmux' ? tmuxTerminalAdapter(opts.cfg) : macTerminalAdapter(terminal);
 }
 
-function giveUp(trapId: string, label: string, repo: string | undefined, retry: string, started: number, reason: string): void {
-  if (!readReservation(trapId)) return;
-  dropReservation(trapId);
+async function giveUp(trapId: string, label: string, repo: string | undefined, retry: string, started: number, reason: string): Promise<void> {
+  const reservation = dropReservation(trapId);
+  if (!reservation) return;
+  await endReservationLaunch(reservation);
   postNotice({
     kind: 'trap-start-failed',
     text: `trap ${label} did not come back: ${reason}. Its reservation is withdrawn — \`${retry}\` tries again.`,
@@ -321,22 +325,26 @@ async function launchAndWait(
   let folderTrust: string | undefined;
   let review: PluginReviewPlan | undefined;
   const pluginHooks = opts.cfg.soak.codexPluginHooks;
+  w.command.preface = `lobstah soak remember-window --ticket ${w.ticket}`;
   try {
     if (w.launched.harness === 'codex') {
       const folder = codexTrapFolderTrust(w.command.cwd, w.trapId);
       folderTrust = folder.detail;
       if (w.command.argv.includes('--remote')) {
         await (opts.prepareCodexServer ?? prepareCodexServer)(w.command.cwd, w.trapId);
-        w.command.preface = `lobstah soak remember-window --ticket ${w.ticket}`;
       }
       const listed = await (opts.listHooks ?? listCodexHooks)(w.command.cwd);
       w.command.argv.splice(1, 0, '-c', 'check_for_update_on_startup=false', ...folder.args, ...codexTrapHookArgs({ cwd: w.command.cwd, listed, pluginHooks }));
       review = planPluginReview(w.command.cwd, { listed, pluginHooks, tmux: w.adapter.app === 'tmux' });
     }
     opened = (await w.adapter.launch({ ...w.command, trap: w.name ? trapTabTitle(w.name, w.repo) : w.label, ...(w.repo ? { repo: w.repo } : {}) })) || undefined;
-    if (opened) rememberTrapPane(w.trapId, { ...opened, tmuxSocket: 'lobstah' });
+    if (opened) {
+      const window = { ...opened, tmuxSocket: 'lobstah' };
+      rememberTrapPane(w.trapId, window);
+      rememberReservationWindow(w.ticket, window);
+    }
   } catch (err) {
-    giveUp(w.trapId, w.label, w.repo, w.retry, w.started, err instanceof Error ? err.message : String(err));
+    await giveUp(w.trapId, w.label, w.repo, w.retry, w.started, err instanceof Error ? err.message : String(err));
     throw err;
   }
   const command = launchShellText({ ...w.command, preface: w.command.preface?.replace(w.ticket, '<ticket>'), argv: w.command.argv.map((a) => a.replace(w.ticket, '<ticket>')) });
@@ -346,6 +354,7 @@ async function launchAndWait(
   const clock = new SignOnClock(timeoutSecs * 1000, pollMs, opts.now);
   renewReservationDeadline(w.trapId, { kind: 'launched', at: (opts.now ?? Date.now)(), startSecs: timeoutSecs });
   for (;;) {
+    rememberReservationHarness(w.ticket);
     const reg = readTrap(w.trapId);
     const fresh = reg !== undefined && Date.parse(reg.signedOnAt) >= w.started - 1000;
     if (fresh && reg.firstParkedAt) {
@@ -369,7 +378,7 @@ async function launchAndWait(
       if (w.launched.harness === 'codex') {
         throw new ThrowPendingError(`${w.label} has not signed on within ${timeoutSecs}s; ${folderTrust}; ${codexStallReason(w.command.cwd, { listed: await (opts.listHooks ?? listCodexHooks)(w.command.cwd), pluginHooks })}; its ticket remains valid for late sign-on — check its terminal, or withdraw with \`lobstah stow --wt ${w.trapId}\` before retrying${shows}`);
       }
-      giveUp(w.trapId, w.label, w.repo, w.retry, w.started, `no sign-on within ${timeoutSecs}s`);
+      await giveUp(w.trapId, w.label, w.repo, w.retry, w.started, `no sign-on within ${timeoutSecs}s`);
       throw new ThrowTimeoutError(`${w.label} did not sign on within ${timeoutSecs}s; its reservation is withdrawn and the roster is unchanged${shows}`);
     }
     await reviewWatch.tick();
@@ -448,7 +457,7 @@ export async function throwTrap(opts: ThrowOptions & { address: string }): Promi
     }
     command = startCommand(row, entry, ticket, opts.bypass, opts.remoteControl || codexServer);
   } catch (err) {
-    giveUp(entry.trapId, label, entry.repo, retry, started, err instanceof Error ? err.message : String(err));
+    await giveUp(entry.trapId, label, entry.repo, retry, started, err instanceof Error ? err.message : String(err));
     throw err;
   }
   return launchAndWait(opts, {

@@ -1,7 +1,7 @@
 import { stackAttemptReady, stackAttemptFailed } from '../stack-retry.js';
 import { prepareStackMerges } from '../stack-merge.js';
 import { randomUUID } from 'node:crypto';
-import { conflictUpdate, enqueue, postNotice, laneDirs, loadConfig, pushRule, readStatusLog, standalonePr, storedDescriptor, withBriefHooks } from '@lobstah/core';
+import { conflictUpdate, draftingReviewRound, enqueue, postNotice, laneDirs, loadConfig, pushRule, readStatusLog, standalonePr, storedDescriptor, withBriefHooks } from '@lobstah/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { markedNote } from '../types.js';
@@ -99,6 +99,10 @@ export async function mergeLoop(
     observe(pr, 'stale-approval');
   };
   const writeRebaseChore = (pr: PrCandidate, prKey: string): void => {
+    if (draftingReviewRound(pr.url)) {
+      observe(pr, 'review-drafting');
+      return;
+    }
     const uuid = randomUUID();
     enqueue(
       {
@@ -245,5 +249,7 @@ export async function mergeLoop(
     }
   }
 
-  await recordMergeView(ms.forgeRepo(), observed, (n) => ms.disposition(n));
+  await recordMergeView(ms.forgeRepo(), observed, async (number) =>
+    candidates.some((pr) => pr.number === number && pr.eligible === false) ? 'open' : ms.disposition(number),
+  );
 }

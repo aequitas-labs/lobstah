@@ -83,13 +83,13 @@ describe('trap reservations', () => {
     expect(reservationForTicket(a.ticket)).toBeUndefined();
   });
 
-  it('an expired reservation fails once, keeps its addressed work queued, and can still be redeemed', () => {
+  it('an expired reservation fails once, keeps its addressed work queued, and can still be redeemed', async () => {
     const { reservation, ticket } = reserveTrap({ repo: 'r', name: 'amber-gull', startSecs: 180, now: T0 });
     enqueue({ id: 'aaaaaaaa-0000-4000-8000-000000000001', repo: 'r', brief: 'x', for: `wt:${reservation.trapId}` }, 'work');
-    expect(expireReservations(T0 + 179_000)).toEqual([]);
-    const failed = expireReservations(T0 + 181_000);
+    expect(await expireReservations(T0 + 179_000)).toEqual([]);
+    const failed = await expireReservations(T0 + 181_000);
     expect(failed.map((r) => r.trapId)).toEqual([reservation.trapId]);
-    expect(expireReservations(T0 + 300_000)).toEqual([]);
+    expect(await expireReservations(T0 + 300_000)).toEqual([]);
     const notice = listNotices().find((n) => n.kind === 'trap-start-failed');
     expect(notice?.refId).toBe(reservation.trapId);
     expect(notice?.text).toContain('1 dispatch(es) addressed to it stay queued');
@@ -97,22 +97,22 @@ describe('trap reservations', () => {
     noticeOrphanedBait();
     expect(listNotices(50).some((n) => n.kind === 'bait-orphaned')).toBe(false);
     expect(reservationForTicket(ticket)?.trapId).toBe(reservation.trapId);
-    withdrawReservation(reservation.trapId);
+    await withdrawReservation(reservation.trapId);
     expect(readReservation(reservation.trapId)).toBeUndefined();
     noticeOrphanedBait();
     expect(listNotices(50).some((n) => n.kind === 'bait-orphaned')).toBe(true);
   });
 
-  it('restarts the sign-on window when the terminal opens and moves it on by time asleep, clearing an interim failure', () => {
+  it('restarts the sign-on window when the terminal opens and moves it on by time asleep, clearing an interim failure', async () => {
     const { reservation, ticket } = reserveTrap({ repo: 'r', name: 'amber-gull', startSecs: 180, now: T0 });
-    expect(expireReservations(T0 + 600_000).map((r) => r.trapId)).toEqual([reservation.trapId]);
+    expect((await expireReservations(T0 + 600_000)).map((r) => r.trapId)).toEqual([reservation.trapId]);
     const launched = renewReservationDeadline(reservation.trapId, { kind: 'launched', at: T0 + 600_000, startSecs: 180 });
     expect(launched).toMatchObject({ launchedAt: new Date(T0 + 600_000).toISOString(), deadline: new Date(T0 + 780_000).toISOString() });
     expect(launched?.failedAt).toBeUndefined();
     expect(launched?.reason).toBeUndefined();
-    expect(expireReservations(T0 + 700_000)).toEqual([]);
+    expect(await expireReservations(T0 + 700_000)).toEqual([]);
     expect(renewReservationDeadline(reservation.trapId, { kind: 'slept', asleepMs: 1_800_000 })?.deadline).toBe(new Date(T0 + 2_580_000).toISOString());
-    expect(expireReservations(T0 + 2_500_000)).toEqual([]);
+    expect(await expireReservations(T0 + 2_500_000)).toEqual([]);
     expect(reservationForTicket(ticket)?.trapId).toBe(reservation.trapId);
     dropReservation(reservation.trapId);
     expect(renewReservationDeadline(reservation.trapId, { kind: 'launched', at: T0, startSecs: 180 })).toBeUndefined();

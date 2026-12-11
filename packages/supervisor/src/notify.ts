@@ -52,7 +52,7 @@ export function pendingNotifications(
     fresh = fresh.filter(notBaselinedHistory);
   }
   fs.writeFileSync(cursorPath(id, lane), String(end));
-  if (reviewDispatchIds().has(id)) return [];
+  if (reviewDispatchIds().has(id)) fresh = fresh.filter(entry => ['needs-decision', 'blocked', 'failed'].includes(entry.verb));
   return fresh
     .filter((e) => verbs.includes(e.verb) && !quietWait(e) && !(isQuestion(e) && answeredAt(id, lane, e.at) !== undefined))
     .map((entry) => ({ id, lane, entry }));
