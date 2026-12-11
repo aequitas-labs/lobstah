@@ -245,9 +245,9 @@ describe('soak, for a reservation on the shared server', () => {
     expect(reg!.harnessProcess).toBeUndefined();
   });
 
-  it('remember-window says nothing about a ticket that redeems nothing, so the session still starts', () => {
+  it('remember-window rejects a withdrawn ticket before starting the session', () => {
     const result = run(['soak', 'remember-window', '--ticket', 'not-a-ticket']);
-    expect(result.status).toBe(0);
+    expect(result.status).not.toBe(0);
   });
 });
 

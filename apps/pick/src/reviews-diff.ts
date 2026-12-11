@@ -38,8 +38,8 @@ export function currentReviewDiffId(id: string | undefined): string | undefined 
 }
 
 export async function reviewDiffId(repo: string, base: string, head: string,
-  opts: { token: () => string; fetch?: FetchLike; now: number; log: (message: string) => void; patchId?: (diff: string) => string | undefined }): Promise<string | undefined> {
-  if (githubBlockedUntil(opts.now)) return undefined;
+  opts: { token: () => string; fetch?: FetchLike; now: number; log: (message: string) => void; patchId?: (diff: string) => string | undefined; onFailure?: (cause: string) => void }): Promise<string | undefined> {
+  if (githubBlockedUntil(opts.now)) { opts.onFailure?.('GitHub rate limit reached; diff comparison waits for the budget.'); return undefined; }
   const f: FetchLike = opts.fetch ?? ((url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(90_000) }));
   try {
     const response = await f(`https://api.github.com/repos/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`, {
@@ -57,6 +57,7 @@ export async function reviewDiffId(repo: string, base: string, head: string,
     if (!id) throw new Error('GitHub diff could not be fingerprinted');
     return id;
   } catch (error) {
+    opts.onFailure?.(error instanceof Error ? error.message : String(error));
     opts.log(`${repo}: waiting to compare review changes: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
   }

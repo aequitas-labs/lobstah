@@ -6,6 +6,7 @@ import {
   acquireWorktreeLock, activeIds, configuredFolderOverlaps, dispatchWorktree, finishedChoreRelease, followUpAncestors,
   keepReleasedRevision, laneDirs, laneRoot, listTraps, mergeEvidence, pendingIds, postNotice, readEvidence, readStatusLog,
   releasedRef, releaseWorktreeLock, reviewDispatchIds, storedDescriptor, worktreePath,
+  recordSystemProbe, systemProbeError, SYSTEM_TOOL_PATHS,
 } from '@lobstah/core';
 import type { Lane } from '@lobstah/core';
 
@@ -28,17 +29,21 @@ export type ChoreWorktreeRelease =
 
 export type WorkingDirectoryLister = () => Promise<readonly string[] | undefined>;
 
-export async function otherProcessWorkingDirectories(): Promise<readonly string[] | undefined> {
+export async function otherProcessWorkingDirectories(log: (message: string) => void = console.error): Promise<readonly string[] | undefined> {
   if (process.platform === 'win32') return [];
   let output: string;
   try {
-    output = (await exec('lsof', ['-nP', '-d', 'cwd', '-Fpn'], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })).stdout;
+    output = (await exec(SYSTEM_TOOL_PATHS.lsof, ['-nP', '-d', 'cwd', '-Fpn'], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })).stdout;
   } catch (error) {
     const failure = error as { code?: unknown; stdout?: string; stderr?: string };
     const noProcessMatched = failure.code === 1 && !String(failure.stderr ?? '').trim();
-    if (!noProcessMatched) return undefined;
+    if (!noProcessMatched) {
+      recordSystemProbe('worktree-processes', `${SYSTEM_TOOL_PATHS.lsof}: ${systemProbeError(error)}; worktree cleanup skipped`, log);
+      return undefined;
+    }
     output = String(failure.stdout ?? '');
   }
+  recordSystemProbe('worktree-processes', undefined, log);
   const directories: string[] = [];
   let pid = 0;
   for (const line of output.split('\n')) {
@@ -65,7 +70,7 @@ export async function releaseChoreWorktree(
   id: string,
   lane: Lane,
   log: (m: string) => void,
-  workingDirectories: WorkingDirectoryLister = otherProcessWorkingDirectories,
+  workingDirectories: WorkingDirectoryLister = () => otherProcessWorkingDirectories(log),
 ): Promise<ChoreWorktreeRelease> {
   let result: ChoreWorktreeRelease;
   try {
@@ -90,7 +95,7 @@ export async function releaseChoreWorktree(
 
 export async function releaseAwaitingChoreWorktrees(
   log: (m: string) => void,
-  workingDirectories: WorkingDirectoryLister = otherProcessWorkingDirectories,
+  workingDirectories: WorkingDirectoryLister = () => otherProcessWorkingDirectories(log),
 ): Promise<void> {
   let listed: Promise<readonly string[] | undefined> | undefined;
   const listOnce: WorkingDirectoryLister = () => (listed ??= workingDirectories());

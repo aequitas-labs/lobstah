@@ -71,7 +71,7 @@ async function attempt(approved: string, head: string, base: string, f = remote(
   await reapproveBaseUpdate(item(approved, head, base), identity, { token: () => 'token', fetch: f, now: NOW, log: () => {}, verify: async (pr, approved) => onlyBaseUpdate(repo, approved, pr.pr.headSha, pr.pr.baseSha!) });
   return f;
 }
-const posts = (f: ReturnType<typeof remote>) => f.mock.calls.filter(([url, init]) => init.method === 'POST' && !url.endsWith('/graphql'));
+const posts = (f: ReturnType<typeof remote>) => f.mock.calls.filter(([url, init]) => init.method === 'POST' && /\/pulls\/\d+\/reviews$/.test(url));
 
 describe('base-only re-approval', () => {
   it('re-approves a base merge with a stacked parent now in base and shifted context, recording its review link', async () => {

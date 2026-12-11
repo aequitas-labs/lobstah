@@ -15,6 +15,14 @@ describe('runner attachment contract', () => {
     expect(prompt).toContain('Never open a new PR.');
   });
 
+  it('lets the worker report its own PR before the runner considers a fallback', () => {
+    const prompt = buildPrompt('Do the task.', { id: 'new-work' });
+    expect(prompt).toContain('Open or adopt a PR for your work');
+    expect(prompt).toContain('report done with its URL using `--pr <url>`');
+    expect(prompt).toContain('after you stop and the reporting grace period ends');
+    expect(prompt).not.toContain('give that PR a real title');
+  });
+
   it('lists file metadata after the brief without inlining bytes', () => {
     const prompt = buildPrompt('Do the task.', {
       id: 'd1',

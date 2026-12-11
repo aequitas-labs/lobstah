@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { recordSystemProbe, systemProbeError, SYSTEM_TOOL_PATHS } from '@lobstah/core';
 
 export interface ServerProcess {
   pid: number;
@@ -46,7 +47,7 @@ function read(command: string, args: string[], timeout = INVENTORY_COMMAND_TIMEO
 }
 
 function lsof(args: string[]): string {
-  try { return read('lsof', args); }
+  try { return read(SYSTEM_TOOL_PATHS.lsof, args); }
   catch (error) {
     const failure = error as { status?: number; stdout?: string; stderr?: string };
     const emptySelection = failure.status === 1 && !String(failure.stderr ?? '').trim();
@@ -65,10 +66,16 @@ export function parseLsof(output: string): Map<number, string[]> {
   return fields;
 }
 
-export function processWorkingDirectories(): string[] | undefined {
+export function processWorkingDirectories(log: (message: string) => void = console.error): string[] | undefined {
   if (process.platform === 'win32') return undefined;
-  try { return [...parseLsof(lsof(['-nP', '-d', 'cwd', '-Fpn'])).values()].flat(); }
-  catch { return undefined; }
+  try {
+    const directories = [...parseLsof(lsof(['-nP', '-d', 'cwd', '-Fpn'])).values()].flat();
+    recordSystemProbe('cache-processes', undefined, log);
+    return directories;
+  } catch (error) {
+    recordSystemProbe('cache-processes', `${SYSTEM_TOOL_PATHS.lsof}: ${systemProbeError(error)}; cache cleanup skipped`, log);
+    return undefined;
+  }
 }
 
 export function parseServerProcesses(output: string, cwdOutput: string, listenerOutput: string): ServerProcess[] {

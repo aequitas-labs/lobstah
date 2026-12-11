@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { firstMeaningfulLine } from '@lobstah/core';
 import type { FetchLike } from './reviews-post.js';
+import { GITHUB_CALL_DEADLINE_MS, recordRateLimitedResponse, responseHeaders } from './github-rate-limit.js';
 
 const VIEWER_LOGIN_QUERY = 'query { viewer { login } }';
 
@@ -22,13 +23,18 @@ function viewerLoginFrom(response: ViewerLoginResponse, tokenSource: string): st
   return login;
 }
 
-export async function resolveViewerLogin(token: string, tokenSource: string, f: FetchLike = fetch as FetchLike): Promise<string> {
+const deadlineFetch: FetchLike = (url, init) => fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(GITHUB_CALL_DEADLINE_MS) });
+
+export async function resolveViewerLogin(token: string, tokenSource: string, f: FetchLike = deadlineFetch): Promise<string> {
   const res = await f('https://api.github.com/graphql', {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'lobstah-pick', 'content-type': 'application/json' },
     body: JSON.stringify({ query: VIEWER_LOGIN_QUERY }),
   });
-  if (!res.ok) throw viewerLoginError(tokenSource, `HTTP ${res.status}`);
+  if (!res.ok) {
+    const limited = recordRateLimitedResponse(res.status, responseHeaders(res), await res.text().catch(() => ''));
+    throw viewerLoginError(tokenSource, limited ? `GitHub rate limit (HTTP ${res.status})` : `HTTP ${res.status}`);
+  }
   return viewerLoginFrom((await res.json()) as ViewerLoginResponse, tokenSource);
 }
 
