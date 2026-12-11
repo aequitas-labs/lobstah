@@ -4760,3 +4760,37 @@ a.thread-work-title:hover {
 .thread-links {
   margin: 12px 0;
 }
+[data-glass-app] body {
+  padding-top: calc(var(--page-pad-block) + env(safe-area-inset-top, 0px));
+  padding-left: calc(var(--space-4) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--space-4) + env(safe-area-inset-right, 0px));
+}
+[data-glass-app] body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+  z-index: var(--layer-alert);
+  pointer-events: none;
+}
+[data-glass-app] #overlay,
+[data-glass-app] #doverlay {
+  padding-top: calc(28px + env(safe-area-inset-top, 0px));
+}
+[data-glass-app] .dialog-scrim {
+  padding-top: max(16px, env(safe-area-inset-top, 0px));
+}
+[data-glass-app] .rbar {
+  padding-top: calc(var(--space-2) + env(safe-area-inset-top, 0px));
+  padding-left: calc(var(--space-3) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--space-3) + env(safe-area-inset-right, 0px));
+}
+@media (max-width: 699px) {
+  [data-glass-app] #doverlay {
+    padding: 0;
+  }
+  [data-glass-app] .dmodal {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
