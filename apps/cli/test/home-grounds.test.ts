@@ -76,7 +76,7 @@ it('reads a pre-rename fixture as home without moving state or changing report/a
   expect(brief).not.toContain('grounds "fleet"');
 });
 
-it('home and fleet address one old/new helm seat; only an explicit fleet flag prints the alias notice once', () => {
+it('refreshes the legacy helm through home and refuses a second session on either name', () => {
   legacyState();
   const resign = run('man', 'helm', '--session', 'old-session', '--grounds', 'home');
   expect(resign.status, resign.stdout + resign.stderr).toBe(0);
@@ -88,18 +88,35 @@ it('home and fleet address one old/new helm seat; only an explicit fleet flag pr
   expect(listHelms()).toHaveLength(1);
   expect(readHelm('fleet')?.sessionId).toBe('old-session');
   expect('held' in takeHelm({ sessionId: 'old-cli', grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000 })).toBe(true);
+});
+
+it('prints the fleet alias notice once while refreshing the existing helm seat', () => {
+  legacyState();
   const alias = run('man', 'helm', '--session', 'old-session', '--grounds', 'fleet');
   expect(alias.status, alias.stdout + alias.stderr).toBe(0);
   expect(alias.stderr.trim().split(/\r?\n/).filter((line) => line.startsWith('lobstah: the implicit grounds')))
     .toEqual(['lobstah: the implicit grounds is now called home; --grounds fleet remains an alias.']);
   expect(alias.stdout).toContain('helm: home');
+  expect(listHelms()).toHaveLength(1);
+  expect(readHelm('fleet')?.sessionId).toBe('old-session');
   expect(fs.existsSync(path.join(home, 'helm', 'home.json'))).toBe(false);
+});
+
+it('re-arms a legacy helm wait with the home address', () => {
+  legacyState();
   const wait = run('man', 'wait', '--session', 'old-session', '--grounds', 'home', '--timeout', '0.1');
   expect(wait.status, wait.stdout + wait.stderr).toBe(3);
   expect(wait.stdout).toContain('--grounds home');
   expect(wait.stdout).not.toContain('--grounds fleet');
+});
+
+it('takes the legacy helm through home and tells the former session which grounds it lost', () => {
+  legacyState();
   const take = run('man', 'helm', '--session', 'new-session', '--grounds', 'home', '--take');
   expect(take.status, take.stdout + take.stderr).toBe(0);
+  expect(listHelms()).toHaveLength(1);
+  expect(readHelm('fleet')?.sessionId).toBe('new-session');
+  expect(fs.existsSync(path.join(home, 'helm', 'home.json'))).toBe(false);
   const stop = invoke(['hook', 'stop', '--timeout', '1'], JSON.stringify({ session_id: 'old-session', hook_event_name: 'Stop' }));
   expect(stop.stdout).toContain('grounds \\"home\\"');
   expect(stop.stdout).not.toContain('grounds \\"fleet\\"');
