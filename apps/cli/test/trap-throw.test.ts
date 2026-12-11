@@ -369,6 +369,29 @@ describe('man throw <name>', () => {
     expect(lobstah(reg.worktree, 'soak', '--ticket', ticket, '--session', OTHER, '--harness', 'claude').status).not.toBe(0);
   });
 
+  processTest('a failed terminal launch ends the process it already opened', async () => {
+    const reg = stowedTrap();
+    stow(reg, true);
+    const child = spawn(process.execPath, ['-e', "setInterval(() => {}, 1000); console.log('ready');"], { stdio: ['ignore', 'pipe', 'ignore'] });
+    await new Promise((resolve) => child.stdout!.once('data', resolve));
+    try {
+      const adapter = (app: 'terminal' | 'iterm'): TerminalAdapter => ({
+        app,
+        async launch() {
+          const reservation = readReservation(reg.trapId)!;
+          const harnessProcess = { pid: child.pid!, startedAt: processStartedAt(child.pid!)! };
+          fs.writeFileSync(path.join(home, 'soaking', `${reg.trapId}.starting`), JSON.stringify({ ...reservation, harnessProcess }));
+          throw new Error('terminal launch refused');
+        },
+      });
+      await expect(throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter })).rejects.toThrow('terminal launch refused');
+      expect(processStartedAt(child.pid!)).toBeUndefined();
+      expect(readReservation(reg.trapId)).toBeUndefined();
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
   processTest('a setup that outlasts the sign-on window leaves the whole window to the session once its terminal opens', async () => {
     const reg = stowedTrap();
     stow(reg, true);
@@ -425,7 +448,7 @@ describe('man throw <name>', () => {
     expect(Date.parse(held.launchedAt!)).toBeGreaterThanOrEqual(Date.parse(held.reservedAt));
     await expect(throwTrap({ address: 'amber-gull', cfg, adapter: idle(seen) })).rejects.toThrow(TrapStartingError);
     expect(seen).toHaveLength(1);
-    expireReservations(Date.parse(held.deadline) + 1);
+    await expireReservations(Date.parse(held.deadline) + 1);
     const ticket = /--ticket (\S+)/.exec(seen[0]!.argv.at(-1)!)![1]!;
     const on = lobstah(reg.worktree, 'soak', '--ticket', ticket, '--session', OTHER, '--harness', 'codex');
     expect(on.status, on.stderr || on.stdout).toBe(0);
@@ -837,8 +860,8 @@ describe('the start command', () => {
       expect(onCodexServer({ ...cfg(true), remoteControl: true }, 'claude')).toBe(false);
     });
 
-    it('runs the preface in the pane, and starts the session whether or not it succeeds', () => {
-      expect(launchShellText({ cwd: '/w', env: {}, argv: ['codex'], preface: 'lobstah soak remember-window --ticket T' })).toBe("cd /w && { lobstah soak remember-window --ticket T; } ; codex");
+    it('requires the launch ownership preface to succeed before starting the session', () => {
+      expect(launchShellText({ cwd: '/w', env: {}, argv: ['codex'], preface: 'lobstah soak remember-window --ticket T' })).toBe("cd /w && { lobstah soak remember-window --ticket T; } && codex");
       expect(launchShellText({ cwd: '/w', env: {}, argv: ['codex'] })).toBe('cd /w && codex');
     });
 
@@ -859,14 +882,14 @@ describe('the start command', () => {
       expect(shown).toBe('');
     });
 
-    it('never prepares a server, or adds a preface, for a Codex trap that did not ask', async () => {
+    it('records launch ownership without preparing a server for a Codex trap that did not ask', async () => {
       const seen: TerminalLaunch[] = [];
       let prepared = false;
       const adapter = (app: 'terminal' | 'iterm'): TerminalAdapter => ({ app, launch: async (launch) => { seen.push(launch); throw new Error('stop here'); } });
       await expect(throwNew({ cfg: loadConfig(), repo: 'r', harness: 'codex', reason: 'test', adapter, prepareCodexServer: async () => { prepared = true; } })).rejects.toThrow('stop here');
       expect(prepared).toBe(false);
       expect(seen[0]!.argv).not.toContain('--remote');
-      expect(seen[0]!.preface).toBeUndefined();
+      expect(seen[0]!.preface).toMatch(/^lobstah soak remember-window --ticket /);
     });
 
     it('leaves the trap unstarted when the server can not be readied', async () => {

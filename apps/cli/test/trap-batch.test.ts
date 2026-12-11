@@ -88,14 +88,18 @@ describe('man throw --all', () => {
 
     const seen: TerminalLaunch[] = [];
     const rows = planThrow(loadConfig(), { all: true });
-    const results = await throwBatch({ cfg: loadConfig(), rows, adapter: fakeTerminal(seen, (l) => l.cwd === c.worktree), pollMs: 50, timeoutSecs: 3 });
+    const adapter = fakeTerminal(seen, (launch) => {
+      if (launch.cwd === c.worktree) throw new Error('terminal launch refused');
+      return false;
+    });
+    const results = await throwBatch({ cfg: loadConfig(), rows, adapter, pollMs: 50 });
     expect(results.map((r) => [r.trap.split(' ')[0], r.result])).toEqual([
       ['amber-gull', 'cold'],
       ['blue-heron', 'cold'],
       ['crisp-tern', 'failed'],
       ['dawn-otter', 'skipped'],
     ]);
-    expect(results.find((r) => r.result === 'failed')!.why).toContain('did not sign on within 3s');
+    expect(results.find((r) => r.result === 'failed')!.why).toContain('terminal launch refused');
     expect(results.find((r) => r.result === 'skipped')!.why).toContain('live: session');
     expect(seen).toHaveLength(3);
     expect(listTraps().map((t) => t.name).sort()).toEqual(['amber-gull', 'blue-heron', 'dawn-otter']);

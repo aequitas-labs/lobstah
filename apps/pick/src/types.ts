@@ -55,6 +55,7 @@ export interface PrCandidate {
   defaultBranch?: string;
   linkedStack?: { number: number; position: number; size: number; base: string };
   eligible?: boolean;
+  ineligibleReason?: string;
   labels: string[];
   assignees: string[];
   reviews: Array<{ id: number; author: string; state: 'APPROVED' | 'CHANGES_REQUESTED' | string; sha: string;

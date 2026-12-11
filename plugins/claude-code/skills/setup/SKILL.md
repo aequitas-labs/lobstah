@@ -24,7 +24,8 @@ stops; read the guide for everything else. Skip a step that is already done.
 6. **Daemon**: ask first, then `lobstah daemon install` (step 5).
 7. **Plugin** (guide step 6). This skill runs from the Claude Code plugin,
    so it is installed; `lobstah doctor`'s `plugin claude` row confirms it.
-   Add the Codex plugin only if the person also talks to Codex.
+   Add the Codex plugin only if the person also talks to Codex, using
+   `lobstah upgrade --codex-plugin` to pin it to the installed CLI release.
 8. **Report** what is done and what is left (step 7).
 
 Stop and hand these to the person; never do them yourself:
