@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { answerReviewDecision, cancelQueued, enqueue, claimNext, requestCancel, complete, ensureLayout, latestRound, muteReview, observeReviewRequest, readReview, reviewMarker, reviewRoundDir, writeReview } from '@lobstah/core';
+import { answerReviewDecision, cancelQueued, enqueue, claimNext, requestCancel, complete, ensureLayout, latestRound, muteReview, observeReviewRequest, readReview, readReviewHealth, reviewMarker, reviewRoundDir, writeReview } from '@lobstah/core';
 import * as net from 'node:net';
 import { dismissReviewRound, fetchFailureCause, GITHUB_UNREACHABLE, postReview, redraftReviewRound, reviewFailureLogText, stageReview } from '../src/reviews-post.js';
 import type { ReviewNotifyEvent } from '../src/review-notify.js';
@@ -1118,4 +1118,17 @@ describe('published review notifications', () => {
     expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github([]), notify: event => events.push(event) })).toMatchObject({ posted: true });
     expect(events).toEqual([]);
   });
+});
+
+it('audit 11: records a successful submitted review, excluding a pending draft and failed post', async () => {
+  drafted();
+  expect((await stageReview(KEY, { token: tok, fetch: github([]) })).staged).toBe(true);
+  expect(readReviewHealth().lastPostAt).toBeUndefined();
+  const item = readReview(KEY)!;
+  delete item.rounds[0]!.staged;
+  writeReview(item);
+  expect((await postReview(KEY, { by: 'cli', token: tok, fetch: github([], [], 403) })).posted).toBe(false);
+  expect(readReviewHealth().lastPostAt).toBeUndefined();
+  expect((await postReview(KEY, { by: 'cli', token: tok, fetch: github([]) })).posted).toBe(true);
+  expect(readReviewHealth().lastPostAt).toBeDefined();
 });

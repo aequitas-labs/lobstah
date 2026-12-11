@@ -19,6 +19,7 @@ import {
   reviewDraftCoversHead,
   latestRound,
   markReviewPosted,
+  recordReviewSuccess,
   readReview,
   readRoundDraft,
   recordGitHubResponse,
@@ -156,7 +157,9 @@ async function github<T>(f: FetchLike, token: string, method: string, url: strin
       const limited = recordRateLimitedResponse(res.status, headers, text);
       throw limited ? new GitHubRateLimited(res.status, message, limited.retryAt) : new GitHubError(res.status, message);
     }
-    return (res.status === 204 ? undefined : await res.json()) as T;
+    const result = (res.status === 204 ? undefined : await res.json()) as T;
+    if (method === 'POST' && /\/reviews(?:\/\d+\/events)?$/.test(url) && (body as { event?: string } | undefined)?.event) recordReviewSuccess('post');
+    return result;
   } catch (err) {
     if (err instanceof GitHubError) throw err;
     throw new GitHubUnreachable(`${method} ${url}`, fetchFailureCause(err));
