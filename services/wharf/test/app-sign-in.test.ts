@@ -200,6 +200,30 @@ it('rejects every request from an app session after it signs out', async () => {
   expect(write.status).toBe(401);
 });
 
+it('keeps an app session’s device token until the app signs out, and removes it when notifications are turned off', async () => {
+  const token = 'c3'.repeat(32);
+  const devices = () => env.AUTH_DB.prepare('SELECT token FROM pushDevice WHERE token=?').bind(token).all();
+  const pushDevices = (session: string, method: 'POST' | 'DELETE', origin = GLASS) => SELF.fetch(`${GLASS}/api/glass/push-devices`, {
+    method, headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ platform: 'ios', token }),
+  });
+  const signIn = async () => {
+    const attempt = await startAttempt();
+    const code = (await signInInBrowser(attempt)).searchParams.get('code')!;
+    return sessionCookies(await redeem(attempt, code))[0]!.split(';')[0]!;
+  };
+  const session = await signIn();
+  expect((await pushDevices(session, 'POST', 'https://evil.test')).status).toBe(403);
+  expect((await pushDevices(session, 'POST')).status).toBe(200);
+  expect((await devices()).results).toHaveLength(1);
+  expect((await pushDevices(session, 'DELETE')).status).toBe(200);
+  expect((await devices()).results).toHaveLength(0);
+  expect((await pushDevices(session, 'POST')).status).toBe(200);
+  const signedOut = await SELF.fetch(`${GLASS}/api/auth/sign-out`, { method: 'POST', headers: { Cookie: session, Origin: GLASS, 'Content-Type': 'application/json' }, body: '{}' });
+  expect(signedOut.status).toBe(200);
+  expect((await devices()).results).toHaveLength(0);
+  expect((await pushDevices(session, 'POST')).status).toBe(401);
+});
+
 it('rejects an authenticated write from an untrusted HTTP origin', async () => {
   const attempt = await startAttempt();
   const code = (await signInInBrowser(attempt)).searchParams.get('code')!;

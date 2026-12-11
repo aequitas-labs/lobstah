@@ -39,6 +39,14 @@ export type MirrorCleanup = { keys: string[] };
 type Result = { status: number; value: unknown };
 type Hooks = { read: (actor: Actor) => void; mirror: (actor: Actor) => void };
 
+function decisionKeys(json: string): string[] {
+  const items = JSON.parse(json) as unknown[];
+  return items.flatMap((item) => {
+    const { kind, key } = (item ?? {}) as { kind?: unknown; key?: unknown };
+    return kind === 'decision' && typeof key === 'string' ? [key] : [];
+  });
+}
+
 export class MirrorState {
   constructor(private sql: SqlStorage, private hooks: Hooks) {}
   private call(id: string): WharfMirrorCall {
@@ -120,13 +128,14 @@ export class MirrorState {
     this.sql.exec('INSERT OR REPLACE INTO mirror_snapshots VALUES (?,?,?,?)', boat, etag, bytes, at);
     return { status: 200, value: { etag, bytes, at } };
   }
-  putAttention(actor: Actor, json: string, etag: string, now: number): Result & { changed: boolean } {
+  putAttention(actor: Actor, json: string, etag: string, now: number): Result & { changed: boolean; openedDecisions: string[] } {
     const boat = this.boat(actor);
-    const prior = this.sql.exec<{ etag: string; at: string }>('SELECT etag,at FROM mirror_attention WHERE boat=?', boat).toArray()[0];
-    if (prior?.etag === etag) return { status: 200, value: { etag, at: prior.at, changed: false }, changed: false };
+    const prior = this.sql.exec<{ etag: string; at: string; data: string }>('SELECT etag,at,data FROM mirror_attention WHERE boat=?', boat).toArray()[0];
+    if (prior?.etag === etag) return { status: 200, value: { etag, at: prior.at, changed: false }, changed: false, openedDecisions: [] };
     const at = new Date(now).toISOString();
     this.sql.exec('INSERT OR REPLACE INTO mirror_attention VALUES (?,?,?,?)', boat, etag, at, json);
-    return { status: 200, value: { etag, at, changed: true }, changed: true };
+    const before = new Set(prior ? decisionKeys(prior.data) : []);
+    return { status: 200, value: { etag, at, changed: true }, changed: true, openedDecisions: decisionKeys(json).filter((key) => !before.has(key)) };
   }
   putGrounds(actor: Actor, grounds: string[], now: number): void {
     const boat = this.boat(actor), at = new Date(now).toISOString();

@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GlassShellPlugin.class);
         super.onCreate(savedInstanceState);
         GlassPasskeys.enableForApp(getBridge().getWebView().getSettings());
+        GlassNotifications.ensureDecisionChannel(this);
         getBridge().addWebViewListener(new WebViewListener() {
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
