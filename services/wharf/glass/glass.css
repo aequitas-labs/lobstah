@@ -170,7 +170,6 @@ body:has(.auth-shell) {
   background: var(--bg);
   color: var(--fg);
   font: inherit;
-  font-size: 16px;
 }
 .auth-review-error {
   margin: 0;
