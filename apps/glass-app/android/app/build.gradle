@@ -48,6 +48,10 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+}
+
 androidComponents {
     beforeVariants(selector().withBuildType("release")) { variant ->
         variant.enable = false

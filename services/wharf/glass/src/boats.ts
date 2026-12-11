@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { html, value, when } from './common.js';
 import type { Action } from './common.js';
+import type { Children } from '../../../../packages/glass-ui/ui/html.js';
 import type { Boat } from './model.js';
 import { accessLabel } from './device.js';
 import { LinkedText } from '../../../../packages/glass-ui/ui/components/links.js';
@@ -32,11 +33,13 @@ export function Boats({
   mirrors = [],
   action,
   deleteAccount,
+  settings,
 }: {
   boats: Boat[];
   mirrors?: MirrorBoatView[];
   action: Action;
   deleteAccount: () => Promise<void>;
+  settings?: Children;
 }): ReturnType<typeof html> {
   const [confirmation, setConfirmation] = useState(''),
     [repo, setRepo] = useState('');
@@ -83,5 +86,6 @@ export function Boats({
   };
   return html`<section class="boats-section" aria-labelledby="boats-heading"><${SectionHead} title="Boats" page id="boats-heading" action=${html`<${NewTrap} />`} /><p class="dim">Connect a boat with <code>lobstah wharf login</code>, then approve it here</p><div class="cards boats-grid">${boats.map(card)}</div></section>
     <section class="boat-settings" aria-labelledby="slack-heading"><${SlackLinkSection} /></section>
+    ${settings}
     <section class="boat-settings" aria-labelledby="account-heading"><h2 id="account-heading">Account</h2>${confirmation === 'account' ? html`<div class="bad">Delete this account's dispatches, messages, files, boats and sign-in data? This cannot be undone.<${Button} variant="danger" onClick=${deleteAccount}>confirm delete account<//><${Button} onClick=${() => setConfirmation('')}>keep account<//></div>` : html`<${Button} onClick=${() => setConfirmation('account')}>delete account…<//>`}</section>`;
 }

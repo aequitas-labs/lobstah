@@ -7,6 +7,7 @@ import type { SessionHint } from './glass-page.js';
 import { glassInstall } from './glass-install.js';
 import { appAssociation } from './app-links.js';
 import { APP_SIGN_IN_BEGIN, APP_SIGN_IN_COMPLETE, APP_SIGN_IN_RETURN, beginAppSignIn, completeAppSignIn } from './app-sign-in.js';
+import { pushDeviceInput, registerPushDevice, removePushDevice } from './push.js';
 import { completeConnect, connectError, connectUrl, disconnect, personLink, slackConfigured } from './slack-install.js';
 import type { SlackEnv } from './slack-install.js';
 import { SLACK_KINDS } from './slack-outbox.js';
@@ -38,6 +39,7 @@ export async function glassBrowser(request: Request, env: Env): Promise<Response
   if (slackReturn) return slackConnected(env, url, person);
   const route = url.pathname === '/api/glass' ? 'glass' : url.pathname.slice('/api/glass/'.length);
   if (route === 'slack' || route.startsWith('slack/')) return slackRoute(request, env, route, person);
+  if (route === 'push-devices') return pushDeviceRoute(request, env, person);
   if (request.method === 'GET' && /^mirror\/calls\/[A-Za-z0-9_-]+$/.test(route)) return Response.json({ error: 'a relayed call answers on the socket or with its relay; it is not polled' }, { status: 410 });
   const read = request.method === 'GET' && (['glass', 'dispatches', 'events', 'wake', 'mirror', 'mirror/read', 'cards', 'threads'].includes(route)
     || /^(threads|documents)\/[A-Za-z0-9_-]+$/.test(route)
@@ -69,6 +71,17 @@ export async function glassBrowser(request: Request, env: Env): Promise<Response
 }
 
 type Person = { id: string; sessionId: string };
+async function pushDeviceRoute(request: Request, env: Env, person: Person): Promise<Response> {
+  requireThat(request.method === 'POST' || request.method === 'DELETE', 404, 'browser action not available');
+  requireThat(request.headers.get('Origin') === authOrigins(env).glass, 403, 'same-origin browser action required');
+  let body: unknown;
+  try { body = JSON.parse(new TextDecoder().decode(await boundedBody(request))); }
+  catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(400, 'invalid JSON'); }
+  const device = pushDeviceInput(body);
+  if (request.method === 'POST') await registerPushDevice(env, person, device);
+  else await removePushDevice(env, person, device.token);
+  return Response.json({}, { headers: { 'Cache-Control': 'no-store' } });
+}
 async function slackRoute(request: Request, env: SlackEnv, route: string, person: Person): Promise<Response> {
   const json = (value: unknown) => Response.json(value, { headers: { 'Cache-Control': 'no-store' } });
   const account = env.ACCOUNTS.getByName(person.id);

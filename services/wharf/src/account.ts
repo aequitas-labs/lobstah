@@ -21,6 +21,8 @@ import { RowMeter, callLabel } from './row-meter.js';
 import { Retention } from './retention.js';
 import type { StoredFile } from './retention.js';
 import { CardChangeLog, DISPATCH_WINDOW } from './card-changes.js';
+import { DECISION_ALERT_KEEP_MS, decisionAlertSchema, decisionAlertTables, notifyDecision } from './push.js';
+import type { DecisionAlert } from './push.js';
 import { MIRROR_HELM_SEAT_LEASE_MS, MIRROR_SNAPSHOT_MAX_JSON_BYTES } from '../../../packages/core/src/backend-model.js';
 import { ANSWER_INLINE_MAX_BYTES, MINIMUM_SOCKET_CLIENT, PING_TEXT, PONG_TEXT, SOCKET_EVENTS_PER_MESSAGE, WHARF_SOCKET_PROTOCOL, decodeFrame, encodeFrame, offersSocketProtocol, parseClientMessage } from '../../../packages/core/src/wharf-socket.js';
 import type { CallMessage, CommandMessage, NudgeMessage, ServerSocketMessage, SocketFrame } from '../../../packages/core/src/wharf-socket.js';
@@ -500,6 +502,7 @@ export class Account extends DurableObject<Env> {
         CREATE INDEX IF NOT EXISTS file_dispatch ON files(dispatch);
         ${glassSchema}
         ${mirrorSchema}
+        ${decisionAlertSchema}
       `);
       ctx.storage.sql.exec('INSERT OR IGNORE INTO meta VALUES (?,?)', 'generation', crypto.randomUUID());
       if (!ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(idem)').toArray().some((c) => c.name === 'at')) ctx.storage.sql.exec('ALTER TABLE idem ADD COLUMN at INTEGER');
@@ -571,10 +574,25 @@ export class Account extends DurableObject<Env> {
     if (dispatch) this.cardChanges.dispatch(dispatch);
     this.retention.noteWrite();
     if (note) this.ctx.storage.sql.exec('INSERT INTO event_details VALUES (last_insert_rowid(),?)', note);
+    if (kind === 'decision' && note) this.alertDecision({ decisionKey: note, boat: this.dispatchBoatName(dispatch) });
     if (!this.pushPending && this.ctx.getWebSockets().length) {
       this.pushPending = true;
       this.ctx.waitUntil(Promise.resolve().then(() => { this.pushPending = false; return this.push(); }));
     }
+  }
+  private alertDecision(alert: DecisionAlert, now = Date.now()) {
+    const person = this.ctx.id.name;
+    if (!person) return;
+    this.ctx.storage.sql.exec('DELETE FROM decision_alerts WHERE at<?', now - DECISION_ALERT_KEEP_MS);
+    const fresh = this.ctx.storage.sql.exec('INSERT OR IGNORE INTO decision_alerts VALUES (?,?)', alert.decisionKey, now).rowsWritten > 0;
+    if (fresh) this.ctx.waitUntil(notifyDecision(this.env, person, alert).catch(() => []));
+  }
+  private dispatchBoatName(dispatch: string | undefined): string | undefined {
+    const boat = dispatch ? this.ctx.storage.sql.exec<{ boat: string | null }>('SELECT boat FROM dispatches WHERE id=?', dispatch).toArray()[0]?.boat : undefined;
+    return boat ? this.boatNameOf(boat) : undefined;
+  }
+  private boatNameOf(boat: string): string | undefined {
+    return this.ctx.storage.sql.exec<{ name: string }>('SELECT name FROM boats WHERE id=?', boat).toArray()[0]?.name;
   }
   private targetBoat(d: DispatchInput): BoatRow | undefined {
     return d.boat ? this.ctx.storage.sql.exec<BoatRow>('SELECT * FROM boats WHERE id=?', d.boat).toArray()[0] : undefined;
@@ -1109,7 +1127,10 @@ export class Account extends DurableObject<Env> {
       this.mirrorBudget(now);
       return this.mirrorState.putAttention(a.actor, json, etag, now);
     });
-    if (put.changed) await this.pushAttention(a.actor.id);
+    if (!put.changed) return;
+    const boat = this.boatNameOf(a.actor.id);
+    for (const decisionKey of put.openedDecisions) this.alertDecision({ decisionKey, boat });
+    await this.pushAttention(a.actor.id);
   }
   private mirrorBudget(now: number) { this.spend('mirror', 4 * Number(this.env.REQUESTS_PER_MINUTE), now, 'mirror rate limit'); }
   async mirror(command: string, bytes?: Uint8Array, meta: { status?: number; contentType?: string; name?: string; boat?: string } = {}): Promise<string> {
@@ -1261,7 +1282,7 @@ export class Account extends DurableObject<Env> {
           await this.env.FILES.delete(files.objects.map((f) => f.key));
         }
         this.ctx.storage.transactionSync(() => {
-          for (const table of ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'catch_context', 'messages', 'assistance_results', 'assistance_stops', 'files', ...glassTables, ...mirrorTables]) this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
+          for (const table of ['boats', 'boat_permissions', 'workers', 'configured_workers', 'worker_nicknames', 'unservable', 'dispatches', 'reports', 'events', 'event_details', 'idem', 'recoveries', 'claims', 'catch_context', 'messages', 'assistance_results', 'assistance_stops', 'files', ...glassTables, ...mirrorTables, ...decisionAlertTables]) this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
           this.ctx.storage.sql.exec("DELETE FROM meta WHERE key NOT IN ('deleted','delete-authority')");
         });
         return JSON.stringify({ status: 200, value: { deleted: true } });
