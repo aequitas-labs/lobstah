@@ -7,6 +7,7 @@ import { dismissReview, ensureLayout, latestRound, readReview, writeReview } fro
 import { GithubSource } from '../src/sources/github.js';
 import { qualifiedApproval, staleApprovals } from '../src/loops/merge.js';
 import { reviewsLoop } from '../src/loops/reviews.js';
+import type { FetchLike } from '../src/reviews-post.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
 import { reviewDiffId, reviewPatchId } from '../src/reviews-diff.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -140,12 +141,12 @@ describe('review diffs', () => {
 
   it('defers a new round when comparison fails, then retries without needing another head', async () => {
     const h = history();
-    const poll = (head: string, fetch = compare) => reviewsLoop('chris', () => 'token', () => {}, { run: search(head, h.nextBase), fetch, now: NOW });
+    const poll = (head: string, fetch = compare, now = NOW) => reviewsLoop('chris', () => 'token', () => {}, { run: search(head, h.nextBase), fetch, now });
     await poll(h.head);
     dismissReview(KEY, 'glass');
     await poll(h.real, async () => new Response('unavailable', { status: 503 }));
     expect(readReview(KEY)!.rounds).toHaveLength(1);
-    await poll(h.real);
+    await poll(h.real, compare, NOW + 60_000);
     expect(readReview(KEY)!.rounds).toHaveLength(2);
   });
 
@@ -174,4 +175,27 @@ describe('review diffs', () => {
     expect(await reviewDiffId('acme/web', 'base', 'head', opts)).toBeUndefined();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+});
+
+it('audit 26 records comparison failure and retry ETA without opening an unverified followup', async () => {
+  const h = history();
+  await reviewsLoop('chris', () => 'token', () => {}, { run: search(h.head, h.base), fetch: compare, now: NOW });
+  const review = readReview(KEY)!;
+  latestRound(review)!.state = 'posted';
+  writeReview(review);
+  let calls = 0;
+  const failed: FetchLike = async (url, init) => {
+    if (url.includes('/compare/')) { calls++; return new Response('Forbidden', { status: 403 }); }
+    if (url.endsWith('/graphql')) return Response.json({ data: { viewer: { login: 'chris' } } });
+    return Response.json(init.method === 'GET' ? [] : { id: 1 });
+  };
+  await reviewsLoop('chris', () => 'token', () => {}, { run: search(h.real, h.nextBase), fetch: failed, now: NOW + 1000 });
+  const failure = latestRound(readReview(KEY)!)!.dependencyFailures?.comparison;
+  expect(failure).toMatchObject({ cause: 'GitHub diff returned 403', attempts: 1, retryAt: new Date(NOW + 61_000).toISOString() });
+  expect(readReview(KEY)!.rounds).toHaveLength(1);
+  await reviewsLoop('chris', () => 'token', () => {}, { run: search(h.real, h.nextBase), fetch: failed, now: NOW + 2000 });
+  expect(calls).toBe(1);
+  await reviewsLoop('chris', () => 'token', () => {}, { run: search(h.real, h.nextBase), fetch: compare, now: NOW + 61_000 });
+  expect(readReview(KEY)!.rounds).toHaveLength(2);
+  expect(latestRound(readReview(KEY)!)!.dependencyFailures).toBeUndefined();
 });

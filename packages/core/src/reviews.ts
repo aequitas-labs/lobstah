@@ -255,6 +255,15 @@ export function publishFailed(round: Pick<ReviewRound, 'reason'>): boolean {
 
 export type UnchangedNotice = 'pending' | 'posted' | 'off';
 
+export type ReviewDependency = 'comparison' | 'threads';
+export interface ReviewDependencyFailure {
+  cause: string;
+  firstAt: string;
+  lastAt: string;
+  retryAt: string;
+  attempts: number;
+}
+
 export interface ReviewRound {
   id: string;
   requestEventId?: string;
@@ -319,6 +328,10 @@ export interface ReviewRound {
   reason?: string;
   lastFailure?: ReviewCallFailure;
   publishRetry?: PublishRetry;
+  dependencyFailures?: Partial<Record<ReviewDependency, ReviewDependencyFailure>>;
+  artifactFailure?: string;
+  stagingHold?: { cause: 'pending-review-conflict' | 'identity-lookup'; recovery: string };
+  suppressedRequest?: { id: string; at: string; by?: string; cause: 'same-head' | 'same-changes' };
   wharf?: { doc: string; mine: boolean; published?: string };
 }
 
@@ -406,13 +419,49 @@ export function reviewDir(key: string): string | undefined {
   return k ? path.join(reviewsRoot(), `${k.owner}-${k.repo}-${k.number}`) : undefined;
 }
 
+function readReviewFile(file: string, expectedKey?: string): ReviewItem {
+  const item = JSON.parse(fs.readFileSync(file, 'utf8')) as ReviewItem;
+  if (!item || typeof item.key !== 'string' || !parseKey(item.key) || (expectedKey && item.key !== expectedKey) ||
+      reviewDir(item.key) !== path.dirname(file) || !item.pr || typeof item.pr.url !== 'string' || typeof item.pr.headSha !== 'string' ||
+      !Array.isArray(item.rounds) || item.rounds.some(round => !round || typeof round.id !== 'string' ||
+        !REVIEW_ROUND_STATES.includes(round.state) || typeof round.requestedAt !== 'string' || typeof round.headSha !== 'string') ||
+      typeof item.updatedAt !== 'string') throw new Error('Invalid review metadata');
+  return item;
+}
+
+export interface ReviewStorageProblem { file: string; cause: string; recovery: string; quarantine?: string }
+
+function reviewStorageProblem(file: string, error: unknown): ReviewStorageProblem {
+  const cause = error instanceof Error ? error.message : String(error);
+  let quarantine: string | undefined;
+  try {
+    const contents = fs.readFileSync(file);
+    const digest = createHash('sha256').update(contents).digest('hex').slice(0, 16);
+    quarantine = path.join(path.dirname(file), `review.invalid-${digest}.json`);
+    if (!fs.existsSync(quarantine)) fs.copyFileSync(file, quarantine, fs.constants.COPYFILE_EXCL);
+  } catch { }
+  return { file, cause, recovery: 'Restore review.json from a verified backup and reconcile posted review markers on GitHub before retrying. Do not delete publication receipts.', ...(quarantine ? { quarantine } : {}) };
+}
+
+export function reviewStorageProblems(): ReviewStorageProblem[] {
+  if (!fs.existsSync(reviewsRoot())) return [];
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(reviewsRoot(), { withFileTypes: true }); }
+  catch (error) { return [reviewStorageProblem(reviewsRoot(), error)]; }
+  return entries.filter(entry => entry.isDirectory()).flatMap(entry => {
+    const file = path.join(reviewsRoot(), entry.name, 'review.json');
+    try { readReviewFile(file); return []; }
+    catch (error) { return [reviewStorageProblem(file, error)]; }
+  });
+}
+
 export function readReview(key: string): ReviewItem | undefined {
   const dir = reviewDir(key);
   if (!dir) return undefined;
-  try {
-    const item = JSON.parse(fs.readFileSync(path.join(dir, 'review.json'), 'utf8')) as ReviewItem;
-    return item.key === key && Array.isArray(item.rounds) ? item : undefined;
-  } catch {
+  const file = path.join(dir, 'review.json');
+  try { return readReviewFile(file, key); }
+  catch (error) {
+    if (fs.existsSync(file)) reviewStorageProblem(file, error);
     return undefined;
   }
 }
@@ -429,6 +478,13 @@ export function writeReview(item: ReviewItem): ReviewItem {
   if (!dir) throw new Error(`malformed review key ${item.key}`);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'review.json');
+  if (fs.existsSync(file) || fs.readdirSync(dir).length) {
+    try { readReviewFile(file, item.key); }
+    catch (error) {
+      reviewStorageProblem(file, error);
+      throw new Error(`Cannot overwrite invalid review metadata at ${file}. Restore a verified backup before retrying.`);
+    }
+  }
   const tmp = uniqueTempPath(file);
   fs.writeFileSync(tmp, `${JSON.stringify(item, null, 2)}\n`);
   atomicRenameSync(tmp, file);
@@ -457,9 +513,10 @@ export function listReviews(): ReviewItem[] {
   const out: ReviewItem[] = [];
   for (const d of dirs) {
     try {
-      const item = JSON.parse(fs.readFileSync(path.join(reviewsRoot(), d, 'review.json'), 'utf8')) as ReviewItem;
-      if (reviewDir(item.key) === path.join(reviewsRoot(), d)) out.push(item);
-    } catch {
+      out.push(readReviewFile(path.join(reviewsRoot(), d, 'review.json')));
+    } catch (error) {
+      const file = path.join(reviewsRoot(), d, 'review.json');
+      if (fs.existsSync(file)) reviewStorageProblem(file, error);
     }
   }
   return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -529,6 +586,8 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     const humanRequester = human?.humanRequester ?? (human?.requestedBy
       ? { login: human.requestedBy, name: human.requestedByName, avatarUrl: human.requestedByAvatarUrl }
       : undefined);
+    if (!known) latest.suppressedRequest = { id: seen.round.id, at: seen.round.requestedAt,
+      by: seen.round.requestedBy, cause: latest.headSha === seen.pr.headSha ? 'same-head' : 'same-changes' };
     if (!latest.localRequest) Object.assign(latest, seen.round, { id: latest.id, requestEventId: seen.round.id }, humanRequester ? { humanRequester } : {});
     applyCurrentSkipPolicy(latest, seen.skip);
     delete item.unseenAt;
@@ -808,7 +867,7 @@ export function readRoundDraft(key: string, roundId: string): ReviewDraft | { er
       if (verdict === 'approve' && blocking.length) return { error: 'an approve verdict cannot have blocking findings' };
       if (verdict === 'request_changes' && !blocking.length) return { error: 'request_changes needs blocking findings with file and line' };
     } catch (err) {
-      return { error: err instanceof Error ? err.message : 'invalid verdict.json' };
+      return { error: err instanceof SyntaxError ? 'verdict.json is not valid JSON' : err instanceof Error ? err.message : 'invalid verdict.json' };
     }
   }
   const requirements = parseRequirementChecks(rawRequirements, reviewerRequirements(readReview(key)?.rounds.find(round => round.id === roundId)?.reviewerNotes));
@@ -896,6 +955,7 @@ export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identi
       `Resolved threads ${opts.identity} opened, with every reply, who resolved each one (resolvedBy), and its link (the first comment's url): ${JSON.stringify(round.resolvedThreads)}. Check each concern against the code and replies at this head. In verdict.json "threads", add one entry per thread: {"id":"<thread id>","status":"addressed","reason":"<one line>"} when the code at this head addresses the concern or the author's reasoned reply settles it, so the thread stays resolved with no reply; or {"id":"<thread id>","status":"not","reason":"<one line>","reply":"<what is still missing>"} when it does not. When this review is published, lobstah reopens each thread marked not, and the reply goes into the review. Never list a thread this brief does not name.`,
     ] : []),
     'Give each finding a stable findingId in comments.json and verdict.json blocking. If both entries describe the same problem, use the same findingId and write it only once if possible. Different problems on the same line need different ids. Write publishable review text; omit draft-only notices such as "Draft only; nothing was posted".',
+    'This review runs unattended. Do not start document approval or other human review workflows from appended hooks. Put required human decisions in verdict.json; never treat a recommendation or elapsed time as approval. If an external dependency prevents completion, report paused with --waiting-on, --link and --until when known, and name the owner and recovery action in the note.',
     '7. Do not post, approve, request changes, comment on, push to, or edit the PR. If you cannot review it (too large, missing context), say so in review.md.',
     `8. Report done: \`lobstah report ${opts.id} done "<one line>"\`.`,
   ].join('\n');
@@ -925,6 +985,10 @@ export function redraftReview(key: string, now = Date.now(), reviewerNotes?: str
   delete rest.resolvedThreads;
   delete rest.retryAt;
   delete rest.attempts;
+  delete rest.artifactFailure;
+  delete rest.stagingHold;
+  delete rest.dependencyFailures;
+  delete rest.suppressedRequest;
   item.rounds[item.rounds.length - 1] = { ...rest, ...(_s ? { pendingReview: _s } : {}), ...(memory ? { previousReviews: [...(r.previousReviews ?? []), memory] } : {}), ...(_a && !rest.draftStarts ? { draftStarts: [_a] } : {}), ...(notes ? { reviewerNotes: notes } : {}), state: 'requested', headSha: item.pr.headSha, baseSha: item.pr.baseSha, diffId: item.pr.diffId, byHand: true };
   return writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 }

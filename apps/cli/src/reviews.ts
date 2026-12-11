@@ -1,6 +1,6 @@
 import { reviewFleetCauses, reviewFleetCauseText, queuedDescriptor, latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries, publishFailed, readReviewIntake,
-  answerReviewDecision, heldReviews, readReview, reviewCanPublish, reviewHeldOnDecisions } from '@lobstah/core';
-import type { GlassReview, PrEvidence, ReviewDecision, ReviewDecisionAnswer, ReviewDecisionOption, ReviewsConfig } from '@lobstah/core';
+  reviewMechanicsDiagnostics, unansweredReviewDecisions, reviewRoundDir, answerReviewDecision, heldReviews, readReview, reviewCanPublish, reviewHeldOnDecisions } from '@lobstah/core';
+import type { GlassReview, PrEvidence, ReviewDecision, ReviewDecisionAnswer, ReviewDecisionOption, ReviewsConfig, ReviewRound, ReviewSettings, ReviewMechanicsDiagnostic, ReviewDecisionAnswers, ReviewVerdict } from '@lobstah/core';
 
 export interface HeldDecisionRow {
   key: string;
@@ -103,6 +103,12 @@ export function reviewRows(all: boolean = false, now: number = Date.now()): Arra
       reason: [r.reason, reviewFleetCauseText(reviewFleetCauses(item, loadConfig(), now))].filter(Boolean).join('\n'),
       execution: r.dispatch && queuedDescriptor(r.dispatch, 'chore') ? 'queued' : r.state === 'drafting' ? 'executing' : '',
       ...(item.mutedAt ? { mutedAt: item.mutedAt } : {}),
+      roundId: r.id,
+      dispatch: r.dispatch ?? '',
+      manualPublishOnly: String(r.manualPublishOnly ?? false),
+      muted: String(!!item.mutedAt),
+      wharfOwner: r.wharf ? r.wharf.mine ? 'this installation' : 'another installation' : '',
+      diagnostics: reviewMechanicsDiagnostics(item).map(diagnostic => `${diagnostic.cause}: ${diagnostic.detail} ${diagnostic.recovery}`).join('\n'),
       ...(r.staged ? { stagedReviewUrl: `${item.pr.url}#pullrequestreview-${r.staged.reviewId}` } : {}),
     });
   }
@@ -110,7 +116,7 @@ export function reviewRows(all: boolean = false, now: number = Date.now()): Arra
 }
 
 export function statusReviewRows(now: number = Date.now()): Array<Record<string, string>> {
-  return reviewRows(false, now).filter(row => row.state === 'drafting' || row.retryAt || row.state === 'muted' || row.reason);
+  return reviewRows(false, now).filter(row => row.state === 'drafting' || row.retryAt || row.state === 'muted' || row.reason || row.diagnostics);
 }
 
 export function ignoredReviewRequestRows(): Array<Record<string, string>> {
@@ -193,4 +199,61 @@ export function glassReviews(tools: Readonly<Record<string, string>> = {}): Glas
     });
   }
   return out;
+}
+
+export interface ReviewExplanation {
+  key: string;
+  url: string;
+  roundId: string;
+  state: ReviewRound['state'];
+  headSha: string;
+  currentHeadSha: string;
+  requestRemoved: boolean;
+  draftCoversCurrentHead: boolean;
+  dispatch?: string;
+  reason?: string;
+  retryAt?: string;
+  attempts?: number;
+  manualPublishOnly: boolean;
+  draftOnly?: boolean;
+  muted: boolean;
+  wharf?: ReviewRound['wharf'];
+  capturedPolicy: Pick<ReviewRound, 'publish' | 'autoPostApprove' | 'autoPostRequestChanges' | 'autoPostComment'>;
+  currentPolicy: Pick<ReviewSettings, 'mode' | 'publish' | 'autoPostApprove' | 'autoPostRequestChanges' | 'autoPostComment'>;
+  verdict?: ReviewVerdict;
+  automaticPublicationPolicyAllows: boolean;
+  decisions: ReviewDecision[];
+  decisionAnswers: ReviewDecisionAnswers;
+  unansweredDecisions: ReviewDecision[];
+  stagedReview?: ReviewRound['staged'];
+  pendingReview?: ReviewRound['pendingReview'];
+  lastFailure?: ReviewRound['lastFailure'];
+  receiptDirectory?: string;
+  diagnostics: ReviewMechanicsDiagnostic[];
+  recovery: { inspectDispatch?: string; redraft: string; newRound: string; publish: string };
+}
+
+export function explainReview(key: string): ReviewExplanation | undefined {
+  const item = readReview(key);
+  const round = item && latestRound(item);
+  if (!item || !round) return undefined;
+  const settings = reviewSettings(loadConfig().reviews, item.pr.repoKey);
+  const draft = ['drafted', 'stale'].includes(round.state) ? readRoundDraft(key, round.id) : undefined;
+  const decisions = draft && !('error' in draft) ? draft.decisions : round.decisions;
+  const verdict = draft && !('error' in draft) ? draft.verdict : round.verdict;
+  return {
+    key, url: item.pr.url, roundId: round.id, state: round.state, headSha: round.headSha, currentHeadSha: item.pr.headSha,
+    requestRemoved: !!item.unseenAt, draftCoversCurrentHead: draft && !('error' in draft) ? reviewDraftCoversHead(item, round, draft) : false,
+    dispatch: round.dispatch, reason: round.reason, retryAt: round.retryAt, attempts: round.attempts,
+    manualPublishOnly: round.manualPublishOnly ?? false, draftOnly: round.draftOnly, muted: !!item.mutedAt, wharf: round.wharf,
+    capturedPolicy: { publish: round.publish, autoPostApprove: round.autoPostApprove, autoPostRequestChanges: round.autoPostRequestChanges, autoPostComment: round.autoPostComment },
+    currentPolicy: { mode: settings.mode, publish: settings.publish, autoPostApprove: settings.autoPostApprove, autoPostRequestChanges: settings.autoPostRequestChanges, autoPostComment: settings.autoPostComment },
+    verdict, automaticPublicationPolicyAllows: reviewCanPublish(loadConfig().reviews, item.pr.repoKey, round, verdict),
+    decisions: decisions ?? [], decisionAnswers: round.decisionAnswers ?? {}, unansweredDecisions: unansweredReviewDecisions({ ...round, decisions }),
+    stagedReview: round.staged, pendingReview: round.pendingReview, lastFailure: round.lastFailure,
+    receiptDirectory: reviewRoundDir(key, round.id), diagnostics: reviewMechanicsDiagnostics(item),
+    recovery: { inspectDispatch: round.dispatch ? `lobstah status ${round.dispatch}` : undefined,
+      redraft: `lobstah reviews redraft ${key}`, newRound: `lobstah reviews redraft ${key} --new`,
+      publish: `lobstah reviews post ${key} --event ${verdict === 'approve' ? 'APPROVE' : verdict === 'request_changes' ? 'REQUEST_CHANGES' : 'COMMENT'}` },
+  };
 }

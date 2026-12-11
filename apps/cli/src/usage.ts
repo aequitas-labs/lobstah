@@ -96,9 +96,9 @@ export const COMMANDS: Record<string, CommandSpec> = {
   },
   reports: { flags: { '--json': {} } },
   reviews: {
-    subverbs: ['ls', 'draft', 'unmute', 'redraft', 'post', 'dismiss', 'decisions', 'answer'],
-    flags: { '--json': {}, '--all': {}, '--stale': {}, '--new': {}, '--option': { value: '<option-id>' }, '--text': { value: '<answer>' } },
-    flagSubverbs: { '--all': ['ls', ''], '--json': ['ls', '', 'decisions'], '--stale': ['post'], '--new': ['redraft'], '--option': ['answer'], '--text': ['answer'] },
+    subverbs: ['ls', 'explain', 'draft', 'unmute', 'redraft', 'post', 'dismiss', 'decisions', 'answer'],
+    flags: { '--json': {}, '--all': {}, '--stale': {}, '--new': {}, '--event': { value: 'COMMENT|APPROVE|REQUEST_CHANGES' }, '--option': { value: '<option-id>' }, '--text': { value: '<answer>' } },
+    flagSubverbs: { '--all': ['ls', ''], '--json': ['ls', 'explain', '', 'decisions'], '--stale': ['post'], '--new': ['redraft'], '--event': ['post'], '--option': ['answer'], '--text': ['answer'] },
     positionals: '[<key>] [<decision>]',
   },
   todo: {
@@ -421,11 +421,9 @@ Todos are for the helm or the user, for the next few days. A repeating todo can 
   reports: `Every filed report, newest first: key, title, author (trap name, headless,
 or helm), the dispatch or helm grounds, when it was filed, and whether it is
 acked. \`lobstah attention ack <key>\` acks one.`,
-  reviews: `PRs that ask for your review ([reviews]), newest round each; --all adds closed rounds.
-A draft is staged as your pending review; post sends it comment-only (--stale for a stale one),
-dismiss deletes it, redraft re-drafts a stale or failed round (--new starts a fresh one).
-draft starts a held request (skipped, capped, or before automatic reviews); unmute resumes a muted PR.
-A draft that asks you decisions posts once you answer them all: decisions lists them, answer records one. lobstah never approves.`,
+  reviews: `List requests; --all adds history. explain shows holds; decisions lists questions; answer records your choice.
+draft starts held requests; unmute resumes muted PRs; redraft retries (--new starts a new round); dismiss deletes drafts.
+post --event sends the matching verdict (default COMMENT). Answer every decision first; approvals require no blockers.`,
   watch: `Stand watch on something external; bare \`watch\` lists. \`watch add pr:<o>/<r>#<n>\`
 installs the shipped PR check; with --for, a check that fails after the first
 (baseline) check forks a CI-fix continuation (pick only). Only \`watch add\`,

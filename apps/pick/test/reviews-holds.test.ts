@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { appendStatus, ensureLayout, latestRound, observeReviewRequest, readReview, roleMarker, writeReview, type ReviewRound } from '@lobstah/core';
+import { appendStatus, ensureLayout, latestRound, observeReviewRequest, readReview, reviewRoundDir, roleMarker, writeReview, type ReviewRound } from '@lobstah/core';
 import { reviewHoldText, syncReviewHolds, type FetchLike } from '../src/reviews-post.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -24,6 +24,11 @@ beforeEach(() => {
     pr: { owner: 'acme', repo: 'web', number: 7, url: 'https://github.com/acme/web/pull/7', title: 'Review', author: 'author', headSha: 'abc', state: 'OPEN' },
     round: { id: 'round', requestedAt: new Date().toISOString() },
   });
+  const dir = reviewRoundDir(KEY, 'round')!;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'review.md'), 'Review summary');
+  fs.writeFileSync(path.join(dir, 'comments.json'), '[]');
+  fs.writeFileSync(path.join(dir, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [] }));
 });
 afterEach(() => {
   delete process.env.LOBSTAH_HOME;
@@ -158,4 +163,24 @@ it('audit 1: concurrent hold reconciliation creates one marker comment', async (
     syncReviewHolds('reviewer', { token: () => 'token', fetch: gh.fetch }),
   ]);
   expect(gh.comments).toHaveLength(1);
+});
+
+it('includes mechanics causes and recovery in the existing hold comment and clears them after recovery', async () => {
+  const retryAt = '2026-12-11T12:00:00Z';
+  change({ state: 'drafted', manualPublishOnly: true, dependencyFailures: {
+    threads: { cause: 'GitHub did not return all replies.', firstAt: retryAt, lastAt: retryAt, retryAt, attempts: 1 },
+  } });
+  const gh = github();
+  const tick = () => syncReviewHolds('reviewer', { token: () => 'token', fetch: gh.fetch });
+  await tick();
+  await tick();
+  expect(gh.comments).toHaveLength(1);
+  expect(gh.writes).toHaveLength(1);
+  expect(gh.comments[0]!.body).toContain('requires manual publication');
+  expect(gh.comments[0]!.body).toContain('review-threads-unavailable: GitHub did not return all replies.');
+  expect(gh.comments[0]!.body).toContain(`Restore GitHub access and wait for the retry at ${retryAt}`);
+  expect(gh.comments[0]!.body).toContain(`lobstah reviews explain ${KEY}`);
+  change({ dependencyFailures: undefined, manualPublishOnly: false, state: 'posted' });
+  await tick();
+  expect(gh.comments).toEqual([]);
 });
