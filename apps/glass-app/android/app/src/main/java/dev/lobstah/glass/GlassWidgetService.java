@@ -35,15 +35,16 @@ public class GlassWidgetService extends RemoteViewsService {
 
         @Override
         public RemoteViews getViewAt(int position) {
-            if (position < 0 || position >= attention.items.size()) return null;
-            GlassWidgetFeed.Item decision = attention.items.get(position);
+            GlassWidgetFeed.Attention current = attention;
+            if (position < 0 || position >= current.items.size()) return null;
+            GlassWidgetFeed.Item decision = current.items.get(position);
             RemoteViews card = new RemoteViews(context.getPackageName(), R.layout.glass_widget_item);
             card.setTextViewText(R.id.widget_item_label, GlassWidgetProvider.label(context, decision));
             card.setTextViewText(R.id.widget_item_title, decision.title);
             card.setTextViewText(R.id.widget_item_detail, decision.detail);
             card.setViewVisibility(R.id.widget_item_detail, decision.detail.isEmpty() ? View.GONE : View.VISIBLE);
-            if (attention.glassOrigin != null) {
-                card.setOnClickFillInIntent(R.id.widget_item, new Intent().setData(Uri.parse(attention.glassOrigin + decision.route)));
+            if (current.glassOrigin != null) {
+                card.setOnClickFillInIntent(R.id.widget_item, new Intent().setData(Uri.parse(current.glassOrigin + decision.route)));
             }
             return card;
         }
@@ -55,7 +56,7 @@ public class GlassWidgetService extends RemoteViewsService {
         public int getViewTypeCount() { return 1; }
 
         @Override
-        public long getItemId(int position) { return Long.parseLong(attention.items.get(position).route.substring(7)); }
+        public long getItemId(int position) { return attention.decisionIdAt(position); }
 
         @Override
         public boolean hasStableIds() { return true; }

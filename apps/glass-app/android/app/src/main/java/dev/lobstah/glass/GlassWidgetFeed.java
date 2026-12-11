@@ -2,6 +2,7 @@ package dev.lobstah.glass;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.widget.AdapterView;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,6 +52,11 @@ final class GlassWidgetFeed {
             this.count = count;
             this.items = items;
             this.glassOrigin = glassOrigin;
+        }
+
+        long decisionIdAt(int position) {
+            if (position < 0 || position >= items.size()) return AdapterView.INVALID_ROW_ID;
+            return Long.parseLong(items.get(position).route.substring("#card/c".length()));
         }
 
         boolean hasSameDecisions(Attention other) {

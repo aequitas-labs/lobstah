@@ -1,8 +1,10 @@
 package dev.lobstah.glass;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import android.widget.AdapterView;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
@@ -36,4 +38,14 @@ public class GlassWidgetPagesTest {
         assertFalse(previous.hasSameDecisions(decisions("#card/c2", "#card/c1")));
         assertFalse(decisions().hasSameDecisions(GlassWidgetFeed.Attention.signedOut()));
     }
+    @Test
+    public void ignoresStaleRowsAfterTheDecisionListShrinks() {
+        GlassWidgetFeed.Attention remaining = decisions("#card/c7");
+        assertEquals(7L, remaining.decisionIdAt(0));
+        assertEquals(AdapterView.INVALID_ROW_ID, remaining.decisionIdAt(1));
+        assertEquals(AdapterView.INVALID_ROW_ID, remaining.decisionIdAt(2));
+        assertEquals(AdapterView.INVALID_ROW_ID, remaining.decisionIdAt(-1));
+        assertEquals(AdapterView.INVALID_ROW_ID, decisions().decisionIdAt(0));
+    }
+
 }
