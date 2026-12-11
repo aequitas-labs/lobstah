@@ -54,13 +54,13 @@ The app opens `/app-auth/return`, `/passkey`, `/device`, `/report/…` and `/` (
 
 The app asks for notification permission only when you turn on notifications on the Boats page. Wharf then sends one notification when a decision is waiting for you, naming the boat but not the question. Tapping it opens that decision.
 
-Both platforms register Firebase Cloud Messaging (FCM) tokens. Copy the Firebase project `lobstah-glass` configuration files before building:
+Both platforms register Firebase Cloud Messaging (FCM) tokens. Copy the Firebase project `lobstah-glass-cd6de` configuration files before building:
 
 ```sh
-cp ~/Downloads/glass-fcm/google-services.json apps/glass-app/android/app/google-services.json
+cp ~/.config/firebase/glass/google-services.json apps/glass-app/android/app/google-services.json
 mkdir -p apps/glass-app/ios/App/Firebase
-cp ~/Downloads/glass-fcm/GoogleService-Info.plist apps/glass-app/ios/App/Firebase/
-cp ~/Downloads/glass-fcm/GoogleService-Info.debug.plist apps/glass-app/ios/App/Firebase/
+cp ~/.config/firebase/glass/GoogleService-Info.plist apps/glass-app/ios/App/Firebase/
+cp ~/.config/firebase/glass/GoogleService-Info.debug.plist apps/glass-app/ios/App/Firebase/
 ```
 
 These files are git-ignored. The iOS build copies the Debug or Release plist into the app as `GoogleService-Info.plist` and checks its bundle ID. Without the platform's configuration file, the app offers no notifications. iOS also needs Push Notifications enabled on the bundle ID and an APNs authentication key uploaded to Firebase's Cloud Messaging settings for both Apple apps. A device build needs team signing; an Apple silicon Simulator uses APNs sandbox. Wharf needs `FCM_SERVICE_ACCOUNT`, the service account JSON for this Firebase project. Keep that JSON outside the repository.
