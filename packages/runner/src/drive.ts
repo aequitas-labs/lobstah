@@ -37,6 +37,7 @@ export interface DriveOpts {
   pollMs?: number;
   stopped?: () => boolean;
   backgroundWaitMs?: number;
+  unreportedNudge?: string;
   settleGraceMs?: number;
   cwd?: string;
   activityThrottleMs?: number;
@@ -211,7 +212,7 @@ export async function drive(run: AdapterRun, opts: DriveOpts): Promise<DriveResu
     if (!nudgedToReport) {
       nudgedToReport = true;
       runnerEvent({ nudged: 'unreported' });
-      run.send(unreportedNudge(id));
+      run.send(opts.unreportedNudge ?? unreportedNudge(id));
       return;
     }
     appendStatus(id, lane, 'failed', 'ended without reporting a result, after being asked to');

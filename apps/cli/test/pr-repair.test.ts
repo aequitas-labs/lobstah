@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { addWatch, appendStatus, appendWatchEvents, claimBait, daemonSkip, enqueue, ensureLayout, laneDirs, listTraps, mergeEvidence, readEvidence, readPr, readTrap, slotUsage, upsertPr } from '@lobstah/core';
 import type { Descriptor, PrEvidence, PrRecord } from '@lobstah/core';
-import { branchOwnership, repairBrief } from '@lobstah/core';
+import { branchOwnership, repairBrief, prEvidence, parsePrRef, prBadge } from '@lobstah/core';
 import { tick } from '@lobstah/supervisor';
 import { deliverDispatchOwned } from '../../pick/src/loops/watch.js';
 import { deliverPrRepairs, stampRepairerBeat } from '../src/pr-repair.js';
@@ -381,6 +381,31 @@ describe('PR watch repairs', () => {
     expect(deliverPrRepairs(() => {}, 3)).toBe(0);
     expect(queued()).toHaveLength(1);
     expect(readPr(KEY)?.repair).toBeUndefined();
+  });
+
+  it.each([
+    ['an older requested-changes review', '2026-12-09T10:00:00Z', undefined, 0],
+    ['a newer requested-changes review', '2026-12-09T12:00:00Z', undefined, 1],
+    ['a new unresolved thread after the push', '2026-12-09T10:00:00Z', '2026-12-09T12:00:00Z', 1],
+  ] as const)('%s chooses whether to repair', (_name, submittedAt, lastUnresolvedCommentAt, expected) => {
+    const evidence = prEvidence(parsePrRef(URL)!, {
+      state: 'OPEN', isDraft: false, headRefOid: SHA, mergeStateStatus: 'CLEAN',
+      headCommittedAt: '2026-12-09T11:00:00Z', reviewDecision: 'CHANGES_REQUESTED',
+      reviews: [{ author: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', submittedAt }],
+      unresolvedThreads: lastUnresolvedCommentAt ? 1 : 0, lastUnresolvedCommentAt,
+    }, new Date().toISOString());
+    upsertPr(evidence, OWNER);
+    upsertPr(evidence, OWNER);
+    expect(deliverPrRepairs(() => {}, 3)).toBe(expected);
+    expect(deliverPrRepairs(() => {}, 3)).toBe(0);
+    const record = readPr(KEY)!;
+    expect(record.repair?.attempts).toBe(expected);
+    expect(queued()).toHaveLength(expected);
+    if (!expected) {
+      expect(record.repair).toMatchObject({ status: 'waiting', heldBy: 'reviewer' });
+      expect(record.repairStreak?.count ?? 0).toBe(0);
+      expect(prBadge(record).text).toBe('waiting on reviewer');
+    }
   });
 
   it('uses the requested review changes as work, but not approval', () => {

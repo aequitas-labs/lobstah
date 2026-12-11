@@ -14,6 +14,8 @@ import { readWatch } from './watch.js';
 import { withDirLock } from './dir-lock.js';
 import { threadNoticeStands } from './threads.js';
 import { staleThreadNoticeStands } from './stale-threads.js';
+import { reviewFleetCauses } from './review-fleet.js';
+import { readReview } from './reviews.js';
 
 export type NoticeKind =
   | 'lobstah-upgraded'
@@ -55,6 +57,7 @@ export type NoticeKind =
   | 'watch-recovered'
   | 'rate-limited'
   | 'rate-limit-recovered'
+  | 'review-fleet-held'
   | 'disk-held'
   | 'disk-cleared'
   | 'caches-cleared'
@@ -330,6 +333,11 @@ export function unseenNotices(
   const owned = consumeNotices(filter, consume);
   const progress = owned.some((n) => n.kind === 'dispatch-progress' || n.kind === 'trap-idle-working') ? dispatchProgress() : [];
   const waking = owned.filter((n) => {
+    if (n.kind === 'review-fleet-held') {
+      const review = n.refId ? readReview(n.refId) : undefined;
+      const causes = review ? reviewFleetCauses(review).filter(cause => cause.code === 'review-queue-aged' || cause.code === 'review-recovery-exhausted') : [];
+      return causes.length > 0 && JSON.stringify(causes.map(cause => [cause.code, cause.since])) === n.stateHash;
+    }
     if (n.kind === 'thread-stale') return staleThreadNoticeStands(n);
     if (n.quiet || QUIET_NOTICE_KINDS.includes(n.kind)) return includeQuietKinds.includes(n.kind);
     if (n.kind === 'thread') return threadNoticeStands(n);

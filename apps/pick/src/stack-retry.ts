@@ -9,10 +9,10 @@ function isNonConflictClientError(status: number): boolean {
   return status >= 400 && status < 500 && status !== 409 && status !== 422;
 }
 
-export function stackAttemptReady(state: PickupState, key: string, log: (message: string) => void): boolean {
+export function stackAttemptReady(state: PickupState, key: string, log?: (message: string) => void): boolean {
   const retry = state.stackRetry(key);
   if (retry?.stopped || (retry && Date.now() < retry.retryAt)) return false;
-  log(`${key}: stack attempt ${(retry?.failures ?? 0) + 1}/${MAX_STACK_ATTEMPTS}`);
+  log?.(`${key}: stack attempt ${(retry?.failures ?? 0) + 1}/${MAX_STACK_ATTEMPTS}`);
   return true;
 }
 

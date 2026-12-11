@@ -18,9 +18,12 @@ The liaison never watches the workers — the daemon does that with no model in
 the loop. The liaison reads `lobstah status` when you ask, which is the
 token-efficiency point: supervision is a filesystem read, not a conversation.
 Headless runners preserve new-chain committed work on `origin` as HEAD moves
-and open one draft PR when `gh` is available, titled `lobstah <short id>`
-(never from the brief; the worker gives it its real title). On a nonterminal
-stop they checkpoint eligible worktree files and push once more. A follow-up
+while the worker opens or adopts a PR and reports its URL. After the worker
+stops, the runner allows up to 30 seconds after the last push for that report.
+If no PR was reported, it checks every pushed branch for an open PR before
+opening a fallback draft titled `lobstah <short id>` when `gh` is available.
+A later report with the real PR closes the placeholder and moves its watch.
+On a nonterminal stop, runners checkpoint eligible worktree files and push once more. A follow-up
 whose chain already has a PR, and a dispatch that names a PR with `--pr`,
 keeps that PR and its watch. It does not push or open a second PR
 automatically; its worker pushes to the existing PR's head branch. The final status note names the saved branch, commit, and PR, so the
@@ -350,6 +353,10 @@ and requested review changes. It follows up the newest dispatch in the PR's
 chain. A conflict brief names the PR's base branch, including a stacked
 base. A check brief names each failed check and its details URL. The watch
 records each attempt and stops at `[watch].maxRepairsPerPr` per head SHA.
+After a feedback push, an older changes-requested review waits on its reviewer
+without spending a repair attempt. A new review or unresolved reviewer comment
+after the head commit starts another repair. Feedback rounds re-request the
+reviewers whose requested changes the push addressed, unless a request is already open.
 Each failing check gets at most one repair round per PR and head SHA; the
 PR record's `repair.checks` lists the checks that had their round. The
 same rule holds for CI-fix continuations from `lobstah pick`.
@@ -404,14 +411,14 @@ and the glass show the repair's PR, chore lane, worker, and trap wait.
 
 A waiting repair is recorded on the PR record as `repair.status: waiting`,
 with `heldBy` (`wt:<trap>`, `dispatch:<id8>`, `helm`, `hold`, `settle`, `stack`,
-`checks`, `human-gate`, or `repaired`) and `reason`. `repaired` means each
+`checks`, `human-gate`, `reviewer`, or `repaired`) and `reason`. `repaired` means each
 failing check already had its round at this head; a new commit ends it.
 Unlike the other waits, `repaired` also raises `pr:checks` attention with
 its reason: the round did not fix the check. A wait is not an attempt: it does not count against
 `[watch].maxRepairsPerPr`. It raises no attention item. `man tend` lists it
 in the `repairs waiting` table, the PR badge ends in `repair waits: <heldBy>`,
-the glass PR modal shows the reason, and `lobstah doctor` lists it. When the
-wait ends, the normal rules apply again.
+the glass PR modal shows the reason, and `lobstah doctor` lists it. A `reviewer`
+wait shows `waiting on <reviewer>` in the PR badge. When the wait ends, the normal rules apply again.
 
 **Repairs stop** on a PR after `[watch].maxRepairsWithoutProgress`
 (default 2) repairs in a row that each ended `done` while the PR stayed at
