@@ -4793,6 +4793,9 @@ a.thread-work-title:hover {
   [data-glass-app] .dmodal {
     padding-top: env(safe-area-inset-top, 0px);
   }
+  [data-glass-app] .dmodal .x {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+  }
 }
 [data-glass-app] :is(input, textarea, select) {
   font-size: max(16px, 1em);
