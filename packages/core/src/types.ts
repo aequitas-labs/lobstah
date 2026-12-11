@@ -26,9 +26,16 @@ export interface DescriptorPr {
   headRefName?: string;
   headSha?: string;
   reviewThreadId?: number;
+  feedbackReviewers?: string[];
 }
 
 export type DispatchSessionMode = 'fresh' | 'continue';
+
+export interface ReviewTestLimits {
+  commandSecs: number;
+  draftReserveSecs: number;
+  draftDir: string;
+}
 
 export interface Descriptor {
   id: string;
@@ -54,6 +61,7 @@ export interface Descriptor {
   pr?: DescriptorPr;
   systemRepair?: { trapWaitUntil?: string };
   readOnly?: boolean;
+  reviewTests?: ReviewTestLimits;
   attachments?: Attachment[];
   for?: string;
   queuedAt?: string;
@@ -90,6 +98,7 @@ export interface Evidence {
   commits?: string[];
   prUrl?: string;
   prUrls?: string[];
+  runnerPrUrl?: string;
   prPositions?: Record<string, DispatchPrPosition>;
   transcriptPath?: string;
   note?: string;
@@ -125,6 +134,7 @@ export interface NormalizedEvent {
 }
 
 export interface RunnerInfo {
+  preparationDeadline?: string;
   pid: number;
   startedAt: string;
   processStartTime?: string;

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { endHarnessProcess, listTraps, processStartedAt, type TrapRegistration } from '@lobstah/core';
+import { SYSTEM_TOOL_PATHS, endHarnessProcess, listTraps, processStartedAt, type TrapRegistration } from '@lobstah/core';
 import { tmuxRunner, type TmuxRunner } from './tmux-terminal.js';
 
 export interface PaneInfo {
@@ -111,7 +111,7 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export function codexThreadOf(pid: number): ThreadUse | undefined {
   let out: string;
   try {
-    out = execFileSync('lsof', ['-p', String(pid), '-Fn'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+    out = execFileSync(SYSTEM_TOOL_PATHS.lsof, ['-p', String(pid), '-Fn'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     return undefined;
   }

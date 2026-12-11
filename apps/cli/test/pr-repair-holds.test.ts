@@ -34,7 +34,7 @@ import {
   writePr,
   writeReview,
 } from '@lobstah/core';
-import type { Descriptor, PrEvidence, PrRecord } from '@lobstah/core';
+import type { Descriptor, PrEvidence, PrRecord, ReviewItem, ReviewRoundState } from '@lobstah/core';
 import { pumpClaudeMessage } from '../../../packages/adapters/src/claude.js';
 import { alertRepairStopped, deliverPrRepairs, holdCancelledRepair, stampRepairerBeat } from '../src/pr-repair.js';
 import type { LatestChecks } from '../src/pr-repair.js';
@@ -151,6 +151,48 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.LOBSTAH_HOME;
   removeTempDir(dir);
+});
+
+describe('conflict repairs before approval', () => {
+  const P = STACK[0]!;
+  const review = (state: ReviewRoundState): ReviewItem => {
+    const { item } = observeReviewRequest({
+      pr: { owner: 'acme', repo: 'web', number: P.n, url: observed(P).url, title: 'Change', author: 'author', headSha: P.sha },
+      round: { id: 'round', requestedAt: iso(T0) },
+    });
+    item.rounds[0]!.state = state;
+    return writeReview(item);
+  };
+
+  it.each(['requested', 'drafted'] as const)('queues a settled conflict with a %s review before approval, using a normal push', (state) => {
+    stand(P, { reviewDecision: 'REVIEW_REQUIRED' });
+    review(state);
+    fs.writeFileSync(path.join(dir, 'config.toml'), '[repos.web]\npath = "/w"\ntrunk = "main"\n');
+    expect(repair()).toBe(1);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ status: 'repairing', kind: 'conflict', attempts: 1 });
+    expect(queued()[0]!.brief).toContain('Never force-push.');
+    expect(queued()[0]!.brief).not.toContain('--force-with-lease');
+  });
+
+  it('keeps the settle time before approval', () => {
+    standFresh(P);
+    review('requested');
+    expect(repair(3, { now: T0 + 599_000 })).toBe(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ status: 'waiting', heldBy: 'settle', attempts: 0 });
+    expect(repair(3, { now: T0 + 600_000 })).toBe(1);
+  });
+
+  it('waits for an active draft, then queues the conflict without spending an attempt while waiting', () => {
+    stand(P, { reviewDecision: 'REVIEW_REQUIRED' });
+    const item = review('drafting');
+    expect(repair()).toBe(0);
+    expect(queued()).toHaveLength(0);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ status: 'waiting', heldBy: 'review', attempts: 0 });
+    item.rounds[0]!.state = 'drafted';
+    writeReview(item);
+    expect(repair()).toBe(1);
+    expect(readPr(key(P.n))?.repair).toMatchObject({ status: 'repairing', attempts: 1 });
+  });
 });
 
 describe('merge-when-green repair waits', () => {

@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ensureLayout, listTraps, processStartedAt, type HarnessProcess, type TrapRegistration } from '@lobstah/core';
+import { ensureLayout, listTraps, processStartedAt, takeHelm, type HarnessProcess, type TrapRegistration } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -49,8 +49,8 @@ async function codexProcess(ignoreInterrupt = false): Promise<HarnessProcess> {
   return { pid: child.pid!, startedAt: processStartedAt(child.pid!)! };
 }
 
-function codexTrap(proc: HarnessProcess): TrapRegistration {
-  const res = lobstah(primary, 'soak', '--session', SESSION, '--harness', 'codex', '--name', 'grey-tern');
+function codexTrap(proc: HarnessProcess, harness: 'claude' | 'codex' = 'codex'): TrapRegistration {
+  const res = lobstah(primary, 'soak', '--session', SESSION, '--harness', harness, '--name', 'grey-tern');
   expect(res.status, res.stderr).toBe(0);
   const reg = listTraps().find((t) => t.name === 'grey-tern')!;
   const file = path.join(home, 'soaking', `${reg.trapId}.json`);
@@ -61,13 +61,37 @@ function codexTrap(proc: HarnessProcess): TrapRegistration {
 const exited = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 const waitExit = (child: ChildProcess) => (exited(child) ? Promise.resolve() : new Promise((resolve) => child.once('exit', resolve)));
 
-describe('stow ends a Codex trap’s process', () => {
-  it('a stow from outside the trap interrupts its Codex process', async () => {
+describe('stow ends the trap’s harness process', () => {
+  it.skipIf(process.platform === 'win32')('captures the Claude process at sign-on without CLAUDE_CODE_SESSION_ID', async () => {
+    const body = `
+      process.title = 'claude';
+      const { spawnSync } = require('node:child_process');
+      delete process.env.CLAUDE_CODE_SESSION_ID;
+      const result = spawnSync(process.execPath, [process.argv[1], 'soak', '--session', process.argv[3], '--harness', 'claude', '--name', 'grey-tern'], {
+        cwd: process.argv[2], env: process.env, encoding: 'utf8', input: '',
+      });
+      console.log(JSON.stringify({ status: result.status, stderr: result.stderr }));
+      setInterval(() => {}, 1000);
+    `;
+    const env = { ...process.env };
+    delete env.LOBSTAH_TRAP_TICKET;
+    const child = spawn(process.execPath, ['-e', body, cli, primary, SESSION], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+    children.push(child);
+    const output = await new Promise<Buffer>((resolve) => child.stdout!.once('data', resolve));
+    expect(JSON.parse(output.toString())).toMatchObject({ status: 0 });
+    expect(listTraps()[0]?.harnessProcess).toEqual({ pid: child.pid, startedAt: processStartedAt(child.pid!) });
+    const result = lobstah(tmp, 'stow', '--wt', 'grey-tern');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`process: ended (claude pid ${child.pid})`);
+    await waitExit(child);
+  }, 60_000);
+
+  it.each(['claude', 'codex'] as const)('a stow from outside the trap interrupts its %s process', async (harness) => {
     const proc = await codexProcess();
-    codexTrap(proc);
+    codexTrap(proc, harness);
     const res = lobstah(tmp, 'stow', '--wt', 'grey-tern');
     expect(res.status, res.stderr).toBe(0);
-    expect(res.stdout).toContain(`process: ended (codex pid ${proc.pid})`);
+    expect(res.stdout).toContain(`process: ended (${harness} pid ${proc.pid})`);
     await waitExit(children[0]!);
   }, 60_000);
 
@@ -80,9 +104,20 @@ describe('stow ends a Codex trap’s process', () => {
     await waitExit(children[0]!);
   }, 60_000);
 
-  it('a trap that stows itself keeps its session running', async () => {
+  it('a helm stow from the target worktree still ends its Claude process', async () => {
     const proc = await codexProcess();
-    const reg = codexTrap(proc);
+    const reg = codexTrap(proc, 'claude');
+    const helm = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    takeHelm({ sessionId: helm, grounds: { name: 'home', repos: ['r'] }, ttlMs: 60_000 });
+    const res = lobstah(reg.worktree, 'stow', '--wt', 'grey-tern', '--session', helm);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toContain(`process: ended (claude pid ${proc.pid})`);
+    await waitExit(children[0]!);
+  }, 60_000);
+
+  it.each(['claude', 'codex'] as const)('a %s trap that stows itself keeps its session running', async (harness) => {
+    const proc = await codexProcess();
+    const reg = codexTrap(proc, harness);
     const res = lobstah(reg.worktree, 'stow', '--session', SESSION);
     expect(res.status, res.stderr).toBe(0);
     expect(res.stdout).not.toContain('process:');

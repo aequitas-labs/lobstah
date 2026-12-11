@@ -47,10 +47,11 @@ function branchPrs(reported: PrRef[], branches: readonly string[], cwd: string, 
   const repo = `${reported[0]!.owner}/${reported[0]!.repo}`;
   const byHead = new Map<string, ChainPr>();
   for (const branch of branches) {
-    const res = run('gh', ['pr', 'view', branch, '--repo', repo, '--json', 'url,headRefName,baseRefName'], cwd);
+    const res = run('gh', ['pr', 'view', branch, '--repo', repo, '--json', 'url,headRefName,baseRefName,state'], cwd);
     if (res.status !== 0) continue;
     try {
-      const view = JSON.parse(res.stdout) as { url?: string; headRefName?: string; baseRefName?: string };
+      const view = JSON.parse(res.stdout) as { url?: string; headRefName?: string; baseRefName?: string; state?: string };
+      if (view.state === 'CLOSED') continue;
       const ref = view.url ? parsePrRef(view.url) : undefined;
       if (ref && `${ref.owner}/${ref.repo}`.toLowerCase() === repo.toLowerCase() && view.headRefName === branch && view.baseRefName) byHead.set(branch, { ref, head: branch, base: view.baseRefName });
     } catch {

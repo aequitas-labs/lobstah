@@ -327,3 +327,13 @@ describe('device pool', () => {
     expect(() => loadConfig()).toThrow('[devices.ios]."iPhone 17" must be a description string');
   });
 });
+
+it('defaults stalled-park notices to five minutes and accepts an override', () => {
+  expect(loadConfig().watch.stallSecs).toBe(300);
+  fs.appendFileSync(path.join(home, 'config.toml'), '\n[watch]\nstallSecs = 120\n');
+  expect(loadConfig().watch.stallSecs).toBe(120);
+});
+it.each(['-1', '"soon"', 'inf'])('rejects an invalid stall threshold %s', value => {
+  fs.appendFileSync(path.join(home, 'config.toml'), `\n[watch]\nstallSecs = ${value}\n`);
+  expect(() => loadConfig()).toThrow('[watch].stallSecs must be a non-negative number');
+});
