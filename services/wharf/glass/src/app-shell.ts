@@ -22,6 +22,15 @@ interface GeometryChromePlugin {
   setReading(options: { reading: boolean }): Promise<void>;
 }
 
+export const APP_SHELL_ATTRIBUTE = 'data-glass-app';
+const COVER_VIEWPORT = 'viewport-fit=cover';
+
+export function coverAppViewport(page: Document): void {
+  const viewport = page.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (viewport && !viewport.content.split(',').includes(COVER_VIEWPORT)) viewport.content = `${viewport.content},${COVER_VIEWPORT}`;
+  page.documentElement.setAttribute(APP_SHELL_ATTRIBUTE, '');
+}
+
 const glassShell = registerPlugin<GlassShellPlugin>('GlassShell');
 const geometryChrome = registerPlugin<GeometryChromePlugin>('GeometryChrome');
 let shellInfo: Promise<ShellInfo | undefined> | undefined;
