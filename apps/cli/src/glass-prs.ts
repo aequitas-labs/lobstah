@@ -1,4 +1,4 @@
-import { prMergeStatus, derivePrStacks, identifyPrStacks, parsePrRef, prBadge, prNewestFirst, prStackTitle, orderedDispatchPrUrls } from '@lobstah/core';
+import { prMergeStatus, derivePrStacks, identifyPrStacks, parsePrRef, prBadge, prNewestFirst, prStackTitle, prStackSnapshotCurrent, orderedDispatchPrUrls } from '@lobstah/core';
 import { mayAutoWatch, prAuthorship } from './pr-ownership.js';
 import type { GlassDispatchSummary, GlassPr, GlassPrWatch, GlassStack, PrEvidence, PrRecord } from '@lobstah/core';
 
@@ -117,7 +117,8 @@ export function deriveGlassPrs(
     (!evidenceByUrl.has(d.pr.url) || evidenceByUrl.get(d.pr.url)!.observedAt < d.pr.observedAt)) {
     evidenceByUrl.set(d.pr.url, d.pr);
   }
-  const readiness = identifyPrStacks(derivePrStacks([...evidenceByUrl.values()], stackOptions));
+  const readiness = identifyPrStacks(derivePrStacks([...evidenceByUrl.values()], stackOptions)
+    .filter((stack) => prStackSnapshotCurrent(stack.members)));
   for (const [id, members] of groupedStacks) {
     const root = members.find((p) => p.key === id)!;
     const ordered: GlassPr[] = [];

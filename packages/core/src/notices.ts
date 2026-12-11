@@ -10,6 +10,7 @@ import { storageGrounds } from './grounds-name.js';
 import { storedDescriptor } from './queue.js';
 import { parsePrRef } from './pr.js';
 import { readPr } from './prs.js';
+import { prStackSnapshotCurrent } from './pr-poll.js';
 import { readWatch } from './watch.js';
 import { withDirLock } from './dir-lock.js';
 import { threadNoticeStands } from './threads.js';
@@ -49,6 +50,7 @@ export type NoticeKind =
   | 'pr-merged'
   | 'pr-closed'
   | 'stack-ready'
+  | 'stack-merged'
   | 'stack-stopped'
   | 'watch-held'
   | 'watch-failing'
@@ -342,7 +344,10 @@ export function unseenNotices(
     if (n.kind === 'dispatch-progress' || n.kind === 'trap-idle-working') return progress.some((p) => p.id === n.refId && p.stateHash === n.stateHash);
     if (n.kind !== 'stack-ready') return true;
     const epoch = n.refId ? readStackEpochs()[n.refId] : undefined;
-    return !!epoch?.ready && n.stateHash === stackStateHash({ id: n.refId! }, epoch.epoch) && stackReadyEnabled(loadConfig());
+    if (!epoch?.ready || n.stateHash !== stackStateHash({ id: n.refId! }, epoch.epoch) || !stackReadyEnabled(loadConfig())) return false;
+    const members = Object.keys(epoch.heads).map((key) => readPr(key));
+    return members.every((member) => member?.state === 'OPEN') &&
+      prStackSnapshotCurrent(members.filter((member) => member !== undefined));
   });
   return wakes ? waking.filter(wakes) : waking;
 }
