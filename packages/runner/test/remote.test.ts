@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { claimNext, enqueue, ensureLayout, laneDirs, readEvidence, readWatch, recordPush, mergeEvidence, evidencePath, appendStatus } from '@lobstah/core';
+import { claimNext, enqueue, ensureLayout, hiddenMarker, laneDirs, readEvidence, readWatch, recordPush, mergeEvidence, evidencePath, appendStatus } from '@lobstah/core';
 import { checkpointAllowed, keepRemote } from '../src/remote.js';
 import { boundPr, draftPrTitle, main } from '../src/run.js';
 import type { Descriptor } from '@lobstah/core';
@@ -52,6 +52,7 @@ function stubGithub(openBranch?: string, reportDuringCreate = false): string {
   fs.writeFileSync(script, `const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
+if (args[1] === 'comment') fs.writeFileSync(${JSON.stringify(path.join(root, 'github-comment'))}, fs.readFileSync(0, 'utf8'));
 if (args[1] === 'list' && args[5] === ${JSON.stringify(openBranch)}) process.stdout.write('https://github.com/example/repo/pull/42');
 if (args[1] === 'create') {
   if (${reportDuringCreate}) {
@@ -213,9 +214,11 @@ describe('headless remote preservation', () => {
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: draftPrTitle(id),
       reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: false } });
     await remote.stop();
-    expect(githubCalls(calls).filter((args) => args[1] === 'close')).toEqual([
-      ['pr', 'close', 'https://github.com/example/repo/pull/7', '--comment', expect.stringContaining('Continued in https://github.com/example/repo/pull/42.')],
+    expect(githubCalls(calls).filter((args) => args[1] === 'comment' || args[1] === 'close')).toEqual([
+      ['pr', 'comment', 'https://github.com/example/repo/pull/7', '--body-file', '-'],
+      ['pr', 'close', 'https://github.com/example/repo/pull/7'],
     ]);
+    expect(fs.readFileSync(path.join(root, 'github-comment'), 'utf8')).toBe(`Continued in https://github.com/example/repo/pull/42. ${hiddenMarker()}`);
     expect(readEvidence(id, 'work').prUrl).toBe('https://github.com/example/repo/pull/42');
     expect(readEvidence(id, 'work').runnerPrUrl).toBeUndefined();
     expect(readWatch('pr:example/repo#42')?.owner).toBe(`dispatch:${id}`);

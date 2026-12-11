@@ -7,15 +7,17 @@ import { resolveOnPath } from './harness.js';
 import { readWatch, removeWatch } from './watch.js';
 import type { Lane } from './types.js';
 
-export type RunnerPrCommand = (args: string[]) => Promise<string>;
+export type RunnerPrCommand = (args: string[], input?: string) => Promise<string>;
 
-const githubCommand: RunnerPrCommand = async (args) => {
+const githubCommand: RunnerPrCommand = async (args, input) => {
   const executable = resolveOnPath('gh') ?? 'gh';
   const exec = promisify(execFile);
-  return (await exec(executable, args, {
+  const running = exec(executable, args, {
     encoding: 'utf8', timeout: 15_000,
     shell: process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(executable),
-  })).stdout.trim();
+  });
+  if (input !== undefined) running.child.stdin?.end(input);
+  return (await running).stdout.trim();
 };
 
 export async function retireRunnerPr(
@@ -37,7 +39,8 @@ export async function retireRunnerPr(
     };
     if (view.title !== `lobstah ${id.slice(0, 8)}` || !view.isDraft || view.state !== 'OPEN') return undefined;
   }
-  await command(['pr', 'close', placeholder.url, '--comment', `Continued in ${realPr.url}. ${hiddenMarker()}`]);
+  await command(['pr', 'comment', placeholder.url, '--body-file', '-'], `Continued in ${realPr.url}. ${hiddenMarker()}`);
+  await command(['pr', 'close', placeholder.url]);
   const watch = readWatch(placeholder.key);
   if (watch?.owner === `dispatch:${id}`) removeWatch(placeholder.key);
   const current = readEvidence(id, lane);
