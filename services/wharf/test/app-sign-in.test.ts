@@ -239,6 +239,21 @@ it('issues the app a widget token that stops reading the attention feed when the
   expect((await feed()).status).toBe(401);
 });
 
+it('issues the app a helm message token that stops sending when the app signs out', async () => {
+  const attempt = await startAttempt();
+  const code = (await signInInBrowser(attempt)).searchParams.get('code')!;
+  const session = sessionCookies(await redeem(attempt, code))[0]!.split(';')[0]!;
+  const issue = (origin: string) => SELF.fetch(`${GLASS}/api/glass/helm-message-token`, { method: 'POST', headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' }, body: '{}' });
+  expect((await issue('https://evil.test')).status).toBe(403);
+  const issued = await (await issue(GLASS)).json<{ token: string; messages: string }>();
+  expect(issued.messages).toBe(`${GLASS}/api/helm/messages`);
+  const message = (id: string) => SELF.fetch(issued.messages, { method: 'POST', headers: { Authorization: `Bearer ${issued.token}`, 'Idempotency-Key': id }, body: JSON.stringify({ id, text: 'Shared from Safari' }) });
+  expect((await message('abcdef01-1234-4000-8000-abcdef0bb001')).status).toBe(201);
+  const signedOut = await SELF.fetch(`${GLASS}/api/auth/sign-out`, { method: 'POST', headers: { Cookie: session, Origin: GLASS, 'Content-Type': 'application/json' }, body: '{}' });
+  expect(signedOut.status).toBe(200);
+  expect((await message('abcdef01-1234-4000-8000-abcdef0bb002')).status).toBe(401);
+});
+
 it('rejects an authenticated write from an untrusted HTTP origin', async () => {
   const attempt = await startAttempt();
   const code = (await signInInBrowser(attempt)).searchParams.get('code')!;

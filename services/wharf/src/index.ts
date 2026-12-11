@@ -5,6 +5,7 @@ import { accountResponse, mirrorRawBody } from './account-response.js';
 import { glassBrowser } from './glass-browser.js';
 import { slackIngress } from './slack-ingress.js';
 import { widgetCredential, widgetResponse } from './widget.js';
+import { helmMessageCredential, helmMessageResponse } from './helm-message.js';
 import type { Command } from './account.js';
 export { Account };
 
@@ -26,6 +27,8 @@ export default {
       if (!api && url.origin !== origins.glass) throw new ApiError(404, 'unknown wharf host');
       const widget = widgetCredential(request);
       if (widget) return respond(await widgetResponse(request, env, widget));
+      const helmMessage = helmMessageCredential(request);
+      if (helmMessage) return respond(await helmMessageResponse(request, env, helmMessage));
       if (api && url.pathname.startsWith('/slack/')) return await slackIngress(request, env, ctx);
       if (api && origin) cors = origins.glass;
       if (api && request.method === 'OPTIONS') return respond(new Response(null, { status: 204, headers: {

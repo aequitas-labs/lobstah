@@ -11,6 +11,9 @@ public final class GlassLinks {
     static final String SIGN_IN_RETURN_PATH = "/app-auth/return";
     static final String PAIRING_PATH = "/passkey";
     static final String WIDGET_FEED_PATH = "/api/widget/attention";
+    static final String HELM_MESSAGES_PATH = "/api/helm/messages";
+    static final String DECK_SHORTCUT = "dev.lobstah.glass.OPEN_DECK";
+    static final String MESSAGE_HELM_SHORTCUT = "dev.lobstah.glass.MESSAGE_HELM";
     private static final Set<String> APP_PATHS = Set.of("/", "/device", PAIRING_PATH, SIGN_IN_RETURN_PATH);
     private static final Pattern REPORT_PATH = Pattern.compile("^/report/[A-Za-z0-9._%-]{1,300}$");
 
@@ -37,6 +40,18 @@ public final class GlassLinks {
     public static boolean isWidgetFeed(String link, String serverUrl) {
         URI uri = sameOrigin(link, serverUrl);
         return uri != null && WIDGET_FEED_PATH.equals(uri.getRawPath()) && uri.getRawQuery() == null && uri.getRawFragment() == null;
+    }
+
+    public static boolean isHelmMessages(String link, String serverUrl) {
+        URI uri = sameOrigin(link, serverUrl);
+        return uri != null && HELM_MESSAGES_PATH.equals(uri.getRawPath()) && uri.getRawQuery() == null && uri.getRawFragment() == null;
+    }
+
+    public static String shortcutRoute(String action, String serverUrl) {
+        String fragment = DECK_SHORTCUT.equals(action) ? "#deck" : MESSAGE_HELM_SHORTCUT.equals(action) ? "#message" : null;
+        URI server = sameOrigin(serverUrl, serverUrl);
+        if (fragment == null || server == null) return null;
+        return server.getScheme() + "://" + server.getRawAuthority() + "/" + fragment;
     }
 
     private static URI sameOrigin(String link, String serverUrl) {

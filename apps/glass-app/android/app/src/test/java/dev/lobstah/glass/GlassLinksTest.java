@@ -56,4 +56,22 @@ public class GlassLinksTest {
         assertFalse(GlassLinks.isWidgetFeed(SERVER + "/api/widget/attention?next=https://evil.test", SERVER));
         assertFalse(GlassLinks.isWidgetFeed("http://glass.lobstah.dev/api/widget/attention", SERVER));
     }
+
+    @Test
+    public void sendsSharesOnlyToThisGlassHelm() {
+        assertTrue(GlassLinks.isHelmMessages(SERVER + "/api/helm/messages", SERVER));
+        assertFalse(GlassLinks.isHelmMessages("https://evil.test/api/helm/messages", SERVER));
+        assertFalse(GlassLinks.isHelmMessages(SERVER + "/api/glass/threads", SERVER));
+        assertFalse(GlassLinks.isHelmMessages(SERVER + "/api/helm/messages?grounds=away", SERVER));
+    }
+
+    @Test
+    public void opensShortcutsOnDeckAndTheHelmMessageOfThisGlass() {
+        assertEquals(SERVER + "/#deck", GlassLinks.shortcutRoute(GlassLinks.DECK_SHORTCUT, SERVER));
+        assertEquals(SERVER + "/#message", GlassLinks.shortcutRoute(GlassLinks.MESSAGE_HELM_SHORTCUT, SERVER + "/"));
+        assertEquals("http://localhost:8789/#deck", GlassLinks.shortcutRoute(GlassLinks.DECK_SHORTCUT, "http://localhost:8789"));
+        assertNull(GlassLinks.shortcutRoute("android.intent.action.VIEW", SERVER));
+        assertNull(GlassLinks.shortcutRoute(GlassLinks.DECK_SHORTCUT, null));
+        assertEquals(SERVER + "/#message", GlassLinks.appRoute(GlassLinks.shortcutRoute(GlassLinks.MESSAGE_HELM_SHORTCUT, SERVER), SERVER));
+    }
 }

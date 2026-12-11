@@ -26,6 +26,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GlassPasskeysPlugin.class);
         registerPlugin(GlassShellPlugin.class);
         registerPlugin(GlassWidgetPlugin.class);
+        registerPlugin(GlassSharePlugin.class);
         super.onCreate(savedInstanceState);
         GlassPasskeys.enableForApp(getBridge().getWebView().getSettings());
         GlassNotifications.ensureDecisionChannel(this);
@@ -80,8 +81,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void openGlassLink(Intent intent) {
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
-        openGlassRoute(intent.getData().toString());
+        if (intent == null) return;
+        String shortcut = GlassLinks.shortcutRoute(intent.getAction(), getBridge().getServerUrl());
+        if (shortcut != null) openGlassRoute(shortcut);
+        else if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) openGlassRoute(intent.getData().toString());
     }
 
     private void openGlassRoute(String link) {
