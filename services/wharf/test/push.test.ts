@@ -5,9 +5,13 @@ import { glassTables } from '../src/glass-state.js';
 import { MirrorState, mirrorTables } from '../src/mirror-state.js';
 import { decisionAlertTables, decisionNotice, forgetIssuedPushTokens, notifyDecision, pushDeviceInput, pushSender, registerPushDevice } from '../src/push.js';
 import type { DecisionNotice, PushDevice, PushEnv } from '../src/push.js';
+import legacyDeviceSchema from '../migrations/0006_push_devices.sql?raw';
+import fcmDeviceSchema from '../migrations/0010_fcm_push_devices.sql?raw';
+import { slackMigrations } from './auth-fixture.js';
 import { authFixtures } from './auth-fixture.js';
 
-const IOS_TOKEN = 'a1'.repeat(32);
+const IOS_TOKEN = `fcm-ios-${'a1'.repeat(32)}:APA91b`;
+const LEGACY_APNS_TOKEN = 'a1'.repeat(32);
 const ANDROID_TOKEN = `fcm-device-${'x'.repeat(20)}:APA91b${'Q'.repeat(120)}`;
 const QUESTION = 'Ship the release to everyone?';
 const person = 'test-helm-a';
@@ -43,11 +47,6 @@ async function jwtVerifies(jwt: string, key: CryptoKey, algorithm: AlgorithmIden
   return crypto.subtle.verify(algorithm, key, fromBase64Url(signature!), new TextEncoder().encode(`${header}.${claims}`));
 }
 
-async function apnsCredentials() {
-  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
-  return { pair, env: { APNS_AUTH_KEY: await privateKeyPem(pair.privateKey), APNS_KEY_ID: 'KEY1234567', APNS_TEAM_ID: 'TEAM123456', APNS_TOPIC: 'dev.lobstah.glass', APNS_HOST: 'api.sandbox.push.apple.com' } };
-}
-
 async function fcmCredentials() {
   const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
   const account = { project_id: 'lobstah-glass', client_email: 'push@lobstah-glass.iam.gserviceaccount.com', private_key: await privateKeyPem(pair.privateKey), token_uri: 'https://oauth2.googleapis.com/token' };
@@ -68,12 +67,25 @@ beforeEach(async () => {
   });
 });
 
-it('accepts a device token only in its platform’s shape', () => {
-  expect(pushDeviceInput({ platform: 'ios', token: IOS_TOKEN })).toEqual({ platform: 'ios', token: IOS_TOKEN });
-  expect(pushDeviceInput({ platform: 'android', token: ANDROID_TOKEN })).toEqual({ platform: 'android', token: ANDROID_TOKEN });
-  for (const body of [{ platform: 'ios', token: ANDROID_TOKEN }, { platform: 'android', token: 'short' }, { platform: 'web', token: IOS_TOKEN }, { platform: 'ios', token: `${IOS_TOKEN}/../x` }]) {
+it('accepts only FCM tokens for both platforms', () => {
+  expect(pushDeviceInput({ provider: 'fcm', platform: 'ios', token: IOS_TOKEN })).toEqual({ provider: 'fcm', platform: 'ios', token: IOS_TOKEN });
+  expect(pushDeviceInput({ provider: 'fcm', platform: 'android', token: ANDROID_TOKEN })).toEqual({ provider: 'fcm', platform: 'android', token: ANDROID_TOKEN });
+  for (const body of [{ provider: 'apns', platform: 'ios', token: LEGACY_APNS_TOKEN }, { platform: 'ios', token: IOS_TOKEN }, { provider: 'fcm', platform: 'ios', token: LEGACY_APNS_TOKEN }, { provider: 'fcm', platform: 'ios', token: LEGACY_APNS_TOKEN.toUpperCase() }, { provider: 'fcm', platform: 'android', token: 'short' }, { platform: 'web', token: IOS_TOKEN }, { provider: 'fcm', platform: 'ios', token: `${IOS_TOKEN}/../x` }]) {
     expect(() => pushDeviceInput(body)).toThrow();
   }
+});
+
+it('migrates Android tokens to FCM and drops raw iOS tokens', async () => {
+  const session = await fixtureSession();
+  await env.AUTH_DB.exec('DROP TABLE pushDevice');
+  await env.AUTH_DB.batch(slackMigrations(legacyDeviceSchema).map((sql) => env.AUTH_DB.prepare(sql)));
+  for (const [token, platform] of [[LEGACY_APNS_TOKEN, 'ios'], [ANDROID_TOKEN, 'android']]) {
+    await env.AUTH_DB.prepare('INSERT INTO pushDevice (token, platform, personId, sessionId, createdAt) VALUES (?,?,?,?,?)').bind(token, platform, 'a', session, 1).run();
+  }
+  await env.AUTH_DB.batch(slackMigrations(fcmDeviceSchema).map((sql) => env.AUTH_DB.prepare(sql)));
+  expect((await env.AUTH_DB.prepare('SELECT token, provider, platform FROM pushDevice').all()).results).toEqual([{ token: ANDROID_TOKEN, provider: 'fcm', platform: 'android' }]);
+  await env.AUTH_DB.prepare('DELETE FROM session WHERE id=?').bind(session).run();
+  expect(await storedTokens()).toEqual([]);
 });
 
 it('names the boat and that a decision is waiting, and routes the tap to that decision only', async () => {
@@ -85,12 +97,12 @@ it('names the boat and that a decision is waiting, and routes the tap to that de
 
 it('notifies each device of a live session once, and skips a device whose session has ended', async () => {
   const session = await fixtureSession();
-  await registerPushDevice(env, { id: 'a', sessionId: session }, { platform: 'ios', token: IOS_TOKEN });
-  await registerPushDevice(env, { id: 'a', sessionId: session }, { platform: 'android', token: ANDROID_TOKEN });
+  await registerPushDevice(env, { id: 'a', sessionId: session }, { provider: 'fcm', platform: 'ios', token: IOS_TOKEN });
+  await registerPushDevice(env, { id: 'a', sessionId: session }, { provider: 'fcm', platform: 'android', token: ANDROID_TOKEN });
   const context = await (await import('../src/auth.js')).wharfAuth(env).$context;
   const ended = await context.adapter.create<{ id: string }>({ model: 'session', data: { token: 'ended-session', userId: 'a', expiresAt: new Date(Date.now() - 1000), createdAt: new Date(), updatedAt: new Date() } });
-  const endedToken = 'b2'.repeat(32);
-  await registerPushDevice(env, { id: 'a', sessionId: ended.id }, { platform: 'ios', token: endedToken });
+  const endedToken = `fcm-ended-${'b2'.repeat(32)}`;
+  await registerPushDevice(env, { id: 'a', sessionId: ended.id }, { provider: 'fcm', platform: 'ios', token: endedToken });
   const delivered: Array<[PushDevice, DecisionNotice]> = [];
   const deliveries = await notifyDecision(env, 'a', { decisionKey: 'decision:home1', boat: 'mac' }, async (device, notice) => { delivered.push([device, notice]); return 'sent'; });
   expect(deliveries).toEqual(['sent', 'sent']);
@@ -100,31 +112,47 @@ it('notifies each device of a live session once, and skips a device whose sessio
 
 it('deletes a token the push service reports as invalid, and keeps one that failed for another reason', async () => {
   const session = await fixtureSession();
-  await registerPushDevice(env, { id: 'a', sessionId: session }, { platform: 'ios', token: IOS_TOKEN });
-  await registerPushDevice(env, { id: 'a', sessionId: session }, { platform: 'android', token: ANDROID_TOKEN });
+  await registerPushDevice(env, { id: 'a', sessionId: session }, { provider: 'fcm', platform: 'ios', token: IOS_TOKEN });
+  await registerPushDevice(env, { id: 'a', sessionId: session }, { provider: 'fcm', platform: 'android', token: ANDROID_TOKEN });
   await notifyDecision(env, 'a', { decisionKey: 'k' }, async (device) => (device.platform === 'ios' ? 'stale-token' : 'failed'));
   expect(await storedTokens()).toEqual([ANDROID_TOKEN]);
 });
 
-it('signs an APNs request with the team key and sends no decision content', async () => {
-  const { pair, env: apns } = await apnsCredentials();
-  const replies = [new Response(null, { status: 200 }), new Response(null, { status: 410 }), Response.json({ reason: 'BadDeviceToken' }, { status: 400 }), Response.json({ reason: 'InternalServerError' }, { status: 500 })];
-  const { fetcher, sent } = recordingFetch(() => replies.shift()!);
-  const send = pushSender({ ...env, ...apns } as PushEnv, fetcher);
+it('sends iOS through FCM with its alert, badge, sound, widget wake, thread and category', async () => {
+  const { env: fcm } = await fcmCredentials();
+  const { fetcher, sent } = recordingFetch((request) => request.url.includes('oauth2')
+    ? Response.json({ access_token: 'fcm-access', expires_in: 3600 })
+    : Response.json({ name: 'projects/lobstah-glass/messages/1' }));
   const notice = await decisionNotice({ decisionKey: 'decision:home1', boat: 'mac' });
-  expect(await send({ platform: 'ios', token: IOS_TOKEN }, notice)).toBe('sent');
-  expect(await send({ platform: 'ios', token: IOS_TOKEN }, notice)).toBe('stale-token');
-  expect(await send({ platform: 'ios', token: IOS_TOKEN }, notice)).toBe('stale-token');
-  expect(await send({ platform: 'ios', token: IOS_TOKEN }, notice)).toBe('failed');
-  const [first] = sent;
-  expect(first!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${IOS_TOKEN}`);
-  expect(Object.fromEntries(['apns-topic', 'apns-push-type', 'apns-priority', 'apns-collapse-id'].map((h) => [h, first!.headers.get(h)])))
-    .toEqual({ 'apns-topic': 'dev.lobstah.glass', 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-collapse-id': notice.collapseId });
-  const jwt = first!.headers.get('authorization')!.replace(/^bearer /, '');
-  expect(await jwtVerifies(jwt, pair.publicKey, { name: 'ECDSA', hash: 'SHA-256' })).toBe(true);
-  expect(jwtClaims(jwt)).toMatchObject({ iss: 'TEAM123456' });
-  expect(JSON.parse(first!.body)).toEqual({ aps: { alert: { title: 'Decision waiting', body: 'mac is waiting for your answer' }, sound: 'default', 'content-available': 1 }, route: '#decision/decision%3Ahome1' });
-  expect(new Set(sent.map((r) => r.headers.get('authorization'))).size).toBe(1);
+  expect(await pushSender({ ...env, ...fcm }, fetcher)({ provider: 'fcm', platform: 'ios', token: IOS_TOKEN }, notice)).toBe('sent');
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.url).toBe('https://fcm.googleapis.com/v1/projects/lobstah-glass/messages:send');
+  expect(JSON.parse(sent[1]!.body)).toEqual({ message: {
+    token: IOS_TOKEN,
+    notification: { title: 'Decision waiting', body: 'mac is waiting for your answer' },
+    data: { route: '#decision/decision%3Ahome1' },
+    apns: {
+      headers: { 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-collapse-id': notice.collapseId },
+      payload: { aps: { alert: { title: 'Decision waiting', body: 'mac is waiting for your answer' }, badge: 1, sound: 'default', 'content-available': 1, 'mutable-content': 1, 'thread-id': notice.collapseId, category: 'decisions' } },
+    },
+  } });
+});
+
+it('keeps an iOS token when FCM rejects missing APNs credentials, and removes an unregistered token', async () => {
+  const { env: fcm } = await fcmCredentials();
+  const replies = [
+    Response.json({ access_token: 'fcm-access', expires_in: 3600 }),
+    Response.json({ error: { details: [{ errorCode: 'THIRD_PARTY_AUTH_ERROR' }] } }, { status: 401 }),
+    Response.json({ error: { details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 }),
+  ];
+  const { fetcher } = recordingFetch(() => replies.shift()!);
+  const send = pushSender({ ...env, ...fcm }, fetcher);
+  const session = await fixtureSession();
+  await registerPushDevice(env, { id: 'a', sessionId: session }, { provider: 'fcm', platform: 'ios', token: IOS_TOKEN });
+  expect(await notifyDecision(env, 'a', { decisionKey: 'k' }, send)).toEqual(['failed']);
+  expect(await storedTokens()).toEqual([IOS_TOKEN]);
+  expect(await notifyDecision(env, 'a', { decisionKey: 'k' }, send)).toEqual(['stale-token']);
+  expect(await storedTokens()).toEqual([]);
 });
 
 it('signs in to FCM with the service account, sends the decision notice and a widget refresh, and treats an unregistered token as stale', async () => {
@@ -138,8 +166,8 @@ it('signs in to FCM with the service account, sends the decision notice and a wi
   const { fetcher, sent } = recordingFetch((request) => replies.shift()!(request));
   const send = pushSender({ ...env, ...fcm } as PushEnv, fetcher);
   const notice = await decisionNotice({ decisionKey: 'which-way', boat: 'fisher' });
-  expect(await send({ platform: 'android', token: ANDROID_TOKEN }, notice)).toBe('sent');
-  expect(await send({ platform: 'android', token: ANDROID_TOKEN }, notice)).toBe('stale-token');
+  expect(await send({ provider: 'fcm', platform: 'android', token: ANDROID_TOKEN }, notice)).toBe('sent');
+  expect(await send({ provider: 'fcm', platform: 'android', token: ANDROID_TOKEN }, notice)).toBe('stale-token');
   const fcmSend = 'https://fcm.googleapis.com/v1/projects/lobstah-glass/messages:send';
   expect(sent.map((r) => r.url)).toEqual(['https://oauth2.googleapis.com/token', fcmSend, fcmSend, fcmSend]);
   const assertion = new URLSearchParams(sent[0]!.body).get('assertion')!;
@@ -159,24 +187,25 @@ it('sends nothing while the push service credentials are missing', async () => {
   const { fetcher, sent } = recordingFetch(() => new Response(null));
   const send = pushSender(env as PushEnv, fetcher);
   const notice = await decisionNotice({ decisionKey: 'k' });
-  expect(await send({ platform: 'ios', token: IOS_TOKEN }, notice)).toBe('unconfigured');
-  expect(await send({ platform: 'android', token: ANDROID_TOKEN }, notice)).toBe('unconfigured');
+  expect(await send({ provider: 'fcm', platform: 'ios', token: IOS_TOKEN }, notice)).toBe('unconfigured');
+  expect(await send({ provider: 'fcm', platform: 'android', token: ANDROID_TOKEN }, notice)).toBe('unconfigured');
   expect(sent).toEqual([]);
 });
 
 it('notifies the signed-in phone once when a run publishes a decision, without its question or options', async () => {
-  const { env: apns } = await apnsCredentials();
+  const { env: fcm } = await fcmCredentials();
   await runInDurableObject(env.ACCOUNTS.getByName('a'), (instance: Account) => {
     const holder = instance as unknown as { env: PushEnv };
-    holder.env = { ...holder.env, ...apns };
+    holder.env = { ...holder.env, ...fcm };
   });
-  await registerPushDevice(env, { id: 'a', sessionId: await fixtureSession() }, { platform: 'ios', token: IOS_TOKEN });
-  const apnsRequests: SentRequest[] = [];
+  await registerPushDevice(env, { id: 'a', sessionId: await fixtureSession() }, { provider: 'fcm', platform: 'ios', token: IOS_TOKEN });
+  const fcmRequests: SentRequest[] = [];
   const real = globalThis.fetch;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
-    if (!url.startsWith('https://api.sandbox.push.apple.com/')) return real(input, init);
-    apnsRequests.push({ url, headers: new Headers(init?.headers), body: String(init?.body) });
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'fcm-access', expires_in: 3600 });
+    if (!url.startsWith('https://fcm.googleapis.com/')) return real(input, init);
+    fcmRequests.push({ url, headers: new Headers(init?.headers), body: String(init?.body) });
     return new Response(null, { status: 200 });
   });
   const helm = JSON.parse(await env.ACCOUNTS.getByName('a').handle(JSON.stringify({ account: 'a', helm: true, personId: 'a', token: person, method: 'POST', path: 'boats', key: 'push-boat',
@@ -185,9 +214,9 @@ it('notifies the signed-in phone once when a run publishes a decision, without i
   expect((await call('documents', { id: 'ship-it', kind: 'decision', title: QUESTION, options: ['Ship it', 'Hold'], grounds: 'harbor' }, helm.token)).status).toBe(200);
   expect((await call('documents/ship-it/publish', {}, helm.token)).status).toBe(200);
   expect((await call('documents/ship-it/publish', {}, helm.token)).status).not.toBe(200);
-  await vi.waitFor(() => expect(apnsRequests).toHaveLength(1));
-  expect(JSON.parse(apnsRequests[0]!.body)).toEqual({ aps: { alert: { title: 'Decision waiting', body: 'A run is waiting for your answer' }, sound: 'default', 'content-available': 1 }, route: '#decision/ship-it' });
-  expect(apnsRequests[0]!.body).not.toContain('Ship');
+  await vi.waitFor(() => expect(fcmRequests).toHaveLength(1));
+  expect(JSON.parse(fcmRequests[0]!.body)).toMatchObject({ message: { token: IOS_TOKEN, notification: { title: 'Decision waiting', body: 'A run is waiting for your answer' }, data: { route: '#decision/ship-it' }, apns: { payload: { aps: { 'content-available': 1 } } } } });
+  expect(fcmRequests[0]!.body).not.toContain('Ship');
 });
 
 it('reports a mirrored decision as opened only the first time its key appears in a boat’s list', async () => {

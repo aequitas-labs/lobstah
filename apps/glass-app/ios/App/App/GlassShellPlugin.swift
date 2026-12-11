@@ -1,10 +1,11 @@
 import Capacitor
 import Foundation
+import FirebaseCore
 
 @objc(GlassShellPlugin)
 public class GlassShellPlugin: CAPPlugin, CAPBridgedPlugin {
     static let bridgeVersion = 1
-    static let capabilities = ["sign-in", "passkeys", "push", "widget", "share", "shortcuts"]
+    static let capabilities = ["sign-in", "passkeys", "widget", "share", "shortcuts"]
 
     public let identifier = "GlassShellPlugin"
     public let jsName = "GlassShell"
@@ -18,7 +19,7 @@ public class GlassShellPlugin: CAPPlugin, CAPBridgedPlugin {
             "shellVersion": bundle["CFBundleShortVersionString"] as? String ?? "unknown",
             "shellBuild": bundle["CFBundleVersion"] as? String ?? "unknown",
             "bridgeVersion": GlassShellPlugin.bridgeVersion,
-            "capabilities": GlassShellPlugin.capabilities
+            "capabilities": GlassShellPlugin.capabilities + (FirebaseApp.app() == nil ? [] : ["push"])
         ])
     }
 }

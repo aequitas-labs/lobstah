@@ -200,11 +200,11 @@ it('rejects every request from an app session after it signs out', async () => {
   expect(write.status).toBe(401);
 });
 
-it('keeps an app session’s device token until the app signs out, and removes it when notifications are turned off', async () => {
-  const token = 'c3'.repeat(32);
+it.each(['android', 'ios'])('keeps a %s FCM token until sign-out or notifications are turned off', async (platform) => {
+  const token = `fcm-ios-${'c3'.repeat(32)}`;
   const devices = () => env.AUTH_DB.prepare('SELECT token FROM pushDevice WHERE token=?').bind(token).all();
   const pushDevices = (session: string, method: 'POST' | 'DELETE', origin = GLASS) => SELF.fetch(`${GLASS}/api/glass/push-devices`, {
-    method, headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ platform: 'ios', token }),
+    method, headers: { Cookie: session, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: 'fcm', platform, token }),
   });
   const signIn = async () => {
     const attempt = await startAttempt();

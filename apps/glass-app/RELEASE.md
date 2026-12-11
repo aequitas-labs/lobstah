@@ -17,7 +17,7 @@ Release builds use `dev.lobstah.glass`. Debug builds use `dev.lobstah.glass.debu
 
 1. Create the App Store Connect record for `dev.lobstah.glass`, an internal TestFlight group, the App Privacy answers and the export compliance answer.
 2. Put `<Team ID>.dev.lobstah.glass` in wharf's `APPLE_APP_IDS` and deploy wharf.
-3. Enable Push Notifications on the bundle ID and set the APNs secrets in wharf's README, with `APNS_HOST` unset for TestFlight.
+3. Enable Push Notifications on both bundle IDs, copy the Firebase plists as described in README.md, and upload the APNs authentication key to Firebase project `lobstah-glass`. Wharf sends both platforms through `FCM_SERVICE_ACCOUNT`.
 4. Register the widget's bundle ID, `dev.lobstah.glass.widget`, the share extension's, `dev.lobstah.glass.share`, and the App Group `group.dev.lobstah.glass`. Add the group to all three bundle IDs.
 
 ## Each upload

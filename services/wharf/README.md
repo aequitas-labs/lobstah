@@ -55,10 +55,7 @@ Workers Logs, or live with `pnpm --filter @lobstah/wharf run wrangler tail`.
 | `SLACK_CLIENT_ID` | Worker var, not in `wrangler.jsonc` | the private Slack app's public client ID, set once with `pnpm run deploy -- --var SLACK_CLIENT_ID:<id>` (or in the dashboard); `keep_vars` keeps it across deploys. Unset, the glass offers no Slack link |
 | `SLACK_CLIENT_SECRET` | secret, optional | the Slack app's client secret. With the client ID, a person can link their own Slack from the boat list |
 | `SLACK_SIGNING_SECRET` | secret, optional | the Slack app's signing secret. Unset, the API host answers no Slack call |
-| `FCM_SERVICE_ACCOUNT` | secret, optional | the Firebase service account JSON that may send FCM messages. Unset, Android phones get no decision notifications |
-| `APNS_AUTH_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | secrets, optional | the APNs auth key (`.p8` contents), its key ID and the Apple Team ID. Unset, iPhones get no decision notifications |
-| `APNS_TOPIC` | secret, optional | the iOS bundle ID the notifications go to |
-| `APNS_HOST` | secret, optional | `api.sandbox.push.apple.com` for development builds; unset sends to `api.push.apple.com` |
+| `FCM_SERVICE_ACCOUNT` | secret, optional | the Firebase service account JSON that may send FCM messages. Unset, Android phones and iPhones get no decision notifications |
 | `REVIEW_CREDENTIAL_VERIFIER` | secret, optional | the PBKDF2 verifier `scripts/review-credential.mjs` prints for the App Review password. Unset, App Review sign-in is refused and every review session ends |
 | `ACCOUNTS` | Durable Object | SQLite class `Account`, migration `v1`, made by the first deploy |
 | `AUTH_DB` | D1 | `lobstah-wharf-auth`, schema in `migrations/`; its id is in the git-ignored `wrangler.local.jsonc` |
