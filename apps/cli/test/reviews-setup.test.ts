@@ -6,7 +6,12 @@ import { ensureLayout, loadConfig, reviewSettings } from '@lobstah/core';
 import { loadPickupConfig, pickupPlan } from '@lobstah/pick';
 import { pickRunning, setupReviews, writeReviewMode } from '../src/reviews-setup.js';
 import { runDoctor } from '../src/doctor.js';
+import { headlessReviewRows } from '../src/doctor-reviews.js';
+import { probeGlass } from '../src/glass-lifecycle.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+
+vi.mock('../src/doctor-reviews.js', () => ({ headlessReviewRows: vi.fn() }));
+vi.mock('../src/glass-lifecycle.js', async importOriginal => ({ ...await importOriginal<typeof import('../src/glass-lifecycle.js')>(), probeGlass: vi.fn() }));
 
 let home: string;
 beforeEach(() => {
@@ -14,8 +19,11 @@ beforeEach(() => {
   process.env.LOBSTAH_HOME = home;
   process.env.LOBSTAH_TEST_REVIEW_TOKEN = 'fixture';
   ensureLayout();
+  vi.mocked(probeGlass).mockResolvedValue(undefined);
+  vi.mocked(headlessReviewRows).mockReturnValue([{ check: 'reviews publishing identity', status: 'ok', detail: 'chris; credential from [reviews]' }]);
 });
 afterEach(() => {
+  vi.clearAllMocks();
   delete process.env.LOBSTAH_HOME;
   delete process.env.LOBSTAH_TEST_REVIEW_TOKEN;
   removeTempDir(home);
