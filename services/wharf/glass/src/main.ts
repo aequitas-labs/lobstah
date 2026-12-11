@@ -50,7 +50,7 @@ function translateLink(): { kind: 'dispatch' | 'trap'; id: string } | undefined 
 
 function showAuth(state: AuthState, returnLink?: string): void {
   const device = authDestination(location).pathname === '/device';
-  render(html`<${AuthScreen} state=${state} authenticate=${authenticate} device=${device} returnLink=${returnLink} />`, document.body);
+  render(html`<${AuthScreen} state=${state} authenticate=${authenticate} device=${device} returnLink=${returnLink} review=${inGlassApp()} />`, document.body);
 }
 
 const BROWSER_RETURN_GRACE_MS = 1500;
