@@ -6,9 +6,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   answeredAt, appendStatus, claimNext, complete, ensureLayout, laneDirs, queuedDescriptor,
-  storedDescriptor, readExpectation, takeHelm, unhandled, unhandledTrapMessages, mergeEvidence,
+  storedDescriptor, readExpectation, takeHelm, unhandled, unhandledTrapMessages, mergeEvidence, acknowledge, enqueue,
 } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
+import { buildTendReport } from '../src/tend.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -191,6 +192,64 @@ describe('send wakes a finished dispatch', () => {
     expect(answer.status, answer.stdout).toBe(0);
     expect(queuedDescriptor(startedId(answer.stdout), 'work')?.brief).toContain('choose blue');
     expect(answeredAt(A, 'work', at)).toBeDefined();
+  });
+
+  it.each([
+    ['needs-decision', 'queue'], ['needs-decision', 'unclaimed'], ['needs-decision', 'runner'],
+    ['blocked', 'queue'], ['blocked', 'unclaimed'], ['blocked', 'runner'],
+  ] as const)('answers a live trap in %s before its %s follow-up', (verb, followUpState) => {
+    enqueue({ id: A, repo: 'r', brief: 'work' });
+    expect(claimNext('work')).toBe(A);
+    fs.writeFileSync(path.join(laneDirs('work').active, A, 'claim.json'), JSON.stringify({ by: 'wt:seat' }));
+    const at = new Date(Date.now() - 1000).toISOString();
+    fs.writeFileSync(path.join(home, 'soaking', 'seat.json'), JSON.stringify({
+      trapId: 'seat', worktree: home, cwd: home, repo: 'r', harness: 'codex', sessionId: 's', claimed: A,
+      signedOnAt: at, heartbeatAt: new Date().toISOString(), firstParkedAt: at,
+    }));
+    appendStatus(A, 'work', verb, 'Choose?', at);
+    enqueue({ id: B, repo: 'r', brief: 'follow-up', followUp: A });
+    if (followUpState !== 'queue') {
+      expect(claimNext('work')).toBe(B);
+      appendStatus(B, 'work', 'working', 'No new notes', new Date(Date.now() - 3600_000).toISOString());
+    }
+    if (followUpState === 'runner') {
+      fs.writeFileSync(path.join(laneDirs('work').active, B, 'runner.json'), JSON.stringify({ pid: process.pid }));
+    }
+    expect(buildTendReport().attention.some((item) => item.id === A && item.kind === 'question')).toBe(true);
+
+    const answer = lobstah('send', A, 'choose blue');
+
+    expect(answer.status, answer.stdout + answer.stderr).toBe(0);
+    expect(answer.stdout).toContain(`delivered: inbox of ${A}`);
+    const messages = unhandled(A, 'work');
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.text).toContain('choose blue');
+    expect(unhandled(B, 'work')).toHaveLength(0);
+    expect(readExpectation(A)?.line).toBe('choose blue');
+    expect(readExpectation(B)).toBeUndefined();
+    acknowledge(A, 'work', messages[0]!.file);
+    expect(answeredAt(A, 'work', at)).toBeDefined();
+    for (let pass = 0; pass < 2; pass++) {
+      expect(buildTendReport().attention.some((item) => item.id === A && item.kind === 'question')).toBe(false);
+    }
+  });
+
+  it('clears the parent question when the live follow-up receives its answer', () => {
+    enqueue({ id: A, repo: 'r', brief: 'work' });
+    expect(claimNext('work')).toBe(A);
+    const at = new Date(Date.now() - 1000).toISOString();
+    appendStatus(A, 'work', 'needs-decision', 'Choose?', at);
+    enqueue({ id: B, repo: 'r', brief: 'follow-up', followUp: A });
+    expect(claimNext('work')).toBe(B);
+    fs.writeFileSync(path.join(laneDirs('work').active, B, 'runner.json'), JSON.stringify({ pid: process.pid }));
+
+    const answer = lobstah('send', A, 'choose blue');
+
+    expect(answer.status, answer.stdout + answer.stderr).toBe(0);
+    expect(unhandled(B, 'work')[0]?.text).toContain('choose blue');
+    expect(readExpectation(B)?.line).toBe('choose blue');
+    expect(answeredAt(A, 'work', at)).toBeDefined();
+    expect(buildTendReport().attention.some((item) => item.id === A && item.kind === 'question')).toBe(false);
   });
 
   it('rejects removed send flags and preserves the helm gate', () => {
