@@ -1,7 +1,7 @@
 import { dispatchPrLines, parsePrRef, routePrQuestionReply, syncDispatchPrQuestions, laneOf, requiresStackedMergeEndpoint } from '@lobstah/core';
 import type { PrQuestionReply, PrQuestionTransport, PrRef } from '@lobstah/core';
 import type { Evidence, Verb } from '@lobstah/core';
-import { loadConfig, markRepliesRule, withBriefHooks } from '@lobstah/core';
+import { loadConfig, markRepliesRule, rerequestReview, storedDescriptor, withBriefHooks } from '@lobstah/core';
 import { MARKER, lobstahWrote, marker, reviewToolWrote } from '../types.js';
 import type { AsyncMergeResult, MergeSource, PollContext, PrCandidate, PrRun, Source, TrackedItem, WorkItem } from '../types.js';
 import { prEvidenceIndex, prUrlKey } from '../pr-evidence.js';
@@ -77,6 +77,7 @@ interface FeedbackEvent {
   tag: string;
   own: boolean;
   text: string;
+  reviewer?: string;
   review?: GhReview;
 }
 
@@ -85,6 +86,7 @@ interface PrFeedback {
   heldOnly: boolean;
   context: string;
   personFeedback: string;
+  reviewers: string[];
   reviewThreadId?: number;
 }
 
@@ -109,6 +111,7 @@ interface GhPull {
   stack?: { number: number; position: number; size: number; base: { ref: string } } | null;
   labels: Array<{ name: string }>;
   assignees: Array<{ login: string }>;
+  requested_reviewers?: GhUser[];
   mergeable_state?: string;
   draft: boolean;
 }
@@ -193,11 +196,11 @@ export class GithubSource implements Source, MergeSource {
         repoKey: this.cfg.key,
         title: pr.title,
         followUp: uuid,
-        pr: { url: pr.html_url, headRefName: pr.head.ref, headSha: pr.head.sha, ...(feedback.reviewThreadId ? { reviewThreadId: feedback.reviewThreadId } : {}) },
+        pr: { url: pr.html_url, headRefName: pr.head.ref, headSha: pr.head.sha, feedbackReviewers: feedback.reviewers, ...(feedback.reviewThreadId ? { reviewThreadId: feedback.reviewThreadId } : {}) },
         ...(feedback.heldOnly ? { heldOnly: true } : {}),
         ...(feedback.personFeedback ? { personFeedback: feedback.personFeedback } : {}),
         brief: withBriefHooks(
-          `Address the review feedback on ${pr.html_url} (branch ${pr.head.ref}). Check out that branch in this worktree, read the full review discussion with \`gh pr view ${pr.number} --comments\`, implement what the feedback asks, and push. Reply to review threads where a reply is warranted. ${markRepliesRule(uuid)} When the feedback is addressed, report status done.${feedback.context}`,
+          `Address the review feedback on ${pr.html_url} (branch ${pr.head.ref}). Check out that branch in this worktree, read the full review discussion with \`gh pr view ${pr.number} --comments\`, implement what the feedback asks, and push. Reply to review threads where a reply is warranted. ${markRepliesRule(uuid)} ${rerequestReview({ url: pr.html_url, number: pr.number, repo: this.cfg.repo, baseRefName: pr.base?.ref }, undefined, feedback.reviewers)}${feedback.context}`,
           loadConfig(),
           this.cfg.key,
           'review',
@@ -233,20 +236,20 @@ export class GithubSource implements Source, MergeSource {
       const inline = comments.some((comment) => comment.pull_request_review_id === review.id &&
         ms(comment.created_at) <= ms(review.submitted_at) && isExternalComment(comment));
       const actionable = review.state === 'CHANGES_REQUESTED' || (review.state === 'COMMENTED' && ((review.body ?? '').trim() !== '' || inline));
-      if (actionable) events.push({ at: review.submitted_at, tag: `${SUBMITTED_REVIEW_TAG}${review.id}`, own: false, text: feedbackText(review.user.login, review.body), review });
+      if (actionable) events.push({ at: review.submitted_at, tag: `${SUBMITTED_REVIEW_TAG}${review.id}`, own: false, text: feedbackText(review.user.login, review.body), reviewer: review.user.login, review });
     }
     for (const c of comments) {
       if (!isExternalComment(c)) continue;
       const review = c.pull_request_review_id == null ? undefined : byReview.get(c.pull_request_review_id);
       if (review && (!review.submitted_at || ms(c.created_at) <= ms(review.submitted_at))) continue;
-      events.push({ at: c.created_at, tag: `${INLINE_THREAD_COMMENT_TAG}${c.id}`, own: false, text: feedbackText(c.user.login, c.body, c.html_url),
+      events.push({ at: c.created_at, tag: `${INLINE_THREAD_COMMENT_TAG}${c.id}`, own: false, text: feedbackText(c.user.login, c.body, c.html_url), reviewer: c.user.login,
         ...(review && isReviewerFeedback(review.user, review.body) &&
           ['CHANGES_REQUESTED', 'COMMENTED'].includes(review.state) ? { review } : {}),
       });
     }
     for (const c of conversation) {
       if (answers.has(`conversation:${c.id}`)) continue;
-      if (!lobstahWrote(c.body) && !isIgnoredBot(c.user)) events.push({ at: c.created_at, tag: `${CONVERSATION_COMMENT_TAG}${c.id}`, own: isOwnIdentity(c.user.login), text: feedbackText(c.user.login, c.body, c.html_url) });
+      if (!lobstahWrote(c.body) && !isIgnoredBot(c.user)) events.push({ at: c.created_at, tag: `${CONVERSATION_COMMENT_TAG}${c.id}`, own: isOwnIdentity(c.user.login), text: feedbackText(c.user.login, c.body, c.html_url), reviewer: isWorker(c.user.login) ? undefined : c.user.login });
     }
     const guarded = guardFeedback(events, runs);
     if (!guarded) return undefined;
@@ -255,7 +258,9 @@ export class GithubSource implements Source, MergeSource {
       .sort((left, right) => ms(left.at) - ms(right.at))
       .map((event) => event.text)
       .join('\n\n');
-    const feedback = { ...guarded, personFeedback };
+    const reviewers = [...new Map(events.filter((event) => event.reviewer && (event.tag === guarded.tag || ms(event.at) > latestRunStart(runs)))
+      .map((event) => [event.reviewer!.toLowerCase(), event.reviewer!])).values()];
+    const feedback = { ...guarded, personFeedback, reviewers };
     const trigger = events.find((event) => event.tag === feedback.tag)!;
     if (trigger.tag.startsWith(CONVERSATION_COMMENT_TAG)) return { ...feedback, context: '' };
     if (Date.now() - ms(trigger.at) < REVIEW_FEEDBACK_SETTLE_MS) return undefined;
@@ -332,11 +337,35 @@ export class GithubSource implements Source, MergeSource {
       await syncDispatchPrQuestions(evidence.uuid, laneOf(evidence.uuid) ?? 'work', this.questionTransport(), parsePrRef(`https://github.com/${this.cfg.repo}/pull/${n}`)!);
       return;
     }
+    if (key.includes('#pr') && verb === 'done') await this.requestFeedbackReview(n, evidence.uuid);
     const lines = [`${marker(evidence.uuid)} **${verb}**`];
     lines.push(...dispatchPrLines(evidence));
     if (evidence.branch) lines.push(`branch: \`${evidence.branch}\``);
     if (evidence.note) lines.push(evidence.note);
     await this.api('POST', `/repos/${this.cfg.repo}/issues/${n}/comments`, { body: lines.join('\n') });
+  }
+
+  private async requestFeedbackReview(n: number, uuid: string): Promise<void> {
+    const started = storedDescriptor(uuid, laneOf(uuid) ?? 'work')?.pr;
+    if (!started?.headSha) return;
+    const pr = await this.api<GhPull>('GET', `/repos/${this.cfg.repo}/pulls/${n}`);
+    if (pr.state !== 'open' || pr.head.sha === started.headSha) return;
+    const reviews = await this.latestReviews(n);
+    const addressed = started.feedbackReviewers?.map((login) => login.toLowerCase());
+    const candidates = reviews.filter((review) => review.state === 'CHANGES_REQUESTED' &&
+      (!addressed || addressed.includes(review.user.login.toLowerCase())));
+    if (!candidates.length) return;
+    const commit = await this.api<{ commit: { committer: { date: string } } }>('GET', `/repos/${this.cfg.repo}/commits/${pr.head.sha}`);
+    const headAt = Date.parse(commit.commit.committer.date);
+    const reviewers = candidates.filter((review) => Date.parse(review.submitted_at) < headAt).map((review) => review.user.login);
+    await this.requestMissingReviewers(pr, reviewers);
+  }
+
+  private async requestMissingReviewers(pr: GhPull, reviewers: readonly string[]): Promise<void> {
+    const excluded = new Set([pr.user.login, ...(pr.requested_reviewers ?? []).map((reviewer) => reviewer.login)].map((login) => login.toLowerCase()));
+    const requested = [...new Map(reviewers.filter((reviewer) => !excluded.has(reviewer.toLowerCase()))
+      .map((reviewer) => [reviewer.toLowerCase(), reviewer])).values()];
+    if (requested.length) await this.api('POST', `/repos/${this.cfg.repo}/pulls/${pr.number}/requested_reviewers`, { reviewers: requested });
   }
 
   private questionTransport(): PrQuestionTransport {
@@ -395,11 +424,11 @@ export class GithubSource implements Source, MergeSource {
   }
 
   private async latestReviews(n: number): Promise<GhReview[]> {
-    const all = await this.api<GhReview[]>('GET', `/repos/${this.cfg.repo}/pulls/${n}/reviews?per_page=100`);
+    const all = await this.paged<GhReview>(`/repos/${this.cfg.repo}/pulls/${n}/reviews`);
     const latest = new Map<string, GhReview>();
     for (const r of all) {
-      if (r.state !== 'APPROVED' && r.state !== 'CHANGES_REQUESTED') continue;
-      latest.set(r.user.login, r);
+      if (r.state !== 'APPROVED' && r.state !== 'CHANGES_REQUESTED' && r.state !== 'DISMISSED') continue;
+      latest.set(r.user.login.toLowerCase(), r);
     }
     return [...latest.values()];
   }
@@ -493,9 +522,7 @@ export class GithubSource implements Source, MergeSource {
 
   async requestReview(n: number, reviewers: string[]): Promise<void> {
     const pr = await this.api<GhPull>('GET', `/repos/${this.cfg.repo}/pulls/${n}`);
-    const requested = [...new Set(reviewers.filter((reviewer) => reviewer.toLowerCase() !== pr.user.login.toLowerCase()))];
-    if (requested.length === 0) return;
-    await this.api('POST', `/repos/${this.cfg.repo}/pulls/${n}/requested_reviewers`, { reviewers: requested });
+    await this.requestMissingReviewers({ ...pr, number: n }, reviewers);
   }
 
   async merge(n: number, method: string, expectedHeadSha?: string): Promise<void | AsyncMergeResult> {
