@@ -14,10 +14,12 @@ const PAGE_GLOBALS = ['document', 'window', 'innerWidth'] as const;
 const global = globalThis as Record<(typeof PAGE_GLOBALS)[number], unknown>;
 let page: Window;
 let before: Record<string, unknown>;
+let mounted: unknown[];
 
 beforeEach(() => {
   page = new Window({ width: 1280, height: 800 });
   before = Object.fromEntries(PAGE_GLOBALS.map((name) => [name, global[name]]));
+  mounted = [];
   global.document = page.document;
   global.window = page;
   global.innerWidth = page.innerWidth;
@@ -25,13 +27,15 @@ beforeEach(() => {
 
 afterEach(async () => {
   setDiagramDrawer(undefined);
-  for (const name of PAGE_GLOBALS) global[name] = before[name];
+  for (const host of mounted) render(null, host as never);
   await page.happyDOM.close();
+  for (const name of PAGE_GLOBALS) global[name] = before[name];
 });
 
 function show(text: string): HTMLElement {
   const host = page.document.createElement('div');
   page.document.body.appendChild(host);
+  mounted.push(host);
   render(html`<div class="mdpage"><${MarkdownElements} text=${text} image=${() => null} /></div>`, host as never);
   return host as unknown as HTMLElement;
 }
