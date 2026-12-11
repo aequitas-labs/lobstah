@@ -10,6 +10,7 @@
     "build": "tsc --noEmit && node scripts/build.mjs",
     "web:build": "node scripts/build.mjs",
     "sync": "pnpm run build && cap sync",
+    "release:check": "node scripts/check-release-versions.mjs",
     "ios:open": "cap open ios",
     "android:open": "cap open android"
   },

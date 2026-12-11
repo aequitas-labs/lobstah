@@ -2,5 +2,5 @@
 <resources>
 <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar"><item name="android:windowLightStatusBar">false</item><item name="android:windowLightNavigationBar">false</item><item name="android:windowBackground">@color/fixture_background</item></style>
 <style name="AppTheme.NoActionBar" parent="AppTheme"><item name="windowActionBar">false</item><item name="windowNoTitle">true</item></style>
-<style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen"><item name="windowSplashScreenBackground">@color/fixture_background</item><item name="windowSplashScreenAnimatedIcon">@drawable/lobstah</item><item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item></style>
+<style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen.IconBackground"><item name="windowSplashScreenBackground">@color/fixture_background</item><item name="windowSplashScreenAnimatedIcon">@drawable/launcher_foreground</item><item name="windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item><item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item></style>
 </resources>
