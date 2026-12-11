@@ -1,4 +1,4 @@
-import { latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries, publishFailed, readReviewIntake,
+import { reviewFleetCauses, reviewFleetCauseText, queuedDescriptor, latestRound, listReviews, loadConfig, prReviewUrl, reviewSettings, reviewStands, readRoundDraft, reviewAsker, isReviewBot, derivePrStacks, reviewDraftCoversHead, nextRetryLabel, reviewOutOfRetries, publishFailed, readReviewIntake,
   answerReviewDecision, heldReviews, readReview, reviewCanPublish, reviewHeldOnDecisions } from '@lobstah/core';
 import type { GlassReview, PrEvidence, ReviewDecision, ReviewDecisionAnswer, ReviewDecisionOption, ReviewsConfig } from '@lobstah/core';
 
@@ -100,7 +100,8 @@ export function reviewRows(all: boolean = false, now: number = Date.now()): Arra
       nextRetry: retryAt ? nextRetryLabel(retryAt, now) : '',
       retryAt: retryAt ?? '',
       requestedAt: r.requestedAt,
-      reason: r.reason ?? '',
+      reason: [r.reason, reviewFleetCauseText(reviewFleetCauses(item, loadConfig(), now))].filter(Boolean).join('\n'),
+      execution: r.dispatch && queuedDescriptor(r.dispatch, 'chore') ? 'queued' : r.state === 'drafting' ? 'executing' : '',
       ...(item.mutedAt ? { mutedAt: item.mutedAt } : {}),
       ...(r.staged ? { stagedReviewUrl: `${item.pr.url}#pullrequestreview-${r.staged.reviewId}` } : {}),
     });
@@ -109,7 +110,7 @@ export function reviewRows(all: boolean = false, now: number = Date.now()): Arra
 }
 
 export function statusReviewRows(now: number = Date.now()): Array<Record<string, string>> {
-  return reviewRows(false, now).filter(row => row.state === 'drafting' || row.retryAt || row.state === 'muted' || (row.state === 'requested' && row.reason));
+  return reviewRows(false, now).filter(row => row.state === 'drafting' || row.retryAt || row.state === 'muted' || row.reason);
 }
 
 export function ignoredReviewRequestRows(): Array<Record<string, string>> {

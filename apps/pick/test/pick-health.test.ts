@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { resolveTokenSource } from '../src/config.js';
 import { duringPickOperation, readPickHeartbeat, writePickHeartbeat } from '../src/pick-health.js';
+import { recordReviewIntakeSuccess } from '@lobstah/core';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 let home: string;
@@ -41,4 +42,18 @@ describe('pick deadlines and cycle health', () => {
     await duringPickOperation('reviews', async () => {});
     expect(readPickHeartbeat()?.operation).toBeUndefined();
   });
+});
+
+it('keeps fleet health and successful intake across operation changes and heartbeats', async () => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const reviews = { configFingerprint: 'loaded', enabled: true, identity: 'reviewer', startedAt: new Date(now).toISOString() };
+  writePickHeartbeat(45, now, reviews);
+  await duringPickOperation('reviews', async () => {
+    recordReviewIntakeSuccess(now + 1000);
+    await duringPickOperation('posting', async () => {});
+    expect(readPickHeartbeat()?.reviews).toMatchObject({ ...reviews, lastIntakeAt: new Date(now + 1000).toISOString() });
+  });
+  writePickHeartbeat(45, now + 2000, reviews);
+  expect(readPickHeartbeat()?.reviews).toEqual({ ...reviews, lastIntakeAt: new Date(now + 1000).toISOString() });
+  expect(readPickHeartbeat()?.operation).toBeUndefined();
 });

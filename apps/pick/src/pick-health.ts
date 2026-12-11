@@ -1,11 +1,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { atomicRenameSync, lobstahHome, uniqueTempPath } from '@lobstah/core';
+import { atomicRenameSync, lobstahHome, uniqueTempPath, type PickReviewHealth } from '@lobstah/core';
 
 export interface PickHeartbeat {
   pid: number;
   heartbeat: string;
   pollSecs: number;
+  reviews?: PickReviewHealth;
   operation?: string;
   operationStartedAt?: string;
 }
@@ -31,8 +32,11 @@ function writePickHeartbeatFile(beat: PickHeartbeat): void {
   }
 }
 
-export function writePickHeartbeat(pollSecs: number, now: number = Date.now()): void {
-  writePickHeartbeatFile({ pid: process.pid, heartbeat: new Date(now).toISOString(), pollSecs });
+export function writePickHeartbeat(pollSecs: number, now: number = Date.now(), reviews?: PickReviewHealth): void {
+  const previous = readPickHeartbeat();
+  const lastIntakeAt = previous?.pid === process.pid && previous.reviews?.startedAt === reviews?.startedAt ? previous?.reviews?.lastIntakeAt : undefined;
+  writePickHeartbeatFile({ pid: process.pid, heartbeat: new Date(now).toISOString(), pollSecs,
+    ...(reviews ? { reviews: { ...reviews, ...(lastIntakeAt ? { lastIntakeAt } : {}) } } : {}) });
 }
 
 export interface PickOperation {
@@ -43,7 +47,9 @@ export interface PickOperation {
 function setPickOperation(running: PickOperation | undefined): void {
   const beat = readPickHeartbeat();
   if (beat?.pid !== process.pid) return;
-  const next: PickHeartbeat = { pid: beat.pid, heartbeat: beat.heartbeat, pollSecs: beat.pollSecs };
+  const next = { ...beat };
+  delete next.operation;
+  delete next.operationStartedAt;
   writePickHeartbeatFile(running ? { ...next, ...running } : next);
 }
 

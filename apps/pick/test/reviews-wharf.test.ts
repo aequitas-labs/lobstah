@@ -69,6 +69,36 @@ function wharf(calls: Call[], opts: { create?: 'ok' | 'taken'; requests?: unknow
 }
 
 describe('review documents on wharf grounds', () => {
+  it('audit 19 preserves skip policy while establishing wharf ownership', async () => {
+    request();
+    const item = readReview(KEY)!;
+    latestRound(item)!.reason = 'skipped: review policy';
+    writeReview(item);
+    const calls: Call[] = [];
+    await claimReviewDocs(() => {}, { backend: wharf(calls) });
+    draftReviews('chris');
+    expect(calls).toEqual([]);
+    expect(pendingIds('chore')).toEqual([]);
+    expect(latestRound(readReview(KEY)!)?.reason).toBe('skipped: review policy');
+  });
+
+  it('audit 19 refreshes the named owner after a conflict without reclaiming the document', async () => {
+    request();
+    const calls: string[] = [];
+    const backend = (): ReviewWharf => ({
+      async request(p) {
+        calls.push(p);
+        if (p === 'documents') throw new BackendError(409, 'document already exists');
+        return { author: 'boat:owner', at: '2026-10-15T09:00:00Z' };
+      },
+      async uploadDocument() { throw new Error('must not publish another owner’s document'); },
+    });
+    await claimReviewDocs(() => {}, { backend });
+    await claimReviewDocs(() => {}, { backend });
+    expect(calls).toEqual(['documents', `documents/${DOC}`, `documents/${DOC}`]);
+    expect(latestRound(readReview(KEY)!)).toMatchObject({ wharf: { mine: false }, reason: expect.stringContaining('boat:owner') });
+  });
+
   it.each([undefined, { login: 'maya', name: 'Maya Maintainer' }])('publishes the real asker after a bot request', async (humanRequester) => {
     request();
     const item = readReview(KEY)!;

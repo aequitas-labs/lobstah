@@ -5,6 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { parse } from 'smol-toml';
 import {
   classifyGhError,
+  reviewFleetServiceCauses,
+  reviewFleetCauses,
+  reviewFleetCauseText,
+  listReviews,
   configPath,
   executorPath,
   firstMeaningfulLine,
@@ -398,6 +402,12 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
     push('review requests', intake.status, intake.detail);
   }
   if (!cfg.reviews.enabled) push('reviews', 'skip', 'not set up — lobstah setup reviews');
+
+  for (const cause of reviewFleetServiceCauses(cfg, now)) push(`reviews ${cause.code}`, 'warn', cause.detail);
+  for (const item of listReviews()) {
+    const causes = reviewFleetCauses(item, cfg, now);
+    if (causes.length) push(`review ${item.key}`, 'warn', reviewFleetCauseText(causes));
+  }
 
   const hb = executorPath();
   const workSlots = slotUsage('work');

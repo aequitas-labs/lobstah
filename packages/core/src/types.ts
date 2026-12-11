@@ -125,6 +125,7 @@ export interface NormalizedEvent {
 }
 
 export interface RunnerInfo {
+  preparationDeadline?: string;
   pid: number;
   startedAt: string;
   processStartTime?: string;
