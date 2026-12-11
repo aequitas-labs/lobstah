@@ -4794,3 +4794,6 @@ a.thread-work-title:hover {
     padding-top: env(safe-area-inset-top, 0px);
   }
 }
+[data-glass-app] :is(input, textarea, select) {
+  font-size: max(16px, 1em);
+}
