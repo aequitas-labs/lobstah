@@ -10,6 +10,8 @@ import {
   workerLabel,
   questionViewedAt,
   activeIds,
+  activeMergeWhenGreen,
+  hasRepairableReview,
   questionHeld,
   waitingText,
   waitingView,
@@ -270,11 +272,13 @@ export function humanPrAttention(
   now = Date.now(),
 ): { show: boolean; reason?: string } {
   if (kind !== 'pr:conflict' && kind !== 'pr:checks' && kind !== 'pr:review') return { show: true };
-  const repairableReview = kind === 'pr:review' && pr.review?.changesRequested === true;
+  const repairableReview = kind === 'pr:review' && hasRepairableReview(pr);
   const unresolvedQuestionForPerson = kind === 'pr:review' && !repairableReview;
   if (unresolvedQuestionForPerson) return { show: true };
   if (pr.repair?.status === 'gave-up' && pr.repair.headSha === pr.headSha) return { show: true, reason: pr.repair.reason };
-  const enabled = cfg.watch.autoRepair && (kind !== 'pr:conflict' || cfg.watch.conflicts) && (kind !== 'pr:checks' || cfg.watch.checks);
+  const mergeWhenGreenReview = kind === 'pr:review' && activeMergeWhenGreen(pr);
+  const enabled = mergeWhenGreenReview || (cfg.watch.autoRepair && (kind !== 'pr:conflict' || cfg.watch.conflicts) &&
+    (kind !== 'pr:checks' || cfg.watch.checks) && (kind !== 'pr:review' || cfg.watch.reviews));
   if (!enabled) return { show: true, reason: 'auto-repair is off' };
   const owned = 'dispatches' in pr && Array.isArray(pr.dispatches) && pr.dispatches.length > 0;
   if (!owned) return { show: true, reason: 'not owned by lobstah' };

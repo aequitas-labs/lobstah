@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   uniqueTempPath, atomicRenameSync,
+  activeMergeWhenGreen,
   hiddenMarker,
   branchOwnership,
   chainPr,
@@ -319,10 +320,9 @@ const DEFAULT_MAX_REPAIRS_WITHOUT_PROGRESS = 2;
 export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_REPAIRS_PER_CYCLE, opts: RepairOptions = {}): number {
   const config = loadConfig();
   const cfg = config.watch;
-  if (!cfg.autoRepair) return 0;
   const now = opts.now ?? Date.now();
   const limit = repairLimit(cfg.maxRepairsPerPr);
-  const settleMs = Math.max(0, Number.isFinite(cfg.repairSettleSecs) ? cfg.repairSettleSecs : DEFAULT_REPAIR_SETTLE_SECS) * 1000;
+  const normalSettleSecs = Math.max(0, Number.isFinite(cfg.repairSettleSecs) ? cfg.repairSettleSecs : DEFAULT_REPAIR_SETTLE_SECS);
   const budget = Number.isFinite(cap) && cap >= 0 ? Math.floor(cap) : DEFAULT_REPAIRS_PER_CYCLE;
   let workers: WorkerHold[] | undefined;
   let records: PrRecord[] | undefined;
@@ -356,6 +356,10 @@ export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_R
         ...(pr.repair?.dispatchId ? [pr.repair.dispatchId] : []),
       ]);
       const kind = repairKind(pr, gates);
+      const mergeWhenGreenRepair = activeMergeWhenGreen(pr) && (kind === 'conflict' || kind === 'review');
+      if (!cfg.autoRepair && !(mergeWhenGreenRepair && kind === 'review')) return;
+      const settleSecs = mergeWhenGreenRepair ? config.repairs.mergeWhenGreenSettleSecs : normalSettleSecs;
+      const settleMs = settleSecs * 1000;
       const repairable = kind === 'checks' ? repairableChecks(pr, gates) : [];
       const attempts = previous?.attempts ?? 0;
       const gated = !kind && cfg.checks ? failingCheckNames(pr).filter((name) => matchesGate(name, gates)) : [];
@@ -374,7 +378,7 @@ export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_R
           reason: `waiting on ${reviewWait.reviewers.join(', ')}` } });
         return;
       }
-      if (!kind || (kind === 'conflict' && !cfg.conflicts) || (kind === 'checks' && !cfg.checks)) {
+      if (!kind || (kind === 'conflict' && !cfg.conflicts) || (kind === 'checks' && !cfg.checks) || (kind === 'review' && !cfg.reviews && !mergeWhenGreenRepair)) {
         if (previous?.status === 'waiting') writePr({ ...pr, repair: endWait(previous) });
         return;
       }
@@ -436,7 +440,7 @@ export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_R
         });
       };
       if (watch.heldAt) return wait(watchHold(watch));
-      if (kind === 'conflict' && draftingReviewRound(pr.url)) {
+      if ((kind === 'conflict' || kind === 'review') && draftingReviewRound(pr.url)) {
         return wait({ heldBy: 'review', reason: 'a review is drafting for this PR' });
       }
       const ownerTrap = trapAddressOf(chainState(owner).latest);
@@ -456,15 +460,21 @@ export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_R
         Date.parse(pr.headSince ?? pr.observedAt) || now,
         Date.parse(pr.baseSince ?? pr.observedAt) || now,
         kind === 'checks' ? Date.parse(pr.failingSince ?? pr.observedAt) || now : 0,
+        kind === 'review' ? Date.parse(pr.review?.lastChangesRequestedAt ?? '') || 0 : 0,
+        kind === 'review' ? Date.parse(pr.review?.lastInlineCommentAt ?? '') || 0 : 0,
       );
       const approvedAt = kind === 'conflict' ? Date.parse(pr.review?.lastApprovalAt ?? '') || 0 : 0;
       if (now < changed + settleMs) {
         const until = new Date(changed + settleMs).toISOString();
-        return wait({ heldBy: 'settle', reason: `settling: the head, base, or failing checks changed at ${new Date(changed).toISOString()}` }, until);
+        const reason = mergeWhenGreenRepair
+          ? `merge-when-green settle ${settleSecs / 60}m: the head, base, or review feedback changed at ${new Date(changed).toISOString()}`
+          : `settling: the head, base, or failing checks changed at ${new Date(changed).toISOString()}`;
+        return wait({ heldBy: 'settle', reason }, until);
       }
       if (now < approvedAt + settleMs) {
         const until = new Date(approvedAt + settleMs).toISOString();
-        return wait({ heldBy: 'settle', reason: `settling: the PR was approved at ${new Date(approvedAt).toISOString()}` }, until);
+        const reason = `${mergeWhenGreenRepair ? `merge-when-green settle ${settleSecs / 60}m` : 'settling'}: the PR was approved at ${new Date(approvedAt).toISOString()}`;
+        return wait({ heldBy: 'settle', reason }, until);
       }
       const chain = chainState(owner);
       if (chain.busy) return;
@@ -496,7 +506,7 @@ export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_R
       }
       const end = Date.parse(pr.repairCooldown?.endedAt ?? '');
       const cooldownUntil = end + cfg.repairCooldownSecs * 1000;
-      if (cfg.repairCooldownSecs > 0 && !pr.repairCooldown?.released && now < cooldownUntil) {
+      if (!mergeWhenGreenRepair && cfg.repairCooldownSecs > 0 && !pr.repairCooldown?.released && now < cooldownUntil) {
         const until = new Date(cooldownUntil).toISOString();
         return wait({ heldBy: 'cooldown', reason: `cooldown until ${until}` }, until);
       }
