@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { atomicRenameSync, laneDirs, uniqueTempPath } from './paths.js';
@@ -75,6 +75,12 @@ export function reviewTestStopFor(ranMs: number, windowRemainingMs: number | und
 }
 
 function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+    } catch { }
+    return;
+  }
   try {
     process.kill(-pid, signal);
   } catch {
@@ -92,8 +98,8 @@ export function runReviewTest(opts: {
 }): Promise<ReviewTestOutcome> {
   const now = opts.now ?? Date.now;
   const startedAt = now();
-  const [program, ...args] = opts.command.length === 1 ? ['/bin/sh', '-c', opts.command[0]!] : opts.command;
-  const child = spawn(program!, args, { cwd: opts.cwd, stdio: 'inherit', detached: true });
+  const [program, ...args] = opts.command;
+  const child = spawn(program!, args, { cwd: opts.cwd, stdio: 'inherit', detached: true, shell: opts.command.length === 1 });
   return new Promise((resolve) => {
     let stop: ReviewTestStop | undefined;
     let killAfterGrace: ReturnType<typeof setTimeout> | undefined;
