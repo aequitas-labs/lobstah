@@ -43,11 +43,11 @@ The Simulator runs the app without an Apple account, but iOS returns from sign-i
 
 ### Install on an iPhone
 
-The app and widget targets sign automatically with team `48XG52A93W` (aequitas labs LLC). Chris installs it on his own iPhone:
+The app, widget and share targets sign automatically with team `48XG52A93W` (aequitas labs LLC). Chris installs it on his own iPhone:
 
 1. On the Mac, run `pnpm install --frozen-lockfile` and `pnpm --filter @lobstah/glass-app sync` from the repository root, with no variables.
 2. Open `apps/glass-app/ios/App/App.xcodeproj` in Xcode. In Xcode › Settings › Apple Accounts, sign in with the Apple ID that belongs to the team.
-3. Select the App target › Signing & Capabilities. Check that "Automatically manage signing" is on and Team is aequitas labs LLC. Xcode registers `dev.lobstah.glass.debug` with Associated Domains and makes a development profile. Do the same for the GlassWidget target, which registers `dev.lobstah.glass.debug.widget`. Both targets share the App Group `group.dev.lobstah.glass`.
+3. Select the App target › Signing & Capabilities. Check that "Automatically manage signing" is on and Team is aequitas labs LLC. Xcode registers `dev.lobstah.glass.debug` with Associated Domains and makes a development profile. Do the same for the GlassWidget target, which registers `dev.lobstah.glass.debug.widget`, and the ShareExtension target, which registers `dev.lobstah.glass.debug.share`. All three share the App Group `group.dev.lobstah.glass`.
 4. On the iPhone, turn on Settings › Privacy & Security › Developer Mode and restart when asked. Connect the iPhone by cable and tap Trust on the iPhone.
 5. In Xcode, choose the iPhone as the run destination, keep the Debug configuration, and press Run.
 6. If the iPhone says "Untrusted Developer", open Settings › General › VPN & Device Management, tap the aequitas labs developer app entry, then tap Trust.
