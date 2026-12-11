@@ -71,3 +71,17 @@ describe('review thread memory', () => {
     expect(calls).toBe(2);
   });
 });
+
+it('audit 26 persists incomplete thread reads, backs off, and clears the failure after a complete retry', () => {
+  const review = item();
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  let calls = 0;
+  const failed: GhGraphql = () => { calls++; return { status: 1, stdout: '', stderr: 'Forbidden' }; };
+  expect(readReviewThreads(review, () => 'token', failed, now, () => {})).toBeUndefined();
+  expect(review.rounds[0]!.dependencyFailures?.threads).toMatchObject({ attempts: 1, retryAt: new Date(now + 60_000).toISOString() });
+  expect(readReviewThreads(review, () => 'token', failed, now + 1000, () => {})).toBeUndefined();
+  expect(calls).toBe(1);
+  const complete: GhGraphql = () => ({ status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: page([]) } } } }) });
+  expect(readReviewThreads(review, () => 'token', complete, now + 60_000, () => {})).toEqual({ open: [], resolved: [] });
+  expect(review.rounds[0]!.dependencyFailures).toBeUndefined();
+});

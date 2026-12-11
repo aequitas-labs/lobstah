@@ -14,6 +14,8 @@ export * from './review-decisions.js';
 import { ownReviewThreads, parseReviewThreadCalls } from './review-threads.js';
 import type { ReviewThreadCall, ReviewThreadResolution, ThreadConfirmation } from './review-threads.js';
 export * from './review-threads.js';
+import { reviewTestTimeoutMinutes, unfinishedReviewTestsSection } from './review-tests.js';
+export * from './review-tests.js';
 
 export const REVIEW_WORK = ['off', 'trap', 'headless'] as const;
 export type ReviewWork = (typeof REVIEW_WORK)[number];
@@ -38,6 +40,8 @@ export interface ReviewSettings {
   model?: string;
   effort?: string;
   limits: DispatchLimits;
+  testCommandSecs: number;
+  draftReserveSecs: number;
   trapWaitSecs: number;
   maxRetries: number;
   retryBackoffSecs: number;
@@ -89,6 +93,8 @@ export const DEFAULT_REVIEWS: ReviewsConfig = {
   post: 'draft',
   harness: 'codex',
   limits: { wallClockSecs: 900, maxTurns: 40 },
+  testCommandSecs: 180,
+  draftReserveSecs: 180,
   trapWaitSecs: 600,
   maxRetries: 3,
   retryBackoffSecs: 120,
@@ -147,6 +153,8 @@ function parseSettings(raw: Record<string, unknown>, where: string): Partial<Rev
   }
   if (raw.retryBackoffSecs !== undefined) out.retryBackoffSecs = nonNegative(raw.retryBackoffSecs, `${where}.retryBackoffSecs`);
   if (raw.trapWaitSecs !== undefined) out.trapWaitSecs = nonNegative(raw.trapWaitSecs, `${where}.trapWaitSecs`);
+  if (raw.testCommandSecs !== undefined) out.testCommandSecs = nonNegative(raw.testCommandSecs, `${where}.testCommandSecs`);
+  if (raw.draftReserveSecs !== undefined) out.draftReserveSecs = nonNegative(raw.draftReserveSecs, `${where}.draftReserveSecs`);
   if (raw.skipAuthors !== undefined) out.skipAuthors = strings(raw.skipAuthors, `${where}.skipAuthors`);
   if (raw.skipLabels !== undefined) out.skipLabels = strings(raw.skipLabels, `${where}.skipLabels`);
   if (raw.reviewRequestedIdentity !== undefined) {
@@ -237,7 +245,32 @@ export interface ReviewCallFailure {
   cause: string;
 }
 
+export interface PublishRetry {
+  step: 'stage' | 'post';
+  attempts: number;
+  maxAttempts: number;
+  retryAt?: string;
+}
+
+export function publishRetryDue(round: Pick<ReviewRound, 'publishRetry'>, now: number): boolean {
+  const retryAt = round.publishRetry?.retryAt;
+  return retryAt !== undefined && now >= Date.parse(retryAt);
+}
+
+export function publishFailed(round: Pick<ReviewRound, 'reason'>): boolean {
+  return !!round.reason && (round.reason.startsWith('post failed') || round.reason.startsWith('stage failed'));
+}
+
 export type UnchangedNotice = 'pending' | 'posted' | 'off';
+
+export type ReviewDependency = 'comparison' | 'threads';
+export interface ReviewDependencyFailure {
+  cause: string;
+  firstAt: string;
+  lastAt: string;
+  retryAt: string;
+  attempts: number;
+}
 
 export interface ReviewRound {
   id: string;
@@ -251,6 +284,9 @@ export interface ReviewRound {
   humanRequester?: ReviewPerson;
   draftOnly?: boolean;
   manualPublishOnly?: boolean;
+  humanEditedDraft?: boolean;
+  draftFingerprint?: string;
+  identityHold?: string;
   refresh?: { attempts: number; retryAt: string; cancelledDispatch?: string };
   publish?: boolean;
   autoPostApprove?: ReviewAutoPost;
@@ -299,7 +335,32 @@ export interface ReviewRound {
   pendingReview?: ReviewRound['staged'];
   reason?: string;
   lastFailure?: ReviewCallFailure;
+  publishRetry?: PublishRetry;
+  dependencyFailures?: Partial<Record<ReviewDependency, ReviewDependencyFailure>>;
+  artifactFailure?: string;
+  stagingHold?: { cause: 'pending-review-conflict' | 'identity-lookup'; recovery: string };
+  suppressedRequest?: { id: string; at: string; by?: string; cause: 'same-head' | 'same-changes' };
   wharf?: { doc: string; mine: boolean; published?: string };
+}
+
+export type ReviewPublicationPolicy = Pick<ReviewRound, 'manualPublishOnly' | 'draftOnly' | 'publish' | 'onDemand' | 'autoPostApprove' | 'autoPostRequestChanges' | 'autoPostComment'>;
+
+export function reviewDraftFingerprint(key: string, roundId: string): string | undefined {
+  const dir = reviewRoundDir(key, roundId);
+  if (!dir) return undefined;
+  try { return createHash('sha256').update(JSON.stringify(['review.md', 'comments.json', 'verdict.json'].map(file => fs.readFileSync(path.join(dir, file), 'utf8')))).digest('hex'); }
+  catch { return undefined; }
+}
+
+export function reviewRefreshPolicy(round: ReviewRound, key?: string): ReviewPublicationPolicy {
+  const current = key && round.draftFingerprint ? reviewDraftFingerprint(key, round.id) : undefined;
+  const edited = current !== undefined && current !== round.draftFingerprint;
+  const automatic = round.onDemand === false && !round.byHand && !round.manualPublishOnly && !round.humanEditedDraft && !edited &&
+    !round.staged?.preservedBody && !round.pendingReview?.preservedBody;
+  if (!automatic) return { manualPublishOnly: true, draftOnly: true, publish: false, onDemand: round.onDemand,
+    autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'ask' };
+  return { manualPublishOnly: round.manualPublishOnly, draftOnly: round.draftOnly, publish: round.publish, onDemand: round.onDemand,
+    autoPostApprove: round.autoPostApprove, autoPostRequestChanges: round.autoPostRequestChanges, autoPostComment: round.autoPostComment };
 }
 
 export interface ReviewPr {
@@ -337,10 +398,14 @@ export interface ReviewItem {
   rounds: ReviewRound[];
   threadReplySnapshot?: { signature: string; threadCount: number };
   heldDecisionNotice?: HeldDecisionNotice;
+  holdComment?: { id?: number; body: string };
   mutedAt?: string;
+  mutedRequest?: ReviewMutedRequest;
   unseenAt?: string;
   updatedAt: string;
 }
+
+export interface ReviewMutedRequest { id: string; requestedAt: string; requestedBy?: string }
 
 const OPEN_STATES: readonly ReviewRoundState[] = ['requested', 'drafting', 'drafted', 'stale', 'failed'];
 
@@ -362,13 +427,49 @@ export function reviewDir(key: string): string | undefined {
   return k ? path.join(reviewsRoot(), `${k.owner}-${k.repo}-${k.number}`) : undefined;
 }
 
+function readReviewFile(file: string, expectedKey?: string): ReviewItem {
+  const item = JSON.parse(fs.readFileSync(file, 'utf8')) as ReviewItem;
+  if (!item || typeof item.key !== 'string' || !parseKey(item.key) || (expectedKey && item.key !== expectedKey) ||
+      reviewDir(item.key) !== path.dirname(file) || !item.pr || typeof item.pr.url !== 'string' || typeof item.pr.headSha !== 'string' ||
+      !Array.isArray(item.rounds) || item.rounds.some(round => !round || typeof round.id !== 'string' ||
+        !REVIEW_ROUND_STATES.includes(round.state) || typeof round.requestedAt !== 'string' || typeof round.headSha !== 'string') ||
+      typeof item.updatedAt !== 'string') throw new Error('Invalid review metadata');
+  return item;
+}
+
+export interface ReviewStorageProblem { file: string; cause: string; recovery: string; quarantine?: string }
+
+function reviewStorageProblem(file: string, error: unknown): ReviewStorageProblem {
+  const cause = error instanceof Error ? error.message : String(error);
+  let quarantine: string | undefined;
+  try {
+    const contents = fs.readFileSync(file);
+    const digest = createHash('sha256').update(contents).digest('hex').slice(0, 16);
+    quarantine = path.join(path.dirname(file), `review.invalid-${digest}.json`);
+    if (!fs.existsSync(quarantine)) fs.copyFileSync(file, quarantine, fs.constants.COPYFILE_EXCL);
+  } catch { }
+  return { file, cause, recovery: 'Restore review.json from a verified backup and reconcile posted review markers on GitHub before retrying. Do not delete publication receipts.', ...(quarantine ? { quarantine } : {}) };
+}
+
+export function reviewStorageProblems(): ReviewStorageProblem[] {
+  if (!fs.existsSync(reviewsRoot())) return [];
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(reviewsRoot(), { withFileTypes: true }); }
+  catch (error) { return [reviewStorageProblem(reviewsRoot(), error)]; }
+  return entries.filter(entry => entry.isDirectory()).flatMap(entry => {
+    const file = path.join(reviewsRoot(), entry.name, 'review.json');
+    try { readReviewFile(file); return []; }
+    catch (error) { return [reviewStorageProblem(file, error)]; }
+  });
+}
+
 export function readReview(key: string): ReviewItem | undefined {
   const dir = reviewDir(key);
   if (!dir) return undefined;
-  try {
-    const item = JSON.parse(fs.readFileSync(path.join(dir, 'review.json'), 'utf8')) as ReviewItem;
-    return item.key === key && Array.isArray(item.rounds) ? item : undefined;
-  } catch {
+  const file = path.join(dir, 'review.json');
+  try { return readReviewFile(file, key); }
+  catch (error) {
+    if (fs.existsSync(file)) reviewStorageProblem(file, error);
     return undefined;
   }
 }
@@ -385,6 +486,13 @@ export function writeReview(item: ReviewItem): ReviewItem {
   if (!dir) throw new Error(`malformed review key ${item.key}`);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'review.json');
+  if (fs.existsSync(file) || fs.readdirSync(dir).length) {
+    try { readReviewFile(file, item.key); }
+    catch (error) {
+      reviewStorageProblem(file, error);
+      throw new Error(`Cannot overwrite invalid review metadata at ${file}. Restore a verified backup before retrying.`);
+    }
+  }
   const tmp = uniqueTempPath(file);
   fs.writeFileSync(tmp, `${JSON.stringify(item, null, 2)}\n`);
   atomicRenameSync(tmp, file);
@@ -413,9 +521,10 @@ export function listReviews(): ReviewItem[] {
   const out: ReviewItem[] = [];
   for (const d of dirs) {
     try {
-      const item = JSON.parse(fs.readFileSync(path.join(reviewsRoot(), d, 'review.json'), 'utf8')) as ReviewItem;
-      if (reviewDir(item.key) === path.join(reviewsRoot(), d)) out.push(item);
-    } catch {
+      out.push(readReviewFile(path.join(reviewsRoot(), d, 'review.json')));
+    } catch (error) {
+      const file = path.join(reviewsRoot(), d, 'review.json');
+      if (fs.existsSync(file)) reviewStorageProblem(file, error);
     }
   }
   return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -459,7 +568,13 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
   const item: ReviewItem = prior ? { ...prior, pr: seen.pr, rounds: prior.rounds.map((r) => ({ ...r })) } : { key, pr: seen.pr, rounds: [], updatedAt: at };
   const known = [...item.rounds].reverse().find((r) => r.id === seen.round.id || r.requestEventId === seen.round.id);
   if (item.mutedAt) {
-    const changed = !prior || JSON.stringify(prior.pr) !== JSON.stringify(item.pr);
+    const latestBeforeMute = latestRound(item);
+    const silencedByMute: boolean = known
+      ? known === latestBeforeMute && known.state === 'requested' && !known.dispatch
+      : !latestBeforeMute || Date.parse(seen.round.requestedAt) > Date.parse(latestBeforeMute.requestedAt);
+    if (silencedByMute && item.mutedRequest?.id !== seen.round.id)
+      item.mutedRequest = { id: seen.round.id, requestedAt: seen.round.requestedAt, ...(seen.round.requestedBy ? { requestedBy: seen.round.requestedBy } : {}) };
+    const changed = !prior || JSON.stringify(prior.pr) !== JSON.stringify(item.pr) || JSON.stringify(prior.mutedRequest) !== JSON.stringify(item.mutedRequest);
     return { item: changed ? writeReview({ ...item, updatedAt: at }) : prior!, opened: false };
   }
   const latest = latestRound(item);
@@ -479,7 +594,10 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     const humanRequester = human?.humanRequester ?? (human?.requestedBy
       ? { login: human.requestedBy, name: human.requestedByName, avatarUrl: human.requestedByAvatarUrl }
       : undefined);
+    if (!known) latest.suppressedRequest = { id: seen.round.id, at: seen.round.requestedAt,
+      by: seen.round.requestedBy, cause: latest.headSha === seen.pr.headSha ? 'same-head' : 'same-changes' };
     if (!latest.localRequest) Object.assign(latest, seen.round, { id: latest.id, requestEventId: seen.round.id }, humanRequester ? { humanRequester } : {});
+    applyCurrentSkipPolicy(latest, seen.skip);
     delete item.unseenAt;
     const changed = JSON.stringify(prior) !== JSON.stringify({ ...item, updatedAt: prior!.updatedAt });
     return { item: changed ? writeReview({ ...item, updatedAt: at }) : prior!, opened: false };
@@ -495,6 +613,7 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     }
     Object.assign(latest, seen.round, { id: latest.id, requestEventId: seen.round.id,
       headSha: seen.pr.headSha, baseSha: seen.pr.baseSha, diffId: seen.pr.diffId, changesObservedAt: at });
+    applyCurrentSkipPolicy(latest, seen.skip);
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
   }
   const restackAfterReview: boolean = requestedAgainAtNewHead && !threadReplied && !seen.skip;
@@ -536,14 +655,30 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     ...(seen.pr.diffId ? { diffId: seen.pr.diffId } : {}),
     state: 'requested',
     ...(refreshPending ? { refresh: { attempts: (latest.refresh?.attempts ?? 0) + 1, retryAt: at },
-      manualPublishOnly: true, localRequest: true, draftOnly: true, publish: false,
-      autoPostApprove: 'ask' as const, autoPostRequestChanges: 'ask' as const, autoPostComment: 'ask' as const,
+      ...reviewRefreshPolicy(latest, item.key), humanEditedDraft: latest.humanEditedDraft, localRequest: true,
       ...((latest.staged ?? latest.pendingReview) ? { pendingReview: latest.staged ?? latest.pendingReview } : {}) } : {}),
     ...(latest && latest.headSha !== seen.pr.headSha ? { changesObservedAt: at } : {}),
     ...(seen.skip ? { reason: seen.skip } : {}),
   });
   delete item.unseenAt;
   return { item: writeReview({ ...item, updatedAt: at }), opened: true };
+}
+
+const SKIPPED_REASON = 'skipped:';
+
+function applyCurrentSkipPolicy(round: ReviewRound, skip: string | undefined): void {
+  if (round.state !== 'requested' || round.dispatch) return;
+  const skipped = round.reason?.startsWith(SKIPPED_REASON) ?? false;
+  if (skip && (!round.reason || skipped || round.reason.startsWith('no job:'))) round.reason = skip;
+  else if (!skip && skipped) delete round.reason;
+}
+
+export function forgetWithdrawnMutedRequests(seen: ReadonlySet<string>, inScope: (item: ReviewItem) => boolean, now = Date.now()): void {
+  for (const item of listReviews()) {
+    if (!item.mutedRequest || seen.has(item.key) || !inScope(item)) continue;
+    const { mutedRequest: _withdrawn, ...rest } = item;
+    writeReview({ ...rest, updatedAt: new Date(now).toISOString() });
+  }
 }
 
 export function muteReview(key: string, now = Date.now()): ReviewItem | string {
@@ -557,7 +692,7 @@ export function unmuteReview(key: string, now = Date.now()): ReviewItem | string
   const item = readReview(key);
   if (!item) return `no review item ${key}`;
   if (!item.mutedAt) return item;
-  const { mutedAt: _mutedAt, ...unmuted } = item;
+  const { mutedAt: _mutedAt, mutedRequest: _mutedRequest, ...unmuted } = item;
   return writeReview({ ...unmuted, updatedAt: new Date(now).toISOString() });
 }
 
@@ -740,7 +875,7 @@ export function readRoundDraft(key: string, roundId: string): ReviewDraft | { er
       if (verdict === 'approve' && blocking.length) return { error: 'an approve verdict cannot have blocking findings' };
       if (verdict === 'request_changes' && !blocking.length) return { error: 'request_changes needs blocking findings with file and line' };
     } catch (err) {
-      return { error: err instanceof Error ? err.message : 'invalid verdict.json' };
+      return { error: err instanceof SyntaxError ? 'verdict.json is not valid JSON' : err instanceof Error ? err.message : 'invalid verdict.json' };
     }
   }
   const requirements = parseRequirementChecks(rawRequirements, reviewerRequirements(readReview(key)?.rounds.find(round => round.id === roundId)?.reviewerNotes));
@@ -753,8 +888,10 @@ export function readRoundDraft(key: string, roundId: string): ReviewDraft | { er
   if (verdict === 'comment' && blocking.length)
     return { error: 'A comment verdict cannot have blocking findings. Fix verdict.json.' };
   if (!body.trim() && verdict !== 'approve' && !decisions.length && !replies) return { error: 'review.md is empty' };
-  const bodyWithRequirements = requirements.length ? [body.trim(), reviewerRequirementsSection(requirements)].filter(Boolean).join('\n\n') : body;
-  return { body: bodyWithRequirements, comments, verdict, blocking, decisions, threads, requirements };
+  const unfinishedTests = unfinishedReviewTestsSection(dir);
+  const addedSections: string[] = [...(requirements.length ? [reviewerRequirementsSection(requirements)] : []), ...(unfinishedTests ? [unfinishedTests] : [])];
+  const fullBody = addedSections.length ? [body.trim(), ...addedSections].filter(Boolean).join('\n\n') : body;
+  return { body: fullBody, comments, verdict, blocking, decisions, threads, requirements };
 }
 
 export function answerReviewDecision(key: string, draft: { roundId: string; headSha: string; draftedAt: string }, decisionId: string, answer: ReviewDecisionAnswer | null, now = Date.now(), login?: string): string | undefined {
@@ -794,8 +931,9 @@ function reviewMemory(item: ReviewItem, round: ReviewRound): ReviewMemory | unde
       ...(round.decisions?.length ? { decisions: round.decisions, decisionAnswers: round.decisionAnswers } : {}) };
 }
 
-export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identity: string; id: string; outDir: string; checkout: string }): string {
+export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identity: string; id: string; outDir: string; checkout: string; testCommandSecs?: number }): string {
   const { owner, repo, number, url, title, author } = item.pr;
+  const testMinutes = reviewTestTimeoutMinutes((opts.testCommandSecs ?? DEFAULT_REVIEWS.testCommandSecs) * 1000);
   const ref = `${number} --repo ${owner}/${repo}`;
   const history: ReviewMemory[] = item.rounds.slice(0, item.rounds.findIndex(candidate => candidate.id === round.id) + 1)
     .flatMap(candidate => [...(candidate.previousReviews ?? []), ...(candidate.id !== round.id ? [reviewMemory(item, candidate)].filter((memory): memory is ReviewMemory => !!memory) : [])]);
@@ -815,6 +953,7 @@ export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identi
     ]),
     `1. Read the PR: \`gh pr view ${ref} --comments\` and \`gh pr diff ${ref}\`.`,
     `2. For context beyond the diff, make a throwaway checkout of the PR head at exactly ${opts.checkout}: \`git fetch origin pull/${number}/head\`, then \`git worktree add --detach ${opts.checkout} FETCH_HEAD\`. Use no other path; lobstah removes it when the job ends. Never switch, commit to, or push this checkout's own branch.`,
+    `   Do not run full test suites or builds. To check a changed file, run its targeted tests in the foreground with \`lobstah review-test ${opts.id} -- <command>\`, never in the background. It stops a command after ${testMinutes} min, or when the job's time is nearly up. When it stops one, write the review right away with what you know; lobstah adds the unfinished command to the review.`,
     "3. Follow the repo's own rules: read any review guidance at the PR head (REVIEW.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md, .github/pull_request_template.md) and hold the change to it.",
     '4. Review it the way the reviewer would: correctness first, then risk, then clarity. No style nits unless they hide a bug. Follow any review rules appended below this brief too.',
     "5. Judge the code alone. A merge gate, required check, submit or approval label, or CI status that is red, pending or older than the head isn't about the code: it never changes the verdict, and the review never mentions it or asks anyone to rerun it. Process items outside the diff—issue checklists, manual or real-world verification still to do, and whether you ran tests—never change the verdict or go in the body. A test that fails because of this change is a code finding: give its file and line.",
@@ -828,6 +967,7 @@ export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identi
       `Resolved threads ${opts.identity} opened, with every reply, who resolved each one (resolvedBy), and its link (the first comment's url): ${JSON.stringify(round.resolvedThreads)}. Check each concern against the code and replies at this head. In verdict.json "threads", add one entry per thread: {"id":"<thread id>","status":"addressed","reason":"<one line>"} when the code at this head addresses the concern or the author's reasoned reply settles it, so the thread stays resolved with no reply; or {"id":"<thread id>","status":"not","reason":"<one line>","reply":"<what is still missing>"} when it does not. When this review is published, lobstah reopens each thread marked not, and the reply goes into the review. Never list a thread this brief does not name.`,
     ] : []),
     'Give each finding a stable findingId in comments.json and verdict.json blocking. If both entries describe the same problem, use the same findingId and write it only once if possible. Different problems on the same line need different ids. Write publishable review text; omit draft-only notices such as "Draft only; nothing was posted".',
+    'This review runs unattended. Do not start document approval or other human review workflows from appended hooks. Put required human decisions in verdict.json; never treat a recommendation or elapsed time as approval. If an external dependency prevents completion, report paused with --waiting-on, --link and --until when known, and name the owner and recovery action in the note.',
     '7. Do not post, approve, request changes, comment on, push to, or edit the PR. If you cannot review it (too large, missing context), say so in review.md.',
     `8. Report done: \`lobstah report ${opts.id} done "<one line>"\`.`,
   ].join('\n');
@@ -857,6 +997,10 @@ export function redraftReview(key: string, now = Date.now(), reviewerNotes?: str
   delete rest.resolvedThreads;
   delete rest.retryAt;
   delete rest.attempts;
+  delete rest.artifactFailure;
+  delete rest.stagingHold;
+  delete rest.dependencyFailures;
+  delete rest.suppressedRequest;
   item.rounds[item.rounds.length - 1] = { ...rest, ...(_s ? { pendingReview: _s } : {}), ...(memory ? { previousReviews: [...(r.previousReviews ?? []), memory] } : {}), ...(_a && !rest.draftStarts ? { draftStarts: [_a] } : {}), ...(notes ? { reviewerNotes: notes } : {}), state: 'requested', headSha: item.pr.headSha, baseSha: item.pr.baseSha, diffId: item.pr.diffId, byHand: true };
   return writeReview({ ...item, updatedAt: new Date(now).toISOString() });
 }
@@ -950,6 +1094,7 @@ export function markReviewPosted(key: string, roundId: string, post: { reviewId:
   delete r.retryAt;
   delete r.refresh;
   delete r.pendingReview;
+  delete r.publishRetry;
   Object.assign(r, { state: 'posted', postedAt: post.at, postedReviewId: post.reviewId, by: post.by });
   if (post.verdict) r.verdict = post.verdict;
   if (post.event) r.postedEvent = post.event;

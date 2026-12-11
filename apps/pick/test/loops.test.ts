@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { answeredAt, appendStatus, claimNext, enqueue, ensureLayout, hiddenMarker, laneDirs, mergeEvidence, pendingIds, queuedDescriptor, readDescriptor, readStatusLog, signOnTrap, slotUsage, statusPath, unhandled } from '@lobstah/core';
+import { answeredAt, appendStatus, claimNext, enqueue, ensureLayout, hiddenMarker, laneDirs, mergeEvidence, observeReviewRequest, pendingIds, queuedDescriptor, readDescriptor, readStatusLog, signOnTrap, slotUsage, statusPath, unhandled, writeReview } from '@lobstah/core';
 import type { Evidence, Verb } from '@lobstah/core';
 import { PickupState } from '../src/state.js';
 import { dispatchLoop } from '../src/loops/dispatch.js';
@@ -841,6 +841,30 @@ describe('merge loop', () => {
     expect(desc.pr).toEqual({ url: 'https://x/pr/1', headRefName: 'lobstah/33333333-3333-3333-3333-333333333333', headSha: 'abc' });
     expect(desc.brief).toContain(`lobstah report ${chores[0]} failed "push rejected:`);
     expect(desc.brief).toContain('Never open a new PR.');
+  });
+
+  it.each([false, true])('a pending review waits for its draft before conflict repair (approved: %s)', async (approved) => {
+    const ms = new FakeMergeSource();
+    const candidate = pr({ url: 'https://github.com/demo/demo/pull/1', mergeableState: 'dirty', ...(approved ? {} : { reviews: [] }) });
+    ms.candidates = [candidate];
+    ms.dispositions[1] = 'open';
+    const { item } = observeReviewRequest({
+      pr: { owner: 'demo', repo: 'demo', number: 1, url: candidate.url, title: 'Change', author: candidate.author, headSha: candidate.headSha },
+      round: { id: 'round', requestedAt: new Date().toISOString() },
+    });
+    item.rounds[0]!.state = 'drafting';
+    writeReview(item);
+    const st = new PickupState();
+    await mergeLoop(ms, policy, st);
+    expect(pendingIds('chore')).toHaveLength(0);
+    expect(st.rebase('fake-merge#1')).toBeUndefined();
+    expect(readMergeView()!.open[0]?.gate).toBe('review-drafting');
+    item.rounds[0]!.state = 'requested';
+    writeReview(item);
+    await mergeLoop(ms, policy, st);
+    expect(pendingIds('chore')).toHaveLength(1);
+    expect(ms.merged).toEqual([]);
+    expect(ms.reviewRequests).toEqual([]);
   });
 
   it.each([

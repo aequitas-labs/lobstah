@@ -659,6 +659,55 @@ describe('key ownership', () => {
   });
 });
 
+describe('feedback review handoff', () => {
+  it('includes the reviewers addressed by the feedback round in its re-request instruction', async () => {
+    stubApi([{ number: 3407, branch: `lobstah/${UUID}`, reviews: [
+      { id: 1, login: 'alice', state: 'CHANGES_REQUESTED', at: '2026-09-21T10:00:00Z' },
+      { id: 2, login: 'bob', state: 'CHANGES_REQUESTED', at: '2026-09-21T10:01:00Z' },
+    ] }]);
+    const [item] = await source().poll();
+    expect(item?.brief).toContain('gh pr edit 3407 --repo o/r --add-reviewer alice,bob');
+    expect(item?.pr?.feedbackReviewers).toEqual(['alice', 'bob']);
+    expect(item?.brief).toContain('lobstah report <dispatch id> done');
+  });
+
+  it.each([
+    ['a pushed feedback fix', 'fix', [], '2026-09-21T11:00:00Z', 1],
+    ['an already-open request', 'fix', ['ALICE'], '2026-09-21T11:00:00Z', 0],
+    ['a round without a push', 'start', [], '2026-09-21T11:00:00Z', 0],
+    ['new feedback after the push', 'fix', [], '2026-09-21T09:00:00Z', 0],
+  ] as const)('%s only requests missing review', async (_name, head, open, committedAt, expected) => {
+    enqueue({ id: UUID, repo: 'demo', brief: 'Address feedback', pr: {
+      url: 'https://github.com/o/r/pull/3407', headSha: 'start', feedbackReviewers: ['alice'],
+    } });
+    const requested = [...open] as string[];
+    const requests: unknown[] = [];
+    vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
+      const route = new URL(String(input)).pathname;
+      let body: unknown = {};
+      if (route === '/repos/o/r/pulls/3407') body = {
+        number: 3407, state: 'open', user: { login: IDENTITY }, head: { sha: head },
+        requested_reviewers: requested.map((login) => ({ login })),
+      };
+      else if (route.endsWith('/reviews')) body = [
+        { id: 1, user: { login: 'alice' }, state: 'CHANGES_REQUESTED', submitted_at: '2026-09-21T10:00:00Z' },
+        { id: 2, user: { login: 'other' }, state: 'CHANGES_REQUESTED', submitted_at: '2026-09-21T10:00:00Z' },
+      ];
+      else if (route.endsWith('/commits/fix')) body = { commit: { committer: { date: committedAt } } };
+      else if (route.endsWith('/requested_reviewers')) {
+        const request = JSON.parse(String(init?.body));
+        requests.push(request);
+        requested.push(...request.reviewers);
+      }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const github = source();
+    await github.report('gh:o/r#pr3407@rv1', 'done', { uuid: UUID });
+    await github.report('gh:o/r#pr3407@rv1', 'done', { uuid: UUID });
+    expect(requests).toEqual(expected ? [{ reviewers: ['alice'] }] : []);
+  });
+});
+
 describe('review re-request', () => {
   it('posts requested reviewers for the PR and drops its author', async () => {
     const calls: Array<{ method: string; path: string; body?: unknown }> = [];

@@ -41,6 +41,7 @@ const obs = (n: number, over: Partial<PrEvidence> = {}): PrEvidence => ({
   review: { unresolvedThreads: 0, changesRequested: false },
   observedAt: new Date().toISOString(),
   author: 'chris',
+  mergeQueue: { enabled: false, pullRequestId: `PR_${n}`, entry: null },
   ...over,
 });
 const me = () => 'chris';

@@ -40,12 +40,12 @@ function processTable(): Map<number, ProcessRow> {
   return rows;
 }
 
-function walkToHarness(table: Map<number, ProcessRow>, from: number): { pid: number; row: ProcessRow } | undefined {
+function walkToHarness(table: Map<number, ProcessRow>, from: number, harness?: string): { pid: number; row: ProcessRow } | undefined {
   let pid = from;
   for (let hop = 0; hop < 20 && pid > 1; hop++) {
     const row = table.get(pid);
     if (!row) return undefined;
-    if (HARNESS_NAME.test(row.name)) return { pid, row };
+    if (HARNESS_NAME.test(row.name) && (harness === undefined || row.name.replace(/\.exe$/i, '').toLowerCase() === harness)) return { pid, row };
     if (!Number.isSafeInteger(row.parent) || row.parent === pid) return undefined;
     pid = row.parent;
   }
@@ -78,16 +78,42 @@ export function processStartedAt(pid: number): string | undefined {
   }
 }
 
-export function captureHarnessProcess(): HarnessProcess | undefined {
+export function captureHarnessProcess(harness?: string): HarnessProcess | undefined {
   let found: { pid: number; row: ProcessRow } | undefined;
   try {
-    found = walkToHarness(processTable(), process.ppid);
+    found = walkToHarness(processTable(), process.ppid, harness);
   } catch {
     return undefined;
   }
   if (!found) return undefined;
   const startedAt = found.row.startedAt ?? processStartedAt(found.pid);
   return startedAt ? { pid: found.pid, startedAt } : undefined;
+}
+
+export function captureProcess(pid: number): HarnessProcess | undefined {
+  const startedAt = processStartedAt(pid);
+  return startedAt ? { pid, startedAt } : undefined;
+}
+
+export function captureLaunchedHarness(launcher: HarnessProcess): HarnessProcess | undefined {
+  if (!harnessProcessAlive(launcher)) return undefined;
+  try {
+    const table = processTable();
+    const visit = (pid: number): HarnessProcess | undefined => {
+      const row = table.get(pid);
+      if (!row) return undefined;
+      if (HARNESS_NAME.test(row.name)) return captureProcess(pid);
+      for (const [child, entry] of table) {
+        if (entry.parent !== pid || child === pid) continue;
+        const found = visit(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    return visit(launcher.pid);
+  } catch {
+    return undefined;
+  }
 }
 
 export function endingProcessOwnsTrap(recorded: HarnessProcess | undefined, ending: number | undefined): boolean {

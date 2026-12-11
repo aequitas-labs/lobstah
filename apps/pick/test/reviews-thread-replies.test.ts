@@ -99,7 +99,7 @@ function github(threads: Thread[], opts: { listed?: boolean; failContext?: boole
       timelineItems: page([{ id: 'RRE_1', createdAt: '2026-11-18T10:00:00Z', actor: { login: 'dana' }, requestedReviewer: { __typename: 'User', login: SEARCH_IDENTITY } }]),
     };
     if (query === REVIEW_SEARCH) {
-      expect(variables).toEqual({ identity: REVIEWER, q: `is:pr is:open user-review-requested:${SEARCH_IDENTITY} archived:false` });
+      expect(variables).toEqual({ identity: REVIEWER, cursor: null, q: `is:pr is:open user-review-requested:${SEARCH_IDENTITY} archived:false sort:created-asc` });
       return ok({ search: { issueCount: opts.listed ? 1 : 0, nodes: opts.listed ? [pr] : [] } });
     }
     if (variables.number0) return ok({ pr0: { pullRequest: pr } });
@@ -166,13 +166,15 @@ describe('replies in the reviewer’s threads', () => {
     expect(round().replyIds).toEqual(['reply']);
   });
 
-  it('does not consume replies when their context could not be read', async () => {
+  it('audit 26 does not consume replies when their context could not be read', async () => {
     const options = { failContext: true };
     const gh = github([thread()], options);
     await gh.poll();
     expect(readReview(KEY)!.rounds).toHaveLength(1);
     options.failContext = false;
     await gh.poll(31_000);
+    expect(round().replyIds).toBeUndefined();
+    await gh.poll(60_000);
     expect(round().replyIds).toEqual(['reply']);
   });
 
