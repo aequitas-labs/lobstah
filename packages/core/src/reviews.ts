@@ -14,6 +14,8 @@ export * from './review-decisions.js';
 import { ownReviewThreads, parseReviewThreadCalls } from './review-threads.js';
 import type { ReviewThreadCall, ReviewThreadResolution, ThreadConfirmation } from './review-threads.js';
 export * from './review-threads.js';
+import { reviewTestTimeoutMinutes, unfinishedReviewTestsSection } from './review-tests.js';
+export * from './review-tests.js';
 
 export const REVIEW_WORK = ['off', 'trap', 'headless'] as const;
 export type ReviewWork = (typeof REVIEW_WORK)[number];
@@ -38,6 +40,8 @@ export interface ReviewSettings {
   model?: string;
   effort?: string;
   limits: DispatchLimits;
+  testCommandSecs: number;
+  draftReserveSecs: number;
   trapWaitSecs: number;
   maxRetries: number;
   retryBackoffSecs: number;
@@ -89,6 +93,8 @@ export const DEFAULT_REVIEWS: ReviewsConfig = {
   post: 'draft',
   harness: 'codex',
   limits: { wallClockSecs: 900, maxTurns: 40 },
+  testCommandSecs: 180,
+  draftReserveSecs: 180,
   trapWaitSecs: 600,
   maxRetries: 3,
   retryBackoffSecs: 120,
@@ -147,6 +153,8 @@ function parseSettings(raw: Record<string, unknown>, where: string): Partial<Rev
   }
   if (raw.retryBackoffSecs !== undefined) out.retryBackoffSecs = nonNegative(raw.retryBackoffSecs, `${where}.retryBackoffSecs`);
   if (raw.trapWaitSecs !== undefined) out.trapWaitSecs = nonNegative(raw.trapWaitSecs, `${where}.trapWaitSecs`);
+  if (raw.testCommandSecs !== undefined) out.testCommandSecs = nonNegative(raw.testCommandSecs, `${where}.testCommandSecs`);
+  if (raw.draftReserveSecs !== undefined) out.draftReserveSecs = nonNegative(raw.draftReserveSecs, `${where}.draftReserveSecs`);
   if (raw.skipAuthors !== undefined) out.skipAuthors = strings(raw.skipAuthors, `${where}.skipAuthors`);
   if (raw.skipLabels !== undefined) out.skipLabels = strings(raw.skipLabels, `${where}.skipLabels`);
   if (raw.reviewRequestedIdentity !== undefined) {
@@ -880,8 +888,10 @@ export function readRoundDraft(key: string, roundId: string): ReviewDraft | { er
   if (verdict === 'comment' && blocking.length)
     return { error: 'A comment verdict cannot have blocking findings. Fix verdict.json.' };
   if (!body.trim() && verdict !== 'approve' && !decisions.length && !replies) return { error: 'review.md is empty' };
-  const bodyWithRequirements = requirements.length ? [body.trim(), reviewerRequirementsSection(requirements)].filter(Boolean).join('\n\n') : body;
-  return { body: bodyWithRequirements, comments, verdict, blocking, decisions, threads, requirements };
+  const unfinishedTests = unfinishedReviewTestsSection(dir);
+  const addedSections: string[] = [...(requirements.length ? [reviewerRequirementsSection(requirements)] : []), ...(unfinishedTests ? [unfinishedTests] : [])];
+  const fullBody = addedSections.length ? [body.trim(), ...addedSections].filter(Boolean).join('\n\n') : body;
+  return { body: fullBody, comments, verdict, blocking, decisions, threads, requirements };
 }
 
 export function answerReviewDecision(key: string, draft: { roundId: string; headSha: string; draftedAt: string }, decisionId: string, answer: ReviewDecisionAnswer | null, now = Date.now(), login?: string): string | undefined {
@@ -921,8 +931,9 @@ function reviewMemory(item: ReviewItem, round: ReviewRound): ReviewMemory | unde
       ...(round.decisions?.length ? { decisions: round.decisions, decisionAnswers: round.decisionAnswers } : {}) };
 }
 
-export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identity: string; id: string; outDir: string; checkout: string }): string {
+export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identity: string; id: string; outDir: string; checkout: string; testCommandSecs?: number }): string {
   const { owner, repo, number, url, title, author } = item.pr;
+  const testMinutes = reviewTestTimeoutMinutes((opts.testCommandSecs ?? DEFAULT_REVIEWS.testCommandSecs) * 1000);
   const ref = `${number} --repo ${owner}/${repo}`;
   const history: ReviewMemory[] = item.rounds.slice(0, item.rounds.findIndex(candidate => candidate.id === round.id) + 1)
     .flatMap(candidate => [...(candidate.previousReviews ?? []), ...(candidate.id !== round.id ? [reviewMemory(item, candidate)].filter((memory): memory is ReviewMemory => !!memory) : [])]);
@@ -942,6 +953,7 @@ export function reviewBrief(item: ReviewItem, round: ReviewRound, opts: { identi
     ]),
     `1. Read the PR: \`gh pr view ${ref} --comments\` and \`gh pr diff ${ref}\`.`,
     `2. For context beyond the diff, make a throwaway checkout of the PR head at exactly ${opts.checkout}: \`git fetch origin pull/${number}/head\`, then \`git worktree add --detach ${opts.checkout} FETCH_HEAD\`. Use no other path; lobstah removes it when the job ends. Never switch, commit to, or push this checkout's own branch.`,
+    `   Do not run full test suites or builds. To check a changed file, run its targeted tests in the foreground with \`lobstah review-test ${opts.id} -- <command>\`, never in the background. It stops a command after ${testMinutes} min, or when the job's time is nearly up. When it stops one, write the review right away with what you know; lobstah adds the unfinished command to the review.`,
     "3. Follow the repo's own rules: read any review guidance at the PR head (REVIEW.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md, .github/pull_request_template.md) and hold the change to it.",
     '4. Review it the way the reviewer would: correctness first, then risk, then clarity. No style nits unless they hide a bug. Follow any review rules appended below this brief too.',
     "5. Judge the code alone. A merge gate, required check, submit or approval label, or CI status that is red, pending or older than the head isn't about the code: it never changes the verdict, and the review never mentions it or asks anyone to rerun it. Process items outside the diff—issue checklists, manual or real-world verification still to do, and whether you ran tests—never change the verdict or go in the body. A test that fails because of this change is a code finding: give its file and line.",

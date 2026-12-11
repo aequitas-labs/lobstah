@@ -150,7 +150,10 @@ describe('starting a review job', () => {
     expect(pendingIds('chore')).toEqual([]);
     expect(await draftReviewOnDemand(KEY, NOW)).toBeUndefined();
     expect(round()).toMatchObject({ state: 'drafting', draftOnly: true });
-    expect(queuedDescriptor(round().dispatch!, 'chore')).toMatchObject({ readOnly: true, harness: 'codex', sessionMode: 'fresh' });
+    expect(queuedDescriptor(round().dispatch!, 'chore')).toMatchObject({
+      readOnly: true, harness: 'codex', sessionMode: 'fresh',
+      reviewTests: { commandSecs: 180, draftReserveSecs: 180, draftDir: reviewRoundDir(KEY, round().id) },
+    });
     expect(round('review:acme/web#8').state).toBe('requested');
     expect(pendingIds('chore')).toHaveLength(1);
   });

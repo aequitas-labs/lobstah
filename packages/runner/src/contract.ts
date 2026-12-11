@@ -1,15 +1,22 @@
 import { attachmentBlock, pushRule, VERBS, WAITING_ON } from '@lobstah/core';
 import type { Attachment, ChainPr } from '@lobstah/core';
 
-export function buildPrompt(brief: string, opts: { id: string; nudge?: string; attachments?: Attachment[]; existingPr?: ChainPr }): string {
+export function buildPrompt(brief: string, opts: { id: string; nudge?: string; attachments?: Attachment[]; existingPr?: ChainPr; reviewJob?: boolean }): string {
+  const backgroundWork = opts.reviewJob
+    ? `Run every command in the foreground; never leave work running in the background. `
+    : `If you start background work and end your turn to wait for it, you are woken when it finishes. `;
   const reporting =
     `Report status by running \`lobstah report ${opts.id} <verb> [note]\` (verbs: ${VERBS.join(', ')}). ` +
     `Attach a PR URL to your final report with \`--pr <url>\`. ` +
     `If your output is findings rather than code, end with \`done "<one-line note>" --report <file.md>\` and add its images with \`--attach <file>\`. ` +
     `Only your report finishes this dispatch: ending a turn without \`done\` or \`failed\` does not. ` +
-    `If you start background work and end your turn to wait for it, you are woken when it finishes. ` +
+    backgroundWork +
     `At natural checkpoints, check for operator messages with \`lobstah inbox ${opts.id}\` — ` +
     `messages also arrive automatically between your turns.`;
+  const heavyLine =
+    `Wrap full suites, builds and pushes in \`lobstah heavy -- <command>\`; lobstah decides when they run. ` +
+    `Run it in the foreground, never with \`--bg\`: your session ends with your turn, before a \`--bg\` result reaches your inbox. ` +
+    `The line admits one command every 30 seconds when host CPU and memory pressure allow it. \`lobstah heavy --history\` shows past runs.`;
 
   const parts = [
     `You are a dispatched coding agent supervised by lobstah. Dispatch id: ${opts.id}.`,
@@ -21,9 +28,7 @@ export function buildPrompt(brief: string, opts: { id: string; nudge?: string; a
       `\`lobstah report ${opts.id} paused "<note>" --waiting-on ${WAITING_ON.filter((w) => w !== 'heavy').join('|')} --link <url>\`. Report \`working\` when you resume. ` +
       `A turn that ends on \`paused\` ends your session and stops its background work. The same session resumes when an operator message arrives, ` +
       `the \`--until\` time passes, or the PR you wait on ends; a merged PR finishes the dispatch as done.`,
-    `Wrap full suites, builds and pushes in \`lobstah heavy -- <command>\`; lobstah decides when they run. ` +
-      `Run it in the foreground, never with \`--bg\`: your session ends with your turn, before a \`--bg\` result reaches your inbox. ` +
-      `The line admits one command every 30 seconds when host CPU and memory pressure allow it. \`lobstah heavy --history\` shows past runs.`,
+    ...(opts.reviewJob ? [] : [heavyLine]),
     opts.existingPr
       ? `Commit your work with clear messages. This chain already has PR ${opts.existingPr.url}. The runner does not push or open another PR. ` +
         `${pushRule(opts.existingPr.headRefName, opts.id)} ` +
