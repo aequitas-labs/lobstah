@@ -58,7 +58,7 @@ export function parsePrRef(s: string): PrRef | undefined {
 }
 
 export const PR_VIEW_FIELDS =
-  'title,author,state,isDraft,isCrossRepository,headRefOid,baseRefName,baseRefOid,headRefName,mergeStateStatus,reviewDecision,statusCheckRollup,createdAt,mergedAt,closedAt,updatedAt,reviews,autoMergeRequest';
+  'title,author,state,isDraft,isCrossRepository,headRefOid,baseRefName,baseRefOid,headRefName,mergeStateStatus,reviewDecision,statusCheckRollup,createdAt,mergedAt,closedAt,updatedAt,reviews,commits,autoMergeRequest';
 
 export const PR_VIEW_FIELDS_NO_CHECKS = PR_VIEW_FIELDS.split(',')
   .filter((f) => f !== 'statusCheckRollup')
@@ -109,7 +109,10 @@ export interface GhPrView {
   closedAt?: string | null;
   updatedAt?: string;
   reviews?: GhReview[] | null;
+  headCommittedAt?: string;
+  commits?: Array<{ committedDate?: string }>;
   unresolvedThreads?: number;
+  lastUnresolvedCommentAt?: string;
   lastInlineCommentAt?: string;
   checksError?: string;
 }
@@ -210,6 +213,7 @@ export interface PrEvidence {
   reviewDecision: string;
   mergeStateStatus: string;
   headSha: string;
+  headCommittedAt?: string;
   baseRefName?: string;
   baseSha?: string;
   headRefName?: string;
@@ -293,7 +297,31 @@ export function prStandingKinds(pr: PrEvidence, settle?: { readySettleSecs: numb
   return out;
 }
 
+export interface ReviewerVerdict {
+  login: string;
+  state: string;
+  submittedAt?: string;
+  lastReviewAt?: string;
+}
+
+export interface ReviewWaitState {
+  reviewers: string[];
+  requestedChangesHandledAt: string;
+}
+
+export function reviewWaitState(pr: Pick<PrEvidence, 'headCommittedAt' | 'review'>): ReviewWaitState | undefined {
+  const headAt = Date.parse(pr.headCommittedAt ?? '');
+  if (!Number.isFinite(headAt) || !pr.review?.changesRequested) return undefined;
+  const requested = pr.review.latestReviews?.filter((review) => review.state === 'CHANGES_REQUESTED') ?? [];
+  if (!requested.length || requested.some((review) => !(Date.parse(review.submittedAt ?? '') < headAt) ||
+    Date.parse(review.lastReviewAt ?? review.submittedAt ?? '') >= headAt)) return undefined;
+  if ((pr.review.unresolvedThreads ?? 0) > 0 && !(Date.parse(pr.review.lastUnresolvedCommentAt ?? '') < headAt)) return undefined;
+  return { reviewers: requested.map((review) => review.login), requestedChangesHandledAt: pr.headCommittedAt! };
+}
+
 export interface PrReview {
+  latestReviews?: ReviewerVerdict[];
+  lastUnresolvedCommentAt?: string;
   unresolvedThreads?: number;
   changesRequested: boolean;
   lastReviewAt?: string;
@@ -303,7 +331,7 @@ export interface PrReview {
 }
 
 export function prReview(view: GhPrView): PrReview {
-  const latest = new Map<string, string>();
+  const latest = new Map<string, ReviewerVerdict>();
   let lastReviewAt: string | undefined;
   let lastApprovalAt: string | undefined;
   let lastChangesRequestedAt: string | undefined;
@@ -313,12 +341,18 @@ export function prReview(view: GhPrView): PrReview {
     const state = (r.state ?? '').toUpperCase();
     if (state === 'CHANGES_REQUESTED' && r.submittedAt) lastChangesRequestedAt = r.submittedAt;
     if (state === 'APPROVED' && r.submittedAt && (!lastApprovalAt || r.submittedAt > lastApprovalAt)) lastApprovalAt = r.submittedAt;
-    if (state === 'APPROVED' || state === 'CHANGES_REQUESTED' || state === 'DISMISSED') latest.set(r.author?.login ?? '?', state);
+    const login = r.author?.login ?? '?';
+    const previous = latest.get(login.toLowerCase());
+    if (state === 'APPROVED' || state === 'CHANGES_REQUESTED' || state === 'DISMISSED') {
+      latest.set(login.toLowerCase(), { login, state, submittedAt: r.submittedAt, lastReviewAt: r.submittedAt });
+    } else if (previous && r.submittedAt) previous.lastReviewAt = r.submittedAt;
   }
-  const changesRequested = view.reviewDecision === 'CHANGES_REQUESTED' || [...latest.values()].includes('CHANGES_REQUESTED');
+  const changesRequested = view.reviewDecision === 'CHANGES_REQUESTED' || [...latest.values()].some((review) => review.state === 'CHANGES_REQUESTED');
   return {
     ...(view.unresolvedThreads !== undefined ? { unresolvedThreads: view.unresolvedThreads } : {}),
     changesRequested,
+    latestReviews: [...latest.values()],
+    ...(view.lastUnresolvedCommentAt ? { lastUnresolvedCommentAt: view.lastUnresolvedCommentAt } : {}),
     ...(lastReviewAt ? { lastReviewAt } : {}),
     ...(lastApprovalAt ? { lastApprovalAt } : {}),
     ...(lastChangesRequestedAt ? { lastChangesRequestedAt } : {}),
@@ -340,6 +374,7 @@ export function prEvidence(ref: PrRef, view: GhPrView, observedAt: string): PrEv
     reviewDecision: view.reviewDecision ?? '',
     mergeStateStatus: view.mergeStateStatus ?? '',
     headSha: view.headRefOid,
+    headCommittedAt: view.headCommittedAt ?? view.commits?.at(-1)?.committedDate,
     ...(view.baseRefName ? { baseRefName: view.baseRefName } : {}),
     ...(view.baseRefOid ? { baseSha: view.baseRefOid } : {}),
     ...(view.headRefName ? { headRefName: view.headRefName } : {}),
@@ -500,10 +535,12 @@ export function ghPrViewDirect(ref: PrRef): GhPrView {
   const view = JSON.parse(res.stdout) as GhPrView;
   if (checksError) view.checksError = checksError;
   if (view.state === 'OPEN') {
+    view.headCommittedAt = view.commits?.at(-1)?.committedDate;
     const review = ghReviewThreadState(ref, view.author?.login);
     if (review) {
       view.unresolvedThreads = review.unresolvedThreads;
       view.lastInlineCommentAt = review.lastInlineCommentAt;
+      view.lastUnresolvedCommentAt = review.lastUnresolvedCommentAt;
     }
   }
   view.fetchedAt = new Date().toISOString();
@@ -536,7 +573,7 @@ export function ghUnresolvedThreads(ref: PrRef): number | undefined {
   return ghReviewThreadState(ref)?.unresolvedThreads;
 }
 
-function ghReviewThreadState(ref: PrRef, author?: string): { unresolvedThreads: number; lastInlineCommentAt?: string } | undefined {
+function ghReviewThreadState(ref: PrRef, author?: string): { unresolvedThreads: number; lastInlineCommentAt?: string; lastUnresolvedCommentAt?: string } | undefined {
   const res = spawnSync(
     'gh',
     ['api', 'graphql', '-f', `query=${THREADS_QUERY}`, '-f', `owner=${ref.owner}`, '-f', `repo=${ref.repo}`, '-F', `n=${ref.number}`],
@@ -546,13 +583,15 @@ function ghReviewThreadState(ref: PrRef, author?: string): { unresolvedThreads: 
   const unresolvedThreads = parseUnresolvedThreads(res.stdout);
   if (unresolvedThreads === undefined) return undefined;
   const threads = JSON.parse(res.stdout).data.repository.pullRequest.reviewThreads as {
-    nodes: Array<{ comments?: { nodes?: Array<{ createdAt: string; author?: { login?: string } }>; pageInfo?: { hasPreviousPage?: boolean } } }>;
+    nodes: Array<{ isResolved?: boolean; comments?: { nodes?: Array<{ createdAt: string; author?: { login?: string } }>; pageInfo?: { hasPreviousPage?: boolean } } }>;
     pageInfo?: { hasNextPage?: boolean };
   };
   const incomplete = threads.pageInfo?.hasNextPage || threads.nodes.some((t) => t.comments?.pageInfo?.hasPreviousPage);
   const lastInlineCommentAt = incomplete ? ghLatestInlineCommentAt(ref, author) : threads.nodes.flatMap((t) => t.comments?.nodes ?? [])
     .filter((c) => !author || c.author?.login !== author).map((c) => c.createdAt).sort().at(-1);
-  return { unresolvedThreads, ...(lastInlineCommentAt ? { lastInlineCommentAt } : {}) };
+  const lastUnresolvedCommentAt = incomplete ? undefined : threads.nodes.filter((t) => !t.isResolved).flatMap((t) => t.comments?.nodes ?? [])
+    .filter((c) => !author || c.author?.login !== author).map((c) => c.createdAt).sort().at(-1);
+  return { unresolvedThreads, lastInlineCommentAt, lastUnresolvedCommentAt };
 }
 
 export function parseUnresolvedThreads(stdout: string): number | undefined {
@@ -593,7 +632,7 @@ export function prBadge(pr: PrEvidence): PrBadge {
     return { text: `repairing: ${kind} (attempt ${attempts} of ${maxAttempts ?? 2})`, tone: 'warn', state: 'open' };
   }
   const badge = openBadge(pr);
-  if (pr.repair?.status === 'waiting' && pr.repair.headSha === pr.headSha && badge.state === 'open') {
+  if (pr.repair?.status === 'waiting' && pr.repair.headSha === pr.headSha && badge.state === 'open' && pr.repair.heldBy !== 'reviewer') {
     return { ...badge, text: `${badge.text} · repair waits: ${pr.repair.heldBy ?? 'held'}` };
   }
   return badge;
@@ -605,6 +644,8 @@ function openBadge(pr: PrEvidence): PrBadge {
   if (pr.draft) return { text: 'draft', tone: 'dim', state: 'draft' };
   if (merge === 'DIRTY') return { text: 'conflicts', tone: 'bad', state: 'open', merge: 'conflicts' };
   if (failed > 0) return { text: `checks ${failed}/${total} failed`, tone: 'bad', state: 'open' };
+  const reviewWait = reviewWaitState(pr);
+  if (reviewWait) return { text: `waiting on ${reviewWait.reviewers.join(', ')}`, tone: 'warn', state: 'open' };
   if (pr.reviewDecision === 'CHANGES_REQUESTED' || pr.review?.changesRequested)
     return { text: 'changes requested', tone: 'bad', state: 'open' };
   const threads = pr.review?.unresolvedThreads ?? 0;
