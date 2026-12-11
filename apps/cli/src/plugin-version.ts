@@ -13,7 +13,7 @@ export interface InstalledPlugin {
 
 export const UPDATE_COMMAND: Record<PluginHarness, string> = {
   claude: '/plugin update lobstah@lobstah',
-  codex: 'codex plugin marketplace upgrade lobstah && codex plugin add lobstah@lobstah',
+  codex: 'lobstah upgrade --codex-plugin',
 };
 
 interface Env {

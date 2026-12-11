@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import * as path from 'node:path';
@@ -8,6 +9,8 @@ import { checkHeavyLine, heavyHistory, joinHeavyLine, releaseHeavyTicket } from 
 import { DEFAULT_HEAVY, loadConfig } from '../src/config.js';
 import { primeHeavyHost } from '../../../test/heavy-host.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
+
+vi.mock('node:child_process', async importOriginal => ({ ...await importOriginal<typeof import('node:child_process')>(), execFileSync: vi.fn() }));
 
 const now = Date.parse('2026-12-08T19:00:00Z');
 const state = (busy = 20, pressure: MemoryPressure = 'normal', lastAdmissionAt?: number): HeavyAdmissionState => ({
@@ -22,6 +25,7 @@ const prior = process.env.LOBSTAH_HOME;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-heavy-host-'));
   process.env.LOBSTAH_HOME = home;
+  vi.mocked(execFileSync).mockReturnValue('1');
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -42,16 +46,50 @@ describe('host CPU admission', () => {
     expect(cpuBusyPercent(hostCpuTicks(), { idleMs: 0, totalMs: 0 })).toBeUndefined();
   });
 
-  it('needs thirty seconds of ticks, normal memory, and CPU strictly below the threshold', () => {
+  it('needs thirty seconds of ticks, no known memory pressure, and CPU strictly below the threshold', () => {
     expect(heavyAdmissionAllowed({ samples: [] }, now, 0, DEFAULT_HEAVY)).toBe(false);
     expect(heavyAdmissionAllowed({ samples: [state().samples[1]!] }, now, 0, DEFAULT_HEAVY)).toBe(false);
     expect(heavyAdmissionAllowed(state(69), now, 0, DEFAULT_HEAVY)).toBe(true);
     expect(heavyAdmissionAllowed(state(70), now, 0, DEFAULT_HEAVY)).toBe(false);
     expect(heavyAdmissionAllowed(state(95), now, 0, DEFAULT_HEAVY)).toBe(false);
-    for (const pressure of ['warning', 'critical', 'unknown'] as const) {
+    for (const pressure of ['warning', 'critical'] as const) {
       expect(heavyAdmissionAllowed(state(0, pressure), now, 0, DEFAULT_HEAVY)).toBe(false);
     }
     expect(heavyAdmissionAllowed(state(), now + 30_001, 0, DEFAULT_HEAVY)).toBe(false);
+  });
+
+  it('admits unknown memory while keeping CPU, spacing, and the running cap', () => {
+    expect(heavyAdmissionAllowed(state(20, 'unknown'), now, 7, DEFAULT_HEAVY)).toBe(true);
+    expect(heavyAdmissionAllowed(state(20, 'unknown'), now, 8, DEFAULT_HEAVY)).toBe(false);
+    expect(heavyAdmissionAllowed(state(90, 'unknown'), now, 0, DEFAULT_HEAVY)).toBe(false);
+    expect(heavyAdmissionAllowed(state(20, 'unknown', now - 1), now, 0, DEFAULT_HEAVY)).toBe(false);
+  });
+
+  it('starts a queued job when the shared sample has unknown memory', () => {
+    primeHeavyHost(home, now);
+    const file = path.join(home, 'heavy', 'host.json');
+    const admission = readHeavyAdmission();
+    admission.samples.at(-1)!.memoryPressure = 'unknown';
+    fs.writeFileSync(file, JSON.stringify(admission));
+    const ticket = joinHeavyLine({ pid: process.pid, command: 'pnpm test' }, now);
+    expect(checkHeavyLine(ticket.seq, now).kind).toBe('run');
+  });
+
+  it('calls the macOS memory tool by absolute path and logs failures once per change', () => {
+    const execute = vi.mocked(execFileSync);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    execute.mockImplementation(() => { throw new Error('spawn /usr/sbin/sysctl ENOENT'); });
+    expect(memoryPressure('darwin')).toBe('unknown');
+    expect(memoryPressure('darwin')).toBe('unknown');
+    expect(execute).toHaveBeenCalledWith('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], expect.objectContaining({ timeout: 1000 }));
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]?.[0]).toContain('ENOENT');
+    execute.mockReturnValue('unrecognized');
+    expect(memoryPressure('darwin')).toBe('unknown');
+    expect(log).toHaveBeenCalledTimes(2);
+    execute.mockReturnValue('1');
+    expect(memoryPressure('darwin')).toBe('normal');
+    expect(log).toHaveBeenLastCalledWith('heavy-memory: probe recovered');
   });
 
   it('spaces admissions thirty seconds apart and enforces the running cap', () => {

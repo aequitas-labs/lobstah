@@ -134,9 +134,12 @@ export function MergeWhenGreen({ p, size = 'md' }: { p: GlassPr; size?: ButtonSi
   };
   const method = p.mergeRequest?.method ?? p.mergeMethod;
   const how = `#${p.number} into ${p.baseRefName ?? 'its base'}${method ? ` as ${METHOD_WORDS[method]}` : ''}`;
-  const button = p.mergeRequest
-    ? html`<${Button} size=${size} variant="primary" class="on" aria-pressed="true" title=${`Merges ${how} once green; click to cancel`} action=${send(true)} sending="Cancelling merge…" done="Merge cancelled">${ActionIcon.merge}Cancel merge<//>`
-    : html`<${Button} size=${size} variant="primary" aria-pressed="false" title=${`Merges ${how} once green`} action=${send(false)} sending="Requesting merge…" done=${`Merges #${p.number} when green`}>${ActionIcon.merge}Merge when green<//>`;
+  const queued = p.mergeRequest?.queue || p.mergeRequest?.stack?.merging?.queueEntryId || p.mergeQueue?.entry;
+  const button = queued
+    ? html`<${Button} size=${size} variant="primary" disabled title="Remove this PR from the queue on GitHub to cancel">In merge queue<//>`
+    : p.mergeRequest
+      ? html`<${Button} size=${size} variant="primary" class="on" aria-pressed="true" title=${`Merges ${how} once green; click to cancel`} action=${send(true)} sending="Cancelling merge…" done="Merge cancelled">${ActionIcon.merge}Cancel merge<//>`
+      : html`<${Button} size=${size} variant="primary" aria-pressed="false" title=${`Merges ${how} once green`} action=${send(false)} sending="Requesting merge…" done=${`Merges #${p.number} when green`}>${ActionIcon.merge}Merge when green<//>`;
   return html`<span class="prmerge" onClick=${(e: Event) => e.stopPropagation()}>${button}</span>`;
 }
 

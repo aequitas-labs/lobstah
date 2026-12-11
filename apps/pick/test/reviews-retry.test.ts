@@ -3,8 +3,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-  appendStatus, claimNext, complete, dismissReview, ensureLayout, latestRound,
-  observeReviewRequest, readReview, requestCancel, reviewRoundDir, writeReview,
+  appendStatus, claimNext, complete, dismissReview, dispatchQuestionPr, ensureLayout, latestRound,
+  observeReviewRequest, queuedDescriptor, readReview, requestCancel, reviewRoundDir, writeReview,
 } from '@lobstah/core';
 import { draftReviews, refreshReviewDrafts, reviewsLoop } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
@@ -168,4 +168,12 @@ it('auto-posts after a successful retry with the original permission and posting
   } });
   expect(posts).toMatchObject([{ event: 'APPROVE', commit_id: 'aaaaaaa1' }]);
   expect(round()).toMatchObject({ state: 'posted', attempts: 2, postedReviewId: '99' });
+});
+
+it('audit 7: attaches the PR reference to each draft dispatch for question routing', () => {
+  expect(dispatchQuestionPr(round().dispatch!, 'chore')?.url).toBe('https://github.com/acme/web/pull/7');
+  expect(queuedDescriptor(round().dispatch!, 'chore')?.pr).toMatchObject({ url: 'https://github.com/acme/web/pull/7', headSha: 'aaaaaaa1' });
+  fail();
+  expect(dispatchQuestionPr(round().dispatch!, 'chore')?.url).toBe('https://github.com/acme/web/pull/7');
+  expect(queuedDescriptor(round().dispatch!, 'chore')?.pr).toMatchObject({ url: 'https://github.com/acme/web/pull/7', headSha: 'aaaaaaa1' });
 });

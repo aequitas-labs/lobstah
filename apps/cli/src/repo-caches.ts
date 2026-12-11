@@ -144,7 +144,7 @@ export function trimRepoCache(worktree: string, limit: RepoCacheLimit, now: numb
   return removed;
 }
 
-export function trimRepoCaches(cfg: Config, now = Date.now(), daily = false, log: (message: string) => void = console.log, directories = processWorkingDirectories()): number {
+export function trimRepoCaches(cfg: Config, now = Date.now(), daily = false, log: (message: string) => void = console.log, directories = processWorkingDirectories(log)): number {
   if (!Object.values(cfg.repos).some((repo) => repo.caches?.length)) return 0;
   const lock = tryDirLock(path.join(lobstahHome(), 'repo-caches.lock'), { staleMs: 1000 });
   if (!lock) return 0;

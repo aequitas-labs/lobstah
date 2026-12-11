@@ -23,6 +23,8 @@ export async function prepareStackMerges(
   log: (message: string) => void,
 ): Promise<StackMergeContext> {
   const context: StackMergeContext = { handled: new Set(), members: new Set(), children: new Map() };
+  const eligibleCandidates: readonly PrCandidate[] = candidates.filter((pr) => pr.eligible !== false);
+  candidates.filter((pr) => pr.eligible === false).forEach((pr) => context.handled.add(pr.number));
   const keyOf = (pr: PrCandidate): string => `${source.name}#${pr.number}`;
   const hold = (pr: PrCandidate, gate: string, message: string, stopped = false): void => {
     context.handled.add(pr.number);
@@ -35,8 +37,9 @@ export async function prepareStackMerges(
 
   for (const [key, pending] of state.stackMergeEntries(source.name)) {
     pending.members.forEach((number) => context.handled.add(number));
+    if (candidates.some((pr) => pending.members.includes(pr.number) && pr.eligible === false)) continue;
     const retryKey = `${key}:result`;
-    if (!stackAttemptReady(state, retryKey, log)) continue;
+    if (!stackAttemptReady(state, retryKey)) continue;
     try {
       if (state.stackRetry(retryKey)) {
         const dispositions = await Promise.all(pending.members.map((member) => source.disposition(member)));
@@ -86,13 +89,14 @@ export async function prepareStackMerges(
       state.clearStackRetry(retryKey);
       candidates.filter((pr) => pending.members.includes(pr.number)).forEach((pr) => observe(pr, 'stack-merge-pending'));
     } catch (error) {
+      stackAttemptReady(state, retryKey, log);
       stackAttemptFailed(source, state, retryKey, error, log);
       candidates.filter((pr) => pending.members.includes(pr.number)).forEach((pr) => observe(pr, 'stack-merge-pending'));
     }
   }
 
   const nativeGroups = new Map<number, PrCandidate[]>();
-  for (const pr of candidates)
+  for (const pr of eligibleCandidates)
     if (pr.linkedStack) {
       const members = nativeGroups.get(pr.linkedStack.number) ?? [];
       members.push(pr);
@@ -105,10 +109,17 @@ export async function prepareStackMerges(
     }
     group.forEach((pr) => context.handled.add(pr.number));
     const top = [...group].sort((left, right) => right.linkedStack!.position - left.linkedStack!.position)[0]!;
-    const blocked = (gate: string, message: string, stopped = false): void =>
-      group.forEach((pr, index) => hold(pr, gate, message, stopped && index === 0));
     const retryKey = `${source.name}:stack:${number}:${group.map((pr) => `${pr.number}@${pr.headSha}`).sort().join(',')}`;
-    if (!stackAttemptReady(state, retryKey, log)) { blocked('stack-retry', 'Waiting to retry the stack merge.'); continue; }
+    const blocked = (gate: string, message: string, stopped = false): void => {
+      if (stopped) state.setStackRetry(retryKey, { failures: state.stackRetry(retryKey)?.failures ?? 0, retryAt: 0, stopped: true });
+      group.forEach((pr, index) => hold(pr, gate, message, stopped && index === 0));
+    };
+    if (!stackAttemptReady(state, retryKey)) {
+      blocked(state.stackRetry(retryKey)?.stopped ? 'stack-stopped' : 'stack-retry', 'Waiting to retry the stack merge.');
+      continue;
+    }
+    if (group.some((pr) => !approve(pr))) { blocked('waiting-approval', 'Waiting for current-head approvals.'); continue; }
+    let mergeAttempted = false;
     try {
       if (state.stackRetry(retryKey)) {
         const dispositions = await Promise.all(group.map((pr) => source.disposition(pr.number)));
@@ -131,6 +142,12 @@ export async function prepareStackMerges(
         continue;
       }
       const numbers = await source.linkedMembers(number);
+      const ineligibleMember: PrCandidate | undefined = candidates.find((pr) => pr.eligible === false && numbers.includes(pr.number));
+      if (ineligibleMember) {
+        const reason: string = ineligibleMember.ineligibleReason ? ` (${ineligibleMember.ineligibleReason})` : '';
+        blocked('stack-ineligible', `Stack #${number} includes #${ineligibleMember.number}, which pick may not merge${reason}. Merge it by hand or bring it into scope.`, true);
+        continue;
+      }
       if (!numbers.length || numbers.length !== group.length || numbers.some((member) => !group.some((pr) => pr.number === member))) {
         blocked('stack-incomplete', `Stack #${number} has an unobserved member. Refresh the stack before merging.`, true);
         continue;
@@ -170,11 +187,12 @@ export async function prepareStackMerges(
         continue;
       }
       const currentTop = members.find((pr) => pr.number === top.number)!;
+      stackAttemptReady(state, retryKey, log);
+      mergeAttempted = true;
       const result = await source.mergeLinked(top.number, policy.method, currentTop.headSha);
       if (!['pending', 'merged', 'enqueued', 'failed'].includes(result.status)) throw new Error('GitHub returned an unknown merge result.');
       if (result.status === 'failed') {
-        blocked('stack-stopped', result.details.message ?? 'GitHub refused the stack merge.', true);
-        continue;
+        throw new Error(result.details.message ?? 'GitHub refused the stack merge.');
       }
       if (result.status === 'pending' && !result.details.uuid) throw new Error('GitHub accepted a merge without a request id.');
       state.setStackMerge(`${source.name}:stack:${number}`, {
@@ -188,6 +206,7 @@ export async function prepareStackMerges(
       blocked('stack-merge-pending', 'GitHub is processing the linked stack.');
       log(`Requested linked stack #${number} through #${top.number}; waiting for GitHub's result.`);
     } catch (error) {
+      if (!mergeAttempted) stackAttemptReady(state, retryKey, log);
       stackAttemptFailed(source, state, retryKey, error, log);
       blocked('stack-retry', 'Waiting to retry the stack merge.');
     }

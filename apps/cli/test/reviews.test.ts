@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ensureLayout, executorPath, latestRound, observeReviewRequest, readReview, reviewBrief, reviewRoundDir, writeReview, withdrawUnseenReviews } from '@lobstah/core';
+import { ensureLayout, executorPath, loadConfig, recordReviewIntake, latestRound, observeReviewRequest, readReview, reviewBrief, reviewRoundDir, writeReview, withdrawUnseenReviews } from '@lobstah/core';
 import { buildTendReport } from '../src/tend.js';
-import { reviewRows, glassReviews } from '../src/reviews.js';
+import { ignoredReviewRequestRows, reviewRows, glassReviews, statusReviewRows, explainReview } from '../src/reviews.js';
+import { reviewIntakeDoctorRow } from '../src/review-intake-doctor.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 let home: string;
@@ -155,4 +157,58 @@ it('uses branch stack order for review requests without requiring PR watches', (
   for (const row of glassReviews()) expect(row.stack?.keys).toEqual(keys);
   for (const key of keys) { const item = readReview(key)!; item.pr.state = 'MERGED'; latestRound(item)!.state = 'merged'; writeReview(item); }
   for (const row of glassReviews()) expect(row.stack?.keys).toEqual(keys);
+});
+
+describe('held and ignored review requests in status and doctor', () => {
+  it('audit 16, 17 and 18: status and doctor list held, muted and ignored requests with the action that resumes them', () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nmode = "auto-review"\n[repos.web]\npath = "/w"\n');
+    request(1);
+    request(2);
+    request(3);
+    const held = readReview('review:acme/web#2')!;
+    latestRound(held)!.reason = 'no job: requested before automatic reviews started at 2026-10-15T12:00:00.000Z; start it with lobstah reviews draft review:acme/web#2';
+    writeReview(held);
+    const muted = readReview('review:acme/web#3')!;
+    latestRound(muted)!.state = 'posted';
+    writeReview({ ...muted, mutedAt: '2026-10-15T12:00:00.000Z', mutedRequest: { id: 'RRE_again', requestedAt: '2026-10-15T13:00:00.000Z', requestedBy: 'dana' } });
+    recordReviewIntake([{ url: 'https://github.com/other/lib/pull/5', reason: 'other/lib is not one of lobstah\'s repos and [reviews].repos is "configured"' }]);
+
+    expect(statusReviewRows().map(row => [row.key, row.state, row.reason])).toEqual(expect.arrayContaining([
+      ['review:acme/web#2', 'requested', expect.stringContaining('lobstah reviews draft review:acme/web#2')],
+      ['review:acme/web#3', 'muted', 'muted, so this request did not start; resume with lobstah reviews unmute review:acme/web#3'],
+    ]));
+    expect(statusReviewRows().find(row => row.key === 'review:acme/web#1')?.reason).toContain('pick-unavailable');
+    expect(ignoredReviewRequestRows()).toEqual([{ url: 'https://github.com/other/lib/pull/5', reason: 'other/lib is not one of lobstah\'s repos and [reviews].repos is "configured"' }]);
+
+    const doctor = reviewIntakeDoctorRow(loadConfig());
+    expect(doctor.status).toBe('warn');
+    expect(doctor.detail).toContain('review:acme/web#2 held: no job: requested before automatic reviews started');
+    expect(doctor.detail).toContain('review:acme/web#3 held: muted');
+    expect(doctor.detail).toContain('https://github.com/other/lib/pull/5 ignored: other/lib is not one of lobstah\'s repos');
+  });
+
+  it('audit 16: doctor names repos whose requests start only by hand without warning about them', () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\n[repos.web]\npath = "/w"\n');
+    expect(reviewIntakeDoctorRow(loadConfig())).toEqual({ status: 'ok', detail: 'requests in web start only by hand (lobstah reviews draft <key>)' });
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nmode = "auto-review"\nmaxPerDay = 0\n[repos.web]\npath = "/w"\n');
+    expect(reviewIntakeDoctorRow(loadConfig())).toEqual({ status: 'warn', detail: '[reviews].maxPerDay = 0 starts no review automatically' });
+  });
+});
+
+it('audit 30 explains captured and current policy, unanswered decisions, owner and manual holds', () => {
+  request(7);
+  const item = readReview('review:acme/web#7')!;
+  Object.assign(latestRound(item)!, { manualPublishOnly: true, publish: false, autoPostApprove: 'ask', wharf: { doc: 'doc', mine: false }, dispatch: 'draft', verdict: 'approve' });
+  item.mutedAt = new Date().toISOString();
+  writeReview(item);
+  expect(explainReview(item.key)).toMatchObject({ roundId: 'RRE_7', dispatch: 'draft', manualPublishOnly: true, muted: true,
+    wharf: { mine: false }, capturedPolicy: { publish: false, autoPostApprove: 'ask' }, currentPolicy: { autoPostApprove: 'ask' },
+    automaticPublicationPolicyAllows: false, recovery: { publish: `lobstah reviews post ${item.key} --event APPROVE` } });
+  expect(reviewRows()).toMatchObject([{ roundId: 'RRE_7', dispatch: 'draft', manualPublishOnly: 'true', muted: 'true', wharfOwner: 'another installation' }]);
+});
+
+it('audit 30 exposes explain as a CLI command with structured JSON', () => {
+  request(7);
+  const text = execFileSync(process.execPath, ['apps/cli/dist/main.js', 'reviews', 'explain', 'review:acme/web#7', '--json'], { encoding: 'utf8' });
+  expect(JSON.parse(text)).toMatchObject({ key: 'review:acme/web#7', roundId: 'RRE_7', state: 'requested', capturedPolicy: {}, currentPolicy: { mode: 'notify' }, unansweredDecisions: [] });
 });

@@ -33,9 +33,23 @@ export async function claimReviewDocs(log: (m: string) => void = () => {}, opts:
   const scopes = backendScopes(loadConfig());
   for (const item of listReviews()) {
     const r = latestRound(item);
-    const scope = r && !r.wharf && r.state === 'requested' ? reviewScope(item, scopes) : undefined;
-    if (!r || !scope) continue;
+    const scope = r && (!r.wharf || !r.wharf.mine) && r.state === 'requested' ? reviewScope(item, scopes) : undefined;
+    if (!r || !scope || r.reason?.startsWith('skipped:')) continue;
     const doc = reviewDocId(item.key, r.id);
+    const ownerReason = async (): Promise<string> => {
+      try {
+        const document = await (opts.backend ?? wharfFor)(scope).request(`documents/${doc}`, undefined, undefined, 'GET') as { author?: string; at?: string };
+        const owner = typeof document?.author === 'string' ? document.author : 'another boat';
+        return `wharf owner unverified: ${owner} has document ${doc}${document?.at ? ` created ${document.at}` : ''}; owner liveness is unavailable. Ask the wharf operator to check the owner before reassigning this review.`;
+      } catch {
+        return `wharf owner unverified: another boat has document ${doc}; owner details could not be read. Ask the wharf operator to check the owner before reassigning this review.`;
+      }
+    };
+    if (r.wharf && !r.wharf.mine) {
+      const reason = await ownerReason();
+      if (r.reason !== reason) saveRound(item, r, { reason }, now);
+      continue;
+    }
     try {
       await (opts.backend ?? wharfFor)(scope).request('documents', { id: doc, kind: 'review', title: title(item), review: meta(item, r) }, `${doc}-create`);
       saveRound(item, r, { wharf: { doc, mine: true } }, now);
@@ -43,9 +57,12 @@ export async function claimReviewDocs(log: (m: string) => void = () => {}, opts:
     } catch (err) {
       const anotherBoatCreatedItFirst = err instanceof BackendError && err.status === 409;
       if (anotherBoatCreatedItFirst) {
-        saveRound(item, r, { wharf: { doc, mine: false }, reason: `another boat on ${scope.wharf} has this review (document ${doc})` }, now);
+        saveRound(item, r, { wharf: { doc, mine: false }, reason: await ownerReason() }, now);
         log(`${item.key}: another boat has this round's review`);
-      } else log(`${item.key}: review document not created: ${err instanceof Error ? err.message : String(err)}`);
+      } else {
+        saveRound(item, r, { reason: `wharf-document-unavailable: review ownership could not be established on ${scope.wharf}. Check wharf access and connectivity; intake will retry.` }, now);
+        log(`${item.key}: review document not created: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
 }

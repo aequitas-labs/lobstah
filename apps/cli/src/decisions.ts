@@ -1,5 +1,5 @@
 import { runSealKey } from './run-seal.js';
-import { ackDecision, sayThread, ThreadError, toonKV, answeredAt, cardCoversQuestion, decisionHandoff, handoffDecisions, archivedDecisionDir, decisionDir, decisionViewedAt, listDecisions, loadConfig, readDecision, readDecisionAck, readDecisionDetail, readRunAttempt, readStoredRunScript, scriptWarnings, standingDecisions, storageGrounds } from '@lobstah/core';
+import { decisionReportReferences, ackDecision, sayThread, ThreadError, toonKV, answeredAt, cardCoversQuestion, decisionHandoff, handoffDecisions, archivedDecisionDir, decisionDir, decisionViewedAt, listDecisions, loadConfig, readDecision, readDecisionAck, readDecisionDetail, readRunAttempt, readStoredRunScript, scriptWarnings, standingDecisions, storageGrounds } from '@lobstah/core';
 import type { DecisionAck, DecisionAnswerPayload, DecisionMeta, GlassDecision, GlassRunCard, LobstahRequest, TendAttention, TodoCardAnswer } from '@lobstah/core';
 
 export function decisionAttention(now: number, decisions: DecisionMeta[] = standingDecisions()): TendAttention[] {
@@ -53,15 +53,17 @@ export function glassDecisions(decisions: DecisionMeta[] = [...standingDecisions
   return decisions.map((d) => {
     const viewedAt = decisionViewedAt(d.key);
     const handoff = decisionHandoff(d.key);
+    const detail = readDecisionDetail(d.key) ?? '';
+    const references = decisionReportReferences(d, detail);
     return {
     ...(d.withdrawal ? { withdrawal: d.withdrawal, readOnly: true } : {}),
     key: d.key,
     title: d.title,
     ...(d.thread ? { thread: d.thread } : {}),
     ...(d.appStart ? { appStart: d.appStart } : {}),
-    detail: readDecisionDetail(d.key) ?? '',
+    detail,
     options: d.options,
-    ...(d.references?.length ? { references: d.references } : {}),
+    ...(references.length ? { references } : {}),
     ...(d.permission ? { permission: true } : {}),
     ...(d.permissionsProposal ? { permissionsProposal: d.permissionsProposal } : {}),
     ...(d.run ? { run: glassRunCard(d) } : {}),

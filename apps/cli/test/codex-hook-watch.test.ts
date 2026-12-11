@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { appendStatus, claimBait, enqueue, ensureLayout, listNotices, listTraps, signOnTrap, stowTrap, type TrapRegistration } from '@lobstah/core';
+import { appendStatus, claimBait, enqueue, ensureLayout, listNotices, listTraps, signOnTrap, stowTrap, TrapStartingError, type TrapRegistration } from '@lobstah/core';
 import type { LobstahHookTrustRefresh } from '../src/codex-hook-autotrust.js';
 import { codexPluginFingerprint, createCodexHookWatch, pendingCodexTrapRestarts, rememberAutomaticPluginUpgrade } from '../src/codex-hook-watch.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -91,7 +91,7 @@ describe("when lobstah's Codex plugin changes with auto-trust on", () => {
     return { watch, refreshLobstahTrust, update: () => { plugin = 'v2'; } };
   }
 
-  it('trusts the new hooks, re-throws idle TUI traps at once and a busy one once its catch ends, with no stale notice', async () => {
+  it('trusts the new hooks, re-throws idle TUI traps at once and a busy one once its catch ends, with an immediate waiting notice', async () => {
     codexTrap('idle-trap');
     codexTrap('busy-trap');
     codexTrap('server-trap', { codexServer: true });
@@ -103,7 +103,8 @@ describe("when lobstah's Codex plugin changes with auto-trust on", () => {
     update();
     await watch(later, () => {});
     expect(refreshLobstahTrust).toHaveBeenCalledTimes(1);
-    expect(stale()).toHaveLength(0);
+    expect(stale()).toHaveLength(1);
+    expect(stale()[0].text).toContain('dispatch busy-trap-job is still open');
     expect(restartTrap.mock.calls.map(([trap]) => trap.sessionId)).toEqual(['idle-trap-thread']);
     expect(Object.keys(pendingCodexTrapRestarts())).toEqual([busyTrapId]);
     watch(later, () => {});
@@ -140,6 +141,18 @@ describe("when lobstah's Codex plugin changes with auto-trust on", () => {
     await watch(later, (line) => log.push(line));
     await vi.waitFor(() => expect(stale()).toHaveLength(1));
     expect(log.join('\n')).toContain('Codex process 42 is still running');
+  });
+
+  it('treats a reserved restart as already under way without a stale notice', async () => {
+    codexTrap('idle-trap');
+    const { watch, update } = autoTrustWatch(async () => { throw new TrapStartingError('reserved'); });
+    const later = Date.now() + 60_000;
+    const log: string[] = [];
+    watch(later, () => {});
+    update();
+    await watch(later, line => log.push(line));
+    await vi.waitFor(() => expect(log.join(' ')).toContain('already has a plugin-change restart under way'));
+    expect(stale()).toHaveLength(0);
   });
 
   it('falls back to the stale notice when the trust rewrite fails', async () => {

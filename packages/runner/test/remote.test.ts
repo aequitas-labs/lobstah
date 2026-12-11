@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { claimNext, enqueue, ensureLayout, laneDirs, readEvidence, readWatch } from '@lobstah/core';
+import { claimNext, enqueue, ensureLayout, hiddenMarker, laneDirs, readEvidence, readWatch, recordPush, mergeEvidence, evidencePath, appendStatus } from '@lobstah/core';
 import { checkpointAllowed, keepRemote } from '../src/remote.js';
 import { boundPr, draftPrTitle, main } from '../src/run.js';
 import type { Descriptor } from '@lobstah/core';
@@ -44,6 +44,38 @@ function repo(): { dir: string; bare: string } {
   return { dir, bare };
 }
 
+function stubGithub(openBranch?: string, reportDuringCreate = false): string {
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  const calls = path.join(root, 'github-calls');
+  const script = path.join(bin, 'github.cjs');
+  fs.writeFileSync(script, `const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
+if (args[1] === 'comment') fs.writeFileSync(${JSON.stringify(path.join(root, 'github-comment'))}, fs.readFileSync(0, 'utf8'));
+if (args[1] === 'list' && args[5] === ${JSON.stringify(openBranch)}) process.stdout.write('https://github.com/example/repo/pull/42');
+if (args[1] === 'create') {
+  if (${reportDuringCreate}) {
+    const evidenceFile = ${JSON.stringify(evidencePath(id, 'work'))};
+    const evidence = JSON.parse(fs.readFileSync(evidenceFile, 'utf8'));
+    fs.writeFileSync(evidenceFile, JSON.stringify({ ...evidence, prUrl: 'https://github.com/example/repo/pull/42' }));
+  }
+  process.stdout.write('https://github.com/example/repo/pull/7');
+}
+`);
+  const gh = path.join(bin, process.platform === 'win32' ? 'gh.cmd' : 'gh');
+  fs.writeFileSync(gh, process.platform === 'win32'
+    ? `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`
+    : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  fs.chmodSync(gh, 0o755);
+  process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ''}`;
+  return calls;
+}
+
+function githubCalls(file: string): string[][] {
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as string[]) : [];
+}
+
 describe('headless remote preservation', () => {
   it('never checkpoints secret/build paths', () => {
     expect(checkpointAllowed('src/change.ts')).toBe(true);
@@ -69,9 +101,9 @@ describe('headless remote preservation', () => {
     const gh = path.join(bin, process.platform === 'win32' ? 'gh.cmd' : 'gh');
     const calls = path.join(root, 'gh-calls');
     if (process.platform === 'win32') {
-      fs.writeFileSync(gh, `@echo off\r\necho %* >> "${calls}"\r\nif "%2"=="view" exit /b 1\r\necho https://github.com/example/repo/pull/7\r\n`);
+      fs.writeFileSync(gh, `@echo off\r\necho %* >> "${calls}"\r\nif "%2"=="list" exit /b 0\r\necho https://github.com/example/repo/pull/7\r\n`);
     } else {
-      fs.writeFileSync(gh, `#!/bin/sh\necho "$*" >> ${JSON.stringify(calls)}\nif [ "$2" = "view" ]; then exit 1; fi\necho https://github.com/example/repo/pull/7\n`);
+      fs.writeFileSync(gh, `#!/bin/sh\necho "$*" >> ${JSON.stringify(calls)}\nif [ "$2" = "list" ]; then exit 0; fi\necho https://github.com/example/repo/pull/7\n`);
       fs.chmodSync(gh, 0o755);
     }
     process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ''}`;
@@ -79,7 +111,7 @@ describe('headless remote preservation', () => {
     fs.writeFileSync(path.join(dir, 'new.ts'), 'export const x = 1;\n');
     fs.writeFileSync(path.join(dir, '.env.local'), 'TOKEN=secret\n');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: draftPrTitle(id),
-      policy: { pushEarly: true, draftPr: true, checkpointOnStop: true }, intervalMs: 1000 });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: true }, intervalMs: 1000 });
     const saved = await remote.saveBeforeStop();
     expect(saved).toContain('checkpoint committed');
     expect(saved).toContain('draft PR https://github.com/example/repo/pull/7');
@@ -92,6 +124,105 @@ describe('headless remote preservation', () => {
     expect(files).toContain('new.ts');
     expect(files).not.toContain('.env.local');
     expect(git(bare, 'rev-parse', 'refs/heads/lobstah/test')).toBe(git(dir, 'rev-parse', 'HEAD'));
+  });
+
+  it('leaves a slow push and the worker report time to finish without a placeholder', async () => {
+    const { dir } = repo();
+    fs.writeFileSync(path.join(dir, 'change.ts'), 'export const changed = true;\n');
+    git(dir, 'add', 'change.ts');
+    git(dir, 'commit', '-m', 'change');
+    const hooks = path.join(root, 'origin.git', 'hooks');
+    const releasePush = path.join(root, 'release-push');
+    const pushStarted = path.join(root, 'push-started');
+    const hook = path.join(hooks, 'pre-receive');
+    fs.writeFileSync(hook, `#!/bin/sh\ntouch "${pushStarted}"\nwhile [ ! -f "${releasePush}" ]; do sleep 0.05; done\n`);
+    fs.chmodSync(hook, 0o755);
+    const calls = stubGithub();
+    const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: draftPrTitle(id),
+      reportGraceMs: 300, policy: { pushEarly: true, draftPr: true, checkpointOnStop: false } });
+    try {
+      await expect.poll(() => fs.existsSync(pushStarted)).toBe(true);
+      expect(githubCalls(calls)).toEqual([]);
+      fs.writeFileSync(releasePush, 'go');
+      await expect.poll(() => readEvidence(id, 'work').pushes?.length).toBe(1);
+      await new Promise<void>((resolve) => setTimeout(resolve, 350));
+      expect(githubCalls(calls)).toEqual([]);
+      recordPush(id, 'work', ['worker/real']);
+      const stopping = remote.stop();
+      setTimeout(() => mergeEvidence(id, 'work', { prUrl: 'https://github.com/example/repo/pull/42' }), 100);
+      await stopping;
+      expect(githubCalls(calls)).toEqual([]);
+      expect(readEvidence(id, 'work').prUrl).toBe('https://github.com/example/repo/pull/42');
+    } finally {
+      fs.writeFileSync(releasePush, 'go');
+      await remote.stop();
+    }
+  });
+
+  it('adopts an open PR from the other pushed branch before creating a fallback', async () => {
+    const { dir } = repo();
+    fs.writeFileSync(path.join(dir, 'change.ts'), 'export const changed = true;\n');
+    git(dir, 'add', 'change.ts');
+    git(dir, 'commit', '-m', 'change');
+    recordPush(id, 'work', ['worker/real']);
+    const calls = stubGithub('worker/real');
+    const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: draftPrTitle(id),
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: false } });
+    await remote.stop();
+    expect(readEvidence(id, 'work').prUrl).toBe('https://github.com/example/repo/pull/42');
+    expect(readEvidence(id, 'work').runnerPrUrl).toBeUndefined();
+    expect(readWatch('pr:example/repo#42')?.owner).toBe(`dispatch:${id}`);
+    expect(githubCalls(calls).filter((args) => args[1] === 'list').map((args) => args[5])).toEqual(['lobstah/test', 'worker/real']);
+    expect(githubCalls(calls).some((args) => args[1] === 'create')).toBe(false);
+  });
+
+  it('keeps a paused worker free to report its PR after resuming', async () => {
+    const { dir } = repo();
+    fs.writeFileSync(path.join(dir, 'change.ts'), 'export const changed = true;\n');
+    git(dir, 'add', 'change.ts');
+    git(dir, 'commit', '-m', 'change');
+    const calls = stubGithub();
+    appendStatus(id, 'work', 'paused', 'waiting on a deploy');
+    const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: draftPrTitle(id),
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: false } });
+    await remote.stop();
+    expect(githubCalls(calls)).toEqual([]);
+  });
+
+  it('waits through the reporting grace before opening a fallback', async () => {
+    const { dir } = repo();
+    fs.writeFileSync(path.join(dir, 'change.ts'), 'export const changed = true;\n');
+    git(dir, 'add', 'change.ts');
+    git(dir, 'commit', '-m', 'change');
+    const calls = stubGithub();
+    const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: draftPrTitle(id),
+      reportGraceMs: 300, policy: { pushEarly: true, draftPr: true, checkpointOnStop: false } });
+    const stopping = remote.stop();
+    await expect.poll(() => readEvidence(id, 'work').pushes?.length).toBe(1);
+    await stopping;
+    expect(Date.now() - Date.parse(readEvidence(id, 'work').pushes![0]!.at)).toBeGreaterThanOrEqual(300);
+    expect(githubCalls(calls).filter((args) => args[1] === 'create')).toHaveLength(1);
+    expect(readEvidence(id, 'work').runnerPrUrl).toBe('https://github.com/example/repo/pull/7');
+  });
+
+  it('retires a fallback when the real PR is reported during GitHub creation', async () => {
+    const { dir } = repo();
+    fs.writeFileSync(path.join(dir, 'change.ts'), 'export const changed = true;\n');
+    git(dir, 'add', 'change.ts');
+    git(dir, 'commit', '-m', 'change');
+    const calls = stubGithub(undefined, true);
+    const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: draftPrTitle(id),
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: false } });
+    await remote.stop();
+    expect(githubCalls(calls).filter((args) => args[1] === 'comment' || args[1] === 'close')).toEqual([
+      ['pr', 'comment', 'https://github.com/example/repo/pull/7', '--body-file', '-'],
+      ['pr', 'close', 'https://github.com/example/repo/pull/7'],
+    ]);
+    expect(fs.readFileSync(path.join(root, 'github-comment'), 'utf8')).toBe(`Continued in https://github.com/example/repo/pull/42. ${hiddenMarker()}`);
+    expect(readEvidence(id, 'work').prUrl).toBe('https://github.com/example/repo/pull/42');
+    expect(readEvidence(id, 'work').runnerPrUrl).toBeUndefined();
+    expect(readWatch('pr:example/repo#42')?.owner).toBe(`dispatch:${id}`);
+    expect(readWatch('pr:example/repo#7')).toBeUndefined();
   });
 
   it('keeps a chain PR on another head branch without pushing or creating a draft, including on stop', async () => {
@@ -110,7 +241,7 @@ describe('headless remote preservation', () => {
     fs.writeFileSync(path.join(dir, 'change.ts'), 'export const changed = true;\n');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Repair',
       existingPrUrl: 'https://github.com/example/repo/pull/17',
-      policy: { pushEarly: true, draftPr: true, checkpointOnStop: true }, intervalMs: 1000 });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: true }, intervalMs: 1000 });
     const saved = await remote.saveBeforeStop();
     expect(saved).toContain('checkpoint committed');
     expect(saved).toContain('existing PR https://github.com/example/repo/pull/17');
@@ -141,7 +272,7 @@ describe('headless remote preservation', () => {
     git(dir, 'add', 'fix.ts');
     git(dir, 'commit', '-m', 'fix');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: draftPrTitle(id), existingPrUrl: bound!.url,
-      policy: { pushEarly: true, draftPr: true, checkpointOnStop: true }, intervalMs: 1000 });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: true }, intervalMs: 1000 });
     await remote.saveBeforeStop();
     await remote.stop();
     expect(git(bare, 'branch', '--list', 'lobstah/test')).toBe('');
@@ -171,7 +302,7 @@ describe('headless remote preservation', () => {
     const remoteHead = git(bare, 'rev-parse', 'refs/heads/feature/pr');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Repair',
       existingPrUrl: 'https://github.com/example/repo/pull/17',
-      policy: { pushEarly: true, draftPr: true, checkpointOnStop: false }, intervalMs: 1000 });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: false }, intervalMs: 1000 });
     await remote.stop();
     await remote.saveBeforeStop();
     expect(git(bare, 'rev-parse', 'refs/heads/feature/pr')).toBe(remoteHead);
@@ -184,7 +315,7 @@ describe('headless remote preservation', () => {
     git(dir, 'switch', 'main');
     fs.writeFileSync(path.join(dir, 'README.md'), 'unsafe on trunk\n');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Test dispatch',
-      policy: { pushEarly: true, draftPr: true, checkpointOnStop: true }, intervalMs: 1000 });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: true }, intervalMs: 1000 });
     expect(await remote.saveBeforeStop()).toContain('checkpoint skipped: detached or trunk');
     expect(git(dir, 'status', '--porcelain')).toContain('README.md');
     expect(git(bare, 'rev-parse', 'refs/heads/main')).toBe(git(dir, 'rev-parse', 'HEAD'));
@@ -205,7 +336,7 @@ describe('headless remote preservation', () => {
     git(rival, 'commit', '-m', 'remote');
     git(rival, 'push', 'origin', 'lobstah/test');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Test dispatch',
-      policy: { pushEarly: true, draftPr: false, checkpointOnStop: false } });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: false, checkpointOnStop: false } });
     await remote.stop();
     const note = readEvidence(id, 'work').note ?? '';
     expect(note).toContain('push rejected');
@@ -225,7 +356,7 @@ describe('headless remote preservation', () => {
     git(dir, 'commit', '-m', 'local');
     git(dir, 'remote', 'remove', 'origin');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Test dispatch',
-      policy: { pushEarly: true, draftPr: false, checkpointOnStop: false } });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: false, checkpointOnStop: false } });
     const saved = await remote.saveBeforeStop();
     expect(saved).toContain('push rejected');
     expect(saved).toMatch(/origin.*does not appear|not a git repository/i);
@@ -239,7 +370,7 @@ describe('headless remote preservation', () => {
     fs.writeFileSync(path.join(dir, 'README.md'), 'unstaged\n');
     const head = git(dir, 'rev-parse', 'HEAD');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Test dispatch',
-      policy: { pushEarly: false, draftPr: false, checkpointOnStop: false } });
+      reportGraceMs: 0, policy: { pushEarly: false, draftPr: false, checkpointOnStop: false } });
     await remote.stop();
     await remote.saveBeforeStop();
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(head);
@@ -254,7 +385,7 @@ describe('headless remote preservation', () => {
     fs.writeFileSync(path.join(dir, 'README.md'), 'detached edit\n');
     const head = git(dir, 'rev-parse', 'HEAD');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Test dispatch',
-      policy: { pushEarly: true, draftPr: true, checkpointOnStop: true } });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: true } });
     await remote.saveBeforeStop();
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(head);
     expect(git(dir, 'status', '--porcelain')).toContain('README.md');
@@ -273,7 +404,7 @@ describe('headless remote preservation', () => {
     else { fs.writeFileSync(gh, '#!/bin/sh\necho authentication required >&2\nexit 1\n'); fs.chmodSync(gh, 0o755); }
     process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ''}`;
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Test dispatch',
-      policy: { pushEarly: true, draftPr: true, checkpointOnStop: false } });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: false } });
     await remote.saveBeforeStop();
     expect(git(bare, 'rev-parse', 'refs/heads/lobstah/test')).toBe(git(dir, 'rev-parse', 'HEAD'));
     expect(readEvidence(id, 'work').prUrl).toBeUndefined();
@@ -288,7 +419,7 @@ describe('headless remote preservation', () => {
     fs.writeFileSync(path.join(active, 'claim.json'), JSON.stringify({ by: 'wt:test' }));
     const head = git(dir, 'rev-parse', 'HEAD');
     const remote = keepRemote({ id, lane: 'work', cwd: dir, trunk: 'main', title: 'Test dispatch',
-      policy: { pushEarly: true, draftPr: true, checkpointOnStop: true } });
+      reportGraceMs: 0, policy: { pushEarly: true, draftPr: true, checkpointOnStop: true } });
     expect(await remote.saveBeforeStop()).toContain('trap-claimed');
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(head);
     expect(git(dir, 'status', '--porcelain')).toContain('README.md');

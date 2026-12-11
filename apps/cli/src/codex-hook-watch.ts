@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   endHarnessProcess, hasOpenCatch, listTraps, loadConfig, lobstahHome, postNotice, readTrap, stowTrap, trapLabel, trapRepoLabel,
-  type TrapRegistration,
+  TrapStartingError, type TrapRegistration,
 } from '@lobstah/core';
 import { refreshLobstahCodexHookTrust, trustHooksOnUpgradeChoice, type LobstahHookTrustRefresh } from './codex-hook-autotrust.js';
 import { listCodexHooks } from './codex-hook-list.js';
@@ -74,7 +74,17 @@ export function createCodexHookWatch(deps: CodexHookWatchDeps = {}): (now: numbe
       if (restarting.has(trapId)) continue;
       const trap = readTrap(trapId);
       const alreadyOnNewPlugin = !trap || Date.parse(trap.signedOnAt) >= Date.parse(pluginChangedAt);
-      if (!alreadyOnNewPlugin && !restartableNow(trap)) continue;
+      if (!alreadyOnNewPlugin && !restartableNow(trap)) {
+        postNotice({
+          kind: 'codex-hooks-stale',
+          text: `Codex refuses lobstah's hooks in ${trapRepoLabel(trap)} since the plugin changed. It is waiting on a plugin-change restart because ${trap.hostedCatch ? `its hosted catch ${trap.hostedCatch} is open` : `dispatch ${trap.claimed} is still open`}. Check its session; the helm chooses when to restart it.`,
+          refId: trap.claimed ?? trap.trapId,
+          repo: trap.repo,
+          grounds: trap.configured?.grounds,
+          dedupeKey: `codex-hooks-waiting-${trapId}-${pluginChangedAt}`,
+        });
+        continue;
+      }
       delete pending[trapId];
       changed = true;
       if (alreadyOnNewPlugin) continue;
@@ -82,6 +92,10 @@ export function createCodexHookWatch(deps: CodexHookWatchDeps = {}): (now: numbe
       void (deps.restartTrap ?? restartOnNewPlugin)(trap)
         .then(() => log(`restarted Codex trap ${trapLabel(trap)} on lobstah's updated plugin`))
         .catch((error: unknown) => {
+          if (error instanceof TrapStartingError) {
+            log(`Codex trap ${trapLabel(trap)} already has a plugin-change restart under way`);
+            return;
+          }
           log(`could not restart Codex trap ${trapLabel(trap)} on lobstah's updated plugin: ${errorText(error)}`);
           postStaleHooksNotice([trap], `${trapId}-${pluginChangedAt}`);
         })

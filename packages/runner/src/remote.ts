@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { isTrapCatch, mergeEvidence, parsePrRef, readEvidence, readWatch, recordPush, resolveOnPath } from '@lobstah/core';
+import { isTrapCatch, mergeEvidence, parsePrRef, readEvidence, readStatusLog, readWatch, recordPush, resolveOnPath, retireRunnerPr } from '@lobstah/core';
 import type { Lane } from '@lobstah/core';
 
 const exec = promisify(execFile);
@@ -51,14 +51,17 @@ export function keepRemote(opts: {
   policy: RemotePolicy;
   existingPrUrl?: string;
   intervalMs?: number;
+  reportGraceMs?: number;
 }): RemoteRun {
   const { id, lane, cwd, trunk, policy, existingPrUrl } = opts;
-  const command = async (bin: string, args: string[], timeout = 120_000): Promise<string> => {
+  const command = async (bin: string, args: string[], timeout = 120_000, input?: string): Promise<string> => {
     const file = bin === 'gh' || bin === 'lobstah' ? (resolveOnPath(bin) ?? bin) : bin;
-    return (await exec(file, args, {
+    const running = exec(file, args, {
       cwd, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024,
       shell: process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(file),
-    })).stdout.trim();
+    });
+    if (input !== undefined) running.child.stdin?.end(input);
+    return (await running).stdout.trim();
   };
   const git = (...args: string[]) => command('git', args);
   const note = (message: string) => mergeEvidence(id, lane, { note: message.slice(0, 300) });
@@ -70,12 +73,11 @@ export function keepRemote(opts: {
     if (fs.existsSync(localCli)) await command(process.execPath, [localCli, ...args], 15_000);
     else await command('lobstah', args, 15_000);
   };
-  let lastAttemptedHead: string | undefined;
-  let pushedHead: string | undefined;
+  const attemptedHeads = new Map<string, string>();
+  const pushedHeads = new Map<string, string>();
   let busy: Promise<void> | undefined;
   let stopped = false;
   let draftOpened = false;
-  let opening: Promise<void> | undefined;
   let pushProblem: string | undefined;
   let draftProblem: string | undefined;
   const trapClaimed = () => isTrapCatch(id, lane);
@@ -95,25 +97,52 @@ export function keepRemote(opts: {
   };
 
   const existingPrUrlForBranch = (branch: string): Promise<string> =>
-    command('gh', ['pr', 'view', branch, '--json', 'url', '--jq', '.url']).catch(() => '');
+    command('gh', ['pr', 'list', '--state', 'open', '--head', branch, '--json', 'url', '--jq', '.[0].url // empty']);
+
+  const waitForWorkerReport = async (): Promise<void> => {
+    const graceMs = opts.reportGraceMs ?? 30_000;
+    const deadline = Date.now() + graceMs;
+    while (!readEvidence(id, lane).prUrl) {
+      const pushes = readEvidence(id, lane).pushes ?? [];
+      const lastPushAt = Math.max(0, ...pushes.map((push) => Date.parse(push.at) || 0));
+      const remainingMs = Math.min(deadline, lastPushAt + graceMs) - Date.now();
+      if (remainingMs <= 0) return;
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, remainingMs)));
+    }
+  };
 
   const openDraftPr = async (branch: string): Promise<void> => {
     if (!policy.draftPr || draftOpened || readEvidence(id, lane).prUrl) return;
-    let url = await existingPrUrlForBranch(branch);
-    if (!url) {
-      try {
+    const branches = [...new Set([...(readEvidence(id, lane).pushes ?? []).map((push) => push.branch), branch])].reverse();
+    let url = '';
+    let created = false;
+    try {
+      for (const pushedBranch of branches) {
+        url = await existingPrUrlForBranch(pushedBranch);
+        if (url) break;
+      }
+      if (readEvidence(id, lane).prUrl) return;
+      if (!url) {
         url = await command('gh', ['pr', 'create', '--draft', '--base', trunk, '--head', branch,
           '--title', opts.title.slice(0, 120), '--body', `Work in progress for lobstah dispatch ${id}.`]);
-      } catch (err) {
-        draftProblem = `draft PR unavailable: ${firstLine(err)}`;
-        note(draftProblem);
-        return;
+        created = true;
       }
+    } catch (err) {
+      draftProblem = `draft PR unavailable: ${firstLine(err)}`;
+      note(draftProblem);
+      return;
     }
     const match = url.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/);
     if (!match) return;
     draftOpened = true;
     draftProblem = undefined;
+    if (created) mergeEvidence(id, lane, { runnerPrUrl: match[0] });
+    const reportedPr = readEvidence(id, lane).prUrl;
+    if (reportedPr && reportedPr !== match[0]) {
+      await retireRunnerPr(id, lane, [reportedPr], (args, input) => command('gh', args, 120_000, input));
+      await registerWatch(reportedPr).catch(() => {});
+      return;
+    }
     mergeEvidence(id, lane, { prUrl: match[0] });
     await registerWatch(match[0]).catch(() => {});
   };
@@ -125,22 +154,31 @@ export function keepRemote(opts: {
     const head = await git('rev-parse', 'HEAD');
     const commitsAheadOfTrunk = await git('rev-list', '--count', `origin/${trunk}..HEAD`).catch(() => TRY_PUSH_WITHOUT_ORIGIN);
     if (commitsAheadOfTrunk === '0') return;
-    const rejectedPushWaitsForHeadToMove = head === lastAttemptedHead;
+    const rejectedPushWaitsForHeadToMove = head === attemptedHeads.get(branch);
     if (rejectedPushWaitsForHeadToMove) return;
-    lastAttemptedHead = head;
-    if (head === pushedHead) return;
+    attemptedHeads.set(branch, head);
+    if (head === pushedHeads.get(branch)) return;
     try {
       await git('push', '-u', 'origin', branch);
-      pushedHead = head;
+      pushedHeads.set(branch, head);
       pushProblem = undefined;
       mergeEvidence(id, lane, { branch });
       recordPush(id, lane, [branch]);
       note(`remote saved: ${branch}@${head.slice(0, 12)}`);
-      if (!opening) opening = openDraftPr(branch).finally(() => { opening = undefined; });
     } catch (err) {
       pushProblem = `push rejected for ${branch}@${head.slice(0, 12)}: ${firstLine(err)}; retry after HEAD moves`;
       note(pushProblem);
     }
+  };
+
+  const finishRemote = async (): Promise<void> => {
+    await watching;
+    const workerStatus = readStatusLog(id, lane).at(-1)?.verb;
+    if (workerStatus === 'paused' || workerStatus === 'needs-decision') return;
+    if (!policy.draftPr || trapClaimed() || existingPrUrl || !pushedHeads.size) return;
+    await waitForWorkerReport();
+    const branch = await branchName();
+    if (branch && pushedHeads.has(branch)) await openDraftPr(branch);
   };
 
   const poll = () => {
@@ -157,8 +195,7 @@ export function keepRemote(opts: {
       clearInterval(timer);
       await busy;
       await pushNewHead().catch((err) => note(`final push unavailable: ${firstLine(err)}`));
-      await opening;
-      await watching;
+      await finishRemote();
     },
     saveBeforeStop: async () => {
       stopped = true;
@@ -187,8 +224,7 @@ export function keepRemote(opts: {
         } catch (err) { saved = `checkpoint unavailable: ${firstLine(err)}`; }
       }
       await pushNewHead().catch((err) => note(`final push unavailable: ${firstLine(err)}`));
-      await opening;
-      await watching;
+      await finishRemote();
       const head = await git('rev-parse', '--short', 'HEAD').catch(() => 'unknown');
       const pr = readEvidence(id, lane).prUrl;
       const message = `${saved}; ${branch}@${head}${pr ? `; ${existingPrUrl ? 'existing' : 'draft'} PR ${pr}` : ''}${pushProblem ? `; ${pushProblem}` : ''}${draftProblem ? `; ${draftProblem}` : ''}`;

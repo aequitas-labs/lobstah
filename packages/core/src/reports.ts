@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { fileReportPath } from './report-paths.js';
 import { AttachmentError, copyAttachments } from './attachments.js';
 import { uniqueTempPath, atomicRenameSync, laneDirs, lobstahHome } from './paths.js';
 import type { Attachment, Lane } from './types.js';
@@ -258,12 +259,22 @@ function readReportAt(dir: string): ReportMeta | undefined {
 }
 
 export function readReport(key: string): ReportMeta | undefined {
+  const file = fileReportPath(key);
+  if (file) {
+    try {
+      const stat = fs.statSync(file);
+      const markdown = fs.readFileSync(file, 'utf8');
+      return { key, title: markdownTitle(markdown) ?? path.basename(file), author: '', filedAt: stat.mtime.toISOString(),
+        stateHash: createHash('sha1').update(markdown).digest('hex').slice(0, 16), bytes: stat.size, attachments: [] };
+    } catch { return undefined; }
+  }
   const dir = reportDir(key);
   const meta = dir ? readReportAt(dir) : undefined;
   return meta?.key === key ? meta : undefined;
 }
 
 export function reportMarkdownPath(key: string): string | undefined {
+  if (key.startsWith('report:file:')) return fileReportPath(key);
   const dir = reportDir(key);
   const file = dir && path.join(dir, REPORT_MD);
   return file && readReport(key) && fs.existsSync(file) ? file : undefined;
