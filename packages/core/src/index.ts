@@ -148,3 +148,5 @@ export * from './review-mechanics.js';
 export * from './system-tools.js';
 export * from './system-probes.js';
 export * from './runner-pr.js';
+
+export * from './trap-stalls.js';

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { claimBait, enqueue, ensureLayout, readStatusLog, readTrap, signOnTrap, type TrapRegistration } from '@lobstah/core';
+import { claimBait, enqueue, ensureLayout, listNotices, readStatusLog, readTrap, signOnTrap, type TrapRegistration } from '@lobstah/core';
 import { codexClaimWakeMessage, codexPaneReady, codexWakeRoute, createCodexClaimWatch, wakeCodexTrap } from '../src/codex-claim-watch.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -90,6 +90,7 @@ describe('the Codex claim watch', () => {
     await createCodexClaimWatch({ tmux })(at + WAKE_MS, (m) => logs.push(m));
     expect(tmux.mock.calls.map((c) => c[0][0])).toEqual(['capture-pane']);
     expect(logs.join('\n')).toContain('Hooks need review');
+    expect(listNotices().filter(notice => notice.kind === 'codex-wake-blocked')).toHaveLength(1);
     const released: string[] = [];
     await createCodexClaimWatch({ tmux })(at + WAKE_MS + 600_000, (m) => released.push(m));
     expect(released.join('\n')).toContain('back in the queue');

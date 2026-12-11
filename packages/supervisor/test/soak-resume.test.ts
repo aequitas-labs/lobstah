@@ -117,3 +117,34 @@ it('releases a confirmed dead process during daemon resume grace', () => {
   expect(readTrap(signed.ok.trapId)).toBeUndefined();
   expect(fs.existsSync(worktree)).toBe(true);
 });
+
+it('waits five awake minutes before noticing a live trap with a dead park', () => {
+  const claudeHome = path.join(home, 'claude');
+  const oldClaudeHome = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = claudeHome;
+  try {
+    const signed = signOnTrap({ worktree: home, cwd: home, harness: 'claude', sessionId: 'live-thread', ttlMs: TTL });
+    if (!('ok' in signed)) throw new Error('held');
+    fs.mkdirSync(path.join(claudeHome, 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(claudeHome, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'live-thread' }));
+    heartbeatTrap(signed.ok.trapId, { parked: true });
+    tick();
+    const resumed = Date.now() + 86400_000;
+    vi.setSystemTime(resumed);
+    tick();
+    const stalled = () => listNotices(100).filter(notice => notice.kind === 'trap-stalled');
+    expect(stalled()).toHaveLength(0);
+    for (let elapsed = 50_000; elapsed <= 300_000; elapsed += 50_000) {
+      vi.setSystemTime(resumed + elapsed);
+      tick();
+      expect(stalled()).toHaveLength(0);
+    }
+    vi.setSystemTime(resumed + 300_001);
+    tick();
+    expect(stalled()).toHaveLength(1);
+    expect(readTrap(signed.ok.trapId)).toBeDefined();
+  } finally {
+    if (oldClaudeHome === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = oldClaudeHome;
+  }
+});
