@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
-  baitBrief, claimBait, enqueue, ensureLayout, loadConfig, needsFreshTrapSession,
+  baitBrief, claimBait, enqueue, ensureLayout, listNotices, loadConfig, needsFreshTrapSession, observeSessionWorker,
   queuedDescriptor, readSessionClaim, sendMessage, signOnTrap, storedDescriptor,
 } from '@lobstah/core';
 import type { TrapSwapOptions } from '../src/trap-swap.js';
@@ -92,12 +92,17 @@ it('keeps repair forks and follow-ups as continuations and starts fresh tasks on
   expect(baitBrief('job', { id: 'job', repo: 'r', brief: 'new work', handoff: 'Git progress', handoffFreshBranch: true })).toContain('fresh branch');
 });
 
-it('withholds fresh work from the old listener, including when it has inbox steering', () => {
+it('withholds explicit-model Claude work from an Opus listener when starting its fresh session fails', async () => {
+  observeSessionWorker({ session_id: 'old-session', model: 'claude-opus-5-5' }, 'claude');
   const reg = trap();
-  enqueue({ id: 'job', repo: 'r', brief: 'SECRET NEW TASK', for: `wt:${reg.trapId}`, sessionMode: 'fresh' });
+  enqueue({ id: 'job', repo: 'r', brief: 'SECRET NEW TASK', for: `wt:${reg.trapId}`, sessionMode: 'fresh', model: 'claude-fable-5-2', modelExplicit: true });
   const first = run('soak', '--wait', '--timeout', '0', '--session', reg.sessionId);
   expect(first.stdout).not.toContain('SECRET NEW TASK');
   expect(readSessionClaim('job', 'work')?.sessionId).toBe(reg.sessionId);
+  const swap = vi.fn().mockRejectedValue(new Error(`trap ${reg.trapId} is updating; retry`));
+  createTrapDispatchScheduler({ swap })(loadConfig(), Date.now(), () => {});
+  await vi.waitFor(() => expect(listNotices().some(notice => notice.kind === 'trap-start-failed' && notice.refId === 'job')).toBe(true));
+  expect(swap).toHaveBeenCalledWith('job', 'work', expect.objectContaining({ harness: 'claude', model: 'claude-fable-5-2', newDispatch: true }));
   sendMessage('job', 'work', 'New steering', 'helm');
   const second = run('soak', '--wait', '--timeout', '0', '--session', reg.sessionId);
   expect(second.stdout).not.toContain('SECRET NEW TASK');

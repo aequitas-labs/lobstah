@@ -63,6 +63,10 @@ reads it, so no `--session` flag is needed. The session-start brief still
 prints the id, and the sign-on commands with the id filled in, if you want
 to pass `--session` explicitly. Claude Code session ids are UUIDv4.
 
+Sign-on and `lobstah man tend` show the observed session model. When a
+Claude hook omits it, lobstah uses the latest response from that session's
+transcript. The model can stay unknown until Claude responds.
+
 For the glass's ↗ open button, give the trap its own session link with
 `lobstah soak --link <url>`. A Claude desktop session exposes its own
 `claude://claude.ai/...` link in the app; copy that link from the session.
