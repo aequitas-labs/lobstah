@@ -53,6 +53,14 @@ final class GlassWidgetFeed {
             this.glassOrigin = glassOrigin;
         }
 
+        boolean hasSameDecisions(Attention other) {
+            if (signedIn != other.signedIn || items.size() != other.items.size()) return false;
+            for (int index = 0; index < items.size(); index++) {
+                if (!items.get(index).route.equals(other.items.get(index).route)) return false;
+            }
+            return true;
+        }
+
         static Attention signedOut() {
             return new Attention(false, 0, Collections.emptyList(), null);
         }

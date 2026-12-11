@@ -20,9 +20,11 @@ public class GlassWidgetProvider extends AppWidgetProvider {
         PendingResult pending = goAsync();
         LOADER.execute(() -> {
             try {
+                GlassWidgetFeed.Attention previous = GlassWidgetFeed.cached(context);
                 GlassWidgetFeed.Attention attention = GlassWidgetFeed.load(context);
+                boolean resetPage = attention.items.size() <= 1 || !previous.hasSameDecisions(attention);
                 for (int widgetId : widgetIds) {
-                    manager.updateAppWidget(widgetId, views(context, attention, widgetId));
+                    manager.updateAppWidget(widgetId, views(context, attention, widgetId, resetPage));
                     manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_items);
                 }
             } finally {
@@ -40,7 +42,7 @@ public class GlassWidgetProvider extends AppWidgetProvider {
         context.sendBroadcast(update);
     }
 
-    static RemoteViews views(Context context, GlassWidgetFeed.Attention attention, int widgetId) {
+    static RemoteViews views(Context context, GlassWidgetFeed.Attention attention, int widgetId, boolean resetPage) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.glass_widget);
         boolean waiting = attention.signedIn && attention.count > 0;
         views.setOnClickPendingIntent(R.id.widget_root, openGlass(context, attention.glassOrigin, "", 0));
@@ -52,6 +54,7 @@ public class GlassWidgetProvider extends AppWidgetProvider {
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
         adapter.setData(Uri.parse("glass-widget://decisions/" + widgetId));
         views.setRemoteAdapter(R.id.widget_items, adapter);
+        if (resetPage) views.setDisplayedChild(R.id.widget_items, 0);
         views.setPendingIntentTemplate(R.id.widget_items, openDecision(context, widgetId));
         if (!waiting) return views;
         views.setTextViewText(R.id.widget_count, context.getResources().getQuantityString(R.plurals.widget_waiting, attention.count, attention.count));
