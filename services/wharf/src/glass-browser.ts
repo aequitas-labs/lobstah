@@ -5,6 +5,8 @@ import type { Command } from './account.js';
 import { glassPage } from './glass-page.js';
 import type { SessionHint } from './glass-page.js';
 import { glassInstall } from './glass-install.js';
+import { appAssociation } from './app-links.js';
+import { APP_SIGN_IN_BEGIN, APP_SIGN_IN_COMPLETE, APP_SIGN_IN_RETURN, beginAppSignIn, completeAppSignIn } from './app-sign-in.js';
 import { completeConnect, connectError, connectUrl, disconnect, personLink, slackConfigured } from './slack-install.js';
 import type { SlackEnv } from './slack-install.js';
 import { SLACK_KINDS } from './slack-outbox.js';
@@ -16,8 +18,15 @@ function reportPage(pathname: string): boolean {
 
 export async function glassBrowser(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  const install = request.method === 'GET' ? glassInstall(url.pathname) : undefined;
+  const install = request.method === 'GET' ? glassInstall(url.pathname) ?? appAssociation(url.pathname, env) : undefined;
   if (install) return install;
+  if (request.method === 'GET' && url.pathname === APP_SIGN_IN_BEGIN) return beginAppSignIn(request, env);
+  if (request.method === 'GET' && url.pathname.startsWith(APP_SIGN_IN_COMPLETE)) return completeAppSignIn(request, env);
+  if (request.method === 'GET' && url.pathname === APP_SIGN_IN_RETURN) {
+    const page = glassPage(await sessionHint(env, request));
+    page.headers.set('Referrer-Policy', 'no-referrer');
+    return page;
+  }
   if (request.method === 'GET' && (['/', '/device', '/passkey'].includes(url.pathname) || reportPage(url.pathname))) {
     return glassPage(await sessionHint(env, request));
   }

@@ -2,17 +2,19 @@ import UIKit
 import Capacitor
 
 #if !DEBUG
-#error("The geometry fixture supports Debug builds only.")
+#error("The glass app supports Debug builds only until its internal release.")
 #endif
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private let glass = GlassViewController()
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
+        glass.launchLink = connectionOptions.userActivities.compactMap(Self.browsingLink).first
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = GeometryViewController()
+        window?.rootViewController = glass
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
@@ -23,24 +25,45 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if let link = Self.browsingLink(userActivity) { glass.open(link) }
         SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+    }
+
+    private static func browsingLink(_ activity: NSUserActivity) -> URL? {
+        activity.activityType == NSUserActivityTypeBrowsingWeb ? activity.webpageURL : nil
     }
 }
 
-final class GeometryViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
+final class GlassViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
+    var launchLink: URL?
+
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(GlassSignInPlugin())
         webView?.allowsBackForwardNavigationGestures = false
         webView?.scrollView.contentInsetAdjustmentBehavior = .never
         webView?.isOpaque = false
         webView?.backgroundColor = UIColor(red: 14 / 255, green: 17 / 255, blue: 22 / 255, alpha: 1)
         webView?.scrollView.backgroundColor = webView?.backgroundColor
-        let fixtureBackGesture = UIPanGestureRecognizer(target: self, action: #selector(returnToPreviousFixtureScreen))
-        fixtureBackGesture.maximumNumberOfTouches = 1
-        fixtureBackGesture.cancelsTouchesInView = false
-        fixtureBackGesture.delegate = self
-        webView?.scrollView.addGestureRecognizer(fixtureBackGesture)
+        let edgeBackGesture = UIPanGestureRecognizer(target: self, action: #selector(returnToPreviousScreen))
+        edgeBackGesture.maximumNumberOfTouches = 1
+        edgeBackGesture.cancelsTouchesInView = false
+        edgeBackGesture.delegate = self
+        webView?.scrollView.addGestureRecognizer(edgeBackGesture)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        if let link = launchLink {
+            launchLink = nil
+            open(link)
+        }
+    }
+
+    func open(_ link: URL) {
+        guard let server = bridge?.config.serverURL, let route = GlassLinks.appRoute(link, server: server) else { return }
+        webView?.load(URLRequest(url: route))
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -54,7 +77,7 @@ final class GeometryViewController: CAPBridgeViewController, UIGestureRecognizer
         return true
     }
 
-    @objc private func returnToPreviousFixtureScreen(_ gesture: UIPanGestureRecognizer) {
+    @objc private func returnToPreviousScreen(_ gesture: UIPanGestureRecognizer) {
         guard gesture.state == .ended,
               gesture.translation(in: view).x > 80 else { return }
         webView?.evaluateJavaScript("window.history.back()")

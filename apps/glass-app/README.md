@@ -1,8 +1,8 @@
-# Glass geometry fixture
+# spyglass for Android and iOS
 
-Slice 1 is a Debug-only app with bundled data and no live authentication, boat connection or mutations. It renders the shared Deck, Configuration and standalone ReportShell. The existing browser app is unchanged.
+The app loads hosted glass at `https://glass.lobstah.dev` in automatic mode. GitHub sign-in runs in a Custom Tab on Android and in `ASWebAuthenticationSession` on iOS, then returns to the app through a verified link on `/app-auth/return`. The app redeems that one-use code for its own WebView session. The existing browser glass is unchanged.
 
-Use Node 22 or newer, pnpm, JDK 21 and Android SDK 36. iOS requires Xcode 26 or newer; the Simulator needs no Apple account or development team. Capacitor core, CLI, Android and iOS are pinned to 8.6.3. The app starts at version 0.1.0, build 1, with the separate fixture identity `dev.lobstah.glass.fixture`.
+Use Node 22 or newer, pnpm, JDK 21 and Android SDK 36. iOS requires Xcode 26 or newer. Capacitor core, CLI, Android and iOS are pinned to 8.6.3. The app starts at version 0.1.0, build 1. The application ID is `dev.lobstah.glass`; Debug builds use `dev.lobstah.glass.debug`. Release builds stay disabled until the internal release.
 
 From the repository root:
 
@@ -11,26 +11,41 @@ pnpm install --frozen-lockfile
 pnpm --filter @lobstah/glass-app sync
 ```
 
-Chris runs the Android build and installation. `assembleDebug` uses the Android toolchain's local debug signing identity, creating its standard debug keystore if needed. Agents do not run this step.
+`sync` chooses the entry from the environment:
+
+- No variables: hosted glass at `https://glass.lobstah.dev`.
+- `GLASS_APP_ENTRY=fixture`: the bundled Deck, Configuration and report fixtures with no live auth.
+- `GLASS_APP_SERVER_URL=http://localhost:8789`: a local wharf. Plain HTTP is accepted only on `localhost`, `127.0.0.1` and `10.0.2.2`. On the Android emulator, forward the port first with `adb reverse tcp:8789 tcp:8789`.
+
+Run `pnpm --filter @lobstah/glass-app sync` again with no variables before you build anything for Chris.
+
+## Android
+
+Chris runs the Android build and installation on his phone. `assembleDebug` signs with the Android toolchain's local debug key.
 
 ```sh
 cd apps/glass-app/android
-./gradlew assembleDebug
+./gradlew assembleDebug testDebugUnitTest
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n dev.lobstah.glass.fixture/.MainActivity
+adb shell am start -n dev.lobstah.glass.debug/dev.lobstah.glass.MainActivity
 ```
 
-Set `ANDROID_HOME` to the SDK directory if the machine does not already configure it. On this Mac it is `/Users/chris/Library/Android/sdk`. No Play account or upload is involved.
+Set `ANDROID_HOME` to the SDK directory if the machine does not already configure it. On this Mac it is `/Users/chris/Library/Android/sdk`.
 
-For iOS, list Simulator targets, then run the fixture on an available iPhone 17 Pro:
+## iOS
 
 ```sh
 pnpm --filter @lobstah/glass-app exec cap run ios --list
 pnpm --filter @lobstah/glass-app exec cap run ios --target <simulator-id>
 ```
 
-Alternatively, `pnpm --filter @lobstah/glass-app ios:open` opens Xcode. Select the App scheme, Debug configuration and an iPhone Simulator, then Run. Do not select a physical iPhone, configure a development team or archive this fixture.
+The Simulator runs the app without an Apple account, but iOS returns from sign-in and opens Universal Links only for a team-signed build whose Team ID is in the association file.
 
-The top banner identifies the fixture and links to Deck, Configuration and the standalone report. Use the keyboard field to check focus and resizing; its text stays on the device. On Android, inspect the bottom strip against the visible footer on Deck and Configuration, then against the reading background on the report. Repeat in gesture and three-button navigation and check button readability. Android Back and the iOS edge swipe should return through the screen history.
+## Verified links
 
-On iPhone 17 Pro, check the status bar, Dynamic Island, home indicator and side cutouts in portrait and landscape. Enlarge text, scroll to both ends, rubber-band the report and open the keyboard. Record the device, OS, WebView version and any gaps. Simulator and browser evidence cannot establish how Chris's physical Android phone draws its system bars. Keep screenshots outside Git.
+Wharf serves `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` from two Worker variables. Both are empty until Chris sets them:
+
+- `ANDROID_APP_IDENTITIES`: `[{"package":"dev.lobstah.glass.debug","fingerprints":["AA:BB:…"]}]`, with the SHA-256 fingerprint of each signing certificate.
+- `APPLE_APP_IDS`: `["<Team ID>.dev.lobstah.glass.debug"]`.
+
+The app opens `/app-auth/return`, `/passkey`, `/device`, `/report/…` and `/` (including `/#card/…`) on its configured glass host. Every other link, and every other host, opens in Chrome or Safari.

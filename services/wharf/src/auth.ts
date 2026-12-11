@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
 import { glassPage } from './glass-page.js';
 import { boatDevice } from './device.js';
+import { appSignIn } from './app-sign-in.js';
 import { ApiError, digest, identifier, requireThat } from './protocol.js';
 
 export function authOrigins(env: Env): { glass: string; api: string } {
@@ -48,7 +49,7 @@ export function wharfAuth(env: Env) {
     session: { cookieCache: { enabled: false } },
     advanced: { crossSubDomainCookies: { enabled: false }, ipAddress: { ipAddressHeaders: CLIENT_IP_HEADERS } },
     rateLimit: { enabled: true, storage: 'database', window: 60, max: 30, customRules: DEVICE_RATE_LIMITS },
-    plugins: [bearer(), ...boatDevice(env, glass)],
+    plugins: [bearer(), ...boatDevice(env, glass), appSignIn(env, glass)],
     logger: { disabled: true },
   });
 }
@@ -58,6 +59,11 @@ export async function personSession(env: Env, headers: Headers): Promise<{ id: s
   const provider = await env.AUTH_DB.prepare('SELECT accountId FROM account WHERE userId=? AND providerId=?').bind(session.user.id, 'github').first<{ accountId: string }>();
   requireThat(invited(env, provider?.accountId), 403, 'This wharf is invite-only. Ask its operator for an invitation.');
   return { id: identifier(session.user.id), sessionId: session.session.id };
+}
+
+export async function invitedPerson(env: Env, id: string): Promise<boolean> {
+  const provider = await env.AUTH_DB.prepare('SELECT accountId FROM account WHERE userId=? AND providerId=?').bind(id, 'github').first<{ accountId: string }>();
+  return invited(env, provider?.accountId);
 }
 
 export async function personSessionLive(env: Env, id: string, sessionId: string): Promise<boolean> {
@@ -85,7 +91,7 @@ export async function deletePersonData(env: Env, account: string, token: string,
   ]);
 }
 
-const browserRoutes = new Set(['sign-in/social', 'callback/github', 'get-session', 'sign-out', 'device', 'wharf/approve', 'device/deny', 'error']);
+const browserRoutes = new Set(['sign-in/social', 'callback/github', 'get-session', 'sign-out', 'device', 'wharf/approve', 'device/deny', 'error', 'app/start', 'app/redeem']);
 const tokenRoutes = new Set(['device/code', 'device/token']);
 export async function authRequest(request: Request, env: Env, api: boolean): Promise<Response> {
   const { glass } = authOrigins(env); const url = new URL(request.url);

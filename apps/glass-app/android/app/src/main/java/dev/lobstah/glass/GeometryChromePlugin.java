@@ -1,4 +1,4 @@
-package dev.lobstah.glass.fixture;
+package dev.lobstah.glass;
 
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
