@@ -18,7 +18,7 @@ export const decisionAlertSchema = 'CREATE TABLE IF NOT EXISTS decision_alerts (
 export const decisionAlertTables = ['decision_alerts'];
 export const DECISION_ALERT_KEEP_MS = 30 * 24 * 60 * 60_000;
 
-const DEVICE_TOKEN: Record<PushPlatform, RegExp> = { android: /^[A-Za-z0-9_:-]{20,4096}$/, ios: /^[0-9a-f]{64,200}$/ };
+const DEVICE_TOKEN: Record<PushPlatform, RegExp> = { android: /^[A-Za-z0-9_:-]{20,4096}$/, ios: /^[0-9a-f]{64,200}$/i };
 const ANDROID_DECISION_CHANNEL = 'decisions';
 const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 const APNS_PRODUCTION_HOST = 'api.push.apple.com';
@@ -31,7 +31,7 @@ export function pushDeviceInput(body: unknown): PushDevice {
   const platform = b.platform;
   requireThat(platform === 'android' || platform === 'ios', 400, 'platform must be android or ios');
   requireThat(typeof b.token === 'string' && DEVICE_TOKEN[platform].test(b.token), 400, 'invalid device token');
-  return { token: b.token, platform };
+  return { token: platform === 'ios' ? b.token.toLowerCase() : b.token, platform };
 }
 
 export async function registerPushDevice(env: Env, person: Person, device: PushDevice, now = Date.now()): Promise<void> {

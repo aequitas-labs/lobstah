@@ -70,6 +70,7 @@ beforeEach(async () => {
 
 it('accepts a device token only in its platform’s shape', () => {
   expect(pushDeviceInput({ platform: 'ios', token: IOS_TOKEN })).toEqual({ platform: 'ios', token: IOS_TOKEN });
+  expect(pushDeviceInput({ platform: 'ios', token: IOS_TOKEN.toUpperCase() })).toEqual({ platform: 'ios', token: IOS_TOKEN });
   expect(pushDeviceInput({ platform: 'android', token: ANDROID_TOKEN })).toEqual({ platform: 'android', token: ANDROID_TOKEN });
   for (const body of [{ platform: 'ios', token: ANDROID_TOKEN }, { platform: 'android', token: 'short' }, { platform: 'web', token: IOS_TOKEN }, { platform: 'ios', token: `${IOS_TOKEN}/../x` }]) {
     expect(() => pushDeviceInput(body)).toThrow();
