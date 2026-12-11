@@ -264,20 +264,43 @@ it('ignores native stacks owned by other authors before any stack or member call
   expect(readMergeView()!.open).toEqual([]);
 });
 
-it('holds only eligible PRs in a mixed native stack without refreshing foreign members', async () => {
+it.each([
+  { member: 'ineligible', reason: undefined, gate: 'stack-ineligible', message: 'Stack #9 includes #2, which pick may not merge. Merge it by hand or bring it into scope.' },
+  { member: 'ineligible', reason: 'outside the merge scope', gate: 'stack-ineligible', message: 'Stack #9 includes #2, which pick may not merge (outside the merge scope). Merge it by hand or bring it into scope.' },
+  { member: 'missing', reason: undefined, gate: 'stack-incomplete', message: 'Stack #9 has an unobserved member. Refresh the stack before merging.' },
+] as const)('holds a native stack with a $member member ($reason) without refreshing it', async ({ member, reason, gate, message }) => {
   const forge = linkedForge();
-  forge.open.find((pr) => pr.number === 2)!.eligible = false;
+  if (member === 'missing') forge.open = forge.open.filter((pr) => pr.number !== 2);
+  else {
+    const ineligibleMember: PrCandidate = forge.open.find((pr) => pr.number === 2)!;
+    ineligibleMember.eligible = false;
+    ineligibleMember.ineligibleReason = reason;
+  }
   const membership = vi.spyOn(forge, 'linkedMembers');
   const refresh = vi.spyOn(forge, 'refresh');
   const log = vi.fn();
   await mergeLoop(forge, policy, new PickupState(), log);
+  expect(readMergeView()!.open.map((pr) => ({ number: pr.number, gate: pr.gate })).sort((left, right) => left.number - right.number))
+    .toEqual([{ number: 1, gate }, { number: 3, gate }]);
+  expect(new PickupState().stackRetry('gh:o/r:stack:9:1@sha1,3@sha3')).toEqual({ failures: 0, retryAt: 0, stopped: true });
   await mergeLoop(forge, policy, new PickupState(), log);
   expect(membership).toHaveBeenCalledTimes(1);
   expect(refresh).not.toHaveBeenCalled();
   expect(forge.events).toEqual([]);
   expect(readMergeView()!.open.map((pr) => pr.number).sort()).toEqual([1, 3]);
   expect(listNotices().filter((notice) => notice.kind === 'stack-stopped')).toHaveLength(1);
+  expect(listNotices().find((notice) => notice.kind === 'stack-stopped')!.text).toBe(message);
+  expect(readMergeView()!.open.every((pr) => pr.gate === 'stack-stopped')).toBe(true);
   expect(log.mock.calls.filter(([message]) => message.includes('stack attempt'))).toEqual([]);
+
+  const changedMember: PrCandidate = forge.open.find((pr) => pr.number === 3)!;
+  changedMember.headSha = 'sha3-updated';
+  changedMember.reviews[0]!.sha = changedMember.headSha;
+  await tick(forge);
+  expect(membership).toHaveBeenCalledTimes(2);
+  expect(refresh).not.toHaveBeenCalled();
+  expect(forge.events).toEqual([]);
+  expect(listNotices().filter((notice) => notice.kind === 'stack-stopped')).toHaveLength(2);
 });
 
 it('waits for unconsumed current-head approvals before reading native stacks', async () => {
