@@ -77,6 +77,7 @@ async function authenticateInApp(destination: URL): Promise<void> {
 async function finishInApp(): Promise<void> {
   const result = await finishAppSignIn(location.search);
   if ('destination' in result) location.replace(result.destination);
+  else if (sessionHint() === 'in') location.replace('/');
   else showAuth(result.failure);
 }
 

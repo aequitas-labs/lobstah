@@ -2,8 +2,13 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { HttpError, json } from './api.js';
 import type { AuthState } from './auth-screen.js';
 
+interface BrowserSignInResult {
+  returnUrl?: string;
+  cancelled?: boolean;
+}
+
 interface GlassSignInPlugin {
-  open(options: { url: string }): Promise<{ returnUrl?: string; cancelled?: boolean }>;
+  open(options: { url: string }): Promise<BrowserSignInResult | undefined>;
 }
 
 interface PendingAppSignIn {
@@ -49,7 +54,7 @@ export async function startAppSignIn(destination: URL): Promise<'opened' | 'canc
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pending.verifier))));
   localStorage.setItem(PENDING_APP_SIGN_IN, JSON.stringify(pending));
   const { url } = await json<{ url: string }>('/api/auth/app/start', { state: pending.state, challenge, destination: destination.pathname + destination.search + destination.hash });
-  const result = await glassSignIn.open({ url });
+  const result: BrowserSignInResult = (await glassSignIn.open({ url })) ?? {};
   if (result.cancelled) {
     forgetAppSignIn();
     return 'cancelled';

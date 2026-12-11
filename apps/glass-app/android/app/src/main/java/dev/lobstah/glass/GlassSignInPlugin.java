@@ -2,6 +2,7 @@ package dev.lobstah.glass;
 
 import android.net.Uri;
 import androidx.browser.customtabs.CustomTabsIntent;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -19,7 +20,7 @@ public class GlassSignInPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             CustomTabsIntent tab = new CustomTabsIntent.Builder().setShowTitle(true).build();
             tab.launchUrl(getActivity(), Uri.parse(url));
-            call.resolve();
+            call.resolve(new JSObject());
         });
     }
 }
