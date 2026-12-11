@@ -490,6 +490,11 @@ title again, so a rename on GitHub shows on the next check and is never
 attention. It stays quiet while it's fine: only a failing check or a changes
 request surfaces as a watch event; a merge or close arrives as a notice.
 
+Each poll applies the full watched PR snapshot before announcing stack readiness.
+Ready stacks list only open PRs. If the whole stack merged between polls, one
+`stack-merged` notice replaces the individual merge notices, and its ready card
+and tend line clear. Readiness waits while a member's snapshot is unavailable.
+
 **PR order.** Every PR list uses one order: the glass PRs tab, the On deck
 PR stacks, `lobstah prs`, and the `stack #…` lines and the `work` table of
 `man tend`. Open stacks come first, then finished ones. Within each group, the
