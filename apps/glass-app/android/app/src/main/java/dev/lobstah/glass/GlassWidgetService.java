@@ -42,8 +42,6 @@ public class GlassWidgetService extends RemoteViewsService {
             card.setTextViewText(R.id.widget_item_title, decision.title);
             card.setTextViewText(R.id.widget_item_detail, decision.detail);
             card.setViewVisibility(R.id.widget_item_detail, decision.detail.isEmpty() ? View.GONE : View.VISIBLE);
-            card.setTextViewText(R.id.widget_item_position, context.getString(R.string.widget_item_position, position + 1, getCount()));
-            card.setViewVisibility(R.id.widget_item_position, getCount() > 1 ? View.VISIBLE : View.GONE);
             if (attention.glassOrigin != null) {
                 card.setOnClickFillInIntent(R.id.widget_item, new Intent().setData(Uri.parse(attention.glassOrigin + decision.route)));
             }
