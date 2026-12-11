@@ -34,10 +34,11 @@ describe('lobstah review-test', () => {
     const draftDir = activeReviewJob('review-job', { elapsedMs: 800_000, windowMs: 900_000 });
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 
-    const exit = await reviewTestCommand(['review-job', 'sleep', '30']);
+    const command = [process.execPath, '-e', 'setTimeout(() => {}, 30000)'];
+    const exit = await reviewTestCommand(['review-job', ...command]);
 
     expect(exit).toBe(REVIEW_TEST_STOPPED_EXIT);
-    expect(readUnfinishedReviewTests(draftDir)).toMatchObject([{ command: 'sleep 30' }]);
+    expect(readUnfinishedReviewTests(draftDir)).toMatchObject([{ command: command.join(' ') }]);
     const said = stderr.mock.calls.map(([text]) => String(text)).join('');
     expect(said).toContain('the review is near the end of its time');
     expect(said).toContain('Write the review files now with what you know, then run `lobstah report review-job done "<one line>"`.');
@@ -45,7 +46,7 @@ describe('lobstah review-test', () => {
 
   it('passes through the exit code of a test that finishes in time', async () => {
     const draftDir = activeReviewJob('review-job', { elapsedMs: 0, windowMs: 900_000 });
-    expect(await reviewTestCommand(['review-job', 'sh', '-c', 'exit 2'])).toBe(2);
+    expect(await reviewTestCommand(['review-job', process.execPath, '-e', 'process.exit(2)'])).toBe(2);
     expect(readUnfinishedReviewTests(draftDir)).toEqual([]);
   });
 
