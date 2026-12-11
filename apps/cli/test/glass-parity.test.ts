@@ -161,7 +161,7 @@ describe('the hosted glass holds only its host parts', () => {
   const root = new URL('../../../services/wharf/glass/', import.meta.url);
 
   it('keeps every shared view in packages/glass-ui', () => {
-    const host = ['api.ts', 'app-sign-in.ts', 'assets.d.ts', 'auth-screen.ts', 'boats.ts', 'common.ts', 'device.ts', 'main.ts', 'model.ts', 'pairing.ts', 'slack.ts', 'socket.ts'];
+    const host = ['api.ts', 'app-passkeys.ts', 'app-sign-in.ts', 'assets.d.ts', 'auth-screen.ts', 'boats.ts', 'common.ts', 'device.ts', 'main.ts', 'model.ts', 'pairing.ts', 'slack.ts', 'socket.ts'];
     const files = fs.readdirSync(new URL('src/', root)).sort();
     expect(files, 'a new view belongs in packages/glass-ui/ui/components, shared by both glasses').toEqual(host);
   });

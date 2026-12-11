@@ -44,7 +44,7 @@ const ASSOCIATION_HEADERS: Record<string, string> = { 'Content-Type': 'applicati
 export function appAssociation(pathname: string, env: Env): Response | undefined {
   if (pathname === '/.well-known/assetlinks.json') {
     const statements = androidAppIdentities(env.ANDROID_APP_IDENTITIES).map((app) => ({
-      relation: ['delegate_permission/common.handle_all_urls'],
+      relation: ['delegate_permission/common.handle_all_urls', 'delegate_permission/common.get_login_creds'],
       target: { namespace: 'android_app', package_name: app.package, sha256_cert_fingerprints: app.fingerprints },
     }));
     return new Response(JSON.stringify(statements), { headers: ASSOCIATION_HEADERS });

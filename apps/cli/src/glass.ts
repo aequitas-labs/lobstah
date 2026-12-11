@@ -856,6 +856,7 @@ export function serveGlass(
     runChallenges?: RunChallenges;
     runWindows?: RunWindows;
     hostedPasskeysFile?: string;
+    androidAppOrigins?: readonly string[];
     pairingFile?: string;
     phonePairing?: Omit<import('./run-pairing.js').HostedPairingOptions, 'file' | 'phone'>;
     confirmPasskeyRegistration?: () => Promise<string | undefined>;
@@ -1286,6 +1287,7 @@ export function serveGlass(
               confirmRegistration: options.confirmPasskeyRegistration ?? confirmWithMacPassword,
               ...(options.passkeysFile ? { passkeysFile: options.passkeysFile } : {}),
               ...(options.hostedPasskeysFile ? { hostedPasskeysFile: options.hostedPasskeysFile } : {}),
+              ...(options.androidAppOrigins ? { androidAppOrigins: options.androidAppOrigins } : {}),
               ...(options.pairingFile ? { pairingFile: options.pairingFile } : {}),
               ...(options.phonePairing ? { phonePairing: options.phonePairing } : {}),
               runs,

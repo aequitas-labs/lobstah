@@ -39,4 +39,12 @@ public class GlassLinksTest {
         assertFalse(GlassLinks.isSignInStart("https://github.com/login/oauth/authorize", SERVER));
         assertFalse(GlassLinks.isSignInStart(SERVER + "/app-auth/return", SERVER));
     }
+
+    @Test
+    public void opensOnlyThisGlassPairingPageInTheBrowser() {
+        assertTrue(GlassLinks.isPairingPage(SERVER + "/passkey?boat=studio&pair=p", SERVER));
+        assertFalse(GlassLinks.isPairingPage("https://evil.test/passkey", SERVER));
+        assertFalse(GlassLinks.isPairingPage(SERVER + "/passkey/../api/glass", SERVER));
+        assertFalse(GlassLinks.isPairingPage(SERVER + "/report/weekly", SERVER));
+    }
 }

@@ -206,7 +206,7 @@ it('publishes app associations only for configured identities', async () => {
     { package: 'Not A Package', fingerprints: ['AB:'.repeat(31) + 'AB'] },
   ]), APPLE_APP_IDS: JSON.stringify(['ABCDE12345.dev.lobstah.glass.debug', 'dev.lobstah.glass']) } as unknown as Env;
   expect(await appAssociation('/.well-known/assetlinks.json', configured)?.json()).toEqual([{
-    relation: ['delegate_permission/common.handle_all_urls'],
+    relation: ['delegate_permission/common.handle_all_urls', 'delegate_permission/common.get_login_creds'],
     target: { namespace: 'android_app', package_name: 'dev.lobstah.glass.debug', sha256_cert_fingerprints: ['AB:'.repeat(31) + 'AB'] },
   }]);
   const apple = await appAssociation('/.well-known/apple-app-site-association', configured)!;

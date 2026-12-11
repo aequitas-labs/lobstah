@@ -1,6 +1,7 @@
 import { decisionDir, readDecision, readDecisionAnswer, readStoredRunScript, withdrawDecision } from '@lobstah/core';
 import type { DecisionMeta } from '@lobstah/core';
 import {
+  APPROVED_ANDROID_APP_ORIGINS,
   PasskeyError,
   RUN_RP_ID,
   RunChallenges,
@@ -54,6 +55,7 @@ export interface RunRequestContext {
   hostedPasskeysFile?: string;
   pairingFile?: string;
   phonePairing?: Omit<HostedPairingOptions, 'file' | 'phone'>;
+  androidAppOrigins?: readonly string[];
   runs: RunRegistry;
   relayed?: boolean;
   windows: RunWindows;
@@ -199,7 +201,7 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
           verified = { key: scope.key, sha256: scope.sha256, credentialId, ...(scope.inputs ? { inputs: scope.inputs } : {}) };
         } else
           verified = relayed
-            ? verifyHostedRunAssertion(p as unknown as AssertionResponse, ctx.challenges, keysFile)
+            ? verifyHostedRunAssertion(p as unknown as AssertionResponse, ctx.challenges, keysFile, ctx.androidAppOrigins ?? APPROVED_ANDROID_APP_ORIGINS)
             : verifyRunAssertion(p as unknown as AssertionResponse, ctx.challenges, ctx.origin, ctx.passkeysFile);
         if (verified.key !== p.key) return refuse(403, 'The passkey signed a different card.');
         const card = runnableCard(p.key);
@@ -266,9 +268,10 @@ export async function handleRunRequest(kind: RunRequestKind, payload: unknown, c
         const passkey = verifyRegistration(p.registration as RegistrationResponse, ctx.challenges, pairing.origin, new Date(), {
           rpId: pairing.rpId,
           scope: (s) => s.kind === 'pair' && s.code === p.pair,
+          androidAppOrigins: ctx.androidAppOrigins ?? APPROVED_ANDROID_APP_ORIGINS,
         });
         endPairing(ctx.pairingFile);
-        addRunPasskey({ ...passkey, origin: pairing.origin, rpId: pairing.rpId } as typeof passkey, ctx.hostedPasskeysFile ?? hostedPasskeysFile());
+        addRunPasskey(passkey, ctx.hostedPasskeysFile ?? hostedPasskeysFile());
         return { status: 201, body: { ok: true, credentialId: passkey.credentialId, createdAt: passkey.createdAt } };
       }
       case 'run-output': {
