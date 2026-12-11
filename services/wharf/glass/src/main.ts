@@ -8,7 +8,7 @@ import { startGlassPage } from '../../../../packages/glass-ui/ui/start.js';
 import type { GlassPage } from '../../../../packages/glass-ui/ui/start.js';
 import { HttpError, json } from './api.js';
 import { AuthScreen, authDestination, authEntry } from './auth-screen.js';
-import { decisionBadge, followReadingSurface, nativeShell, supports, versionLine } from './app-shell.js';
+import { coverAppViewport, decisionBadge, followReadingSurface, nativeShell, supports, versionLine } from './app-shell.js';
 import type { ShellInfo } from './app-shell.js';
 import { NotificationsSettings, followNotificationTaps, forgetNotifications, renewNotifications } from './app-push.js';
 import { connectWidget, disconnectWidget, refreshWidget } from './app-widget.js';
@@ -259,6 +259,7 @@ function showDevice(): void {
 }
 
 async function boot(): Promise<void> {
+  if (inGlassApp()) coverAppViewport(document);
   if (location.pathname === APP_SIGN_IN_RETURN) {
     if (inGlassApp() || pendingAppSignInMatches(location.search)) return finishInApp();
     return showAuth('return-to-app', location.href);
