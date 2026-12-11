@@ -54,13 +54,16 @@ import {
   sameGithubLogin,
   reviewOptInFor,
   sameReviewOptIn,
+  forgetWithdrawnMutedRequests,
+  recordReviewIntake,
   publishFailed,
   publishRetryDue,
 } from '@lobstah/core';
 import { duringPickOperation } from '../pick-health.js';
-import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
+import type { IgnoredReviewRequest, ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
+import { dailyCapReason, NO_CHECKOUT_REASON, requestedBeforeActivationReason, skipReason } from '../review-intake-holds.js';
 import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview, syncHeldDecisionNotice, syncReviewHolds } from '../reviews-post.js';
 import { claimReviewDocs, publishReviewDocs, reviewScope, runReviewRequests } from '../reviews-wharf.js';
 import type { ReviewWharfOptions } from '../reviews-wharf.js';
@@ -327,6 +330,7 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
     if (out === 'posted') log(`${item.key}: review sent from the review tool`);
     if (out === 'deleted') log(`${item.key}: pending review deleted in the review tool; round dismissed`);
   }
+  forgetWithdrawnMutedRequests(asked, item => confirmed.has(item.key), gh.now);
   for (const key of withdrawUnseenReviews(asked, (item) => confirmed.has(item.key), gh.now))
     log(`${key}: review request gone; round ${latestRound(readReview(key)!)!.state}`);
 }
@@ -724,6 +728,10 @@ function matchingRequestEvents(pr: SearchPr, optIn: ReviewOptInIdentity): Review
     .sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
 }
 
+function reviewOptInLabel(optIn: ReviewOptInIdentity): string {
+  return optIn.kind === 'user' ? optIn.login : `team ${optIn.combinedSlug}`;
+}
+
 async function searchReviews(identity: string, token: () => string, log: (m: string) => void, run: GhGraphql, now: number, fetch?: FetchLike): Promise<{ seen: Set<string>; inScope: (item: ReviewItem) => boolean } | undefined> {
   const rc = loadConfig().reviews;
   const optInOf = (repoKey?: string): ReviewOptInIdentity => reviewOptInFor(rc, identity, repoKey);
@@ -773,12 +781,22 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
       progress.requests.push({ ...pending, before: pr.timelineItems.pageInfo.startCursor });
     else log(`${reviewKey(pending.owner, pending.repo, pending.number)}: current review request has no matching request event; retrying on the next search sweep`);
   }
+  const ignored: IgnoredReviewRequest[] = [];
   for (const { pr, optIn } of requested) {
     const nwo = pr.repository?.nameWithOwner;
     const [owner, repo] = nwo?.split('/') ?? [];
-    if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid || !inScope(nwo)) continue;
+    if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid) continue;
+    if (!inScope(nwo)) {
+      ignored.push({ url: pr.url, reason: `${nwo} is not one of lobstah's repos and [reviews].repos is "configured"` });
+      continue;
+    }
     const repoKey = repos.get(nwo.toLowerCase());
-    if (!sameReviewOptIn(optInOf(repoKey), optIn)) continue;
+    const routedOptIn = optInOf(repoKey);
+    if (!sameReviewOptIn(routedOptIn, optIn)) {
+      if (!requested.some(other => other.pr.url === pr.url && sameReviewOptIn(other.optIn, routedOptIn)))
+        ignored.push({ url: pr.url, reason: `requested from ${reviewOptInLabel(optIn)}, but ${nwo} reviews requests to ${reviewOptInLabel(routedOptIn)}` });
+      continue;
+    }
     const key = reviewKey(owner, repo, pr.number);
     seen.add(key);
     const directRequests = matchingRequestEvents(pr, optIn);
@@ -797,7 +815,7 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
     const labels = (pr.labels?.nodes ?? []).map((l) => l.name ?? '').filter(Boolean);
     const settings = reviewSettings(rc, repoKey);
     const skipLabel = labels.find((l) => settings.skipLabels.includes(l));
-    const skip = settings.skipAuthors.includes(author) ? `skipped: author ${author} is in skipAuthors` : skipLabel ? `skipped: label ${skipLabel} is in skipLabels` : undefined;
+    const skip = settings.skipAuthors.includes(author) ? skipReason({ author }) : skipLabel ? skipReason({ label: skipLabel }) : undefined;
     const prior = readReview(reviewKey(owner, repo, pr.number));
     const round = prior && latestRound(prior);
     let previousDiffId = currentReviewDiffId(round?.diffId);
@@ -859,6 +877,7 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
   if (progress.requests.length)
     log(`reviews: ${progress.requests.length} review request histories need more pages; reading up to ${REQUEST_HISTORY_PAGES_PER_CYCLE} per cycle and saving progress for the next cycle`);
   writeReviewIntakeProgress(identity, progress);
+  recordReviewIntake(ignored, now);
   return { seen, inScope: (item: ReviewItem): boolean => inScope(`${item.pr.owner}/${item.pr.repo}`) };
 }
 
@@ -875,12 +894,11 @@ function startedToday(items: ReviewItem[], now: number): number {
   return items.reduce((n, i) => n + i.rounds.reduce((m, r) => m + (r.draftStarts ?? (r.dispatchedAt ? [r.dispatchedAt] : [])).filter((at) => utcDayOf(at) === today).length, 0), 0);
 }
 
-function whyNoJob(item: ReviewItem, round: ReviewRound, jobsStartedToday: number, byHand: boolean): string | undefined {
+function whyNoJob(item: ReviewItem, round: ReviewRound, jobsStartedToday: number, byHand: boolean, now: number): string | undefined {
   const rc = loadConfig().reviews;
-  if (round.reason?.startsWith('skipped:')) return round.reason;
-  if (!item.pr.repoKey) return 'no job: not a configured repo, so there is no checkout to review in';
-  if (!byHand && jobsStartedToday >= rc.maxPerDay)
-    return `no job: the daily cap on automatic reviews ([reviews].maxPerDay = ${rc.maxPerDay}) is reached, so this one wasn't started. Start it by hand with Draft on the glass's Reviews tab.`;
+  if (!byHand && round.reason?.startsWith('skipped:')) return round.reason;
+  if (!item.pr.repoKey) return NO_CHECKOUT_REASON;
+  if (!byHand && jobsStartedToday >= rc.maxPerDay) return dailyCapReason(rc.maxPerDay, item.key, now);
   return undefined;
 }
 
@@ -939,7 +957,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       if (reviewScope(item, scopes) && !r.wharf?.mine) return;
       const cutoff = reviewAutomationCutoff(cfg.reviews, item.pr.repoKey, now);
       const oldRequest = !retry && !manual && !repairing && settings.work !== 'off' && Date.parse(r.requestedAt) < Date.parse(cutoff);
-      const why = oldRequest ? `no job: requested before ${cutoff}; start a draft from Reviews` : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing || retry);
+      const why = oldRequest ? requestedBeforeActivationReason(cutoff, item.key) : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing || retry, now);
       if ((!retry && settings.work === 'off') || why) {
         if (why && r.reason !== why) {
           r.reason = why;
@@ -1088,7 +1106,7 @@ export async function draftReviewOnDemand(key: string, now = Date.now()): Promis
   if (!item || !round) return `no review item ${key}`;
   if (reviewSettings(loadConfig().reviews, item.pr.repoKey).mode === 'notify' && round.state === 'requested') return 'reviews are in notify mode; switch to on-demand or an automatic mode to review';
   if (!['requested', 'stale', 'failed'].includes(round.state) || (round.state === 'requested' && round.dispatch)) return `${key}: this round is already ${round.state}`;
-  const why = whyNoJob(item, round, startedToday(listReviews(), now), true);
+  const why = whyNoJob(item, round, startedToday(listReviews(), now), true, now);
   if (why) return why;
   const identity = loadPickupConfig().reviews?.identity;
   if (!identity) return 'reviews are not enabled; run lobstah setup reviews';

@@ -379,9 +379,12 @@ export interface ReviewItem {
   heldDecisionNotice?: HeldDecisionNotice;
   holdComment?: { id?: number; body: string };
   mutedAt?: string;
+  mutedRequest?: ReviewMutedRequest;
   unseenAt?: string;
   updatedAt: string;
 }
+
+export interface ReviewMutedRequest { id: string; requestedAt: string; requestedBy?: string }
 
 const OPEN_STATES: readonly ReviewRoundState[] = ['requested', 'drafting', 'drafted', 'stale', 'failed'];
 
@@ -500,7 +503,13 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
   const item: ReviewItem = prior ? { ...prior, pr: seen.pr, rounds: prior.rounds.map((r) => ({ ...r })) } : { key, pr: seen.pr, rounds: [], updatedAt: at };
   const known = [...item.rounds].reverse().find((r) => r.id === seen.round.id || r.requestEventId === seen.round.id);
   if (item.mutedAt) {
-    const changed = !prior || JSON.stringify(prior.pr) !== JSON.stringify(item.pr);
+    const latestBeforeMute = latestRound(item);
+    const silencedByMute: boolean = known
+      ? known === latestBeforeMute && known.state === 'requested' && !known.dispatch
+      : !latestBeforeMute || Date.parse(seen.round.requestedAt) > Date.parse(latestBeforeMute.requestedAt);
+    if (silencedByMute && item.mutedRequest?.id !== seen.round.id)
+      item.mutedRequest = { id: seen.round.id, requestedAt: seen.round.requestedAt, ...(seen.round.requestedBy ? { requestedBy: seen.round.requestedBy } : {}) };
+    const changed = !prior || JSON.stringify(prior.pr) !== JSON.stringify(item.pr) || JSON.stringify(prior.mutedRequest) !== JSON.stringify(item.mutedRequest);
     return { item: changed ? writeReview({ ...item, updatedAt: at }) : prior!, opened: false };
   }
   const latest = latestRound(item);
@@ -521,6 +530,7 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
       ? { login: human.requestedBy, name: human.requestedByName, avatarUrl: human.requestedByAvatarUrl }
       : undefined);
     if (!latest.localRequest) Object.assign(latest, seen.round, { id: latest.id, requestEventId: seen.round.id }, humanRequester ? { humanRequester } : {});
+    applyCurrentSkipPolicy(latest, seen.skip);
     delete item.unseenAt;
     const changed = JSON.stringify(prior) !== JSON.stringify({ ...item, updatedAt: prior!.updatedAt });
     return { item: changed ? writeReview({ ...item, updatedAt: at }) : prior!, opened: false };
@@ -536,6 +546,7 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
     }
     Object.assign(latest, seen.round, { id: latest.id, requestEventId: seen.round.id,
       headSha: seen.pr.headSha, baseSha: seen.pr.baseSha, diffId: seen.pr.diffId, changesObservedAt: at });
+    applyCurrentSkipPolicy(latest, seen.skip);
     return { item: writeReview({ ...item, updatedAt: at }), opened: false };
   }
   const restackAfterReview: boolean = requestedAgainAtNewHead && !threadReplied && !seen.skip;
@@ -586,6 +597,23 @@ export function observeReviewRequest(seen: ReviewRequestSeen, now = Date.now()):
   return { item: writeReview({ ...item, updatedAt: at }), opened: true };
 }
 
+const SKIPPED_REASON = 'skipped:';
+
+function applyCurrentSkipPolicy(round: ReviewRound, skip: string | undefined): void {
+  if (round.state !== 'requested' || round.dispatch) return;
+  const skipped = round.reason?.startsWith(SKIPPED_REASON) ?? false;
+  if (skip && (!round.reason || skipped || round.reason.startsWith('no job:'))) round.reason = skip;
+  else if (!skip && skipped) delete round.reason;
+}
+
+export function forgetWithdrawnMutedRequests(seen: ReadonlySet<string>, inScope: (item: ReviewItem) => boolean, now = Date.now()): void {
+  for (const item of listReviews()) {
+    if (!item.mutedRequest || seen.has(item.key) || !inScope(item)) continue;
+    const { mutedRequest: _withdrawn, ...rest } = item;
+    writeReview({ ...rest, updatedAt: new Date(now).toISOString() });
+  }
+}
+
 export function muteReview(key: string, now = Date.now()): ReviewItem | string {
   const item = readReview(key);
   if (!item) return `no review item ${key}`;
@@ -597,7 +625,7 @@ export function unmuteReview(key: string, now = Date.now()): ReviewItem | string
   const item = readReview(key);
   if (!item) return `no review item ${key}`;
   if (!item.mutedAt) return item;
-  const { mutedAt: _mutedAt, ...unmuted } = item;
+  const { mutedAt: _mutedAt, mutedRequest: _mutedRequest, ...unmuted } = item;
   return writeReview({ ...unmuted, updatedAt: new Date(now).toISOString() });
 }
 

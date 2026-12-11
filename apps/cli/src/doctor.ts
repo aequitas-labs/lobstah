@@ -32,6 +32,7 @@ import { githubRepoFromOrigin, loadPickupConfig, pickupPlan, resolveViewerLoginW
 import type { GhViewerQuery } from '@lobstah/pick';
 import { codexTrapHooksRow } from './codex-startup.js';
 import { pickRunning, pickStuckOperation } from './reviews-setup.js';
+import { reviewIntakeDoctorRow } from './review-intake-doctor.js';
 
 export function pickCycleHealth(now: number = Date.now()): string {
   const stuck = pickStuckOperation(now);
@@ -391,6 +392,10 @@ export async function runDoctor(now = Date.now()): Promise<DoctorRow[]> {
       if (reviews.status !== 'fail') reviews.status = preflight.some(row => row.status === 'fail') ? 'fail' : 'warn';
       reviews.detail += '; headless preflight needs attention — see reviews checks below';
     }
+  }
+  if (cfg.reviews.enabled) {
+    const intake = reviewIntakeDoctorRow(cfg, now);
+    push('review requests', intake.status, intake.detail);
   }
   if (!cfg.reviews.enabled) push('reviews', 'skip', 'not set up — lobstah setup reviews');
 
