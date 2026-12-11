@@ -83,17 +83,18 @@ it('audit 9: names the explicit identity required by automatic posting even when
 });
 
 it('audit 10: probes worker gh and Git separately without lending the poller token', () => {
+  const checkout = loadConfig().repos.web!.path;
   const run = vi.fn<ReviewProbe>((command, args, env, cwd) => {
     if (env.GH_TOKEN === secret) return probes()(command, args, env, cwd);
     expect(env.PATH).toBe('/service/bin');
     expect(env.GH_TOKEN).toBeUndefined();
-    expect(cwd).toBe(home);
+    expect(cwd).toBe(checkout);
     return { ok: false, out: '' };
   });
   const rows = headlessReviewRows(loadConfig(), {}, [repo], { run, environment });
   expect(rows.find(row => row.check === 'reviews publishing identity')!.status).toBe('ok');
   expect(rows.filter(row => row.check.startsWith('reviews worker')).map(row => row.status)).toEqual(['fail', 'fail']);
-  expect(run).toHaveBeenCalledWith('git', ['ls-remote', '--exit-code', 'https://github.com/acme/web.git', 'refs/heads/main'], expect.objectContaining({ GIT_TERMINAL_PROMPT: '0' }), home);
+  expect(run).toHaveBeenCalledWith('git', ['ls-remote', '--exit-code', 'https://github.com/acme/web.git', 'refs/heads/main'], expect.objectContaining({ GIT_TERMINAL_PROMPT: '0' }), checkout);
 });
 
 it('audit 10: preserves repo worker credential overrides', () => {
