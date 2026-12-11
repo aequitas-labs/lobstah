@@ -50,7 +50,7 @@ export function writeReviewMode(mode: string, identity?: string, opts: { repo?: 
           .map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
           .join('\n')}\n`;
       if (identity !== undefined) {
-        const kinds = Array.isArray(raw.attentionKinds) ? raw.attentionKinds.map(String) : [...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview'];
+        const kinds = Array.isArray(raw.attentionKinds) ? raw.attentionKinds.map(String) : [...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview', 'published'];
         if (!kinds.includes('review')) kinds.push('review');
         const attention = `attentionKinds = ${JSON.stringify(kinds)}`;
         text =
@@ -93,21 +93,40 @@ export async function setupReviews(
   log(JSON.stringify({ reviews: login, mode: 'notify', installed }));
 }
 
-export function pickRunning(now = Date.now()): boolean {
+interface PickBeat { pid?: unknown; heartbeat?: unknown; pollSecs?: unknown; operation?: unknown; operationStartedAt?: unknown }
+
+function readPickBeat(): PickBeat | undefined {
   try {
-    const beat = JSON.parse(fs.readFileSync(path.join(path.dirname(configPath()), 'pick.json'), 'utf8'));
-    if (
-      !Number.isInteger(beat.pid) ||
-      beat.pid <= 0 ||
-      !Number.isFinite(Date.parse(beat.heartbeat)) ||
-      now - Date.parse(beat.heartbeat) > Math.max(90_000, Number(beat.pollSecs ?? 45) * 3000)
-    )
-      return false;
-    process.kill(beat.pid, 0);
+    return JSON.parse(fs.readFileSync(path.join(path.dirname(configPath()), 'pick.json'), 'utf8')) as PickBeat;
+  } catch {
+    return undefined;
+  }
+}
+
+const pickStaleAfterMs = (beat: PickBeat): number => Math.max(90_000, Number(beat.pollSecs ?? 45) * 3000);
+
+function pickProcessAlive(beat: PickBeat): boolean {
+  if (!Number.isInteger(beat.pid) || (beat.pid as number) <= 0) return false;
+  try {
+    process.kill(beat.pid as number, 0);
     return true;
   } catch {
     return false;
   }
+}
+
+export function pickRunning(now = Date.now()): boolean {
+  const beat = readPickBeat();
+  if (!beat || typeof beat.heartbeat !== 'string' || !Number.isFinite(Date.parse(beat.heartbeat)) || now - Date.parse(beat.heartbeat) > pickStaleAfterMs(beat)) return false;
+  return pickProcessAlive(beat);
+}
+
+export function pickStuckOperation(now = Date.now()): string | undefined {
+  const beat = readPickBeat();
+  if (!beat || typeof beat.operation !== 'string' || typeof beat.operationStartedAt !== 'string' || !pickProcessAlive(beat)) return undefined;
+  const runningMs = now - Date.parse(beat.operationStartedAt);
+  if (!Number.isFinite(runningMs) || runningMs <= pickStaleAfterMs(beat)) return undefined;
+  return `${beat.operation} for ${Math.round(runningMs / 60_000)} min`;
 }
 
 export function reviewSetupView() {

@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { startTelemetrySchedule } from './telemetry-schedule.js';
 import {
   uniqueTempPath,
+  reviewFleetCauses,
+  reviewFleetCauseText,
+  listReviews,
   appendStatus,
   codexThreadHolders,
   endHarnessProcess,
@@ -203,6 +206,22 @@ export function reconcileOne(
     return;
   }
 
+  const runnerRecordUnknown = st.runner
+    ? !Number.isInteger(st.runner.pid) || st.runner.pid <= 0 || !Number.isFinite(Date.parse(st.runner.startedAt))
+    : fs.existsSync(path.join(st.dir, 'runner.json'));
+  if (!isFinished(st.id, st.lane) && runnerRecordUnknown) {
+    log(`${st.id}: state unknown — leaving untouched`);
+    return;
+  }
+
+  if (!isFinished(st.id, st.lane) && st.runner?.preparationDeadline && Date.now() >= Date.parse(st.runner.preparationDeadline) && !isParked(st.id, st.lane)) {
+    if (lastVerb !== 'failed') appendStatus(st.id, st.lane, 'failed', 'runner preparation deadline expired during checkout or setup; check the runner log and repository setup before retrying');
+    if (alive) killGroup(st.runner.pid, 'SIGKILL');
+    else finalize(st);
+    log(`${st.id}: preparation deadline expired; stopping runner and preserving work`);
+    return;
+  }
+
   const seen = classify({
     parked: isParked(st.id, st.lane),
     hasRunner: st.runner !== undefined,
@@ -372,6 +391,7 @@ export interface ChoreWorktreeHooks {
 }
 
 export interface DaemonHooks {
+  automaticUpgrade?: (now: number, log: (message: string) => void) => Promise<void>;
   prQuestions?: (now: number, log: (message: string) => void) => void;
   usageLimits?: (now: number, log: (message: string) => void) => void;
   culler?: DaemonCuller;
@@ -609,8 +629,11 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   }
   const trapSkip = daemonSkip(listTraps(), cfg.soak.deferSecs * 1000);
   const workSkip = (d: Descriptor) => trapSkip(d) || poolWaits(d, cfg);
-  const choreSkip = (d: Descriptor) => d.trapAny === true || (d.for !== undefined &&
-    (!d.systemRepair?.trapWaitUntil || Date.now() < Date.parse(d.systemRepair.trapWaitUntil))) || poolWaits(d, cfg);
+  const trapFallbackDue = (d: Descriptor): boolean => {
+    const deadline = Date.parse(d.systemRepair?.trapWaitUntil ?? '');
+    return Number.isFinite(deadline) && now >= deadline;
+  };
+  const choreSkip = (d: Descriptor) => ((d.trapAny === true || d.for !== undefined) && !trapFallbackDue(d)) || poolWaits(d, cfg);
   const skipFor = (lane: Lane) => (lane === 'work' ? workSkip : choreSkip);
   for (const lane of ['chore', 'work'] as Lane[]) {
     for (const st of listActive(lane)) {
@@ -639,9 +662,10 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
       if (lane === 'chore') {
         const file = path.join(laneDirs(lane).active, id, 'descriptor.json');
         const d = JSON.parse(fs.readFileSync(file, 'utf8')) as Descriptor;
-        if (d.for && d.systemRepair?.trapWaitUntil && Date.now() >= Date.parse(d.systemRepair.trapWaitUntil)) {
+        if ((d.for || d.trapAny) && d.systemRepair && trapFallbackDue(d)) {
           delete d.for;
-          d.systemRepair = {};
+          delete d.trapAny;
+          delete d.systemRepair.trapWaitUntil;
           fs.writeFileSync(file, JSON.stringify(d, null, 2));
         }
       }
@@ -655,6 +679,11 @@ export function tick(log: (m: string) => void = () => {}, hooks: DaemonHooks = {
   try { hooks.codexTrapWatch?.(now, log); }
   catch (error) { log(`codex trap watch: ${error instanceof Error ? error.message : String(error)}`); }
   noticeDispatchProgress(now, cfg);
+  for (const item of listReviews()) {
+    const aged = reviewFleetCauses(item, cfg, now).filter(cause => cause.code === 'review-queue-aged' || cause.code === 'review-recovery-exhausted');
+    if (aged.length) postNotice({ kind: 'review-fleet-held', refId: item.key, repo: item.pr.repoKey, url: item.pr.url,
+      text: `${item.key}: ${reviewFleetCauseText(aged)}`, stateHash: JSON.stringify(aged.map(cause => [cause.code, cause.since])), dedupeKey: `review-fleet-${item.key}-${aged.map(cause => `${cause.code}-${cause.since}`).join('-')}` });
+  }
 
   const notify = cfg.hooks.notify;
   if (notify) {
@@ -726,6 +755,7 @@ export async function daemon(intervalMs = 5000, log: (m: string) => void = conso
   watchQueues(() => wake?.());
   while (true) {
     try {
+      await hooks.automaticUpgrade?.(Date.now(), log);
       tick(log, hooks);
     } catch (err) {
       log(`tick error: ${err instanceof Error ? err.message : String(err)}`);

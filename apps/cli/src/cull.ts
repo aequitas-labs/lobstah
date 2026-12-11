@@ -54,8 +54,17 @@ import {
   decisionsRoot,
   readArchivedDecision,
   readRunAttempt,
+  commitsOnNoRemote,
+  DEFAULT_RELEASED_REF_DAYS,
+  dropReleasedRevision,
+  expiredReleasedRevisions,
+  finishedChoreRelease,
+  finishedPrHeadsForBranch,
+  headPublication,
+  keepReleasedRevision,
+  readReleasedRevisions,
 } from '@lobstah/core';
-import type { CatchRef, FreeBytesReader, Lane } from '@lobstah/core';
+import type { CatchRef, FinishedChoreRelease, FreeBytesReader, Lane } from '@lobstah/core';
 import { ackFile, ackItemExists, listAcks, removeAck } from './acks.js';
 import { mergedCullProofs, mergedWorktreeUnsafe } from './merged-worktree-safety.js';
 import { runServerCull, type ServerCullOptions } from './cull-servers.js';
@@ -63,7 +72,7 @@ import { processWorkingDirectories, type ServerRuntime } from './cull-server-inv
 import { outputBytes, rebuildOutputDirs, stripRebuildOutput } from './rebuild-output.js';
 
 export interface CullItem {
-  kind: 'done' | 'worktree' | 'state' | 'ack' | 'pr' | 'report' | 'decision' | 'withdrawn' | 'release';
+  kind: 'done' | 'worktree' | 'state' | 'ack' | 'pr' | 'report' | 'decision' | 'withdrawn' | 'release' | 'released-ref';
   id: string;
   target: string;
   ageDays: number;
@@ -77,6 +86,7 @@ export interface PlanOptions {
   recordRetentionDays?: number;
   measure?: boolean;
   keepOpenPrs?: boolean;
+  verdicts?: WorktreeVerdict[];
 }
 
 const DAY = 86_400_000;
@@ -112,19 +122,67 @@ function idsIn(dir: string): Set<string> {
   }
 }
 
-function worktreeSafetyReason(dir: string, heads: readonly string[] = []): string | undefined {
-  const git = (...args: string[]) => execFileSync('git', args, {
-    cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000,
-  }).trim();
+export type WorktreeVerdictReason =
+  | 'live-trap'
+  | 'active-dispatch'
+  | 'open-pr'
+  | 'within-retention'
+  | 'configured-folder'
+  | 'dirty'
+  | 'unpushed-work'
+  | 'no-upstream'
+  | 'unknown-git-state'
+  | 'on-remote'
+  | 'merged-pr-head'
+  | 'finished-dispatch'
+  | FinishedChoreRelease;
+
+export interface WorktreeVerdict {
+  id: string;
+  outcome: 'freed' | 'kept';
+  reason: WorktreeVerdictReason;
+}
+
+function currentBranch(dir: string): string | undefined {
+  try {
+    return execFileSync('git', ['branch', '--show-current'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim() || undefined;
+  } catch { return undefined; }
+}
+
+function publishedHeads(dir: string, heads: readonly string[]): string[] {
+  return [...heads.filter((head) => /^[a-f0-9]{40,64}$/i.test(head)), ...finishedPrHeadsForBranch(currentBranch(dir))];
+}
+
+function worktreeSafetyReason(dir: string, heads: readonly string[] = []): 'dirty' | 'unpushed' | 'unknown Git state' | undefined {
   try {
     if (cleanupModifiedFiles(dir)) return 'dirty';
-    const published = heads.filter((head) => /^[a-f0-9]{40,64}$/i.test(head));
-    const count = git('rev-list', '--count', 'HEAD', '--not', '--remotes', ...published);
-    return count === '0' ? undefined : 'unpushed';
+    return commitsOnNoRemote(dir, publishedHeads(dir, heads)) === 0 ? undefined : 'unpushed';
   } catch { return 'unknown Git state'; }
 }
 
 function orphanWorktreeSafe(dir: string): boolean { return worktreeSafetyReason(dir) === undefined; }
+
+function safetyVerdict(reason: string): WorktreeVerdictReason {
+  if (reason.startsWith('dirty')) return 'dirty';
+  if (reason === 'unpushed' || reason.startsWith('ahead of PR head')) return 'unpushed-work';
+  return 'unknown-git-state';
+}
+
+function trapVerdict(dir: string): { reason?: WorktreeVerdictReason; freed: WorktreeVerdictReason } {
+  const safety = inspectTrapWorktree(dir);
+  const freed = safety.publishedAsFinishedPrHead ? 'merged-pr-head' : 'on-remote';
+  if (!safety.reason) return { freed };
+  if ((safety.modifiedFiles ?? 0) > 0) return { reason: 'dirty', freed };
+  if ((safety.unpushedCommits ?? 0) > 0) return { reason: 'unpushed-work', freed };
+  return { reason: safety.reason === 'branch has no upstream' ? 'no-upstream' : 'unknown-git-state', freed };
+}
+
+function freedVerdict(dir: string, heads: readonly string[], localOnly: WorktreeVerdictReason): WorktreeVerdictReason {
+  try {
+    const publication = headPublication(dir, publishedHeads(dir, heads));
+    return publication === 'on-remote' ? 'on-remote' : publication === 'finished-pr-head' ? 'merged-pr-head' : localOnly;
+  } catch { return localOnly; }
+}
 
 function reviewWorktreeUsers(): Map<string, Set<string>> {
   const users = new Map<string, Set<string>>();
@@ -180,28 +238,57 @@ export function planCull(olderThanDays: number, now = Date.now(), opts: PlanOpti
   const keptUsers = new Set<string>();
   const keptPrs = new Set<string>();
   for (const [owner, proof] of proofs) if (fs.existsSync(path.join(wtRoot, owner))) for (const key of proof.keys) keptPrs.add(key);
+  const verdicts = opts.verdicts;
+  const inFlight = verdicts ? worktreeUsage().live : new Set<string>();
+  const decide = (id: string, outcome: WorktreeVerdict['outcome'], reason: () => WorktreeVerdictReason) => {
+    verdicts?.push({ id, outcome, reason: reason() });
+  };
+  const inUseReason = (id: string): WorktreeVerdictReason => {
+    if (inFlight.has(id)) return 'active-dispatch';
+    return keptUsers.has(id) ? 'unpushed-work' : 'open-pr';
+  };
   for (const id of idsIn(wtRoot)) {
-    if (live.has(id) || trapped.has(id) || usage.live.has(id)) continue;
+    if (trapped.has(id)) { decide(id, 'kept', () => 'live-trap'); continue; }
+    if (live.has(id) || usage.live.has(id)) { decide(id, 'kept', () => inUseReason(id)); continue; }
     const newestUserDoneAt = usage.newest.get(id) ?? doneMtimes.get(id);
     const p = path.join(wtRoot, id);
     const from = newestUserDoneAt ?? fs.statSync(p).mtimeMs;
-    if (from >= worktreeCutoff) continue;
-    if (configuredFolderOverlaps(p)) continue;
+    if (from >= worktreeCutoff) { decide(id, 'kept', () => 'within-retention'); continue; }
+    if (configuredFolderOverlaps(p)) { decide(id, 'kept', () => 'configured-folder'); continue; }
     const reviewUsers = reviews.get(id);
-    if (reviewUsers && !orphanWorktreeSafe(p)) {
+    const reviewUnsafe = reviewUsers ? worktreeSafetyReason(p) : undefined;
+    if (reviewUsers && reviewUnsafe) {
       for (const user of reviewUsers) { live.add(user); keptUsers.add(user); retainReferences(user, 'chore'); }
+      decide(id, 'kept', () => safetyVerdict(reviewUnsafe));
       continue;
     }
     const proof = proofs.get(id);
-    if (proof && mergedWorktreeUnsafe(p, proof.heads, proof.trunk, fetched)) {
+    const mergedUnsafe = proof ? mergedWorktreeUnsafe(p, proof.heads, proof.trunk, fetched, proof.choreRelease !== undefined) : undefined;
+    if (proof && mergedUnsafe) {
       for (const user of proof.users) { live.add(user); keptUsers.add(user); retainReferences(user, 'work'); retainReferences(user, 'chore'); }
       for (const key of proof.keys) keptPrs.add(key);
+      decide(id, 'kept', () => safetyVerdict(mergedUnsafe));
       continue;
     }
+    let freed: () => WorktreeVerdictReason;
     if (readTrapAnchor(p)?.createdBy === 'soak') {
-      if (inspectTrapWorktree(p).reason) continue;
-    } else if (newestUserDoneAt === undefined && !orphanWorktreeSafe(p)) continue;
+      const trap = trapVerdict(p);
+      if (trap.reason) { decide(id, 'kept', () => trap.reason!); continue; }
+      freed = () => trap.freed;
+    } else if (newestUserDoneAt === undefined) {
+      const orphanUnsafe = worktreeSafetyReason(p);
+      if (orphanUnsafe) { decide(id, 'kept', () => safetyVerdict(orphanUnsafe)); continue; }
+      freed = () => freedVerdict(p, [], 'on-remote');
+    } else {
+      freed = () => freedVerdict(p, proof?.heads ?? [], proof?.choreRelease ?? finishedChoreRelease(id, 'chore') ?? 'finished-dispatch');
+    }
+    decide(id, 'freed', freed);
     items.push({ kind: 'worktree', id, target: p, ageDays: Math.floor((now - from) / DAY), bytes: measure ? sizing.worktree(p) : 0, ageFrom: from });
+  }
+  const releasedRefDays = loadConfig().cull?.releasedRefDays ?? DEFAULT_RELEASED_REF_DAYS;
+  for (const revision of expiredReleasedRevisions(now, releasedRefDays)) {
+    const releasedAt = Date.parse(revision.releasedAt) || now;
+    items.push({ kind: 'released-ref', id: revision.worktree, target: revision.ref, ageDays: Math.floor((now - releasedAt) / DAY), bytes: 0, ageFrom: releasedAt });
   }
   for (let i = items.length - 1; i >= 0; i--) if (items[i]!.kind === 'done' && keptUsers.has(items[i]!.id)) items.splice(i, 1);
 
@@ -385,7 +472,7 @@ export function planPressureCull(now = Date.now()): CullItem[] {
     if (reviewWait && worktreeSafetyReason(p, reviewWait.heads)) continue;
     if (reviews.has(id) && !orphanWorktreeSafe(p)) continue;
     const proof = proofs.get(id);
-    if (proof && mergedWorktreeUnsafe(p, proof.heads, proof.trunk, fetched)) continue;
+    if (proof && mergedWorktreeUnsafe(p, proof.heads, proof.trunk, fetched, proof.choreRelease !== undefined)) continue;
     const newestUserDoneAt = usage.newest.get(id) ?? doneMtimes.get(id);
     if (readTrapAnchor(p)?.createdBy === 'soak') {
       if (inspectTrapWorktree(p).reason) continue;
@@ -409,11 +496,13 @@ export function removeWorktree(id: string, dir: string, reviewWait = false): voi
       const waiting = reviewWait ? reviewWaitWorktrees().find((item) => item.owner === id) : undefined;
       if (reviewWait && !waiting) return;
       if (worktreeSafetyReason(dir, waiting?.heads)) return;
+      if (!keepReleasedRevision(dir, id)) return;
       const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       execFileSync('git', ['--git-dir', common, 'worktree', 'remove', '--force', dir], { stdio: 'ignore' });
     } catch { }
     return;
   }
+  if (!keepReleasedRevision(dir, id)) return;
   for (const lane of ['work', 'chore'] as Lane[]) {
     const descFile = path.join(laneDirs(lane).done, id, 'descriptor.json');
     try {
@@ -453,7 +542,7 @@ function archiveCull(items: CullItem[]): void {
   const allTargets: string[] = [];
   const keys = new Set<string>();
   for (const item of items) {
-    if (item.kind === 'worktree') continue;
+    if (item.kind === 'worktree' || item.kind === 'released-ref') continue;
     let targets = [item.target];
     let key = item.id;
     if (item.kind === 'done' || item.kind === 'state') {
@@ -503,7 +592,7 @@ export function applyCull(items: CullItem[]): CullItem[] {
       for (const ancestor of followUpAncestors(id, lane)) protectedIds.add(ancestor);
     }
   }
-  items = items.filter((item) => item.kind === 'worktree' || !protectedIds.has(groupOf(item)) &&
+  items = items.filter((item) => item.kind === 'worktree' || item.kind === 'released-ref' || !protectedIds.has(groupOf(item)) &&
     !(item.kind === 'pr' && readPr(item.id)?.state === 'OPEN') &&
     !(item.kind === 'decision' && (!readDecisionAnswer(item.id) || readRunAttempt(item.id)?.state === 'running')));
   archiveCull(items);
@@ -515,6 +604,10 @@ export function applyCull(items: CullItem[]): CullItem[] {
   for (const item of items.filter((i) => i.kind === 'decision')) removeAnsweredDecision(item.id);
   for (const item of items.filter((i) => i.kind === 'withdrawn')) fs.rmSync(item.target, { recursive: true, force: true });
   for (const item of items.filter((i) => i.kind === 'release')) removeRelease(item.id);
+  const releasedRevisions = readReleasedRevisions();
+  for (const item of items.filter((i) => i.kind === 'released-ref')) {
+    for (const revision of releasedRevisions.filter((r) => r.worktree === item.id && r.ref === item.target)) dropReleasedRevision(revision);
+  }
   for (const item of items.filter((i) => i.kind === 'state')) {
     const dir = path.dirname(item.target);
     for (const f of fs.readdirSync(dir)) {
@@ -619,7 +712,8 @@ export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader
     }
   }
   if (apply) recoverTrapCaches(loadConfig(), worktreesDir(), freeBytes, (message) => lines.push(message));
-  const plan = planCull(days, now, { measure: !apply, keepOpenPrs: true, recordRetentionDays: loadConfig().limits.recordRetentionDays });
+  const verdicts: WorktreeVerdict[] = [];
+  const plan = planCull(days, now, { measure: !apply, keepOpenPrs: true, recordRetentionDays: loadConfig().limits.recordRetentionDays, ...(apply ? {} : { verdicts }) });
   const removing = new Set(plan.filter((item) => item.kind === 'worktree').map((item) => item.id));
   const rebuildOutput = planRebuildOutput(removing, !apply);
   if (!apply) {
@@ -632,6 +726,7 @@ export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader
     const reviewCaches = planReviewWaitCaches();
     if (reviewCaches.length > 0) lines.push(`review caches: ${formatGB(reviewCaches.reduce((bytes, cache) => bytes + cache.bytes, 0))} clearable in ${reviewCaches.length} checkout(s) waiting for review`);
     lines.push(toonTable('cull', plan.map((i) => ({ kind: i.kind, id: i.id, ageDays: i.ageDays, bytes: i.bytes })), ['kind', 'id', 'ageDays', 'bytes']));
+    lines.push(toonTable('worktrees', verdicts.map((v) => ({ id: v.id, outcome: v.outcome, reason: v.reason })), ['id', 'outcome', 'reason']));
     lines.push(...keptWorktreeSummary(new Set(plan.filter((item) => item.kind === 'worktree').map((item) => item.id))));
     const total = plan.reduce((sum, item) => sum + item.bytes, rebuildBytes + cacheTrimBytes);
     lines.push(toonKV({ totalBytes: total, total: formatGB(total) }));

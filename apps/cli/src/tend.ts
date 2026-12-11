@@ -10,6 +10,8 @@ import {
   workerLabel,
   questionViewedAt,
   activeIds,
+  activeMergeWhenGreen,
+  hasRepairableReview,
   questionHeld,
   waitingText,
   waitingView,
@@ -86,6 +88,7 @@ import {
   poolWaits,
   formatHeavyView,
   heavyView,
+  listThreads,
 } from '@lobstah/core';
 import type {
   AttentionKind,
@@ -269,11 +272,13 @@ export function humanPrAttention(
   now = Date.now(),
 ): { show: boolean; reason?: string } {
   if (kind !== 'pr:conflict' && kind !== 'pr:checks' && kind !== 'pr:review') return { show: true };
-  const repairableReview = kind === 'pr:review' && pr.review?.changesRequested === true;
+  const repairableReview = kind === 'pr:review' && hasRepairableReview(pr);
   const unresolvedQuestionForPerson = kind === 'pr:review' && !repairableReview;
   if (unresolvedQuestionForPerson) return { show: true };
   if (pr.repair?.status === 'gave-up' && pr.repair.headSha === pr.headSha) return { show: true, reason: pr.repair.reason };
-  const enabled = cfg.watch.autoRepair && (kind !== 'pr:conflict' || cfg.watch.conflicts) && (kind !== 'pr:checks' || cfg.watch.checks);
+  const mergeWhenGreenReview = kind === 'pr:review' && activeMergeWhenGreen(pr);
+  const enabled = mergeWhenGreenReview || (cfg.watch.autoRepair && (kind !== 'pr:conflict' || cfg.watch.conflicts) &&
+    (kind !== 'pr:checks' || cfg.watch.checks) && (kind !== 'pr:review' || cfg.watch.reviews));
   if (!enabled) return { show: true, reason: 'auto-repair is off' };
   const owned = 'dispatches' in pr && Array.isArray(pr.dispatches) && pr.dispatches.length > 0;
   if (!owned) return { show: true, reason: 'not owned by lobstah' };
@@ -587,6 +592,7 @@ export interface TendReport {
   todoNote?: string;
   openCards?: TendOpenCard[];
   answeredCards?: TendAnsweredCard[];
+  openThreads?: TendOpenThread[];
 }
 
 export interface MergeWhenGreenRow {
@@ -623,6 +629,45 @@ export interface TendOpenCard {
   ageSecs: number;
   link: string;
   stateHash: string;
+}
+
+export interface TendOpenThread {
+  id: string;
+  title: string;
+  grounds: string;
+  updatedAt: string;
+  ageSecs: number;
+  link: string;
+}
+
+export function openThreadRows(now: number = Date.now(), grounds?: string): TendOpenThread[] {
+  const base = glassUrl(glassPort());
+  return listThreads(grounds)
+    .filter((thread) => thread.state === 'open')
+    .map((thread): TendOpenThread => ({
+      id: thread.id,
+      title: thread.title.replace(/\s+/g, ' '),
+      grounds: thread.grounds,
+      updatedAt: thread.updatedAt,
+      ageSecs: Math.max(0, Math.round((now - Date.parse(thread.updatedAt)) / 1000)),
+      link: `${base}/#thread/${thread.id}`,
+    }));
+}
+
+export function renderOpenThreads(threads: readonly TendOpenThread[]): string {
+  if (!threads.length) return '';
+  const withGrounds = new Set(threads.map((thread) => thread.grounds)).size > 1;
+  return toonTable(
+    'open-threads',
+    threads.map((thread) => ({
+      id: thread.id.slice(0, 8),
+      ...(withGrounds ? { grounds: thread.grounds } : {}),
+      title: thread.title,
+      age: ageLabel(thread.ageSecs * 1000),
+      link: thread.link,
+    })),
+    ['id', ...(withGrounds ? ['grounds'] : []), 'title', 'age', 'link'],
+  );
 }
 
 export function cardGrounds(card: DecisionMeta, cfg: Config): string | undefined {
@@ -1094,9 +1139,11 @@ export function buildTendReport(now: number = Date.now()): TendReport {
   const todoNote = [todoOverdueLine(todos), todoStaleLine(todos)].filter(Boolean).join('\n') || undefined;
   let openCards: TendOpenCard[] = [];
   let answeredCards: TendAnsweredCard[] = [];
+  let openThreads: TendOpenThread[] = [];
   try {
     openCards = openCardRows(cfg, now);
     answeredCards = answeredCardRows(cfg, now);
+    openThreads = openThreadRows(now);
   } catch {
   }
   const helms = listHelms().map((h) => ({
@@ -1178,6 +1225,7 @@ export function buildTendReport(now: number = Date.now()): TendReport {
     ...(todoNote ? { todoNote } : {}),
     ...(openCards.length > 0 ? { openCards } : {}),
     ...(answeredCards.length > 0 ? { answeredCards } : {}),
+    ...(openThreads.length > 0 ? { openThreads } : {}),
   };
 }
 
@@ -1378,6 +1426,10 @@ export function renderTend(r: TendReport, now: number = Date.now()): string {
   if (r.openCards?.length) {
     lines.push('');
     lines.push(renderOpenCards(r.openCards));
+  }
+  if (r.openThreads?.length) {
+    lines.push('');
+    lines.push(renderOpenThreads(r.openThreads));
   }
   if (r.answeredCards?.length) {
     lines.push('');

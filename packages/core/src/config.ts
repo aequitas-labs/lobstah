@@ -289,11 +289,16 @@ export interface WatchConfig {
   autoRepair: boolean;
   conflicts: boolean;
   checks: boolean;
+  reviews: boolean;
   maxRepairsPerPr: number;
   maxRepairsWithoutProgress: number;
   repairSettleSecs: number;
   repairCooldownSecs: number;
   repairTrapWaitSecs: number;
+}
+
+export interface RepairsConfig {
+  mergeWhenGreenSettleSecs: number;
 }
 
 export interface GlassConfig {
@@ -315,8 +320,15 @@ export interface CodexConfig {
   trustHooksOnUpgrade?: boolean;
 }
 
+export const DEFAULT_RELEASED_REF_DAYS = 14;
+
+export interface CullConfig {
+  worktreeRoots: string[];
+  releasedRefDays: number;
+}
+
 export interface Config {
-  cull?: { worktreeRoots: string[] };
+  cull?: CullConfig;
   codex?: CodexConfig;
   traps?: Record<string, ConfiguredTrapProfile>;
   repos: Record<string, RepoConfig>;
@@ -329,6 +341,7 @@ export interface Config {
   glass: GlassConfig;
   pet: PetConfig;
   watch: WatchConfig;
+  repairs: RepairsConfig;
   grounds: Record<string, GroundsConfig>;
   wharves?: Record<string, import('./backend-model.js').BackendLocation>;
   wharfRemoteAnswers?: Record<string, boolean>;
@@ -393,7 +406,7 @@ function parsePermissions(raw: unknown): PermissionsConfig {
   return out;
 }
 
-export const ATTENTION_KINDS = ['question', 'decision', 'landed', 'pr:draft', 'pr:review', 'pr:checks', 'pr:conflict', 'pr:ready', 'report', 'stack-ready', 'review', 'review:rereview', 'dispatch-progress'] as const;
+export const ATTENTION_KINDS = ['question', 'decision', 'landed', 'pr:draft', 'pr:review', 'pr:checks', 'pr:conflict', 'pr:ready', 'report', 'stack-ready', 'review', 'review:rereview', 'published', 'dispatch-progress'] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 export const DEFAULT_ATTENTION_KINDS: AttentionKind[] = ['question', 'decision', 'pr:ready', 'pr:review', 'pr:conflict', 'pr:checks'];
 
@@ -527,7 +540,8 @@ function glassConfig(raw: unknown, wharves: Record<string, unknown>): GlassConfi
 }
 export const DEFAULT_WAIT: WaitConfig = { baseTimeoutSecs: 900, baseRepeats: 3, maxTimeoutSecs: 14400 };
 
-export const DEFAULT_WATCH: WatchConfig = { maxForksPerCycle: 3, autoRepair: true, conflicts: true, checks: true, maxRepairsPerPr: 2, maxRepairsWithoutProgress: 2, repairSettleSecs: 600, repairCooldownSecs: 0, repairTrapWaitSecs: 600 };
+export const DEFAULT_WATCH: WatchConfig = { maxForksPerCycle: 3, autoRepair: true, conflicts: true, checks: true, reviews: true, maxRepairsPerPr: 2, maxRepairsWithoutProgress: 2, repairSettleSecs: 600, repairCooldownSecs: 0, repairTrapWaitSecs: 600 };
+export const DEFAULT_REPAIRS: RepairsConfig = { mergeWhenGreenSettleSecs: 120 };
 
 export const DEFAULT_LIMITS: LimitsConfig = {
   maxConcurrent: 2,
@@ -581,11 +595,14 @@ export function loadConfig(): Config {
   const questionWaitSecs = (raw.limits as Partial<LimitsConfig> | undefined)?.questionWaitSecs;
   if (questionWaitSecs !== undefined && (typeof questionWaitSecs !== 'number' || !Number.isFinite(questionWaitSecs) || questionWaitSecs < 0)) throw new Error('[limits].questionWaitSecs must be a non-negative number');
 
-  const cull = raw.cull as { worktreeRoots?: unknown } | undefined;
+  const cull = raw.cull as { worktreeRoots?: unknown; releasedRefDays?: unknown } | undefined;
   if (cull !== undefined && (!cull || typeof cull !== 'object' || Array.isArray(cull))) throw new Error('[cull] must be a table');
   if (cull?.worktreeRoots !== undefined && (!Array.isArray(cull.worktreeRoots) || cull.worktreeRoots.some((root) => typeof root !== 'string' || !root.trim() || (!path.isAbsolute(root) && !root.startsWith('~/'))))) {
     throw new Error('[cull].worktreeRoots must contain absolute paths or paths starting with ~/');
   }
+  const releasedRefDays = cull?.releasedRefDays ?? DEFAULT_RELEASED_REF_DAYS;
+  if (typeof releasedRefDays !== 'number' || !Number.isFinite(releasedRefDays) || releasedRefDays < 0)
+    throw new Error('[cull].releasedRefDays must be a non-negative number');
   const cacheMinFreeGB = (raw.limits as Partial<LimitsConfig> | undefined)?.cacheMinFreeGB ?? DEFAULT_LIMITS.cacheMinFreeGB;
   if (typeof cacheMinFreeGB !== 'number' || !Number.isFinite(cacheMinFreeGB) || cacheMinFreeGB < 0)
     throw new Error('[limits].cacheMinFreeGB must be a non-negative number');
@@ -598,6 +615,10 @@ export function loadConfig(): Config {
   const petOpen = (raw.pet as Partial<PetConfig> | undefined)?.open ?? 'tab';
   if (!['tab', 'app', 'helm'].includes(petOpen)) throw new Error(`[pet].open must be "tab", "app", or "helm" in ${configPath()}`);
   const watch = { ...DEFAULT_WATCH, ...((raw.watch as Partial<WatchConfig>) ?? {}) };
+  const repairs: RepairsConfig = { ...DEFAULT_REPAIRS, ...((raw.repairs as Partial<RepairsConfig>) ?? {}) };
+  if (typeof repairs.mergeWhenGreenSettleSecs !== 'number' || !Number.isFinite(repairs.mergeWhenGreenSettleSecs) || repairs.mergeWhenGreenSettleSecs < 0)
+    throw new Error(`[repairs].mergeWhenGreenSettleSecs must be a non-negative number in ${configPath()}`);
+  if (typeof watch.reviews !== 'boolean') throw new Error(`[watch].reviews must be true or false in ${configPath()}`);
   const helm = { ...DEFAULT_HELM, ...((raw.helm as Partial<HelmConfig>) ?? {}) };
   if (helm.chat !== 'full' && helm.chat !== 'brief') throw new Error('[helm].chat must be "full" or "brief"');
   for (const key of ['briefTodoLimit', 'goalsNudgeSecs', 'passIntervalSecs'] as const) {
@@ -687,7 +708,7 @@ export function loadConfig(): Config {
     repos,
     harness: parseHarness(raw.harness, '[harness]') ?? {},
     limits: { ...DEFAULT_LIMITS, ...((raw.limits as Partial<LimitsConfig>) ?? {}) },
-    cull: { worktreeRoots: (cull?.worktreeRoots as string[] | undefined) ?? [] },
+    cull: { worktreeRoots: (cull?.worktreeRoots as string[] | undefined) ?? [], releasedRefDays },
     soak: parseSoak(raw.soak),
     codex: parseCodex(raw.codex),
     heavy: parseHeavy(raw.heavy),
@@ -696,6 +717,7 @@ export function loadConfig(): Config {
     glass: glassConfig(raw.glass, wharves),
     pet: { open: petOpen },
     watch,
+    repairs,
     grounds,
     wharves,
     wharfRemoteAnswers,
@@ -705,7 +727,7 @@ export function loadConfig(): Config {
     hooks: parseHooks(raw.hooks),
     remindSecs: raw.remindSecs !== undefined ? Number(raw.remindSecs) : undefined,
     readySettleSecs,
-    attentionKinds: parseAttentionKinds(raw.attentionKinds ?? ((raw.reviews as { enabled?: boolean } | undefined)?.enabled ? [...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview'] : undefined)),
+    attentionKinds: parseAttentionKinds(raw.attentionKinds ?? ((raw.reviews as { enabled?: boolean } | undefined)?.enabled ? [...DEFAULT_ATTENTION_KINDS, 'review', 'review:rereview', 'published'] : undefined)),
     reviews: withConfigPath(() => parseReviews(raw.reviews, reposRaw)),
     permissions: withConfigPath(() => parsePermissions(raw.permissions)),
   };

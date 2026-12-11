@@ -1,12 +1,16 @@
-import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
   classifyGhError,
+  recordReviewSuccess,
+  recordReviewIntakeSuccess,
   cancelQueued,
   reviewAutomationCutoff,
   reviewCanPublish,
+  reviewHeldOnDecisions,
+  reviewRefreshPolicy,
+  reviewDraftFingerprint,
   dispatchWasCancelled,
   backendScopes,
   enqueue,
@@ -20,7 +24,6 @@ import {
   listReviews,
   loadConfig,
   observeReviewRequest,
-  queuedDescriptor,
   readRoundDraft,
   readReview,
   reviewKey,
@@ -46,23 +49,41 @@ import {
   NEW_ROUND_REFUSAL,
   fixedReviewThreads,
   threadsToRecheck,
+  UNFINISHED_TESTS_FILE,
   confirmedResolvedThreads,
   unaddressedResolvedThreads,
   sameGithubLogin,
   reviewOptInFor,
   sameReviewOptIn,
+  forgetWithdrawnMutedRequests,
+  recordReviewIntake,
+  publishFailed,
+  publishRetryDue,
+  reviewStorageProblems,
+  reviewDir,
+  reviewDependencyReady,
+  recordReviewDependencyFailure,
+  clearReviewDependencyFailure,
 } from '@lobstah/core';
-import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
+import { duringPickOperation } from '../pick-health.js';
+import type { IgnoredReviewRequest, ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
-import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview } from '../reviews-post.js';
+import { dailyCapReason, NO_CHECKOUT_REASON, requestedBeforeActivationReason, skipReason } from '../review-intake-holds.js';
+import { dismissReviewRound, postReview, postUnchangedNotice, redraftReviewRound, reviewFailureLogText, settleStagedReview, stageReview, syncHeldDecisionNotice, syncReviewHolds } from '../reviews-post.js';
 import { claimReviewDocs, publishReviewDocs, reviewScope, runReviewRequests } from '../reviews-wharf.js';
 import type { ReviewWharfOptions } from '../reviews-wharf.js';
 import type { FetchLike } from '../reviews-post.js';
 import { reapproveBaseUpdate, verifiedBaseUpdate } from '../reviews-reapprove.js';
+import { notifyReview } from '../review-notify.js';
+import type { ReviewNotifyEvent, ReviewNotifyOptions } from '../review-notify.js';
 import { currentReviewDiffId, reviewDiffId } from '../reviews-diff.js';
+import { readReviewIntakeProgress, writeReviewIntakeProgress } from '../reviews-intake.js';
+
+import { publishReviewFleetHolds } from '../review-fleet-holds.js';
 
 const PRS_PER_GRAPHQL_BATCH = 50;
+const REQUEST_HISTORY_PAGES_PER_CYCLE = 5;
 
 function threadReplySnapshotFields(threadCount: number): string {
   return `reviewThreads(first: ${Math.max(1, Math.min(100, threadCount))}) {
@@ -84,33 +105,54 @@ interface ThreadReplySnapshot {
   }>;
 }
 
-export const REVIEW_SEARCH = `query($q: String!, $identity: String!) {
+const REQUEST_EVENT_FIELDS = `nodes { ... on ReviewRequestedEvent { id createdAt actor { __typename login avatarUrl ... on User { name } } requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }`;
+const REQUEST_HISTORY_FIELDS = `pageInfo { hasPreviousPage startCursor } ${REQUEST_EVENT_FIELDS}`;
+const REVIEW_PR_FIELDS = `number url title isDraft headRefOid baseRefOid headRefName baseRefName isCrossRepository
+  author { login avatarUrl ... on User { name } }
+  repository { nameWithOwner }
+  labels(first: 20) { nodes { name } }
+  reviews(last: 100, author: $identity, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) {
+    nodes { databaseId state submittedAt commit { oid } }
+  }`;
+
+export const REVIEW_SEARCH = `query($q: String!, $identity: String!, $cursor: String) {
   rateLimit { cost }
-  search(query: $q, type: ISSUE, first: 50) {
+  search(query: $q, type: ISSUE, first: 50, after: $cursor) {
     issueCount
+    pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
-        number url title isDraft headRefOid baseRefOid headRefName baseRefName isCrossRepository
-        author { login avatarUrl ... on User { name } }
-        repository { nameWithOwner }
-        labels(first: 20) { nodes { name } }
-        reviews(last: 100, author: $identity, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) {
-          nodes { databaseId state submittedAt commit { oid } }
-        }
-        timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) {
-          nodes { ... on ReviewRequestedEvent { id createdAt actor { __typename login avatarUrl ... on User { name } } requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
-        }
+        ${REVIEW_PR_FIELDS}
+        timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { ${REQUEST_HISTORY_FIELDS} }
       }
     }
   }
 }`;
 
+const REVIEW_REQUEST_HISTORY = `query($owner: String!, $repo: String!, $number: Int!, $identity: String!, $before: String!) {
+  rateLimit { cost }
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+    ${REVIEW_PR_FIELDS}
+    state
+    reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
+    latestRequests: timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { ${REQUEST_EVENT_FIELDS} }
+    timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20, before: $before) { ${REQUEST_HISTORY_FIELDS} }
+  } }
+}`;
+
 export function reviewSearchQuery(optIn: ReviewOptInIdentity): string {
   const requested = optIn.kind === 'team' ? `team-review-requested:${optIn.combinedSlug}` : `user-review-requested:${optIn.login}`;
-  return `is:pr is:open ${requested} archived:false`;
+  return `is:pr is:open ${requested} archived:false sort:created-asc`;
 }
 
 type RequestedReviewer = { __typename?: string; login?: string; combinedSlug?: string };
+
+interface ReviewRequestEvent {
+  id?: string;
+  createdAt?: string;
+  actor?: { __typename?: string; login?: string; name?: string; avatarUrl?: string } | null;
+  requestedReviewer?: RequestedReviewer | null;
+}
 
 function requestsOptIn(reviewer: RequestedReviewer | null | undefined, optIn: ReviewOptInIdentity): boolean {
   if (optIn.kind === 'team') return reviewer?.__typename === 'Team' && reviewer.combinedSlug?.toLowerCase() === optIn.combinedSlug;
@@ -131,8 +173,10 @@ interface SearchPr {
   repository?: { nameWithOwner?: string };
   labels?: { nodes?: Array<{ name?: string }> };
   reviews?: { nodes?: SubmittedReview[] };
+  latestRequests?: SearchPr['timelineItems'];
   timelineItems?: {
-    nodes?: Array<{ id?: string; createdAt?: string; actor?: { __typename?: string; login?: string; name?: string; avatarUrl?: string } | null; requestedReviewer?: RequestedReviewer | null }>;
+    pageInfo?: { hasPreviousPage: boolean; startCursor: string | null };
+    nodes?: ReviewRequestEvent[];
   };
 }
 
@@ -188,41 +232,39 @@ export async function reviewsLoop(
   identity: string,
   token: () => string,
   log: (m: string) => void = () => {},
-  opts: { run?: GhGraphql; fetch?: FetchLike; now?: number; wharf?: ReviewWharfOptions; notify?: (event: { key: string; text: string; kind: string; url: string }) => void } = {},
+  opts: { run?: GhGraphql; fetch?: FetchLike; now?: number; wharf?: ReviewWharfOptions; fleetHolds?: boolean; notify?: (event: ReviewNotifyEvent) => void; glassRunning?: () => Promise<boolean> } = {},
 ): Promise<void> {
   const cfg = loadConfig();
   reviewAutomationCutoff(cfg.reviews, undefined, opts.now ?? Date.now());
   if (!cfg.reviews.enabled) return;
   const now = opts.now ?? Date.now();
-  const gh = { token, ...(opts.fetch ? { fetch: opts.fetch } : {}), now };
+  const gh = { token, identity, ...(opts.fetch ? { fetch: opts.fetch } : {}), now, notify: opts.notify, log };
   const wharf = Object.values(cfg.grounds).some((g) => g.wharf);
   const w = { ...opts.wharf, now };
   if (!githubBlockedUntil(now)) {
     const found = await searchReviews(identity, token, log, opts.run ?? runGraphql, now, opts.fetch);
-    if (found) await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
+    if (found) {
+      recordReviewSuccess('search', now);
+      recordReviewIntakeSuccess(now);
+      await settleGone(found, identity, gh, opts.run ?? runGraphql, log);
+    }
   }
   await openAutomaticFollowupReviews(gh, log);
   if (wharf) await claimReviewDocs(log, w);
   await refreshReviewDrafts(gh, log);
   draftReviews(identity, log, now, undefined, { token, run: opts.run ?? runGraphql });
   if (!githubBlockedUntil(now)) await postOrStage(gh, log);
+  if (!githubBlockedUntil(now)) await syncHeldDecisionNotices(gh, opts.glassRunning ?? glassAssumedRunning, log);
   if (!githubBlockedUntil(now)) reopenUnaddressedThreads(identity, { token, run: opts.run ?? runGraphql }, now, log);
   if (!githubBlockedUntil(now)) await postUnchangedNotices(gh, log);
   await refreshReviewDrafts(gh, log);
+  if (!githubBlockedUntil(now)) await syncReviewHolds(identity, gh, log);
   for (const event of refreshReviewNotifications(now)) {
-    if (!cfg.attentionKinds.includes(event.kind)) continue;
-    const port = Number(process.env.LOBSTAH_GLASS_PORT ?? cfg.glass.port);
-    const url = `http://127.0.0.1:${port}/${event.hash}`;
-    const notice = { key: event.key, text: event.notification.text, kind: event.notification.kind, url };
-    if (opts.notify) opts.notify(notice);
-    else if (cfg.hooks.notify?.command) {
-      const child = spawn(cfg.hooks.notify.command, { shell: true, detached: true, stdio: 'ignore', env: { ...process.env,
-        LOBSTAH_ID: event.key, LOBSTAH_KEY: event.key, LOBSTAH_LANE: 'chore', LOBSTAH_VERB: notice.kind,
-        LOBSTAH_NOTE: notice.text, LOBSTAH_AT: event.notification.at, LOBSTAH_URL: url, LOBSTAH_GLASS_URL: url, LOBSTAH_PR_URL: url,
-      } });
-      child.on('error', err => log(`review notify: ${err.message}`)); child.unref();
-    }
+    const item = readReview(event.key);
+    const held = item && reviewHeldOnDecisions(item);
+    notifyReview(event.key, event.notification, event.kind, { notify: opts.notify, log }, undefined, held?.unanswered);
   }
+  if (opts.fleetHolds) await publishReviewFleetHolds(identity, token, log, opts);
   if (wharf) {
     await runReviewRequests(log, { ...w, dismiss: (key) => dismissReviewRound(key, 'hosted', gh) });
     await publishReviewDocs(log, w);
@@ -298,8 +340,28 @@ async function settleGone(found: { seen: Set<string>; inScope: (item: ReviewItem
     if (out === 'posted') log(`${item.key}: review sent from the review tool`);
     if (out === 'deleted') log(`${item.key}: pending review deleted in the review tool; round dismissed`);
   }
+  forgetWithdrawnMutedRequests(asked, item => confirmed.has(item.key), gh.now);
   for (const key of withdrawUnseenReviews(asked, (item) => confirmed.has(item.key), gh.now))
     log(`${key}: review request gone; round ${latestRound(readReview(key)!)!.state}`);
+}
+
+async function reviewDiffs(item: ReviewItem, base: string, head: string,
+  gh: { token: () => string; fetch?: FetchLike; now: number }, log: (message: string) => void): Promise<{ previous?: string; current?: string }> {
+  const round = latestRound(item)!;
+  if (!reviewDependencyReady(item, 'comparison', gh.now)) return {};
+  const repo = `${item.pr.owner}/${item.pr.repo}`;
+  let failure: string | undefined;
+  const onFailure = (cause: string) => { failure = cause; };
+  const previous = currentReviewDiffId(round.diffId) ?? await reviewDiffId(repo, round.baseSha ?? base, round.headSha, { ...gh, log, onFailure });
+  const current = item.pr.headSha === head && item.pr.baseSha === base ? currentReviewDiffId(item.pr.diffId) : undefined;
+  const diffId = current ?? (round.headSha === head && (round.baseSha === undefined || round.baseSha === base) ? previous : undefined) ??
+    await reviewDiffId(repo, base, head, { ...gh, log, onFailure });
+  if (!previous || !diffId) recordReviewDependencyFailure(item, 'comparison', failure ?? 'The review diff could not be fingerprinted.', gh.now);
+  else {
+    round.diffId = previous;
+    clearReviewDependencyFailure(item, 'comparison', gh.now);
+  }
+  return { previous, current: diffId };
 }
 
 async function openAutomaticFollowupReviews(gh: { token: () => string; fetch?: FetchLike; now: number }, log: (message: string) => void): Promise<void> {
@@ -311,9 +373,7 @@ async function openAutomaticFollowupReviews(gh: { token: () => string; fetch?: F
     if (!round?.reReview || round.reReview.headSha !== item.pr.headSha || round.headSha === item.pr.headSha ||
         item.mutedAt || item.pr.state !== 'OPEN' || item.pr.draft || !item.pr.baseSha || (round.wharf && !round.wharf.mine) ||
         !settings.mode.startsWith('auto-')) continue;
-    const repo = `${item.pr.owner}/${item.pr.repo}`;
-    const previousDiffId = currentReviewDiffId(round.diffId) ?? await reviewDiffId(repo, round.baseSha ?? item.pr.baseSha, round.headSha, { ...gh, log });
-    const diffId = currentReviewDiffId(item.pr.diffId) ?? await reviewDiffId(repo, item.pr.baseSha, item.pr.headSha, { ...gh, log });
+    const { previous: previousDiffId, current: diffId } = await reviewDiffs(item, item.pr.baseSha, item.pr.headSha, gh, log);
     if (!previousDiffId || !diffId || githubBlockedUntil(gh.now)) continue;
     const followup = observeReviewRequest({
       pr: { ...item.pr, diffId },
@@ -450,7 +510,7 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
     if (job && job.verb !== 'done' && job.verb !== 'failed' && !cancelQueued(round.dispatch!, job.lane)) {
       round.refresh ??= { attempts: 0, retryAt: new Date(gh.now).toISOString() };
       round.refresh.cancelledDispatch = round.dispatch;
-      round.manualPublishOnly = true;
+      Object.assign(round, reviewRefreshPolicy(round, item.key));
       delete round.notification;
       delete round.needsYou;
       writeReview(item);
@@ -460,13 +520,13 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
     }
     const attempts = (round.refresh?.attempts ?? 0) + 1;
     const delay = stageFailed || round.state === 'failed' ? Math.min(30_000 * 2 ** Math.min(attempts - 1, 5), 15 * 60_000) : 0;
+    const publicationPolicy = reviewRefreshPolicy(round, item.key);
     const why = await redraftReviewRound(item.key, gh);
     if (why) { log(`${item.key}: draft refresh deferred: ${why}`); continue; }
     const fresh = readReview(item.key)!;
     const next = latestRound(fresh)!;
     Object.assign(next, { refresh: { attempts, retryAt: new Date(gh.now + delay).toISOString() },
-      manualPublishOnly: true, localRequest: true, draftOnly: true, publish: false,
-      autoPostApprove: 'ask', autoPostRequestChanges: 'ask', autoPostComment: 'ask' });
+      ...publicationPolicy, localRequest: true });
     delete next.byHand;
     delete next.reReview;
     writeReview(fresh);
@@ -474,13 +534,22 @@ export async function refreshReviewDrafts(gh: { now: number }, log: (message: st
   }
 }
 
-async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: number }, log: (m: string) => void): Promise<void> {
+async function postOrStage(gh: { identity?: string; token: () => string; fetch?: FetchLike; now: number } & ReviewNotifyOptions, log: (m: string) => void): Promise<void> {
   for (const item of listReviews()) {
     if (item.mutedAt) continue;
     const r = latestRound(item);
-    if (r?.state !== 'drafted' || r.reason?.startsWith('post failed') || r.reason?.startsWith('stage failed')) continue;
+    if (r?.state !== 'drafted' || (publishFailed(r) && !publishRetryDue(r, gh.now))) continue;
+    const retry = publishFailed(r) && r.publishRetry ? ` (retry ${r.publishRetry.attempts} of ${r.publishRetry.maxAttempts - 1})` : '';
     const draft = readRoundDraft(item.key, r.id);
-    if ('error' in draft) continue;
+    if ('error' in draft) {
+      if (r.artifactFailure !== draft.error) {
+        r.artifactFailure = draft.error;
+        writeReview({ ...item, updatedAt: new Date(gh.now).toISOString() });
+        log(`${item.key}: draft-artifact-unusable: ${draft.error}; restore the files or run lobstah reviews redraft ${item.key}`);
+      }
+      continue;
+    }
+    if (r.artifactFailure) { delete r.artifactFailure; writeReview(item); }
     if (r.verdict !== draft.verdict || JSON.stringify(r.blocking) !== JSON.stringify(draft.blocking) || JSON.stringify(r.decisions) !== JSON.stringify(draft.decisions)) {
       r.verdict = draft.verdict; r.blocking = draft.blocking; r.decisions = draft.decisions;
       r.decisionAnswers = carryReviewDecisionAnswers(draft.decisions, r.decisionAnswers);
@@ -489,12 +558,24 @@ async function postOrStage(gh: { token: () => string; fetch?: FetchLike; now: nu
     if (unansweredReviewDecisions(r).length) continue;
     const publish = reviewCanPublish(loadConfig().reviews, item.pr.repoKey, r, draft.verdict);
     if (publish) {
-      const out = await postReview(item.key, { by: 'auto', ...gh });
-      log(out.posted ? `${item.key}: review published (${out.reviewId})` : `${item.key}: not published: ${reviewFailureLogText(out)}`);
+      const out = await duringPickOperation(`reviews: posting ${item.key}`, () => postReview(item.key, { by: 'auto', ...gh }));
+      log(out.posted ? `${item.key}: review published${retry} (${out.reviewId})` : `${item.key}: not published${retry}: ${reviewFailureLogText(out)}`);
     } else if (!r.staged) {
-      const out = await stageReview(item.key, gh);
-      log(out.staged ? `${item.key}: draft staged as your pending review (${out.reviewId})` : `${item.key}: not staged: ${reviewFailureLogText(out)}`);
+      const out = await duringPickOperation(`reviews: staging ${item.key}`, () => stageReview(item.key, gh));
+      log(out.staged ? `${item.key}: draft staged as your pending review${retry} (${out.reviewId})` : `${item.key}: not staged${retry}: ${reviewFailureLogText(out)}`);
     }
+  }
+}
+
+const glassAssumedRunning = async (): Promise<boolean> => true;
+
+async function syncHeldDecisionNotices(gh: { token: () => string; fetch?: FetchLike; now: number }, glassRunning: () => Promise<boolean>, log: (m: string) => void): Promise<void> {
+  let probed: Promise<boolean> | undefined;
+  const glassRunningOnce = (): Promise<boolean> => (probed ??= glassRunning());
+  for (const item of listReviews()) {
+    const out = await syncHeldDecisionNotice(item.key, glassRunningOnce, gh);
+    if (typeof out === 'object') log(`${item.key}: held-decision comment not synced: ${out.why}`);
+    else if (out !== 'unchanged') log(`${item.key}: held-decision comment ${out}`);
   }
 }
 
@@ -628,13 +709,18 @@ interface GitHubReviewThread {
 interface ReviewThreadsResponse { repository?: { pullRequest?: { reviewThreads: ReviewConnection<GitHubReviewThread> } } }
 
 export function readReviewThreads(item: ReviewItem, token: () => string, run: GhGraphql, now: number,
-  log: (message: string) => void): { open: ReviewThread[]; resolved: ReviewThread[] } | undefined {
+  log: (message: string) => void, opts: { trackDependency?: boolean } = {}): { open: ReviewThread[]; resolved: ReviewThread[] } | undefined {
+  if (opts.trackDependency !== false && !reviewDependencyReady(item, 'threads', now)) return undefined;
+  const failed = (cause: string): undefined => {
+    if (opts.trackDependency !== false) recordReviewDependencyFailure(item, 'threads', cause, now);
+    return undefined;
+  };
   const threads = { open: [] as ReviewThread[], resolved: [] as ReviewThread[] };
   const commentFields = 'pageInfo { hasNextPage endCursor } nodes { id createdAt author { login __typename } body url }';
   let cursor: string | null = null;
   const visited = new Set<string>();
   do {
-    if (githubBlockedUntil(now)) return undefined;
+    if (githubBlockedUntil(now)) return failed('GitHub is rate limited; complete thread context is unavailable.');
     const data: ReviewThreadsResponse | undefined = reviewQuery<ReviewThreadsResponse>({
       query: `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) { rateLimit { cost } repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
         reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { id path line isResolved isOutdated resolvedBy { login } comments(first: 100) { ${commentFields} } } }
@@ -642,7 +728,7 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
       variables: { owner: item.pr.owner, repo: item.pr.repo, number: item.pr.number, cursor },
     }, token, run, now, log, 'review threads');
     const page: ReviewConnection<GitHubReviewThread> | undefined = data?.repository?.pullRequest?.reviewThreads;
-    if (!page?.pageInfo || !Array.isArray(page.nodes)) return undefined;
+    if (!page?.pageInfo || !Array.isArray(page.nodes)) return failed('GitHub did not return a complete review thread page. Restore access and retry.');
     for (const thread of page.nodes) {
       let comments = thread.comments;
       const replies: ThreadComment[] = [];
@@ -651,16 +737,16 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
         replies.push(...comments.nodes);
         if (!comments.pageInfo.hasNextPage) break;
         const after = comments.pageInfo.endCursor;
-        if (!after || replyCursors.has(after) || githubBlockedUntil(now)) return undefined;
+        if (!after || replyCursors.has(after) || githubBlockedUntil(now)) return failed('Review reply pagination stopped before all replies were read.');
         replyCursors.add(after);
         const next = reviewQuery<{ node?: { comments: ReviewConnection<ThreadComment> } }>({
           query: `query($id: ID!, $cursor: String!) { rateLimit { cost } node(id: $id) { ... on PullRequestReviewThread { comments(first: 100, after: $cursor) { ${commentFields} } } } }`,
           variables: { id: thread.id, cursor: after },
         }, token, run, now, log, 'review replies');
-        if (!next?.node?.comments) return undefined;
+        if (!next?.node?.comments) return failed('GitHub did not return the remaining review replies.');
         comments = next.node.comments;
       }
-      if (!comments?.pageInfo || !Array.isArray(comments.nodes)) return undefined;
+      if (!comments?.pageInfo || !Array.isArray(comments.nodes)) return failed('GitHub returned an invalid review reply page.');
       const read: ReviewThread = { id: thread.id, path: thread.path, line: thread.line, isOutdated: thread.isOutdated,
         comments: replies.map(comment => ({ author: comment.author?.login ?? 'deleted user', body: comment.body, url: comment.url,
           ...(comment.id ? { id: comment.id } : {}), ...(comment.createdAt ? { createdAt: comment.createdAt } : {}),
@@ -668,12 +754,25 @@ export function readReviewThreads(item: ReviewItem, token: () => string, run: Gh
       if (thread.isResolved) threads.resolved.push({ ...read, resolvedBy: thread.resolvedBy?.login ?? 'deleted user' });
       else threads.open.push(read);
     }
-    if (!page.pageInfo.hasNextPage) return threads;
+    if (!page.pageInfo.hasNextPage) {
+      if (opts.trackDependency !== false) clearReviewDependencyFailure(item, 'threads', now);
+      return threads;
+    }
     cursor = page.pageInfo.endCursor;
-    if (!cursor || visited.has(cursor)) return undefined;
+    if (!cursor || visited.has(cursor)) return failed('Review thread pagination stopped before all threads were read.');
     visited.add(cursor);
   } while (cursor);
   return undefined;
+}
+
+function matchingRequestEvents(pr: SearchPr, optIn: ReviewOptInIdentity): ReviewRequestEvent[] {
+  return [...(pr.timelineItems?.nodes ?? []), ...(pr.latestRequests?.nodes ?? [])]
+    .filter((event) => event.id && event.createdAt && requestsOptIn(event.requestedReviewer, optIn))
+    .sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
+}
+
+function reviewOptInLabel(optIn: ReviewOptInIdentity): string {
+  return optIn.kind === 'user' ? optIn.login : `team ${optIn.combinedSlug}`;
 }
 
 async function searchReviews(identity: string, token: () => string, log: (m: string) => void, run: GhGraphql, now: number, fetch?: FetchLike): Promise<{ seen: Set<string>; inScope: (item: ReviewItem) => boolean } | undefined> {
@@ -682,46 +781,99 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
   const optIns: ReviewOptInIdentity[] = [];
   for (const optIn of [optInOf(), ...Object.keys(rc.perRepo).map(optInOf)]) if (!optIns.some((known) => sameReviewOptIn(known, optIn))) optIns.push(optIn);
   const requested: Array<{ pr: SearchPr; optIn: ReviewOptInIdentity }> = [];
-  let searchTruncated = false;
+  const progress = readReviewIntakeProgress(identity);
+  const queries = optIns.map(reviewSearchQuery);
+  progress.searches = Object.fromEntries(Object.entries(progress.searches).filter(([query]) => queries.includes(query)));
+  progress.requests = progress.requests.filter((request) => optIns.some((optIn) => sameReviewOptIn(optIn, request.optIn)));
   for (const optIn of optIns) {
-    const answer = reviewQuery<{ search?: { issueCount?: number; nodes?: SearchPr[] } }>(
-      { query: REVIEW_SEARCH, variables: { q: reviewSearchQuery(optIn), identity } }, token, run, now, log, 'search');
+    if (githubBlockedUntil(now)) break;
+    const q = reviewSearchQuery(optIn);
+    const cursor = progress.searches[q] ?? null;
+    const answer = reviewQuery<{ search?: { issueCount?: number; nodes?: SearchPr[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } }>(
+      { query: REVIEW_SEARCH, variables: { q, identity, cursor } }, token, run, now, log, 'search');
     const search = answer?.search;
     if (!search) return undefined;
     const nodes = search.nodes ?? [];
-    if ((search.issueCount ?? nodes.length) > nodes.length) searchTruncated = true;
+    if (search.pageInfo?.hasNextPage && search.pageInfo.endCursor && search.pageInfo.endCursor !== cursor)
+      progress.searches[q] = search.pageInfo.endCursor;
+    else delete progress.searches[q];
+    if ((!cursor && (search.issueCount ?? nodes.length) > PRS_PER_GRAPHQL_BATCH) || search.pageInfo?.hasNextPage)
+      log(`reviews: request search has ${search.issueCount ?? 'more than 50'} PRs for ${q}; reading 50 per cycle and saving progress for the next cycle`);
     for (const pr of nodes) requested.push({ pr, optIn });
   }
 
   const repos = configuredRepos();
   const inScope = (nwo: string): boolean => rc.repos === 'any' || repos.has(nwo.toLowerCase());
   const seen = new Set<string>();
+  for (let page = 0, pendingCount = progress.requests.length; page < REQUEST_HISTORY_PAGES_PER_CYCLE && pendingCount > 0; page++, pendingCount--) {
+    if (githubBlockedUntil(now)) break;
+    const pending = progress.requests.shift()!;
+    const repoKey = repos.get(`${pending.owner}/${pending.repo}`.toLowerCase());
+    if (!inScope(`${pending.owner}/${pending.repo}`) || !sameReviewOptIn(optInOf(repoKey), pending.optIn)) continue;
+    const answer = reviewQuery<{ repository?: { pullRequest?: SearchPr & Pick<ReviewPrSnapshot, 'state' | 'reviewRequests'> } }>(
+      { query: REVIEW_REQUEST_HISTORY, variables: { owner: pending.owner, repo: pending.repo, number: pending.number, identity, before: pending.before } },
+      token, run, now, log, 'request history');
+    if (!answer) {
+      progress.requests.push(pending);
+      continue;
+    }
+    const pr = answer.repository?.pullRequest;
+    if (!pr || pr.state !== 'OPEN' || !pr.reviewRequests?.nodes?.some((request) => requestsOptIn(request.requestedReviewer, pending.optIn))) continue;
+    if (matchingRequestEvents(pr, pending.optIn).length) requested.push({ pr, optIn: pending.optIn });
+    else if (pr.timelineItems?.pageInfo?.hasPreviousPage && pr.timelineItems.pageInfo.startCursor && pr.timelineItems.pageInfo.startCursor !== pending.before)
+      progress.requests.push({ ...pending, before: pr.timelineItems.pageInfo.startCursor });
+    else log(`${reviewKey(pending.owner, pending.repo, pending.number)}: current review request has no matching request event; retrying on the next search sweep`);
+  }
+  const ignored: IgnoredReviewRequest[] = [];
+  const invalidFiles = new Set(reviewStorageProblems().map(problem => problem.file));
   for (const { pr, optIn } of requested) {
     const nwo = pr.repository?.nameWithOwner;
     const [owner, repo] = nwo?.split('/') ?? [];
-    if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid || !inScope(nwo)) continue;
+    if (!nwo || !owner || !repo || !pr.number || !pr.url || !pr.headRefOid) continue;
+    if (!inScope(nwo)) {
+      ignored.push({ url: pr.url, reason: `${nwo} is not one of lobstah's repos and [reviews].repos is "configured"` });
+      continue;
+    }
     const repoKey = repos.get(nwo.toLowerCase());
-    if (!sameReviewOptIn(optInOf(repoKey), optIn)) continue;
-    const directRequests = (pr.timelineItems?.nodes ?? [])
-      .filter((e) => e.id && e.createdAt && requestsOptIn(e.requestedReviewer, optIn))
-      .sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
+    const routedOptIn = optInOf(repoKey);
+    if (!sameReviewOptIn(routedOptIn, optIn)) {
+      if (!requested.some(other => other.pr.url === pr.url && sameReviewOptIn(other.optIn, routedOptIn)))
+        ignored.push({ url: pr.url, reason: `requested from ${reviewOptInLabel(optIn)}, but ${nwo} reviews requests to ${reviewOptInLabel(routedOptIn)}` });
+      continue;
+    }
+    const key = reviewKey(owner, repo, pr.number);
+    seen.add(key);
+    const directRequests = matchingRequestEvents(pr, optIn);
     const request = directRequests.at(-1);
-    if (!request) continue;
+    const pendingIndex = progress.requests.findIndex((pending) => reviewKey(pending.owner, pending.repo, pending.number) === key && sameReviewOptIn(pending.optIn, optIn));
+    if (!request) {
+      const before = pr.timelineItems?.pageInfo?.startCursor;
+      if (pr.timelineItems?.pageInfo?.hasPreviousPage && before) {
+        if (pendingIndex < 0) progress.requests.push({ owner, repo, number: pr.number, optIn, before });
+      } else log(`${key}: current review request has no matching request event; retrying on the next search sweep`);
+      continue;
+    }
+    if (pendingIndex >= 0) progress.requests.splice(pendingIndex, 1);
     const humanRequester = directRequests.filter((event) => event.actor?.login && !isReviewBot(event.actor.login, event.actor.__typename)).at(-1)?.actor;
     const author = pr.author?.login ?? '';
     const labels = (pr.labels?.nodes ?? []).map((l) => l.name ?? '').filter(Boolean);
     const settings = reviewSettings(rc, repoKey);
     const skipLabel = labels.find((l) => settings.skipLabels.includes(l));
-    const skip = settings.skipAuthors.includes(author) ? `skipped: author ${author} is in skipAuthors` : skipLabel ? `skipped: label ${skipLabel} is in skipLabels` : undefined;
-    const prior = readReview(reviewKey(owner, repo, pr.number));
+    const skip = settings.skipAuthors.includes(author) ? skipReason({ author }) : skipLabel ? skipReason({ label: skipLabel }) : undefined;
+    if (invalidFiles.has(`${reviewDir(key)}/review.json`)) {
+      log(`${key}: invalid review metadata; restore a verified backup before retrying`);
+      continue;
+    }
+    const prior = readReview(key);
     const round = prior && latestRound(prior);
     let previousDiffId = currentReviewDiffId(round?.diffId);
     let diffId = prior?.pr.headSha === pr.headRefOid && prior.pr.baseSha === pr.baseRefOid ? currentReviewDiffId(prior.pr.diffId) : undefined;
     if (!prior?.mutedAt && pr.baseRefOid) {
-      if (round && round.headSha !== pr.headRefOid)
-        previousDiffId ??= await reviewDiffId(nwo, round.baseSha ?? pr.baseRefOid, round.headSha, { token, fetch, now, log });
-      diffId ??= await reviewDiffId(nwo, pr.baseRefOid, pr.headRefOid, { token, fetch, now, log });
-      if (round?.headSha === pr.headRefOid) previousDiffId ??= diffId;
+      if (prior && round) {
+        const diffs = await reviewDiffs(prior, pr.baseRefOid, pr.headRefOid, { token, fetch, now }, log);
+        previousDiffId = diffs.previous;
+        diffId = diffs.current;
+      } else diffId ??= await reviewDiffId(nwo, pr.baseRefOid, pr.headRefOid, { token, fetch, now, log });
     }
     const submitted = [...(pr.reviews?.nodes ?? [])].sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).at(-1);
     const reapprovableBaseUpdate: boolean = prior && round && repoKey && settings.autoReapproveBaseOnly && pr.baseRefOid && round.headSha !== pr.headRefOid &&
@@ -771,7 +923,10 @@ async function searchReviews(identity: string, token: () => string, log: (m: str
       await reapproveBaseUpdate(readReview(item.key)!, identity, { token, fetch, now, log });
     if (opened) log(`${item.key}: review requested by ${reviewAsker(item, latestRound(item)!).login}${skip ? ` (${skip})` : ''}`);
   }
-  if (searchTruncated) return undefined;
+  if (progress.requests.length)
+    log(`reviews: ${progress.requests.length} review request histories need more pages; reading up to ${REQUEST_HISTORY_PAGES_PER_CYCLE} per cycle and saving progress for the next cycle`);
+  writeReviewIntakeProgress(identity, progress);
+  recordReviewIntake(ignored, now);
   return { seen, inScope: (item: ReviewItem): boolean => inScope(`${item.pr.owner}/${item.pr.repo}`) };
 }
 
@@ -788,12 +943,11 @@ function startedToday(items: ReviewItem[], now: number): number {
   return items.reduce((n, i) => n + i.rounds.reduce((m, r) => m + (r.draftStarts ?? (r.dispatchedAt ? [r.dispatchedAt] : [])).filter((at) => utcDayOf(at) === today).length, 0), 0);
 }
 
-function whyNoJob(item: ReviewItem, round: ReviewRound, jobsStartedToday: number, byHand: boolean): string | undefined {
+function whyNoJob(item: ReviewItem, round: ReviewRound, jobsStartedToday: number, byHand: boolean, now: number): string | undefined {
   const rc = loadConfig().reviews;
-  if (round.reason?.startsWith('skipped:')) return round.reason;
-  if (!item.pr.repoKey) return 'no job: not a configured repo, so there is no checkout to review in';
-  if (!byHand && jobsStartedToday >= rc.maxPerDay)
-    return `no job: the daily cap on automatic reviews ([reviews].maxPerDay = ${rc.maxPerDay}) is reached, so this one wasn't started. Start it by hand with Draft on the glass's Reviews tab.`;
+  if (!byHand && round.reason?.startsWith('skipped:')) return round.reason;
+  if (!item.pr.repoKey) return NO_CHECKOUT_REASON;
+  if (!byHand && jobsStartedToday >= rc.maxPerDay) return dailyCapReason(rc.maxPerDay, item.key, now);
   return undefined;
 }
 
@@ -852,7 +1006,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       if (reviewScope(item, scopes) && !r.wharf?.mine) return;
       const cutoff = reviewAutomationCutoff(cfg.reviews, item.pr.repoKey, now);
       const oldRequest = !retry && !manual && !repairing && settings.work !== 'off' && Date.parse(r.requestedAt) < Date.parse(cutoff);
-      const why = oldRequest ? `no job: requested before ${cutoff}; start a draft from Reviews` : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing || retry);
+      const why = oldRequest ? requestedBeforeActivationReason(cutoff, item.key) : settings.work === 'off' ? undefined : whyNoJob(item, r, started, manual || repairing || retry, now);
       if ((!retry && settings.work === 'off') || why) {
         if (why && r.reason !== why) {
           r.reason = why;
@@ -861,7 +1015,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
         return;
       }
       if (github && (!r.replyIds?.length || retry) && (item.rounds.length > 1 || r.previousReviews?.length)) {
-        const threads = readReviewThreads(item, github.token, github.run, now, log);
+        const threads = readReviewThreads(item, github.token, github.run, now, log, { trackDependency: false });
         r.openThreads = threads?.open;
         r.resolvedThreads = threadsToRecheck(threads?.resolved, identity, r.headSha, item.rounds.flatMap(round => round.confirmedThreads ?? []));
       }
@@ -869,15 +1023,18 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       const outDir = reviewRoundDir(item.key, r.id);
       if (!outDir) return;
       fs.mkdirSync(outDir, { recursive: true });
-      if (retry) for (const file of ['review.md', 'comments.json', 'verdict.json']) fs.rmSync(`${outDir}/${file}`, { force: true });
+      const staleDraftFiles: string[] = [...(retry ? ['review.md', 'comments.json', 'verdict.json'] : []), UNFINISHED_TESTS_FILE];
+      for (const file of staleDraftFiles) fs.rmSync(`${outDir}/${file}`, { force: true });
       const id = randomUUID();
       const trap = settings.work === 'trap' && settings.trapWaitSecs > 0;
       enqueue(
         {
           id,
           repo: item.pr.repoKey!,
-          brief: withBriefHooks(reviewBrief(item, r, { identity, id, outDir, checkout: reviewCheckoutDir(item.key, r.id)! }), cfg, item.pr.repoKey, 'prReview'),
+          brief: withBriefHooks(reviewBrief(item, r, { identity, id, outDir, checkout: reviewCheckoutDir(item.key, r.id)!, testCommandSecs: settings.testCommandSecs }), cfg, item.pr.repoKey, 'prReview'),
+          pr: { url: item.pr.url, headSha: r.headSha, headRefName: item.pr.headRefName },
           readOnly: true,
+          reviewTests: { commandSecs: settings.testCommandSecs, draftReserveSecs: settings.draftReserveSecs, draftDir: outDir },
           sessionMode: 'fresh',
           ...(settings.harness ? { harness: settings.harness } : {}),
           ...(settings.model ? { model: settings.model } : {}),
@@ -892,14 +1049,15 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       Object.assign(r, { state: 'drafting', dispatch: id, dispatchedAt: at });
       r.attempts = (r.attempts ?? 0) + 1;
       delete r.retryAt;
-      if (!retry) {
+      delete r.draftFingerprint;
+      if (!retry && !repairing) {
         r.onDemand = manual;
         delete r.byHand;
-        r.publish = repairing ? false : settings.publish;
-        r.draftOnly = repairing || !settings.publish;
-        r.autoPostApprove = repairing ? 'ask' : settings.autoPostApprove;
-        r.autoPostRequestChanges = repairing ? 'ask' : settings.autoPostRequestChanges;
-        r.autoPostComment = repairing ? 'ask' : settings.autoPostComment;
+        r.publish = settings.publish;
+        r.draftOnly = !settings.publish;
+        r.autoPostApprove = settings.autoPostApprove;
+        r.autoPostRequestChanges = settings.autoPostRequestChanges;
+        r.autoPostComment = settings.autoPostComment;
       }
       delete r.reason;
       save();
@@ -955,15 +1113,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       failReview('the review job is gone (culled before it finished)');
       continue;
     }
-    if (!ended) {
-      const queued = queuedDescriptor(r.dispatch, 'chore');
-      const until = queued?.systemRepair?.trapWaitUntil;
-      if (queued?.trapAny && until && now >= Date.parse(until)) {
-        enqueue({ ...queued, trapAny: undefined, systemRepair: {} }, 'chore');
-        log(`${item.key}: no trap took the review job in time; the daemon runs it`);
-      }
-      continue;
-    }
+    if (!ended) continue;
     if (job.verb === 'failed') {
       failReview(`the review job failed${job.note ? `: ${job.note}` : ''}`);
       log(`${item.key}: review job failed`);
@@ -975,6 +1125,7 @@ export function draftReviews(identity: string, log: (m: string) => void = () => 
       continue;
     } else {
       Object.assign(r, { verdict: draft.verdict, blocking: draft.blocking, state: 'drafted', draftedAt: job.at ?? new Date(now).toISOString() });
+      r.draftFingerprint = reviewDraftFingerprint(item.key, r.id);
       r.decisions = draft.decisions;
       r.decisionAnswers = carryReviewDecisionAnswers(draft.decisions, r.decisionAnswers);
       if (unansweredReviewDecisions(r).length) delete r.refresh;
@@ -998,7 +1149,7 @@ export async function draftReviewOnDemand(key: string, now = Date.now()): Promis
   if (!item || !round) return `no review item ${key}`;
   if (reviewSettings(loadConfig().reviews, item.pr.repoKey).mode === 'notify' && round.state === 'requested') return 'reviews are in notify mode; switch to on-demand or an automatic mode to review';
   if (!['requested', 'stale', 'failed'].includes(round.state) || (round.state === 'requested' && round.dispatch)) return `${key}: this round is already ${round.state}`;
-  const why = whyNoJob(item, round, startedToday(listReviews(), now), true);
+  const why = whyNoJob(item, round, startedToday(listReviews(), now), true, now);
   if (why) return why;
   const identity = loadPickupConfig().reviews?.identity;
   if (!identity) return 'reviews are not enabled; run lobstah setup reviews';

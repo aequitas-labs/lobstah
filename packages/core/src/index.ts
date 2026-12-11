@@ -74,6 +74,7 @@ export * from './pushes.js';
 export * from './pr-repair.js';
 export * from './marker.js';
 export * from './reviews.js';
+export * from './review-health.js';
 export * from './review-retry.js';
 export * from './review-item.js';
 export * from './resume.js';
@@ -84,6 +85,7 @@ export * from './cache-cleanup.js';
 export * from './cache-paths.js';
 export * from './worktrees.js';
 export * from './worktree-safety.js';
+export * from './released-worktrees.js';
 export { checkoutRepos, classifyCheckoutChanges, cleanupModifiedFiles } from './cleanup-worktree.js';
 export * from './roster.js';
 export * from './throw-plan.js';
@@ -127,6 +129,7 @@ export * from './configured-trap-health.js';
 export * from './permission-cards.js';
 
 export * from './review-automation.js';
+export * from './review-intake.js';
 export * from './turn-owner.js';
 export * from './review-waits.js';
 export * from './codex-idle-recovery.js';
@@ -137,3 +140,11 @@ export * from './tool-project.js';
 export * from './worktree-archive.js';
 
 export * from './repo-cache-config.js';
+
+export * from './report-references.js';
+export * from './review-fleet.js';
+export * from './review-mechanics.js';
+
+export * from './system-tools.js';
+export * from './system-probes.js';
+export * from './runner-pr.js';

@@ -29,7 +29,7 @@ import {
   unhandled,
 } from '@lobstah/core';
 import type { TrapRegistration } from '@lobstah/core';
-import { createTurnWaits, deliverTurnWaitLine, noticeUnreadPointers, readTurnWaitRecords, STALE_MS, syncTurnWaitRecords } from '../src/turn-waits.js';
+import { createTurnWaits, deliverTurnWaitLine, noticeUnreadPointers, readTurnWaitRecords, reportedFailure, STALE_MS, syncTurnWaitRecords } from '../src/turn-waits.js';
 import { soakPark } from '../src/trap-park.js';
 import { trapRows } from '../src/trap-list.js';
 import { runBeat } from '../src/beat.js';
@@ -351,7 +351,7 @@ describe('waking the session', () => {
 });
 
 describe('the daemon pass', () => {
-  it('retries a persisted no_such_artifact failure with the project recorded by the trap hook', async () => {
+  it('retries a persisted no_such_artifact failure with the project its park set', async () => {
     const t = working();
     vi.stubEnv('UME_PROJECT', 'default');
     const script = path.join(dir, 'project.cjs');
@@ -371,7 +371,7 @@ describe('the daemon pass', () => {
     expect(Date.parse(failed.nextRunAt!)).toBeGreaterThan(Date.now());
 
     runBeat({ session_id: SESSION, cwd: t.cwd, tool_name: 'functions.exec_command',
-      tool_input: { cmd: 'UME_PROJECT=vr95mce908 ume await --watch a1' } }, { run: () => ({ status: 1, stdout: '' }) });
+      tool_input: { cmd: 'UME_PROJECT=vr95mce908 ume park a1' } }, { run: () => ({ status: 1, stdout: '' }) });
     const restartedDaemon = createTurnWaits();
     const retryAt = Date.parse(failed.nextRunAt!);
     restartedDaemon.pass(retryAt - 1, () => {});
@@ -487,12 +487,12 @@ describe('the daemon pass', () => {
     expect(delays.every((delay, i) => i === 0 || delay > delays[i - 1]! * 1.5)).toBe(true);
   });
 
-  it("runs the wait with the trap's ume project and leaves the engine environment to ume", async () => {
+  it("runs the wait with its park's ume project and leaves the engine environment to ume", async () => {
     const t = working();
     vi.stubEnv('UME_URL', 'http://127.0.0.1:8787');
     vi.stubEnv('UME_PROJECT', 'default');
     runBeat({ session_id: SESSION, cwd: t.cwd, tool_name: 'Bash',
-      tool_input: { command: 'UME_PROJECT=vr95mce908 ume put plan.md' } }, { run: () => ({ status: 1, stdout: '' }) });
+      tool_input: { command: 'UME_PROJECT=vr95mce908 ume park a1' } }, { run: () => ({ status: 1, stdout: '' }) });
     const script = path.join(dir, 'engine.cjs');
     fs.writeFileSync(script, "console.log(JSON.stringify({ cursor: '31', summary: process.env.UME_URL + ' ' + process.env.UME_PROJECT }));");
     register('ume.json', { ...UME, wait: `"${process.execPath}" "${script}"` });
@@ -500,6 +500,56 @@ describe('the daemon pass', () => {
     pass(Date.now(), () => {});
     await new Promise<void>(resolve => children.values().next().value!.once('close', () => resolve()));
     expect(unhandled('plan', 'work')[0]?.text).toContain('http://127.0.0.1:8787 vr95mce908');
+  });
+
+  it("keeps a wait parked without an inline project off a later inline project for another artifact", async () => {
+    const t = working();
+    vi.stubEnv('UME_PROJECT', undefined);
+    const beat = (command: string) => runBeat({ session_id: SESSION, cwd: t.cwd, tool_name: 'Bash', tool_input: { command } }, { run: () => ({ status: 1, stdout: '' }) });
+    beat('ume park a1');
+    beat('UME_PROJECT=dr61xpsvqw ume get fae919b1-1de --format md');
+    const script = path.join(dir, 'project.cjs');
+    fs.writeFileSync(script, "console.log(JSON.stringify({ cursor: '31', summary: 'project ' + (process.env.UME_PROJECT ?? 'from the pin') }));");
+    register('ume.json', { ...UME, wait: `"${process.execPath}" "${script}"` });
+    const { pass, children } = createTurnWaits();
+    pass(Date.now(), () => {});
+    await new Promise<void>(resolve => children.values().next().value!.once('close', () => resolve()));
+    expect(unhandled('plan', 'work')[0]?.text).toContain('project from the pin');
+  });
+
+  it('a wait that reports ok: false or exits 3 fails and backs off instead of waking the trap with the error', async () => {
+    working();
+    register('ume.json', UME);
+    const { pass } = createTurnWaits(() => {
+      const child = idleWait();
+      setImmediate(() => {
+        child.stdout!.emit('data', Buffer.from('ok: false\nerror: "wait failed on https://app.ume.so: no_such_artifact"\n'));
+        child.stderr!.emit('data', Buffer.from('ume: wait failed on https://app.ume.so: no_such_artifact\n'));
+        child.emit('close', 3, null);
+      });
+      return child;
+    });
+    for (let run = 0; run < 3; run++) {
+      const due = readTurnWaitRecords()[0]?.nextRunAt;
+      pass(due ? Date.parse(due) : Date.now(), () => {});
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(unhandled('plan', 'work')).toEqual([]);
+    const failing = readTurnWaitRecords()[0]!;
+    expect(failing).toMatchObject({ failures: 3, lastError: 'ume: wait failed on https://app.ume.so: no_such_artifact', cursor: '30' });
+    expect(Date.parse(failing.nextRunAt!)).toBeGreaterThan(Date.now());
+    const notices = listNotices().filter((n) => n.kind === 'trap-not-receiving');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.text).toContain('Last error: ume: wait failed on https://app.ume.so: no_such_artifact.');
+  });
+
+  it('reads a failure a wait reports on stdout', () => {
+    expect(reportedFailure('ok: false')).toBe('ok: false');
+    expect(reportedFailure('error: "wait failed on https://app.ume.so: no_such_artifact"')).toBe('wait failed on https://app.ume.so: no_such_artifact');
+    expect(reportedFailure('{"ok":false,"error":"unauthorized"}')).toBe('unauthorized');
+    expect(reportedFailure('{"ok":false}')).toBe('ok: false');
+    expect(reportedFailure('{"cursor":"31","summary":"approved"}')).toBeUndefined();
+    expect(reportedFailure('approved by Chris')).toBeUndefined();
   });
 
   it('exit 2 with nothing printed is a quiet timeout: no failure, and it runs again at once', async () => {

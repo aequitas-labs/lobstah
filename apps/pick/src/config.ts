@@ -31,7 +31,23 @@ export function githubRepoFromOrigin(origin: string): string | undefined {
   return repo && repo.split('/').length === 2 ? repo : undefined;
 }
 
-export function resolveTokenSource(section: Record<string, unknown>, label: string): () => string {
+export function configuredReviewApprovers(forgeRepo: string, repoKey?: string): string[] {
+  const file = configPath();
+  if (!fs.existsSync(file)) return [];
+  const raw = parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  const pickup = raw.pickup as { github?: { repo?: string; merge?: Partial<MergePolicy>; overrides?: Record<string, { merge?: Partial<MergePolicy> }> } } | undefined;
+  const github = pickup?.github;
+  if (!github) return [];
+  if (github.repo && github.repo.toLowerCase() !== forgeRepo.toLowerCase()) return [];
+  const repo = repoKey ? loadConfig().repos[repoKey] : undefined;
+  if (!github.repo && (!repo?.pickup || !repo.origin || githubRepoFromOrigin(repo.origin)?.toLowerCase() !== forgeRepo.toLowerCase())) return [];
+  const policy = { ...github.merge, ...(!github.repo && repoKey ? github.overrides?.[repoKey]?.merge : {}) };
+  return Array.isArray(policy.approvers) ? policy.approvers.filter((login): login is string => typeof login === 'string') : [];
+}
+
+export const TOKEN_COMMAND_DEADLINE_MS = 30_000;
+
+export function resolveTokenSource(section: Record<string, unknown>, label: string, commandDeadlineMs: number = TOKEN_COMMAND_DEADLINE_MS): () => string {
   const command = section.tokenCommand ? String(section.tokenCommand) : undefined;
   const file = section.tokenFile ? String(section.tokenFile) : undefined;
   const envName = section.tokenEnv ? String(section.tokenEnv) : undefined;
@@ -40,7 +56,14 @@ export function resolveTokenSource(section: Record<string, unknown>, label: stri
     let cached: { token: string; at: number } | undefined;
     return () => {
       if (cached && Date.now() - cached.at < 5 * 60_000) return cached.token;
-      const token = execSync(command, { encoding: 'utf8' }).trim();
+      let token: string;
+      try {
+        token = execSync(command, { encoding: 'utf8', timeout: commandDeadlineMs, killSignal: 'SIGKILL' }).trim();
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ETIMEDOUT')
+          throw new Error(`${label}: tokenCommand did not finish within ${commandDeadlineMs / 1000}s`);
+        throw err;
+      }
       if (!token) throw new Error(`${label}: tokenCommand produced no output`);
       cached = { token, at: Date.now() };
       return token;

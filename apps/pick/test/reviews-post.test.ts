@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { answerReviewDecision, cancelQueued, enqueue, claimNext, requestCancel, complete, ensureLayout, latestRound, muteReview, observeReviewRequest, readReview, reviewMarker, reviewRoundDir, writeReview } from '@lobstah/core';
+import { answerReviewDecision, cancelQueued, enqueue, claimNext, requestCancel, complete, ensureLayout, latestRound, muteReview, observeReviewRequest, readReview, readReviewHealth, reviewMarker, reviewRoundDir, writeReview } from '@lobstah/core';
 import * as net from 'node:net';
 import { dismissReviewRound, fetchFailureCause, GITHUB_UNREACHABLE, postReview, redraftReviewRound, reviewFailureLogText, stageReview } from '../src/reviews-post.js';
+import type { ReviewNotifyEvent } from '../src/review-notify.js';
 import type { FetchLike } from '../src/reviews-post.js';
 import { draftReviews, reviewsLoop } from '../src/loops/reviews.js';
 import type { GhGraphql } from '../src/loops/reviews.js';
@@ -73,11 +74,11 @@ function github(calls: Call[], existing: Array<{ id: number; body: string; state
     if (init.method === 'GET') return new Response(JSON.stringify(existing), { status: 200 });
     if (init.method === 'DELETE') return new Response(JSON.stringify({}), { status: 200 });
     await new Promise((r) => setTimeout(r, 5));
-    return postStatus === 200 ? new Response(JSON.stringify({ id: 99 }), { status: 200 }) : new Response('Unprocessable: line not in diff', { status: postStatus });
+    return postStatus === 200 ? new Response(JSON.stringify({ id: 99, html_url: 'https://github.com/acme/web/pull/7#pullrequestreview-99' }), { status: 200 }) : new Response('Unprocessable: line not in diff', { status: postStatus });
   };
 }
 
-const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && !c.url.endsWith('/graphql'));
+const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && /\/reviews(?:\/\d+\/events)?$/.test(c.url));
 
 function answerCalls(): void {
   const r = latestRound(readReview(KEY)!)!;
@@ -183,7 +184,7 @@ describe('review decision posting gate', () => {
     expect(body.endsWith(MARKER)).toBe(true);
   });
 
-  it('uses the latest answers when submitting a staged review', async () => {
+  it('keeps the first answer when submitting a staged review', async () => {
     drafted();
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'comment', blocking: [], decisions: REVIEW_DECISIONS }));
     answerCalls();
@@ -193,7 +194,8 @@ describe('review decision posting gate', () => {
     expect(answerReviewDecision(KEY, { roundId: r.id, headSha: r.headSha, draftedAt: r.draftedAt! }, 'rollout-owner', { text: 'Chris will own the rollout.' })).toBeUndefined();
     expect(await postReview(KEY, { by: 'glass', token: tok, fetch: github(calls, [{ id: 99, state: 'PENDING', body: 'My edited summary' }]) })).toMatchObject({ posted: true });
     expect(posts(calls).at(-1)?.url).toContain('/99/events');
-    expect(posts(calls).at(-1)?.body?.body).toContain('Chris will own the rollout.');
+    expect(posts(calls).at(-1)?.body?.body).toContain('Product team — Product chooses when the feature goes live.');
+    expect(posts(calls).at(-1)?.body?.body).not.toContain('Chris will own the rollout.');
     expect(posts(calls).at(-1)?.body?.body).toContain('My edited summary');
   });
 
@@ -505,15 +507,26 @@ describe('posting from the reviews loop', () => {
     expect(latestRound(readReview(KEY)!)?.state).not.toBe('posted');
   });
 
-  it('refuses auto-post when the GitHub token is not the configured reviewer', async () => {
+  it('audit 9: stores a visible hold when the GitHub token is not the configured reviewer', async () => {
     drafted();
     enableAutoPost('request_changes');
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 1, body: 'Race' }] }));
     fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nidentity = "alex"\nmode = "auto-draft"\nautoPostRequestChanges = "auto-post"\n');
     const calls: Call[] = [];
-    const out = await postReview(KEY, { by: 'auto', token: tok, fetch: github(calls) });
+    const out = await postReview(KEY, { by: 'auto', identity: 'chris', token: tok, fetch: github(calls) });
     expect(out).toMatchObject({ posted: false, why: expect.stringContaining('not alex') });
+    expect(latestRound(readReview(KEY)!)?.identityHold).toContain('not alex');
     expect(posts(calls)).toEqual([]);
+  });
+
+  it('audit 9: uses the reviewer identity resolved at intake for automatic publication', async () => {
+    drafted();
+    enableAutoPost('request_changes');
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 1, body: 'Race' }] }));
+    fs.writeFileSync(path.join(home, 'config.toml'), '[reviews]\nenabled = true\nmode = "auto-review"\nautoPostRequestChanges = "auto-post"\n');
+    const calls: Call[] = [];
+    expect(await postReview(KEY, { by: 'auto', identity: 'chris', token: tok, fetch: github(calls) })).toMatchObject({ posted: true });
+    expect(latestRound(readReview(KEY)!)?.identityHold).toBeUndefined();
   });
 
   it.each(['base-research-codeclaw[bot]', 'base-research-codeclaw'])('auto-posts with an App installation token when the configured identity is %s', async (identity) => {
@@ -529,7 +542,7 @@ describe('posting from the reviews loop', () => {
     expect(posts(calls).map(call => call.body?.event)).toEqual(['REQUEST_CHANGES']);
   });
 
-  it('names the token source when the GraphQL viewer has no login', async () => {
+  it('audit 9: stores the identity lookup failure and names the token source', async () => {
     drafted();
     enableAutoPost('request_changes');
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 1, body: 'Race' }] }));
@@ -539,6 +552,7 @@ describe('posting from the reviews loop', () => {
       : github(calls)(url, init);
     const out = await postReview(KEY, { by: 'auto', token: tok, fetch: fetcher });
     expect(out).toMatchObject({ posted: false, why: expect.stringContaining('cannot read the GitHub login for the supplied token: Bad credentials') });
+    expect(latestRound(readReview(KEY)!)?.identityHold).toContain('Bad credentials');
     expect(posts(calls)).toEqual([]);
   });
 
@@ -623,7 +637,8 @@ describe('posting from the reviews loop', () => {
     fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'a.ts', line: 2, body: 'Race' }] }));
     const calls: Call[] = [];
     await reviewsLoop('chris', tok, () => {}, { run: search, fetch: github(calls) });
-    expect(calls).toEqual([]);
+    expect(calls.filter(call => call.url.includes('/reviews'))).toEqual([]);
+    expect(calls.find(call => call.url.endsWith('/issues/7/comments') && call.method === 'POST')?.body?.body).toContain('requires manual publication');
 
     const repaired = latestRound(readReview(KEY)!)!;
     expect(repaired.manualPublishOnly).toBe(true);
@@ -1051,4 +1066,113 @@ it('refuses a fresh round after dismiss when the PR is closed', async () => {
   writeReview(item);
   expect(await redraftReviewRound(KEY, { newRound: true })).toContain('closed');
   expect(readReview(KEY)!.rounds).toHaveLength(1);
+});
+
+
+describe('published review notifications', () => {
+  const publishedUrl = 'https://github.com/acme/web/pull/7#pullrequestreview-99';
+
+  it.each(['auto', 'cli', 'glass', 'slack'] as const)('a successful %s post sends exactly one published event', async by => {
+    drafted();
+    enableAutoPost('request_changes');
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'request_changes', blocking: [{ path: 'src/a.ts', line: 12, body: 'Race' }] }));
+    const events: ReviewNotifyEvent[] = [];
+    const calls: Call[] = [];
+    const options = { by, ...(by === 'cli' ? { event: 'REQUEST_CHANGES' as const } : {}), token: tok, fetch: github(calls), notify: (event: ReviewNotifyEvent) => events.push(event) };
+    expect(await postReview(KEY, options)).toMatchObject({ posted: true });
+    expect(await postReview(KEY, options)).toMatchObject({ posted: false });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ key: KEY, kind: 'published', url: publishedUrl, text: 'Reviewed acme/web#7: request changes · 1 blocking' });
+    expect(events[0]!.env).toMatchObject({ LOBSTAH_KEY: KEY, LOBSTAH_VERB: 'published', LOBSTAH_PR_URL: 'https://github.com/acme/web/pull/7', LOBSTAH_URL: publishedUrl, LOBSTAH_NOTE: 'Reviewed acme/web#7: request changes · 1 blocking' });
+    expect(events[0]!.env.LOBSTAH_GLASS_URL).toContain('/#review-');
+  });
+
+  it('the automatic loop emits published after submitting the review', async () => {
+    drafted();
+    enableAutoPost('approve');
+    fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [] }));
+    const events: ReviewNotifyEvent[] = [];
+    const search: GhGraphql = () => ({ status: 0, stdout: JSON.stringify({ data: { search: { issueCount: 1, nodes: [] } } }) });
+    const options = { run: search, fetch: github([]), notify: (event: ReviewNotifyEvent) => events.push(event) };
+    await reviewsLoop('chris', tok, () => {}, options);
+    await reviewsLoop('chris', tok, () => {}, options);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.env).toMatchObject({ LOBSTAH_VERB: 'published', LOBSTAH_NOTE: 'Reviewed acme/web#7: approve · 0 blocking', LOBSTAH_URL: publishedUrl });
+  });
+
+  it('a failed post sends no event and a successful retry sends one', async () => {
+    drafted();
+    const events: ReviewNotifyEvent[] = [];
+    const notify = (event: ReviewNotifyEvent) => events.push(event);
+    expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github([], [], 422), notify })).toMatchObject({ posted: false });
+    expect(events).toEqual([]);
+    expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github([]), notify })).toMatchObject({ posted: true });
+    expect(events).toHaveLength(1);
+    expect(events[0]!.env.LOBSTAH_NOTE).toBe('Reviewed acme/web#7: comment · 0 blocking');
+  });
+
+  it('respects the published attention subscription', async () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), 'attentionKinds = ["review"]\n[reviews]\nenabled = true\n');
+    drafted();
+    const events: ReviewNotifyEvent[] = [];
+    expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github([]), notify: event => events.push(event) })).toMatchObject({ posted: true });
+    expect(events).toEqual([]);
+  });
+});
+
+it('audit 11: records a successful submitted review, excluding a pending draft and failed post', async () => {
+  drafted();
+  expect((await stageReview(KEY, { token: tok, fetch: github([]) })).staged).toBe(true);
+  expect(readReviewHealth().lastPostAt).toBeUndefined();
+  const item = readReview(KEY)!;
+  delete item.rounds[0]!.staged;
+  writeReview(item);
+  expect((await postReview(KEY, { by: 'cli', token: tok, fetch: github([], [], 403) })).posted).toBe(false);
+  expect(readReviewHealth().lastPostAt).toBeUndefined();
+  expect((await postReview(KEY, { by: 'cli', token: tok, fetch: github([]) })).posted).toBe(true);
+  expect(readReviewHealth().lastPostAt).toBeDefined();
+});
+
+it('audit 29 records a personal pending-review conflict and recovers without deleting the personal draft', async () => {
+  drafted();
+  const calls: Call[] = [];
+  const personal = [{ id: 23, state: 'PENDING', body: 'My personal draft', user: { login: 'chris' } }];
+  expect(await stageReview(KEY, { token: tok, fetch: github(calls, personal) })).toMatchObject({ staged: false });
+  expect(latestRound(readReview(KEY)!)!).toMatchObject({ stagingHold: { cause: 'pending-review-conflict', recovery: expect.stringContaining('explicitly send or delete') }, reason: expect.stringContaining('pending review') });
+  expect(calls.filter(call => call.method === 'DELETE')).toEqual([]);
+  expect(await stageReview(KEY, { token: tok, fetch: github(calls) })).toMatchObject({ staged: true });
+  expect(latestRound(readReview(KEY)!)!.stagingHold).toBeUndefined();
+});
+
+it('audit 29 records identity lookup refusal as a retryable staging hold', async () => {
+  drafted();
+  const calls: Call[] = [];
+  const f = github(calls, [{ id: 23, state: 'PENDING', body: 'Personal draft', user: { login: 'chris' } }]);
+  const refused: FetchLike = (url, init) => url.endsWith('/graphql') ? Promise.resolve(new Response('Forbidden', { status: 403 })) : f(url, init);
+  expect(await stageReview(KEY, { token: () => 'unknown-identity-token', fetch: refused })).toMatchObject({ staged: false });
+  expect(latestRound(readReview(KEY)!)!.stagingHold?.cause).toBe('identity-lookup');
+  expect(latestRound(readReview(KEY)!)!.reason).not.toMatch(/^stage failed/);
+  expect(calls.filter(call => call.method === 'DELETE')).toEqual([]);
+});
+
+it.each(['APPROVE', 'REQUEST_CHANGES'] as const)('audit 30 allows an explicitly authorized CLI %s matching the draft', async event => {
+  drafted();
+  fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'comments.json'), '[]');
+  fs.writeFileSync(path.join(reviewRoundDir(KEY, 'RRE_7')!, 'verdict.json'), JSON.stringify({ verdict: event === 'APPROVE' ? 'approve' : 'request_changes', blocking: event === 'APPROVE' ? [] : [{ path: 'a.ts', line: 1, body: 'Loses data' }] }));
+  const calls: Call[] = [];
+  expect(await postReview(KEY, { by: 'cli', event, token: tok, fetch: github(calls) })).toMatchObject({ posted: true });
+  expect(posts(calls)[0]!.body!.event).toBe(event);
+});
+
+it('audit 30 refuses mismatched CLI verdicts and keeps decisions mandatory', async () => {
+  drafted();
+  const directory = reviewRoundDir(KEY, 'RRE_7')!;
+  fs.writeFileSync(path.join(directory, 'comments.json'), '[]');
+  fs.writeFileSync(path.join(directory, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [] }));
+  const calls: Call[] = [];
+  expect(await postReview(KEY, { by: 'cli', event: 'COMMENT', token: tok, fetch: github(calls) })).toMatchObject({ posted: false, why: 'the action does not match the draft verdict' });
+  expect(await postReview(KEY, { by: 'cli', token: tok, fetch: github(calls) })).toMatchObject({ posted: false });
+  fs.writeFileSync(path.join(directory, 'verdict.json'), JSON.stringify({ verdict: 'approve', blocking: [], decisions: REVIEW_DECISIONS }));
+  expect(await postReview(KEY, { by: 'cli', event: 'APPROVE', token: tok, fetch: github(calls) })).toMatchObject({ posted: false, why: expect.stringContaining('Answer every decision') });
+  expect(posts(calls)).toEqual([]);
 });

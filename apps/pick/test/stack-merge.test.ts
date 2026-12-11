@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { ensureLayout, listNotices, laneDirs } from '@lobstah/core';
 import { mergeLoop } from '../src/loops/merge.js';
+import { readMergeView } from '../src/merge-view.js';
 import { PickupState } from '../src/state.js';
 import { DEFAULT_MERGE_POLICY } from '../src/types.js';
 import type { AsyncMergeResult, MergeSource, PrCandidate } from '../src/types.js';
@@ -243,6 +244,101 @@ function linkedForge(): Forge {
   forge.open.forEach((pr) => { pr.linkedStack = { number: 9, position: pr.number, size: 3, base: 'main' }; });
   return forge;
 }
+
+it('ignores native stacks owned by other authors before any stack or member call', async () => {
+  const forge = linkedForge();
+  forge.open.forEach((pr) => { pr.author = 'someone-else'; pr.eligible = false; });
+  const membership = vi.spyOn(forge, 'linkedMembers');
+  const refresh = vi.spyOn(forge, 'refresh');
+  const disposition = vi.spyOn(forge, 'disposition');
+  const checks = vi.spyOn(forge, 'checks');
+  const merge = vi.spyOn(forge, 'mergeLinked');
+  const log = vi.fn();
+  for (let cycle = 0; cycle < 3; cycle++) await mergeLoop(forge, policy, new PickupState(), log);
+  expect(membership).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+  expect(disposition).not.toHaveBeenCalled();
+  expect(checks).not.toHaveBeenCalled();
+  expect(merge).not.toHaveBeenCalled();
+  expect(log).not.toHaveBeenCalled();
+  expect(readMergeView()!.open).toEqual([]);
+});
+
+it('holds only eligible PRs in a mixed native stack without refreshing foreign members', async () => {
+  const forge = linkedForge();
+  forge.open.find((pr) => pr.number === 2)!.eligible = false;
+  const membership = vi.spyOn(forge, 'linkedMembers');
+  const refresh = vi.spyOn(forge, 'refresh');
+  const log = vi.fn();
+  await mergeLoop(forge, policy, new PickupState(), log);
+  await mergeLoop(forge, policy, new PickupState(), log);
+  expect(membership).toHaveBeenCalledTimes(1);
+  expect(refresh).not.toHaveBeenCalled();
+  expect(forge.events).toEqual([]);
+  expect(readMergeView()!.open.map((pr) => pr.number).sort()).toEqual([1, 3]);
+  expect(listNotices().filter((notice) => notice.kind === 'stack-stopped')).toHaveLength(1);
+  expect(log.mock.calls.filter(([message]) => message.includes('stack attempt'))).toEqual([]);
+});
+
+it('waits for unconsumed current-head approvals before reading native stacks', async () => {
+  const forge = linkedForge();
+  forge.open[0]!.reviews = [];
+  const membership = vi.spyOn(forge, 'linkedMembers');
+  const refresh = vi.spyOn(forge, 'refresh');
+  const log = vi.fn();
+  await mergeLoop(forge, policy, new PickupState(), log);
+  expect(membership).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+  expect(log).not.toHaveBeenCalled();
+  forge.open[0]!.reviews = [candidate(3).reviews[0]!];
+  await tick(forge);
+  expect(forge.events).toEqual(['linked:3:squash:sha3']);
+});
+
+it('keeps waiting for native checks without logging failed attempts or exhausting retries', async () => {
+  const forge = linkedForge();
+  forge.status[1] = 'pending';
+  const log = vi.fn();
+  for (let cycle = 0; cycle < 6; cycle++) await mergeLoop(forge, policy, new PickupState(), log);
+  expect(log).not.toHaveBeenCalled();
+  expect(forge.events).toEqual([]);
+  forge.status[1] = 'green';
+  await tick(forge);
+  expect(forge.events).toEqual(['linked:3:squash:sha3']);
+});
+
+it('stops polling a pending native merge if its members leave the eligible set', async () => {
+  const forge = linkedForge();
+  await tick(forge);
+  forge.open.forEach((pr) => { pr.eligible = false; });
+  const result = vi.spyOn(forge, 'linkedResult');
+  const disposition = vi.spyOn(forge, 'disposition');
+  const log = vi.fn();
+  await mergeLoop(forge, policy, new PickupState(), log);
+  expect(result).not.toHaveBeenCalled();
+  expect(disposition).not.toHaveBeenCalled();
+  expect(log).not.toHaveBeenCalled();
+});
+
+it.each(['membership', 'merge-result'] as const)('stops after five %s failures across restarts', async (failure) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const forge = linkedForge();
+  const membership = vi.spyOn(forge, 'linkedMembers');
+  const merge = vi.spyOn(forge, 'mergeLinked');
+  const refresh = vi.spyOn(forge, 'refresh');
+  if (failure === 'membership') membership.mockRejectedValue(new TypeError('fetch failed'));
+  else forge.result = { status: 'failed', details: { message: 'GitHub refused the merge' } };
+  const log = vi.fn();
+  for (const delay of [0, 40_000, 80_000, 160_000, 320_000, 3600_000, 3600_000]) {
+    vi.setSystemTime(Date.now() + delay);
+    await mergeLoop(forge, policy, new PickupState(), log);
+  }
+  expect(membership).toHaveBeenCalledTimes(5);
+  expect(merge).toHaveBeenCalledTimes(failure === 'membership' ? 0 : 5);
+  expect(refresh).toHaveBeenCalledTimes(failure === 'membership' ? 0 : 15);
+  expect(log.mock.calls.filter(([message]) => /stack attempt \d\/5$/.test(message)).map(([message]) => message.at(-3))).toEqual(['1', '2', '3', '4', '5']);
+  expect(listNotices().filter((notice) => notice.kind === 'stack-stopped')).toHaveLength(1);
+});
 
 it.each([503, 409, 422])('refreshes the whole stack before retrying a %s response', async (status) => {
   vi.useFakeTimers({ toFake: ['Date'] });

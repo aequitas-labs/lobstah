@@ -101,6 +101,17 @@ const type = async (g: GlassDom, box: Element, value: string) => {
 const ok = () => ({ status: 201, body: { ok: true, id: 'r1' } });
 
 describe('glass: the decisions list', () => {
+  it('opens an attached PR with its configured review tool', async () => {
+    const d = fleet();
+    const pr = everyAttentionFleet().prs[0]!;
+    d.prs = [pr];
+    d.reviewTools = { [pr.forgeRepo.toLowerCase()]: 'linear-app' };
+    d.decisions[0]!.references = [{ kind: 'pr', key: pr.key }];
+    const g = await page(d, { post: ok });
+    await g.go('#decision/' + encodeURIComponent(KEY));
+    expect(g.$('.decision-embeds a[href^="linear://review/"]')?.getAttribute('href')).toBe(`linear://review/${pr.forgeRepo}/pull/${pr.number}`);
+  });
+
   it('embeds report and PR cards in reference order and keeps the decision draft across report visits', async () => {
     const d = fleet();
     const sample = everyAttentionFleet();
@@ -155,6 +166,28 @@ describe('glass: the decisions list', () => {
     const g = await page(fleet());
     await g.go('#decision/' + encodeURIComponent(KEY));
     expect(g.$('.dmodal .dprtag')).toBeNull();
+  });
+
+  it('shows several report mini-cards under the title and opens the rendered report', async () => {
+    const d = fleet();
+    const reports = everyAttentionFleet().reports.slice(0, 2);
+    d.reports = reports;
+    d.decisions[0]!.references = reports.map((report) => ({ kind: 'report', key: report.key }));
+    const files = Object.fromEntries(reports.flatMap((report) => {
+      const base = '/report/' + encodeURIComponent(report.key);
+      return [[base + '/meta', JSON.stringify(report)], [base + '/md', '# Rendered findings\n\nRead this before deciding']];
+    }));
+    const g = await page(d, { files });
+    await g.go('#decision/' + encodeURIComponent(KEY));
+    const miniCards = g.$$('.dmodal .report-card');
+    expect(miniCards).toHaveLength(2);
+    expect(miniCards.map((card) => text(card.querySelector('.gtitle')))).toEqual(reports.map((report) => report.title));
+    expect(text(g.$('.decision-embeds'))).toContain('ago');
+    const body = g.$('.dmodal .dbody')!;
+    expect([...body.children].indexOf(g.$('.decision-embeds')!)).toBeLessThan([...body.children].indexOf(g.$('.dmodal .mdpage')!));
+    await click(g, miniCards[0]);
+    expect(g.$('.rsheet')).toBeTruthy();
+    expect(text(g.$('.rsheet'))).toContain('Rendered findings');
   });
 
   it('keeps the answer controls when a reference is unavailable', async () => {

@@ -18,9 +18,12 @@ The liaison never watches the workers — the daemon does that with no model in
 the loop. The liaison reads `lobstah status` when you ask, which is the
 token-efficiency point: supervision is a filesystem read, not a conversation.
 Headless runners preserve new-chain committed work on `origin` as HEAD moves
-and open one draft PR when `gh` is available, titled `lobstah <short id>`
-(never from the brief; the worker gives it its real title). On a nonterminal
-stop they checkpoint eligible worktree files and push once more. A follow-up
+while the worker opens or adopts a PR and reports its URL. After the worker
+stops, the runner allows up to 30 seconds after the last push for that report.
+If no PR was reported, it checks every pushed branch for an open PR before
+opening a fallback draft titled `lobstah <short id>` when `gh` is available.
+A later report with the real PR closes the placeholder and moves its watch.
+On a nonterminal stop, runners checkpoint eligible worktree files and push once more. A follow-up
 whose chain already has a PR, and a dispatch that names a PR with `--pr`,
 keeps that PR and its watch. It does not push or open a second PR
 automatically; its worker pushes to the existing PR's head branch. The final status note names the saved branch, commit, and PR, so the
@@ -350,6 +353,10 @@ and requested review changes. It follows up the newest dispatch in the PR's
 chain. A conflict brief names the PR's base branch, including a stacked
 base. A check brief names each failed check and its details URL. The watch
 records each attempt and stops at `[watch].maxRepairsPerPr` per head SHA.
+After a feedback push, an older changes-requested review waits on its reviewer
+without spending a repair attempt. A new review or unresolved reviewer comment
+after the head commit starts another repair. Feedback rounds re-request the
+reviewers whose requested changes the push addressed, unless a request is already open.
 Each failing check gets at most one repair round per PR and head SHA; the
 PR record's `repair.checks` lists the checks that had their round. The
 same rule holds for CI-fix continuations from `lobstah pick`.
@@ -404,14 +411,14 @@ and the glass show the repair's PR, chore lane, worker, and trap wait.
 
 A waiting repair is recorded on the PR record as `repair.status: waiting`,
 with `heldBy` (`wt:<trap>`, `dispatch:<id8>`, `helm`, `hold`, `settle`, `stack`,
-`checks`, `human-gate`, or `repaired`) and `reason`. `repaired` means each
+`checks`, `human-gate`, `reviewer`, or `repaired`) and `reason`. `repaired` means each
 failing check already had its round at this head; a new commit ends it.
 Unlike the other waits, `repaired` also raises `pr:checks` attention with
 its reason: the round did not fix the check. A wait is not an attempt: it does not count against
 `[watch].maxRepairsPerPr`. It raises no attention item. `man tend` lists it
 in the `repairs waiting` table, the PR badge ends in `repair waits: <heldBy>`,
-the glass PR modal shows the reason, and `lobstah doctor` lists it. When the
-wait ends, the normal rules apply again.
+the glass PR modal shows the reason, and `lobstah doctor` lists it. A `reviewer`
+wait shows `waiting on <reviewer>` in the PR badge. When the wait ends, the normal rules apply again.
 
 **Repairs stop** on a PR after `[watch].maxRepairsWithoutProgress`
 (default 2) repairs in a row that each ended `done` while the PR stayed at
@@ -906,8 +913,8 @@ the same rule.
   stores `ack.json` beside `answer.json`. The claimed helm alone acks, and
   only once. Until then, the glass shows the run card's spinner on the card
   and nothing more. The Stop hook lists the card under `answered-cards` with
-  its answer and blocks every helm turn end on it; it is not paced like an
-  open card. `man tend` and `man report` list it too; neither acks it. Once
+  its answer and blocks every helm turn end on it. An open card is only
+  counted at Stop and never blocks. `man tend` and `man report` list it too; neither acks it. Once
   acked, the card shows the run card's check for two minutes, then leaves the
   glass, as a finished run card does. The note stays in `ack.json` and the
   CLI; the glass doesn't show it. Three other moves also ack the card:
@@ -1107,14 +1114,17 @@ before the worker reads it; `man tend` then shows the dispatch as
 A newer `needs-decision` from the worker stands again. Set `remindSecs = 0`
 for pure at-most-once.
 
-The helm's Stop block lists standing items that need action, every open card
-on the grounds, and one-line trap state changes since the previous block. A
-card missing from `open-cards` was answered or withdrawn. Cards alone block a
-Stop only when one is new or changed, or was last listed `remindSecs` ago. A paused dispatch is reported once, then again every `remindSecs` while
+The helm's Stop block lists standing items that need action and one-line trap
+state changes since the previous block. It also counts the grounds' open cards
+and open threads in one line, such as
+`open: 2 cards, 1 thread — details: lobstah man tend`, and leaves the line out
+when both are 0. The same line appears at a turn end that does not block. Open
+cards and threads never block a Stop alone; an answered card waiting for the
+helm's ack does. `man tend` lists each open card and thread. A paused dispatch is reported once, then again every `remindSecs` while
 it remains paused. A question covered by an unanswered card, through its
 dispatch id or the question’s `--link` to the card, wakes the helm once.
-After that, tend and Stop show `waiting on human · card <key>` without
-blocking on that question or reminding the helm to answer it. A new worker
+After that, tend shows `waiting on human · card <key>`, and neither tend nor
+Stop blocks on that question or reminds the helm to answer it. A new worker
 question still wakes, and a card answer wakes as usual. Withdrawing the card
 restores question reminders. Use `lobstah man tend` for the full trap roster.
 
@@ -1924,11 +1934,26 @@ instead of waiting out `retentionDays`. When a PR watch records `merged`, the
 next cull pass removes the worktree of the dispatch that owns the PR and of
 every dispatch in its follow-up chain that ran on that PR. It checks first:
 every dispatch in the chain is finished, the worktree is clean, and its HEAD
-is on the remote after a fetch. A worktree that fails a check is kept and
+is on the remote or is a head the merged PR had. A squash merge that deleted
+the branch still counts. A worktree with commits past the PR head is kept and
 listed as `kept: unpushed work`. A PR closed without merge releases nothing,
 and a trap's worktree is never released. Branches and the dispatch record
 stay; `lobstah catch` says `worktree: released on merge (<time>)`. One
 `worktree-released` notice per pass lists what went.
+
+A rebase or repair chore that ends `done` can leave a local merge commit that
+is on no remote. Cleanup frees that chore's worktree anyway when it pushed
+nothing or when its PR merged or closed. Before cleanup frees any worktree
+whose HEAD is on no remote, it writes `refs/lobstah/released/<worktree>` in
+the repo's main clone, so the commits stay recoverable with
+`git checkout refs/lobstah/released/<worktree>`. Cleanup deletes the ref after
+`[cull].releasedRefDays` (default 14).
+
+`lobstah cull` lists each worktree with whether it would be freed or kept and
+why: `merged-pr-head`, `on-remote`, `chore-no-push`, `chore-pr-merged`,
+`chore-pr-closed` or `finished-dispatch` for freed ones; `live-trap`,
+`active-dispatch`, `open-pr`, `within-retention`, `configured-folder`,
+`dirty`, `unpushed-work`, `no-upstream` or `unknown-git-state` for kept ones.
 
 Under `minFreeGB` or `cacheMinFreeGB` pressure, cleanup first clears
 configured `cacheDirs` in finished checkouts whose PRs only await review,
@@ -2063,7 +2088,9 @@ returns the thread to the open list, unread, when a link stalls: a dispatch
 failed, blocked or waiting on a decision, a PR closed without merging, or an
 overdue or stale todo. A message from the person also reopens it. Each new person
 message or explicit reopen wakes the helm once. Linking a card never adds a thread
-wake: cards keep their own open-cards listing and dispatch-question reminders.
+wake: cards keep their own open-cards listing in `man tend` and their dispatch-question reminders.
+`man tend` lists every open thread under `open-threads`, after the open
+cards, with its short id, title, time since its last update and glass link.
 Card answers use their own `decision-answer` event. Discussion threads with no new
 message for seven days and no standing card close as dropped; bait and standing
 questions remain open. Reads never run this maintenance; the helm wait does.

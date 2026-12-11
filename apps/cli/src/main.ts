@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createCodexTrapWatch } from './codex-trap-watch.js';
 import { soakPark } from './trap-park.js';
+import { configuredReviewTools } from './review-tools.js';
 import { checklistSummary } from './checklists.js';
 import { validateAssistanceParent, configuredTrapViews, withConfiguredTrapSlot, backendScopes, refreshHostedViews } from '@lobstah/core';
 import * as fs from 'node:fs';
@@ -9,12 +10,13 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyHeavyHooks } from '@lobstah/core';
+import { applyHeavyHooks, unmuteReview } from '@lobstah/core';
 import type { Config, GrantIntent, RunCard } from '@lobstah/core';
 import { selectRepoTrap } from '@lobstah/core';
 import {
   IdleWait,
   hiddenMarker,
+  retireRunnerPr,
   listReviews,
   latestRound,
   readRoundDraft,
@@ -239,7 +241,7 @@ import {
 import type { Descriptor, HarnessEnding, Lane, Notice, NoticeKind, ReplyEvent, RepoConfig, ReportMeta, SentExpectation, TodoDueEvent, Watch, WatchAttention } from '@lobstah/core';
 import { removeIfSafe } from '@lobstah/worktree';
 import { attentionNow, captureWaitBaseline, daemon, freshWakeEvents, killGroup, pausedDecisionWakes, pidAlive, type PausedDecisionWait } from '@lobstah/supervisor';
-import { dismissReviewRound, postReview, redraftReviewRound, runPickup } from '@lobstah/pick';
+import { dismissReviewRound, draftReviewOnDemand, postReview, redraftReviewRound, runPickup } from '@lobstah/pick';
 import { mergeHaulHook } from './hooks.js';
 import { recordHookFailure } from './hook-failures.js';
 import { advanceCursor, buildDigest, dueHelmDigest, renderDigest, repoOf } from './digest.js';
@@ -254,6 +256,7 @@ import { swapTrapCatch } from './trap-swap.js';
 import { dispatchUsageLimit, queuedDescriptor } from '@lobstah/core';
 import { createTurnWaits } from './turn-waits.js';
 import { createCodexHookWatch } from './codex-hook-watch.js';
+import { createAutomaticUpgradeWatch } from './automatic-upgrade.js';
 import { createPrQuestionWatch, publishDispatchQuestions } from './pr-questions.js';
 import { questionPark } from '@lobstah/core';
 import { deliverHelmPass, helmPassNotice } from './helm-pass.js';
@@ -271,7 +274,8 @@ import { MANUAL } from './manual.js';
 import { ackHelmCard, decisionEvent, decisionLine, decisionThreadNext, reusedTitleCard, type HelmCardAck } from './decisions.js';
 import { staleThreadNoticeFields, threadReplyNext } from './thread-notices.js';
 import { readHelmPassRequest, requestHelmPass } from '@lobstah/core';
-import { cardsDueAtStop, openCardsAtStop } from './open-cards.js';
+import { answeredCardsDueAtStop, openItemsAtStop } from './open-cards.js';
+import { helmStopLine } from './chat-asks-at-stop.js';
 import { answerKey } from './decision-answer.js';
 import { runDoctor } from './doctor.js';
 import { serveGlass } from './glass.js';
@@ -320,7 +324,7 @@ import { ForgetRefusedError, forgetTrap } from './forget.js';
 import { setTerminalTitle, trapTabTitle } from './terminal-title.js';
 import { runBeat } from './beat.js';
 import { fileDispatchReport, fileHelmReport, reportRows, unattachedDecisionWarning, unattachedWarning } from './report-file.js';
-import { reviewRows } from './reviews.js';
+import { answerHeldReviewDecision, heldDecisionOptionsText, heldDecisionRows, reviewRows, ignoredReviewRequestRows, statusReviewRows, explainReview } from './reviews.js';
 import { briefPrMentions, resolvePrTarget } from './pr-target.js';
 import { createTodoFiring, emitTodoDue, helmTimezone, prepareTodoTriggers, quietGoalsNudge, renderTodoList, takeTodoDue, todoDueLine, todoTable, todoViews, watchTriggerPr } from './todo.js';
 import { explainRefusal, resolveSessionId, type ResolvedSession } from './session-id.js';
@@ -404,6 +408,11 @@ work (humans and agents):
   reviews redraft <key>           draft a stale or failed review again
   reviews post <key>              send a fresh draft as a comment-only review
   reviews dismiss <key>           drop the review and its pending draft
+  reviews decisions [--json]      reviews held on a decision: each question,
+                                  its options, and the command that answers it
+  reviews answer <key> <decision> --option <id> | --text <answer>
+                                  answer a held review's decision; the review
+                                  posts once every decision is answered
   prs [sync]                      list known PRs, or refresh due PR watches
   cull [--older-than <days>] [--idle-hours <hours>] [--apply]
                                   stop idle worktree servers and containers;
@@ -509,6 +518,8 @@ lobstah man (orchestrator sessions — bare \`lobstah man\` prints the manual):
                                   (--withdraw <key>). Asks stand side by side;
                                   --replace <key> replaces one. The answer
                                   wakes man wait as a decision-answer event.
+                                  PR links in the title or detail attach
+                                  up to five PRs as context; --pr adds more.
   man ack decision:<key> ["<what I did>"]
                                   ack a card's answer once you take it up.
                                   Until then the card spins in the glass and
@@ -581,6 +592,9 @@ heavy commands (one line per machine):
                                   The exit code is the command's. In a trap,
                                   --bg returns at once and posts the result to
                                   the inbox; headless, it runs in the foreground.
+  review-test <uuid> -- <command> a review job's targeted test, stopped at
+                                  [reviews].testCommandSecs or the drafting
+                                  reserve; the review notes it.
 
 devices (the machine's fixed simulator and emulator pool):
   device [ls]                     each pooled device: group, description,
@@ -1238,6 +1252,10 @@ async function mainCli(): Promise<void> {
       await heavyCommand(pos, { bg: has('--bg'), json: has('--json'), history: has('--history') });
       break;
     }
+    case 'review-test': {
+      const { reviewTestCommand } = await import('./review-test.js');
+      process.exit(await reviewTestCommand(pos));
+    }
     case 'grants': {
       const { grantsCommand } = await import('./grants-cli.js');
       grantsCommand({ all: has('--all'), json: has('--json') });
@@ -1383,8 +1401,10 @@ async function mainCli(): Promise<void> {
         console.log(toonTable('active', rows, ['id', 'lane', 'state', 'sessionMode', 'updated', 'waiting', 'activity']));
         const queued = (['work', 'chore'] as Lane[]).flatMap((lane) => rowsFor(lane, 'queue'));
         if (queued.length > 0) console.log(toonTable('queued', queued, ['id', 'lane', 'queueReason']));
-        const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt);
-        if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+        const reviews = statusReviewRows();
+        if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'execution', 'attempts', 'nextRetry', 'reason']));
+        const ignoredRequests = ignoredReviewRequestRows();
+        if (ignoredRequests.length > 0) console.log(toonTable('ignoredReviewRequests', ignoredRequests, ['url', 'reason']));
         for (const p of dispatchProgress()) console.log(p.text);
         console.log(trapSummary(loadConfig()));
         const pools = poolViews(loadConfig());
@@ -1777,12 +1797,19 @@ async function mainCli(): Promise<void> {
       let reportPrs: string[] = [];
       let discovery: ReturnType<typeof dispatchPrDiscovery> | undefined;
       if (prUrl) {
+        const retiredPr = await retireRunnerPr(id, lane, reportedPrs).catch((error: unknown) => {
+          console.log(`warning: placeholder PR closure failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
         const ev = readEvidence(id, lane);
         const worktree = readSessionClaim(id, lane)?.worktree ?? ev.worktree;
         const branches = [...new Set([ev.branch, ...(ev.pushes ?? []).map((p) => p.branch)])].filter(
           (b): b is string => !!b && b !== 'HEAD',
         );
         discovery = dispatchPrDiscovery(reportedPrs, { cwd: worktree && fs.existsSync(worktree) ? worktree : process.cwd(), branches });
+        if (retiredPr) {
+          discovery.urls = discovery.urls.filter((url) => url !== retiredPr);
+          delete discovery.positions[retiredPr];
+        }
         reportPrs = discovery.urls;
         if (discovery.urls.length) recordDispatchPrs(id, lane, discovery, false);
         else mergeEvidence(id, lane, { prUrl });
@@ -2076,15 +2103,50 @@ async function mainCli(): Promise<void> {
       break;
     }
     case 'reviews': {
+      if (pos[0] === 'explain') {
+        const key = pos[1];
+        if (!key) throw new UsageError('reviews explain requires a review key');
+        const detail = explainReview(key);
+        if (!detail) throw new UsageError('No usable review metadata. Run lobstah doctor to inspect storage problems.');
+        console.log(JSON.stringify(detail, null, has('--json') ? undefined : 2));
+        break;
+      }
       if (pos[0] === 'seen') {
         if (!pos[1] || !markReviewSeen(pos[1])) throw new UsageError('no such review');
         console.log(toonKV({ key: pos[1], seen: true })); break;
       }
-      if (pos[0] === 'redraft' || pos[0] === 'post' || pos[0] === 'dismiss') {
+      if (pos[0] === 'decisions') {
+        const held = heldDecisionRows();
+        if (has('--json')) { console.log(JSON.stringify({ decisions: held })); break; }
+        console.log(toonTable('decisions', held.map(row => ({ ...row, options: heldDecisionOptionsText(row) })), ['key', 'decision', 'question', 'options', 'answer']));
+        if (held.length) console.log(toonHelp(['answer with --option <option-id>, or --text "<your answer>" in its place']));
+        break;
+      }
+      if (pos[0] === 'answer') {
+        const [, key, decisionId] = pos;
+        const option = opt('--option');
+        const text = opt('--text');
+        if (!key || !decisionId || pos.length > 3 || (option === undefined) === (text === undefined))
+          throw new UsageError(`reviews answer needs a review key, a decision id, and one of --option or --text\n\n${usageFor('reviews')!}`);
+        const answered = answerHeldReviewDecision(key, decisionId, option !== undefined ? { optionId: option } : { text: text! });
+        console.log(toonKV({ ...answered }));
+        break;
+      }
+      if (pos[0] === 'redraft' || pos[0] === 'post' || pos[0] === 'dismiss' || pos[0] === 'draft' || pos[0] === 'unmute') {
         const key = pos[1];
         if (!key) throw new UsageError(`reviews ${pos[0]} requires a review key\n\n${usageFor('reviews')!}`);
+        if (pos[0] === 'unmute') {
+          const unmuted = unmuteReview(key);
+          if (typeof unmuted === 'string') throw new Error(unmuted);
+          console.log(toonKV({ key, muted: false, next: 'the next lobstah pick cycle reads its review requests again' }));
+          break;
+        }
         acknowledgeReview(key);
-        if (pos[0] === 'redraft') {
+        if (pos[0] === 'draft') {
+          const why = await draftReviewOnDemand(key);
+          if (why) throw new Error(why);
+          console.log(toonKV({ key, state: 'drafting' }));
+        } else if (pos[0] === 'redraft') {
           const why = await redraftReviewRound(key, { newRound: has('--new') });
           if (why) throw new Error(why);
           console.log(toonKV({ key, state: 'requested', next: 'the next lobstah pick cycle starts a draft job' }));
@@ -2093,14 +2155,16 @@ async function mainCli(): Promise<void> {
           if (why) throw new Error(why);
           console.log(toonKV({ key, state: 'dismissed' }));
         } else {
-          const out = await postReview(key, { by: 'cli', event: 'COMMENT' });
+          const event = opt('--event') ?? 'COMMENT';
+          if (event !== 'COMMENT' && event !== 'APPROVE' && event !== 'REQUEST_CHANGES') throw new UsageError('--event must be COMMENT, APPROVE or REQUEST_CHANGES');
+          const out = await postReview(key, { by: 'cli', event });
           if (!out.posted) throw new Error(out.why);
-          console.log(toonKV({ key, state: 'posted', reviewId: out.reviewId, event: 'COMMENT' }));
+          console.log(toonKV({ key, state: 'posted', reviewId: out.reviewId, event }));
         }
         break;
       }
       const rows = reviewRows(has('--all'));
-      console.log(has('--json') ? JSON.stringify({ reviews: rows }) : toonTable('reviews', rows, ['key', 'title', 'author', 'requestedBy', 'state', 'attempts', 'nextRetry', 'requestedAt', 'reason']));
+      console.log(has('--json') ? JSON.stringify({ reviews: rows }) : toonTable('reviews', rows, ['key', 'title', 'author', 'requestedBy', 'state', 'execution', 'attempts', 'nextRetry', 'requestedAt', 'reason']));
       break;
     }
     case 'todo': {
@@ -2349,6 +2413,7 @@ async function mainCli(): Promise<void> {
           title,
           detailFile: opt('--detail'),
           references: decisionReferences(args),
+          reviewTools: configuredReviewTools(loadConfig()),
           thread: opt('--thread'),
           options: run ? [RUN_DECLINE_OPTION] : values('--option'),
           attach: values('--attach'),
@@ -3140,10 +3205,12 @@ async function mainCli(): Promise<void> {
     case 'man:haul': {
       let stopHelm: ReturnType<typeof helmOf>;
       let stopBlocked = false;
+      let stopLine: string = HELM_STOP_REMINDER;
       try {
         const hook = readHookStdin();
         const trapReg = hook?.session_id ? trapBySession(hook.session_id) : undefined;
         stopHelm = !trapReg && hook?.session_id ? helmOf(hook.session_id) : undefined;
+        if (stopHelm) stopLine = helmStopLine(stopHelm, hook?.transcript_path);
         if (trapReg) {
           if (hasOpenCatch(trapReg)) {
             const last = readStatusLog(trapReg.claimed!, findLane(trapReg.claimed!)).at(-1);
@@ -3171,17 +3238,17 @@ async function mainCli(): Promise<void> {
         }
         const cardsAtStop = (): string => {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
-          return helmNow ? openCardsAtStop(helmNow, loadConfig(), true) : '';
+          return helmNow ? openItemsAtStop(helmNow, loadConfig()) : '';
         };
-        const cardsDue = (): boolean => {
+        const answeredCardsDue = (): boolean => {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
-          return helmNow ? cardsDueAtStop(helmNow, loadConfig()) : false;
+          return helmNow ? answeredCardsDueAtStop(helmNow, loadConfig()) : false;
         };
         const emit = (reason: string) => {
           const helmNow = hook?.session_id ? helmOf(hook.session_id) : undefined;
           const rule = helmChatRule(helmNow?.grounds);
           stopBlocked = true;
-          console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), rule, helmNow ? HELM_STOP_REMINDER : ''].filter(Boolean).join('\n') }));
+          console.log(JSON.stringify({ decision: 'block', reason: [reason, cardsAtStop(), rule, helmNow ? stopLine : ''].filter(Boolean).join('\n') }));
         };
         const relievedNotice = hook?.session_id ? consumeRelievedNotice(hook.session_id) : undefined;
         if (relievedNotice) {
@@ -3250,7 +3317,7 @@ async function mainCli(): Promise<void> {
           }
           const d = dueDigest();
           if (d) blockDigest(d);
-          else if (cardsDue()) emit('');
+          else if (answeredCardsDue()) emit('');
           break;
         }
         const remindMs = (cfgHaul.remindSecs ?? 900) * 1000;
@@ -3273,7 +3340,7 @@ async function mainCli(): Promise<void> {
           const notices = unseenNotices(false, helmNoticeFilter, helmWakes, STOP_TRAP_CHANGES).filter((n) => n.by === undefined || n.by !== hook.session_id);
           const replies = takeReplies(false, matchHelm);
           const progress = progressLines();
-          const blocking = evs.length > 0 || watched.length > 0 || notices.length > 0 || replies.length > 0 || progress.length > 0 || cardsDue();
+          const blocking = evs.length > 0 || watched.length > 0 || notices.length > 0 || replies.length > 0 || progress.length > 0 || answeredCardsDue();
           const unanswered = blocking ? dueUnanswered(true, remindMs, Date.now(), matchHelm) : [];
           if (blocking) {
             new IdleWait(hook.session_id, cfgHaul.wait).woke(helmWakeKeys({ events: evs, watches: watched, notices, replies }));
@@ -3319,7 +3386,7 @@ async function mainCli(): Promise<void> {
         let replies = takeReplies(true, matchHelm);
         let unanswered = dueUnanswered(true, remindMs, Date.now(), matchHelm);
         const quiet = () =>
-          evs.length === 0 && watched.length === 0 && fleetNotices.length === 0 && replies.length === 0 && unanswered.length === 0 && progressLines().length === 0 && !cardsDue();
+          evs.length === 0 && watched.length === 0 && fleetNotices.length === 0 && replies.length === 0 && unanswered.length === 0 && progressLines().length === 0 && !answeredCardsDue();
         if (quiet()) {
           const baseline = captureWaitBaseline();
           while (!idle.expired()) {
@@ -3373,7 +3440,7 @@ async function mainCli(): Promise<void> {
         );
       } catch {
       } finally {
-        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [openCardsAtStop(stopHelm, loadConfig(), false), HELM_STOP_REMINDER].filter(Boolean).join('\n') }));
+        if (stopHelm && !stopBlocked) console.log(JSON.stringify({ systemMessage: [openItemsAtStop(stopHelm, loadConfig()), stopLine].filter(Boolean).join('\n') }));
       }
       break;
     }
@@ -3899,6 +3966,7 @@ async function mainCli(): Promise<void> {
           console.log(`pet refresh failed: ${err instanceof Error ? err.message : String(err)}`);
         }
         await daemon(Number(opt('--interval') ?? '5000'), console.log, {
+          automaticUpgrade: createAutomaticUpgradeWatch(),
           hostedStart: async () => {
             if (!loadConfig().wharves || !Object.keys(loadConfig().wharves!).length) return;
             try {
@@ -3949,7 +4017,7 @@ async function mainCli(): Promise<void> {
           turnWaits: createTurnWaits().pass,
           codexHookWatch: createCodexHookWatch(),
         });
-      } else await runPickup(pos[0] === 'once' ? 'once' : 'daemon');
+      } else await runPickup(pos[0] === 'once' ? 'once' : 'daemon', { glassRunning: async () => !!(await probeGlass(glassPort())) });
       break;
     }
     case 'pet': {
@@ -4334,6 +4402,10 @@ wallClockSecs      = 3600
       await setupReviews(opt('--identity'));
       break;
     }
+    case '__upgrade-restart': {
+      await (await import('./automatic-upgrade.js')).restartAutomaticUpgradeDaemon();
+      break;
+    }
     case '__heavy-push': {
       if (has('--probe')) break;
       const { heavyPushHook } = await import('./heavy.js');
@@ -4364,8 +4436,8 @@ wallClockSecs      = 3600
       console.log(`lobstah ${lobstahVersion()} — supervision for coding agents (home: ${lobstahHome()})`);
       console.log('');
       console.log(renderTend(buildTendReport()));
-      const reviews = reviewRows().filter(row => row.state === 'drafting' || row.retryAt);
-      if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'attempts', 'nextRetry', 'reason']));
+      const reviews = statusReviewRows();
+      if (reviews.length > 0) console.log(toonTable('reviews', reviews, ['key', 'state', 'execution', 'attempts', 'nextRetry', 'reason']));
       console.log('');
       console.log(
         toonHelp([

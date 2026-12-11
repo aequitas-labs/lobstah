@@ -348,6 +348,24 @@ it('wharf man ask/file upload scoped Markdown and attachments, publish, and retr
   expect(fs.existsSync(path.join(home, 'decisions')) ? fs.readdirSync(path.join(home, 'decisions')) : []).toEqual([]);
 });
 
+it('hosted asks attach PRs from title and detail alongside explicit context on thread replacements', async () => {
+  const detail = path.join(home, 'prs.md');
+  fs.writeFileSync(detail, 'https://review.example/Test/Repo?pr=42\nlinear://review/Test/Repo/pull/7\nhttps://linear.app/test/issue/WEB-42');
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => url.endsWith('/files') ? Response.json({ id: 'markdown-id' }) : Response.json(JSON.parse(String(init.body))));
+  vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  const opts = { ...flags({ '--grounds': 'away', '--session': 'helm', '--title': 'Ship pr:Test/Repo#42?', '--detail': detail, '--thread': 'release-thread', '--replace': 'decision:12345678' }),
+    references: [{ kind: 'pr' as const, key: 'pr:Test/Repo#7' }] };
+  const config = loadConfig();
+  config.repos.remote!.reviewTool = 'https://review.example/{owner}/{repo}?pr={number}';
+  expect(await wharfCommand('man:ask', [], opts, config)).toBe(true);
+  expect(JSON.parse(String(fetcher.mock.calls[0]![1].body))).toMatchObject({
+    thread: 'release-thread',
+    references: [{ kind: 'pr', key: 'pr:Test/Repo#7' }, { kind: 'pr', key: 'pr:Test/Repo#42' }],
+  });
+  expect(JSON.parse(String(fetcher.mock.calls[2]![1].body))).toMatchObject({ replace: '12345678' });
+});
+
 it('accepted wharf completion retries update only local catch counters, never telemetry identity or transport', async () => {
   const fetcher = vi.fn(async () => Response.json({ catch: { withHelm: true, at: new Date().toISOString() } }));
   vi.stubGlobal('fetch', fetcher); vi.spyOn(console, 'log').mockImplementation(() => {});

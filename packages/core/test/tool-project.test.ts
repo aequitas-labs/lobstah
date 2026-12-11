@@ -2,37 +2,54 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recordToolProjects, shellCommandText, toolProjectEnv, toolProjectsInCommand } from '../src/index.js';
+import { parkCommandsIn, parkProjectEnv, recordParkProjects, shellCommandText } from '../src/index.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const SESSION = '423bfb38-4469-4c2b-b1bb-4cafa3928878';
+const WAIT = ['ume await 0b9811aa-d02 --turn-line --since {cursor}', 'ume feedback 0b9811aa-d02'];
 let home: string;
 beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-tool-project-')); process.env.LOBSTAH_HOME = home; });
 afterEach(() => { delete process.env.LOBSTAH_HOME; removeTempDir(home); });
 
-describe('toolProjectsInCommand', () => {
-  it("reads a tool's project set inline before that tool, as Claude Code's shell wraps it too", () => {
-    expect(toolProjectsInCommand('UME_PROJECT=vr95mce908 ume await --watch dbbd03aa-434')).toEqual([{ tool: 'ume', variable: 'UME_PROJECT', value: 'vr95mce908' }]);
-    expect(toolProjectsInCommand("eval 'UME_PROJECT=vr95mce908 UME_LAX_FLAGS=1 ume-next feedback a1' < /dev/null")).toEqual([{ tool: 'ume', variable: 'UME_PROJECT', value: 'vr95mce908' }]);
+describe('parkCommandsIn', () => {
+  it("reads a park's targets and the project set inline before that tool, as Claude Code's shell wraps it too", () => {
+    expect(parkCommandsIn('UME_PROJECT=vr95mce908 ume park dbbd03aa-434')).toEqual([{ tool: 'ume', targets: ['dbbd03aa-434'], project: { variable: 'UME_PROJECT', value: 'vr95mce908' } }]);
+    expect(parkCommandsIn("eval 'UME_PROJECT=vr95mce908 UME_LAX_FLAGS=1 ume-next park a1 a2 --until any' < /dev/null")).toEqual([{ tool: 'ume', targets: ['a1', 'a2', 'any'], project: { variable: 'UME_PROJECT', value: 'vr95mce908' } }]);
+    expect(parkCommandsIn('cd wt && ume park a1')).toEqual([{ tool: 'ume', targets: ['a1'] }]);
   });
 
-  it('ignores a project set for another command, an exported one, and a value with shell syntax', () => {
-    expect(toolProjectsInCommand('GOOGLE_CLOUD_PROJECT=p gcloud run deploy')).toEqual([]);
-    expect(toolProjectsInCommand('UME_PROJECT=x node script.js')).toEqual([]);
-    expect(toolProjectsInCommand('export UME_PROJECT=x; ume await a1')).toEqual([]);
-    expect(toolProjectsInCommand('UME_PROJECT=$(cat p) ume await a1')).toEqual([]);
+  it('ignores calls that park nothing, a project set for another tool, an exported one, and a value with shell syntax', () => {
+    expect(parkCommandsIn('UME_PROJECT=p ume await --watch a1')).toEqual([]);
+    expect(parkCommandsIn('ume park')).toEqual([]);
+    expect(parkCommandsIn('ume unpark a1')).toEqual([]);
+    expect(parkCommandsIn('GOOGLE_CLOUD_PROJECT=p ume park a1')).toEqual([{ tool: 'ume', targets: ['a1'] }]);
+    expect(parkCommandsIn('export UME_PROJECT=x; ume park a1')).toEqual([{ tool: 'ume', targets: ['a1'] }]);
+    expect(parkCommandsIn('UME_PROJECT=$(cat p) ume park a1')).toEqual([{ tool: 'ume', targets: ['a1'] }]);
   });
 });
 
-describe('recordToolProjects and toolProjectEnv', () => {
-  it("gives a session's wait from a tool the project its last inline call named", () => {
-    expect(toolProjectEnv(SESSION, 'ume')).toEqual({});
-    recordToolProjects(SESSION, 'UME_PROJECT=ourrwyi8p5 ume sets');
-    recordToolProjects(SESSION, 'git status');
-    recordToolProjects(SESSION, 'UME_PROJECT=vr95mce908 ume await --watch dbbd03aa-434');
-    expect(toolProjectEnv(SESSION, 'ume')).toEqual({ UME_PROJECT: 'vr95mce908' });
-    expect(toolProjectEnv('another-session', 'ume')).toEqual({});
-    expect(toolProjectEnv(SESSION, 'review-tool')).toEqual({});
+describe('recordParkProjects and parkProjectEnv', () => {
+  it('gives a wait the project its park resolved, never a later inline project for something else', () => {
+    recordParkProjects(SESSION, 'UME_PROJECT=ourrwyi8p5 ume park 0b9811aa-d02');
+    recordParkProjects(SESSION, 'git status');
+    recordParkProjects(SESSION, 'UME_PROJECT=dr61xpsvqw ume get fae919b1-1de --format md');
+    recordParkProjects(SESSION, 'UME_PROJECT=dr61xpsvqw ume park fae919b1-1de');
+    expect(parkProjectEnv(SESSION, 'ume', WAIT)).toEqual({ UME_PROJECT: 'ourrwyi8p5' });
+    expect(parkProjectEnv(SESSION, 'ume', ['ume await fae919b1-1de --turn-line'])).toEqual({ UME_PROJECT: 'dr61xpsvqw' });
+    expect(parkProjectEnv('another-session', 'ume', WAIT)).toEqual({});
+    expect(parkProjectEnv(SESSION, 'review-tool', WAIT)).toEqual({});
+  });
+
+  it("leaves a wait parked without an inline project to its directory's pin, even after inline calls for other projects", () => {
+    recordParkProjects(SESSION, 'UME_PROJECT=dr61xpsvqw ume get fae919b1-1de --format md');
+    recordParkProjects(SESSION, 'ume park 0b9811aa-d02');
+    expect(parkProjectEnv(SESSION, 'ume', WAIT)).toEqual({});
+  });
+
+  it('forgets a project when the same artifact is parked again without one', () => {
+    recordParkProjects(SESSION, 'UME_PROJECT=dr61xpsvqw ume park 0b9811aa-d02');
+    recordParkProjects(SESSION, 'ume park 0b9811aa-d02');
+    expect(parkProjectEnv(SESSION, 'ume', WAIT)).toEqual({});
   });
 
   it("reads Claude Code's and Codex's shell tool inputs", () => {

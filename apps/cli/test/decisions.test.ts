@@ -8,6 +8,9 @@ import type { Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   appendStatus,
+  fileReport,
+  dispatchReportKey,
+  reportMarkdownPath,
   decisionDir,
   decisionsRoot,
   enqueue,
@@ -24,6 +27,8 @@ import {
   unseenNotices,
   dispatchAttachmentsDir,
   trapAttachmentsDir,
+  startHelmThread,
+  prReviewUrl,
 } from '@lobstah/core';
 import { buildTendReport, renderTend } from '../src/tend.js';
 import { applyCull, planCull } from '../src/cull.js';
@@ -69,6 +74,103 @@ function question(note = 'which schema?') {
 }
 
 describe('man ask', () => {
+  it.each(['dispatch', 'path'] as const)('accepts --report %s and deduplicates the matching dispatch report', (source) => {
+    question();
+    const report = fileReport({ key: dispatchReportKey(A, 'work'), file: write('findings.md', '# Tray findings'), dispatch: A, lane: 'work', author: 'kind-crab', fallbackTitle: 'Findings', maxBytes: 10000 });
+    const target = source === 'dispatch' ? A : reportMarkdownPath(report.key)!;
+    const result = lobstah('man', 'ask', A, '--title', 'Ship this?', '--report', target, '--report', report.key);
+    expect(result.status, result.stderr).toBe(0);
+    const key = keyOf(result.stdout)!;
+    expect(readDecision(key)?.references).toEqual([{ kind: 'report', key: report.key }]);
+    expect(buildGlassSnapshot().decisions.find((card) => card.key === key)?.references).toEqual([{ kind: 'report', key: report.key }]);
+  });
+
+  it('detects the report on an older dispatch card when the report arrives later', () => {
+    question();
+    const result = lobstah('man', 'ask', A, '--title', 'Ship this?');
+    expect(result.status, result.stderr).toBe(0);
+    const key = keyOf(result.stdout)!;
+    expect(readDecision(key)?.references).toBeUndefined();
+    const report = fileReport({ key: dispatchReportKey(A, 'work'), file: write('late.md', '# Late findings'), dispatch: A, lane: 'work', author: 'kind-crab', fallbackTitle: 'Findings', maxBytes: 10000 });
+    expect(buildGlassSnapshot().decisions.find((card) => card.key === key)?.references).toEqual([{ kind: 'report', key: report.key }]);
+    expect(readDecision(key)?.references).toBeUndefined();
+  });
+
+  it.each([
+    'https://github.com/acme/web/pull/42/files?diff=split#discussion_r1',
+    'pr:acme/web#42',
+    'https://app.graphite.com/github/pr/acme/web/42',
+    'https://linear.review/acme/web/pull/42',
+    'linear://review/acme/web/pull/42',
+  ])('attaches PR context mentioned in the title: %s', (reference) => {
+    const result = lobstah('man', 'ask', '--title', `Ship ${reference}?`);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readDecision(keyOf(result.stdout)!)?.references).toEqual([{ kind: 'pr', key: 'pr:acme/web#42' }]);
+  });
+
+  it('unions title and detail PRs with explicit references and deduplicates across forms and casing', () => {
+    const result = lobstah('man', 'ask', '--title', 'Ship https://github.com/Acme/web/pull/42?',
+      '--detail', write('prs.md', '[Review](linear://review/acme/web/pull/42) and pr:acme/api#7'),
+      '--pr', 'pr:acme/web#42', '--report', 'report:helm:home:abcd1234', '--pr', 'pr:ACME/web#42');
+    expect(result.status, result.stderr).toBe(0);
+    const references = [{ kind: 'pr', key: 'pr:acme/web#42' }, { kind: 'report', key: 'report:helm:home:abcd1234' }, { kind: 'pr', key: 'pr:acme/api#7' }];
+    const key = keyOf(result.stdout)!;
+    expect(readDecision(key)?.references).toEqual(references);
+    expect(buildGlassSnapshot().decisions.find((card) => card.key === key)?.references).toEqual(references);
+  });
+
+  it('caps new detected PRs at five while preserving every explicit PR, including later mentions', () => {
+    const mentions = Array.from({ length: 8 }, (_, index) => `pr:acme/web#${index + 1}`);
+    const result = lobstah('man', 'ask', '--title', 'Ship pr:acme/web#1?', '--detail', write('prs.md', mentions.join('\n')),
+      '--pr', mentions[0]!, '--pr', mentions[7]!, '--pr', 'pr:acme/web#99');
+    expect(result.status, result.stderr).toBe(0);
+    expect(readDecision(keyOf(result.stdout)!)?.references?.map((reference) => reference.key)).toEqual([
+      'pr:acme/web#1', 'pr:acme/web#8', 'pr:acme/web#99', ...mentions.slice(1, 6),
+    ]);
+  });
+
+  it('keeps explicit references when auto-detection would exceed the card limit', () => {
+    const explicit = Array.from({ length: 16 }, (_, index) => `pr:acme/web#${index + 1}`);
+    const result = lobstah('man', 'ask', '--title', 'Ship pr:acme/api#42?', ...explicit.flatMap((key) => ['--pr', key]));
+    expect(result.status, result.stderr).toBe(0);
+    expect(readDecision(keyOf(result.stdout)!)?.references?.map((reference) => reference.key)).toEqual(explicit);
+  });
+
+  it('ignores issue and commit links', () => {
+    const result = lobstah('man', 'ask', '--title', 'Ship https://github.com/acme/web/issues/42?', '--detail', write('links.md',
+      'https://github.com/acme/web/commit/abc123 https://linear.app/acme/issue/WEB-42'));
+    expect(result.status, result.stderr).toBe(0);
+    expect(readDecision(keyOf(result.stdout)!)?.references).toBeUndefined();
+  });
+
+  it('detects a configured custom review template and preserves the configured card link destination', () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), `[repos.web]\npath = '${src}'\norigin = 'https://github.com/acme/web.git'\nreviewTool = 'https://review.example/{owner}/{repo}?pr={number}'\n[repos.homebase]\npath = '${src}'\norigin = 'https://github.com/acme/homebase.git'\nreviewTool = 'linear-app'\n`);
+    const result = lobstah('man', 'ask', '--title', 'Ship https://review.example/acme/web?pr=42?', '--detail', write('prs.md', 'https://github.com/acme/homebase/pull/7'));
+    expect(result.status, result.stderr).toBe(0);
+    const snapshot = buildGlassSnapshot();
+    expect(snapshot.decisions.find((card) => card.key === keyOf(result.stdout))?.references).toEqual([
+      { kind: 'pr', key: 'pr:acme/web#42' }, { kind: 'pr', key: 'pr:acme/homebase#7' },
+    ]);
+    expect(prReviewUrl('https://github.com/acme/homebase/pull/7', snapshot.reviewTools)).toBe('linear://review/acme/homebase/pull/7');
+  });
+
+  it('detects custom review links even when the configured repository has no accessible origin', () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), `[repos.web]\npath = '${src}'\nreviewTool = 'https://review.example/{owner}/{repo}?pr={number}'\n`);
+    const result = lobstah('man', 'ask', '--title', 'Ship https://review.example/acme/web?pr=42?');
+    expect(result.status, result.stderr).toBe(0);
+    expect(readDecision(keyOf(result.stdout)!)?.references).toEqual([{ kind: 'pr', key: 'pr:acme/web#42' }]);
+  });
+
+  it('detects new context on thread cards and replacements while preserving the thread', () => {
+    const thread = startHelmThread({ grounds: 'home', title: 'Release' });
+    const first = lobstah('man', 'ask', '--title', 'Ship pr:acme/web#42?', '--thread', thread.id);
+    expect(first.status, first.stderr).toBe(0);
+    expect(readDecision(keyOf(first.stdout)!)).toMatchObject({ thread: thread.id, references: [{ kind: 'pr', key: 'pr:acme/web#42' }] });
+    const replacement = lobstah('man', 'ask', '--title', 'Ship pr:acme/api#7?', '--replace', keyOf(first.stdout)!);
+    expect(replacement.status, replacement.stderr).toBe(0);
+    expect(readDecision(keyOf(replacement.stdout)!)).toMatchObject({ thread: thread.id, references: [{ kind: 'pr', key: 'pr:acme/api#7' }] });
+  });
+
   it('retains mixed report and PR references in order through storage and the glass snapshot', () => {
     const references = [
       { kind: 'report', key: 'report:helm:home:abcd1234' },
@@ -350,6 +452,22 @@ describe('the glass answer POST', () => {
   const post = (key: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) =>
     send({ kind: 'decision-answer', payload: { key, ...payload } }, headers);
   const ask = () => keyOf(lobstah('man', 'ask', '--title', 'Cut 0.6.0?', '--option', 'yes', '--option', 'no').stdout)!;
+
+  it('serves a local Markdown report mentioned in a card and falls back after the file disappears', async () => {
+    const file = write('local-findings.md', '# Local findings\n\nReady to review.');
+    const result = lobstah('man', 'ask', '--title', 'Ship this?', '--detail', write('local-detail.md', `Report: ${file}`));
+    expect(result.status, result.stderr).toBe(0);
+    const key = keyOf(result.stdout)!;
+    const report = readDecision(key)?.references?.[0]!;
+    const url = `${base}/report/${encodeURIComponent(report.key)}`;
+    const meta = await fetch(url + '/meta');
+    expect(meta.status).toBe(200);
+    expect(await meta.json()).toMatchObject({ title: 'Local findings' });
+    expect(await (await fetch(url + '/md')).text()).toContain('Ready to review.');
+    fs.rmSync(file);
+    expect((await fetch(url + '/meta')).status).toBe(404);
+    expect((await fetch(url + '/md')).status).toBe(404);
+  });
 
   it('rejects a missing or wrong token and a foreign origin', async () => {
     const key = ask();

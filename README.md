@@ -185,6 +185,13 @@ codex workers run fully Node-free; claude workers still need the (Node-based)
 
 ### Upgrade
 
+The installed daemon checks for a new lobstah release once a day. It upgrades
+the CLI and plugins within the current major version when dispatches and
+heavy tasks are idle, then restarts itself. Traps load the new plugin at their
+next session start. The glass shows the upgrade and a release link.
+If an install fails, lobstah restores the previous install; `lobstah doctor`
+shows the reason. Source checkouts and standalone binaries need manual upgrades.
+
 ```bash
 lobstah upgrade               # --dry-run prints the plan first
 lobstah glass restart         # the glass service, or a detached glass

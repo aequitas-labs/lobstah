@@ -70,6 +70,12 @@ describe('prMergeStep', () => {
     expect(prMergeStep(record({ state: 'MERGED' }), false)).toEqual({ kind: 'done' });
     expect(prMergeStep(record({ state: 'CLOSED' }), false)).toEqual({ kind: 'done' });
   });
+
+  it('waits for review feedback to be addressed before merging a clean PR', () => {
+    for (const review of [{ changesRequested: true }, { changesRequested: false, unresolvedThreads: 2 }]) {
+      expect(prMergeStep(record({ review }), false)).toEqual({ kind: 'wait', why: 'review feedback' });
+    }
+  });
 });
 
 describe('merge method', () => {

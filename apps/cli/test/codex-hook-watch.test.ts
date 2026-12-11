@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { appendStatus, claimBait, enqueue, ensureLayout, listNotices, listTraps, signOnTrap, stowTrap, type TrapRegistration } from '@lobstah/core';
 import type { LobstahHookTrustRefresh } from '../src/codex-hook-autotrust.js';
-import { codexPluginFingerprint, createCodexHookWatch, pendingCodexTrapRestarts } from '../src/codex-hook-watch.js';
+import { codexPluginFingerprint, createCodexHookWatch, pendingCodexTrapRestarts, rememberAutomaticPluginUpgrade } from '../src/codex-hook-watch.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 let home: string;
@@ -156,6 +156,25 @@ describe("when lobstah's Codex plugin changes with auto-trust on", () => {
 });
 
 describe("lobstah's Codex plugin fingerprint", () => {
+  it('leaves running traps on their plugin after an automatic upgrade', async () => {
+    codexTrap('tui-trap');
+    const codexHome = path.join(home, 'codex');
+    const root = path.join(codexHome, 'plugins', 'cache', 'lobstah', 'lobstah', '0.8.27');
+    fs.mkdirSync(path.join(root, '.codex-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(codexHome, 'config.toml'), '[plugins."lobstah@lobstah"]\nenabled = true\n');
+    fs.writeFileSync(path.join(root, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'lobstah', version: '0.8.27' }));
+    fs.writeFileSync(path.join(home, 'codex-plugin-fingerprint'), 'previous-plugin');
+    const env = { CODEX_HOME: codexHome };
+    const restartTrap = vi.fn(async () => {});
+    rememberAutomaticPluginUpgrade({ env });
+    const watch = createCodexHookWatch({ fingerprint: () => codexPluginFingerprint({ env }), restartTrap, trustHooksOnUpgrade: () => true });
+    await watch(Date.now() + 60_000, () => {});
+    expect(restartTrap).not.toHaveBeenCalled();
+    expect(listTraps()).toHaveLength(1);
+    expect(pendingCodexTrapRestarts()).toEqual({});
+    expect(stale()).toHaveLength(0);
+  });
+
   it("fingerprints the plugin's files, so any change to them shows", () => {
     const codexHome = path.join(home, 'codex');
     const root = path.join(codexHome, 'plugins', 'cache', 'lobstah', 'lobstah', '0.8.7');

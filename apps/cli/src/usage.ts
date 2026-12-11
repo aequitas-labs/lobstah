@@ -1,4 +1,4 @@
-import { GOAL_WORDING_RULE } from '@lobstah/core';
+import { GOAL_WORDING_RULE, resolveReportReference } from '@lobstah/core';
 import type { DecisionReference } from '@lobstah/core';
 
 export function decisionReferences(args: readonly string[]): DecisionReference[] {
@@ -8,7 +8,7 @@ export function decisionReferences(args: readonly string[]): DecisionReference[]
     if (flag === '--') break;
     if (flag === '--report' || flag === '--pr') {
       const raw = args[i + 1]!;
-      const key = flag === '--report' && /^(helm|work|chore):/.test(raw) ? `report:${raw}` : raw;
+      const key = flag === '--report' ? resolveReportReference(raw) ?? (/^(helm|work|chore):/.test(raw) ? `report:${raw}` : raw) : raw;
       references.push({ kind: flag === '--pr' ? 'pr' : 'report', key });
     }
     if (COMMANDS['man:ask']!.flags[flag]?.value) i++;
@@ -74,6 +74,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   run: { flags: { '--hosted': {} }, positionals: 'passkey add', maxPositionals: 2 },
   tmux: { flags: {}, positionals: '[<repo>]', maxPositionals: 1 },
   heavy: { flags: { '--bg': {}, '--json': {}, '--history': {} }, positionals: '[-- <command>]' },
+  'review-test': { flags: {}, positionals: '<uuid> -- <command>' },
   device: { subverbs: ['ls', 'claim', 'release'], flags: { '--session': { value: '<id>' } }, positionals: '[<name>]', maxPositionals: 2 },
   logs: { flags: { '--follow': {}, '--full': {} }, positionals: '<uuid>' },
   send: { flags: { '--compact': {}, '--session': { value: '<id>' }, '--attach': { value: '<file>', repeatable: true }, '--no-reply': {}, '--pr': { value: '<url|number>' }, '--for-decision': { value: '<key>' }, '--thread': { value: '<thread-id>' } }, positionals: '<uuid>|<trap-name>|wt:<trap> [<message...>]' },
@@ -96,10 +97,10 @@ export const COMMANDS: Record<string, CommandSpec> = {
   },
   reports: { flags: { '--json': {} } },
   reviews: {
-    subverbs: ['ls', 'redraft', 'post', 'dismiss'],
-    flags: { '--json': {}, '--all': {}, '--stale': {}, '--new': {} },
-    flagSubverbs: { '--all': ['ls', ''], '--json': ['ls', ''], '--stale': ['post'], '--new': ['redraft'] },
-    positionals: '[<key>]',
+    subverbs: ['ls', 'explain', 'draft', 'unmute', 'redraft', 'post', 'dismiss', 'decisions', 'answer'],
+    flags: { '--json': {}, '--all': {}, '--stale': {}, '--new': {}, '--event': { value: 'COMMENT|APPROVE|REQUEST_CHANGES' }, '--option': { value: '<option-id>' }, '--text': { value: '<answer>' } },
+    flagSubverbs: { '--all': ['ls', ''], '--json': ['ls', 'explain', '', 'decisions'], '--stale': ['post'], '--new': ['redraft'], '--event': ['post'], '--option': ['answer'], '--text': ['answer'] },
+    positionals: '[<key>] [<decision>]',
   },
   todo: {
     subverbs: ['add', 'done', 'drop', 'snooze', 'skip', 'recheck', 'ls'],
@@ -300,7 +301,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
       '--option': { value: '<label>', repeatable: true },
       '--attach': { value: '<file>', repeatable: true },
       '--withdraw': { value: '<key>' },
-      '--report': { value: '<report-key>', repeatable: true },
+      '--report': { value: '<path|dispatch-id|report-key>', repeatable: true },
       '--pr': { value: '<pr-key>', repeatable: true },
       '--show': { value: '<card-or-report-key>' },
       '--replace': { value: '<key>' },
@@ -361,6 +362,9 @@ and memory pressure is normal. Starts are 30 seconds apart, up to maxRunning (de
 With no command, shows the line. --history shows 30 days of runs, wait, duration and host CPU.
 For a trap, --bg returns at once and posts the exit code and log to this dispatch's inbox.
 A headless run with --bg runs in the foreground, since its session ends with its turn.`,
+  'review-test': `For review jobs: run one targeted test command in the foreground. It stops the command
+after [reviews].testCommandSecs (default 180), or when the job's time left falls to
+[reviews].draftReserveSecs, adds "Tests did not finish in N min" to the review, and exits 124.`,
   device: `The machine's fixed device pool from [devices.ios] and [devices.android]. ls shows each device and who holds it.
 claim erases and boots an iOS simulator and leases it to this trap; a leased one is refused.
 An Android claim prints a -read-only emulator command and its adb serial; several traps may share one.
@@ -394,7 +398,7 @@ watch:<key>, report:<lane>:<uuid> or report:helm:<grounds>:<rid> (report). An un
 the same items and fields as man tend --json (the desktop pet reads it), less questions held on the helm's turn (the held column).`,
   cull: `Stop idle worktree servers and containers, then clean up old worktrees and archive old records.
 Dry run by default. --apply removes worktrees (--older-than defaults to 14 days) and archives records after [limits].recordRetentionDays (default 30) in ~/.lobstah/archive.
-Busy worktrees are kept. --idle-hours sets the external worktree edit window (default 12).
+Busy worktrees are kept. --idle-hours sets the external worktree edit window (default 12). The dry run lists each worktree as freed or kept, with why; commits on no remote stay under refs/lobstah/released/<worktree> for [cull].releasedRefDays (default 14).
 [cull].worktreeRoots adds agent worktree parents. Servers receive SIGTERM, then SIGKILL after 5 seconds; containers receive docker stop.
 Disk previews measure targets; --apply reports free-space changes. Simulators and AVDs outside [devices], older than 48 hours and not booted, are deleted too.
 Daemon disk cleanup uses [limits].retentionDays and [limits].releaseOnMerge.`,
@@ -421,12 +425,9 @@ Todos are for the helm or the user, for the next few days. A repeating todo can 
   reports: `Every filed report, newest first: key, title, author (trap name, headless,
 or helm), the dispatch or helm grounds, when it was filed, and whether it is
 acked. \`lobstah attention ack <key>\` acks one.`,
-  reviews: `PRs that ask for your review ([reviews]), newest round each; --all adds closed rounds.
-A draft is staged on the PR as your pending review: edit and send it in your review tool.
-post sends it as a comment-only review (--stale for a stale one); dismiss deletes the
-pending draft; redraft re-drafts a stale or failed round. Use redraft <key> --new
-to start a fresh round after dismissing a review, or after the PR changed since
-your posted review. lobstah never approves.`,
+  reviews: `List requests; --all adds history. explain shows holds; decisions lists questions; answer records your choice.
+draft starts held requests; unmute resumes muted PRs; redraft retries (--new starts a new round); dismiss deletes drafts.
+post --event sends the matching verdict (default COMMENT). Answer every decision first; approvals require no blockers.`,
   watch: `Stand watch on something external; bare \`watch\` lists. \`watch add pr:<o>/<r>#<n>\`
 installs the shipped PR check; with --for, a check that fails after the first
 (baseline) check forks a CI-fix continuation (pick only). Only \`watch add\`,
@@ -498,7 +499,7 @@ threads, thread new, triage, discuss: conversations with the person.
 say: message the person. note: notes and links on the thread for tracking.
 resolve: close a conversation with its outcome.`,
   'man:tend': `The whole-fleet pass: verdict, unanswered questions, each work item's chain,
-PR, and merge gate. Pure disk read.`,
+PR, and merge gate, then the open cards and open threads. Pure disk read.`,
   'man:throw': `Bring roster traps back, or start fresh, and wait until they listen; live/starting traps refuse.
 <trap>: one; --all: grounds; --repo: one repo; --new [--count N] [--request <id>]: fresh traps.
 --new shows reusable traps; --reason is required when any exist and never overrides the repo's traps cap.
@@ -534,13 +535,14 @@ blocks: it shows standing events unconsumed, else \`standing: none\`, exit 0
 .lobstah-man to arm this directory.`,
   'man:haul': `Stop-hook entry: standing attention blocks immediately. In arm mode,
 work in flight requires a live watcher or the hook blocks with the arm command.
---park or [helm].park = "block" waits in the hook instead.`,
+--park or [helm].park = "block" waits in the hook instead. Every helm turn end counts the open cards
+and threads on the grounds in one line; open cards never block it alone.`,
   'man:file': `File a markdown page as the helm's own report, under its grounds (reports/<grounds>/<rid>/).
 --attach copies an image the page links by bare filename or by a path under the page's directory
 (shots/01.png); --attach-dir <dir> copies every image in a folder under it. The filed copy links each
 by its stored name. A path out of the page's directory is refused. --title overrides its first # heading.
 The glass shows it on the deck; \`lobstah attention ack <key>\` acks it.`,
-  'man:ask': `A card for the human in the glass, until answered or withdrawn (--replace <key> swaps one); the answer wakes man wait. --detail images show inline (https, or --attach paths).
+  'man:ask': `A card in the glass until answered or withdrawn (--replace swaps one); the answer wakes man wait. PR links in the title or detail attach up to five PRs. Explicit --pr context comes first (16 references total). --detail images show inline (https or --attach paths).
 --run <script>: a run card, which the glass runs once confirmed, --input values on stdin. Helm only.`,
   'man:ack': `Ack a card's answer: you took it up, and the note says what you did. Until then the answered
 card spins in the glass and blocks your turn end. The glass shows the ack, then clears the card. Helm only.
