@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -11,6 +12,8 @@ struct AttentionEntry: TimelineEntry {
     let date: Date
     let attention: Attention
     let glassOrigin: URL?
+    var position: Int = 0
+    var pageCount: Int = 0
 
     var link: URL? {
         guard let glassOrigin else { return nil }
@@ -22,18 +25,15 @@ struct AttentionEntry: TimelineEntry {
 }
 
 enum AttentionTimeline {
-    static let rotation: TimeInterval = 5 * 60
-    static let span: TimeInterval = 60 * 60
+    static let refresh: TimeInterval = 5 * 60
 
-    static func entries(_ feed: AttentionFeed?, glassOrigin: URL?, from start: Date) -> [AttentionEntry] {
+    static func entries(_ feed: AttentionFeed?, glassOrigin: URL?, from start: Date, page: DecisionPage = GlassWidgetStore.decisionPage()) -> [AttentionEntry] {
         guard let feed else { return [AttentionEntry(date: start, attention: .signedOut, glassOrigin: glassOrigin)] }
         guard feed.count > 0 else { return [AttentionEntry(date: start, attention: .clear, glassOrigin: glassOrigin)] }
-        guard !feed.items.isEmpty else { return [AttentionEntry(date: start, attention: .waiting(count: feed.count, item: nil), glassOrigin: glassOrigin)] }
-        return (0..<Int(span / rotation)).map { step in
-            AttentionEntry(date: start.addingTimeInterval(Double(step) * rotation),
-                           attention: .waiting(count: feed.count, item: feed.items[step % feed.items.count]),
-                           glassOrigin: glassOrigin)
-        }
+        let position = page.position(in: feed.items.map(\.route))
+        let item = feed.items.isEmpty ? nil : feed.items[position]
+        return [AttentionEntry(date: start, attention: .waiting(count: feed.count, item: item),
+                               glassOrigin: glassOrigin, position: position, pageCount: feed.items.count)]
     }
 }
 
@@ -49,7 +49,7 @@ struct AttentionProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<AttentionEntry>) -> Void) {
         Task {
             let entries = await current()
-            let next = (entries.last?.date ?? .now).addingTimeInterval(AttentionTimeline.rotation)
+            let next = (entries.last?.date ?? .now).addingTimeInterval(AttentionTimeline.refresh)
             completion(Timeline(entries: entries, policy: .after(next)))
         }
     }
@@ -63,6 +63,26 @@ struct AttentionProvider: TimelineProvider {
         case .unreachable(let lastKnown, let origin):
             return AttentionTimeline.entries(lastKnown ?? AttentionFeed(count: 0, items: []), glassOrigin: origin, from: .now)
         }
+    }
+}
+
+struct MoveDecision: AppIntent {
+    static var title: LocalizedStringResource = "Browse decisions"
+    static var isDiscoverable: Bool = false
+
+    @Parameter(title: "Direction") var direction: Int
+
+    init() {}
+    init(direction: Int) { self.direction = direction }
+
+    func perform() async throws -> some IntentResult {
+        if let data = GlassWidgetStore.lastFeed(), let feed = try? JSONDecoder().decode(AttentionFeed.self, from: data) {
+            var page = GlassWidgetStore.decisionPage()
+            page.move(by: direction, in: feed.items.map(\.route))
+            GlassWidgetStore.rememberDecisionPage(page)
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: "GlassAttention")
+        return .result()
     }
 }
 
@@ -139,14 +159,34 @@ struct HomeAttentionView: View {
                         if let item {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.label).font(.caption).foregroundStyle(Palette.coral).lineLimit(1)
-                                Text(item.title).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(3)
+                                Text(item.title).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(2)
+                                if let detail = item.detail, !detail.isEmpty {
+                                    Text(detail).font(.caption).foregroundStyle(Palette.ink).lineLimit(1)
+                                }
                             }
                             .id(item)
                             .transition(.push(from: .bottom))
                         }
                         Spacer(minLength: 0)
+                        if entry.pageCount > 1 {
+                            HStack {
+                                Button(intent: MoveDecision(direction: -1)) {
+                                    Image(systemName: "chevron.left").frame(width: 28, height: 28)
+                                }
+                                .accessibilityLabel("Previous decision")
+                                Spacer(minLength: 0)
+                                Text("\(entry.position + 1) of \(entry.pageCount)").font(.caption)
+                                Spacer(minLength: 0)
+                                Button(intent: MoveDecision(direction: 1)) {
+                                    Image(systemName: "chevron.right").frame(width: 28, height: 28)
+                                }
+                                .accessibilityLabel("Next decision")
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Palette.ink)
+                        }
                     }
-                    .padding(.bottom, 22)
+                    .padding(.bottom, entry.pageCount > 1 ? 0 : 12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }

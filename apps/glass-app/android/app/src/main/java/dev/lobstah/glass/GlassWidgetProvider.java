@@ -20,8 +20,11 @@ public class GlassWidgetProvider extends AppWidgetProvider {
         PendingResult pending = goAsync();
         LOADER.execute(() -> {
             try {
-                RemoteViews views = views(context, GlassWidgetFeed.load(context));
-                for (int widgetId : widgetIds) manager.updateAppWidget(widgetId, views);
+                GlassWidgetFeed.Attention attention = GlassWidgetFeed.load(context);
+                for (int widgetId : widgetIds) {
+                    manager.updateAppWidget(widgetId, views(context, attention, widgetId));
+                    manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_items);
+                }
             } finally {
                 pending.finish();
             }
@@ -37,7 +40,7 @@ public class GlassWidgetProvider extends AppWidgetProvider {
         context.sendBroadcast(update);
     }
 
-    static RemoteViews views(Context context, GlassWidgetFeed.Attention attention) {
+    static RemoteViews views(Context context, GlassWidgetFeed.Attention attention, int widgetId) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.glass_widget);
         boolean waiting = attention.signedIn && attention.count > 0;
         views.setOnClickPendingIntent(R.id.widget_root, openGlass(context, attention.glassOrigin, "", 0));
@@ -45,21 +48,17 @@ public class GlassWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_lobster, waiting ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.widget_lobster_corner, waiting ? View.VISIBLE : View.GONE);
         views.setViewVisibility(R.id.widget_waiting, waiting ? View.VISIBLE : View.GONE);
-        views.removeAllViews(R.id.widget_items);
+        Intent adapter = new Intent(context, GlassWidgetService.class)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
+        adapter.setData(Uri.parse("glass-widget://decisions/" + widgetId));
+        views.setRemoteAdapter(R.id.widget_items, adapter);
+        views.setPendingIntentTemplate(R.id.widget_items, openDecision(context, widgetId));
         if (!waiting) return views;
         views.setTextViewText(R.id.widget_count, context.getResources().getQuantityString(R.plurals.widget_waiting, attention.count, attention.count));
-        for (int i = 0; i < attention.items.size(); i++) {
-            GlassWidgetFeed.Item item = attention.items.get(i);
-            RemoteViews shown = new RemoteViews(context.getPackageName(), R.layout.glass_widget_item);
-            shown.setTextViewText(R.id.widget_item_label, label(context, item));
-            shown.setTextViewText(R.id.widget_item_title, item.title);
-            shown.setOnClickPendingIntent(R.id.widget_item, openGlass(context, attention.glassOrigin, item.route, i + 1));
-            views.addView(R.id.widget_items, shown);
-        }
         return views;
     }
 
-    private static String label(Context context, GlassWidgetFeed.Item item) {
+    static String label(Context context, GlassWidgetFeed.Item item) {
         int kind;
         switch (item.kind) {
             case "question": kind = R.string.widget_kind_question; break;
@@ -69,6 +68,13 @@ public class GlassWidgetProvider extends AppWidgetProvider {
         }
         String name = context.getString(kind);
         return item.boat == null || item.boat.isEmpty() ? name : context.getString(R.string.widget_item_label, name, item.boat);
+    }
+
+    private static PendingIntent openDecision(Context context, int widgetId) {
+        Intent open = new Intent(context, MainActivity.class)
+            .setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(context, widgetId, open, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     private static PendingIntent openGlass(Context context, String glassOrigin, String route, int requestCode) {

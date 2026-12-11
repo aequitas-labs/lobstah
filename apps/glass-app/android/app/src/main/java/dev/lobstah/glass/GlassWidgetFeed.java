@@ -27,12 +27,14 @@ final class GlassWidgetFeed {
     static final class Item {
         final String kind;
         final String title;
+        final String detail;
         final String boat;
         final String route;
 
-        Item(String kind, String title, String boat, String route) {
+        Item(String kind, String title, String detail, String boat, String route) {
             this.kind = kind;
             this.title = title;
+            this.detail = detail;
             this.boat = boat;
             this.route = route;
         }
@@ -96,7 +98,7 @@ final class GlassWidgetFeed {
         }
     }
 
-    private static Attention cached(SharedPreferences store, String feed) {
+    static Attention cached(SharedPreferences store, String feed) {
         String last = store.getString(LAST_FEED, null);
         try {
             return last == null ? new Attention(true, 0, Collections.emptyList(), originOf(feed)) : parse(last, feed);
@@ -105,17 +107,23 @@ final class GlassWidgetFeed {
         }
     }
 
+    static Attention cached(Context context) {
+        String feed = store(context).getString(FEED, null);
+        return feed == null ? Attention.signedOut() : cached(store(context), feed);
+    }
+
     static Attention parse(String body, String feed) throws JSONException {
         JSONObject json = new JSONObject(body);
-        JSONArray rawItems = json.optJSONArray("items");
+        JSONArray rawItems = json.optJSONArray("decisions");
+        if (rawItems == null) rawItems = json.optJSONArray("items");
         List<Item> items = new ArrayList<>();
         for (int i = 0; rawItems != null && i < rawItems.length(); i++) {
             JSONObject item = rawItems.getJSONObject(i);
             String route = item.optString("route");
             if (!route.matches("^#card/c\\d{1,15}$")) continue;
-            items.add(new Item(item.optString("kind"), item.optString("title"), item.optString("boat", null), route));
+            items.add(new Item(item.optString("kind"), item.optString("title"), item.optString("detail"), item.optString("boat", null), route));
         }
-        return new Attention(true, Math.max(0, json.optInt("count")), items, originOf(feed));
+        return new Attention(true, Math.max(0, json.optInt("total", json.optInt("count"))), items, originOf(feed));
     }
 
     private static String originOf(String feed) {
