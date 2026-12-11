@@ -15,6 +15,7 @@ export function rollupFor(checks: PrRecord['checks']): GhRollupItem[] {
 
 export function headFromRecord(record: PrRecord): LiveHead {
   return {
+    mergeQueue: record.mergeQueue,
     number: record.number,
     state: record.state,
     draft: record.draft,

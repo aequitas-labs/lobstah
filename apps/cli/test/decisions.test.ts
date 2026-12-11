@@ -8,6 +8,9 @@ import type { Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   appendStatus,
+  fileReport,
+  dispatchReportKey,
+  reportMarkdownPath,
   decisionDir,
   decisionsRoot,
   enqueue,
@@ -71,6 +74,28 @@ function question(note = 'which schema?') {
 }
 
 describe('man ask', () => {
+  it.each(['dispatch', 'path'] as const)('accepts --report %s and deduplicates the matching dispatch report', (source) => {
+    question();
+    const report = fileReport({ key: dispatchReportKey(A, 'work'), file: write('findings.md', '# Tray findings'), dispatch: A, lane: 'work', author: 'kind-crab', fallbackTitle: 'Findings', maxBytes: 10000 });
+    const target = source === 'dispatch' ? A : reportMarkdownPath(report.key)!;
+    const result = lobstah('man', 'ask', A, '--title', 'Ship this?', '--report', target, '--report', report.key);
+    expect(result.status, result.stderr).toBe(0);
+    const key = keyOf(result.stdout)!;
+    expect(readDecision(key)?.references).toEqual([{ kind: 'report', key: report.key }]);
+    expect(buildGlassSnapshot().decisions.find((card) => card.key === key)?.references).toEqual([{ kind: 'report', key: report.key }]);
+  });
+
+  it('detects the report on an older dispatch card when the report arrives later', () => {
+    question();
+    const result = lobstah('man', 'ask', A, '--title', 'Ship this?');
+    expect(result.status, result.stderr).toBe(0);
+    const key = keyOf(result.stdout)!;
+    expect(readDecision(key)?.references).toBeUndefined();
+    const report = fileReport({ key: dispatchReportKey(A, 'work'), file: write('late.md', '# Late findings'), dispatch: A, lane: 'work', author: 'kind-crab', fallbackTitle: 'Findings', maxBytes: 10000 });
+    expect(buildGlassSnapshot().decisions.find((card) => card.key === key)?.references).toEqual([{ kind: 'report', key: report.key }]);
+    expect(readDecision(key)?.references).toBeUndefined();
+  });
+
   it.each([
     'https://github.com/acme/web/pull/42/files?diff=split#discussion_r1',
     'pr:acme/web#42',
@@ -427,6 +452,22 @@ describe('the glass answer POST', () => {
   const post = (key: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) =>
     send({ kind: 'decision-answer', payload: { key, ...payload } }, headers);
   const ask = () => keyOf(lobstah('man', 'ask', '--title', 'Cut 0.6.0?', '--option', 'yes', '--option', 'no').stdout)!;
+
+  it('serves a local Markdown report mentioned in a card and falls back after the file disappears', async () => {
+    const file = write('local-findings.md', '# Local findings\n\nReady to review.');
+    const result = lobstah('man', 'ask', '--title', 'Ship this?', '--detail', write('local-detail.md', `Report: ${file}`));
+    expect(result.status, result.stderr).toBe(0);
+    const key = keyOf(result.stdout)!;
+    const report = readDecision(key)?.references?.[0]!;
+    const url = `${base}/report/${encodeURIComponent(report.key)}`;
+    const meta = await fetch(url + '/meta');
+    expect(meta.status).toBe(200);
+    expect(await meta.json()).toMatchObject({ title: 'Local findings' });
+    expect(await (await fetch(url + '/md')).text()).toContain('Ready to review.');
+    fs.rmSync(file);
+    expect((await fetch(url + '/meta')).status).toBe(404);
+    expect((await fetch(url + '/md')).status).toBe(404);
+  });
 
   it('rejects a missing or wrong token and a foreign origin', async () => {
     const key = ask();

@@ -37,7 +37,9 @@ export function validDecisionReferences(value: unknown): value is DecisionRefere
   return Array.isArray(value) && value.length <= 16 && value.every((entry) => {
     if (!entry || typeof entry !== 'object') return false;
     const { kind, key } = entry as Record<string, unknown>;
-    if (typeof key !== 'string' || key.length > 300) return false;
+    if (typeof key !== 'string') return false;
+    if (kind === 'report' && /^report:file:[A-Za-z0-9_-]{1,4096}$/.test(key)) return true;
+    if (key.length > 300) return false;
     if (kind === 'pr') return /^pr:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9]\d*$/.test(key);
     return kind === 'report' && (/^report:(work|chore):[A-Za-z0-9-]+$/.test(key) || /^report:helm:[A-Za-z0-9_-][A-Za-z0-9._-]*:[a-f0-9]{8}$/.test(key) || /^[A-Za-z0-9_-]{1,128}$/.test(key));
   });

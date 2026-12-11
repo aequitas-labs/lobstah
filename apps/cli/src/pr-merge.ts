@@ -29,6 +29,7 @@ import { githubRepoFromOrigin, loadPickupConfig } from '@lobstah/pick';
 import { githubViewer, mayAutoWatch, prAuthorship } from './pr-ownership.js';
 import { addPrWatch } from './pr-watch.js';
 import { githubLiveHeads, observeMergeHeads, pacedLiveHeads, type LiveHead, type ObservedMergeHeads, type ReadLiveHeads } from './pr-merge-heads.js';
+import { enqueuePullRequest, mergeQueueFailure, readMergeQueue } from './pr-merge-queue.js';
 
 export class PrMergeRefused extends Error {
   constructor(
@@ -102,6 +103,12 @@ export function requestPrMerge(
       by,
       method: opts.method ?? prMergeMethod(cfg, pr.repo),
     };
+    if (request.queueStopped) {
+      delete request.queueStopped;
+      delete request.queue;
+      delete request.error;
+      delete request.status;
+    }
     if (request.stack?.stopped) {
       delete request.stack;
       delete request.error;
@@ -126,6 +133,9 @@ export function cancelPrMerge(key: string): boolean {
   return withPrLock(key, () => {
     const pr = readPr(key);
     if (!pr?.mergeRequest) return false;
+    if (pr.mergeRequest.queue || pr.mergeRequest.stack?.merging?.queueEntryId || pr.mergeQueue?.entry) {
+      throw new PrMergeRefused(409, 'That PR is in the merge queue. Remove it on GitHub to cancel.');
+    }
     const { mergeRequest: _gone, ...rest } = pr;
     writePr(rest);
     return true;
@@ -147,7 +157,7 @@ export interface PrMergeDeps {
 
 export type PullRequestMergeResult =
   | { ok: true; sha?: string; queued?: false }
-  | { ok: true; queued: true; id?: string }
+  | { ok: true; queued: true; id?: string; queueEntryId?: string }
   | { ok: false; why: string };
 
 function mergeStackedPullRequest(pr: PrRecord, method: PrMergeMethod, api: GithubApi): PullRequestMergeResult {
@@ -168,6 +178,12 @@ function mergeStackedPullRequest(pr: PrRecord, method: PrMergeMethod, api: Githu
 }
 
 function ghMerge(pr: PrRecord, method: PrMergeMethod, api: GithubApi = ghApi): PullRequestMergeResult {
+  const observation = pr.mergeQueue ? { ok: true as const, queue: pr.mergeQueue } : readMergeQueue(pr, api);
+  if (!observation.ok) return observation;
+  if (observation.queue.enabled) {
+    const result = enqueuePullRequest(pr, observation.queue, api);
+    return result.ok ? { ok: true, queued: true, queueEntryId: result.entryId } : result;
+  }
   const result = api('PUT', `repos/${pr.repo}/pulls/${pr.number}/merge`, { sha: pr.headSha, merge_method: method });
   if (!result.ok) return requiresStackedMergeEndpoint(result.why) ? mergeStackedPullRequest(pr, method, api) : result;
   if (result.json.merged !== true || typeof result.json.sha !== 'string') {
@@ -347,6 +363,13 @@ function advanceChainedStack(
     const mergingIndex = live.findIndex((head) => head.number === run.merging!.number);
     const merging = live[mergingIndex]!;
     if (merging.state === 'OPEN') {
+      if (run.merging.queueEntryId) {
+        const queue = observed.head(keyOf(merging.number))?.mergeQueue;
+        if (!queue) return;
+        const why = mergeQueueFailure(queue, run.merging.queueEntryId);
+        if (why) return stop(merging.number, why);
+        return;
+      }
       if (!run.merging.asyncId) return;
       const result = api('GET', `repos/${top.repo}/pulls/${merging.number}/merge-async/${encodeURIComponent(run.merging.asyncId)}`);
       if (!result.ok) return log(`could not read the merge of #${merging.number} in the stack through #${top.number}, will try again: ${result.why}`);
@@ -356,6 +379,7 @@ function advanceChainedStack(
       }
       return;
     }
+    if (run.merging.queueEntryId && merging.state === 'MERGED') noticeQueueMerge(readPr(keyOf(merging.number))!);
     const next = live[mergingIndex + 1];
     if (next) {
       const confirmed = next.baseRefName === run.defaultBranch || reachableFromBranch(top.repo, run.defaultBranch, run.merging.headSha, api);
@@ -412,7 +436,7 @@ function advanceChainedStack(
   if (step.kind !== 'merge') return;
   const result = (deps.merge ?? ((pr, method) => ghMerge(pr, method, deps.api)))(bottomRecord, request.method);
   if (!result.ok) return stop(bottom.number, result.why);
-  const merging = { number: bottom.number, headSha: bottomRecord.headSha, ...(result.queued && result.id ? { asyncId: result.id } : {}) };
+  const merging = { number: bottom.number, headSha: bottomRecord.headSha, ...(result.queued && result.id ? { asyncId: result.id } : {}), ...(result.queued && result.queueEntryId ? { queueEntryId: result.queueEntryId } : {}) };
   saveRequest({ ...current(), status: 'merging', error: undefined, stack: { ...run, merging } });
   if (result.queued) {
     return log(`queued #${bottom.number} into ${run.defaultBranch} (${request.method}) for the stack through #${top.number} (${top.repo}), as authorized by ${request.by}`);
@@ -426,6 +450,11 @@ function advanceChainedStack(
   log(`merged ${bottomRecord.key} (${request.method}) into ${run.defaultBranch}, as authorized by ${request.by} for the stack through #${top.number}`);
   postNotice({ kind: 'pr-merged', text: `Merged ${bottomRecord.key} (${request.method})${result.sha ? ` at ${result.sha}` : ''}, authorized by ${request.by}.`,
     refId: bottomRecord.key, dedupeKey: `merge-complete-${bottomRecord.key}-${bottomRecord.headSha}` });
+}
+
+function noticeQueueMerge(pr: PrRecord): void {
+  postNotice({ kind: 'pr-merged', text: `${pr.key} merged via the merge queue. (${pr.url})`, refId: pr.key,
+    dedupeKey: `pr-merged-${pr.key}-${pr.mergedAt ?? ''}` });
 }
 
 export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeDeps = {}): void {
@@ -443,6 +472,18 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
       if (!pr || !request) return;
       const batchPredatesOurMerge = request.status === 'merged' && pr.state === 'OPEN';
       if (batchPredatesOurMerge) return;
+      if (request.queueStopped) return;
+      if (request.queue && pr.state === 'OPEN') {
+        const queue = observed.head(pr.key)?.mergeQueue;
+        if (!queue) return;
+        const why = mergeQueueFailure(queue, request.queue.entryId);
+        if (why) {
+          writePr({ ...pr, mergeRequest: { ...request, status: 'failed', error: why, queue: undefined, queueStopped: true } });
+          postNotice({ kind: 'stack-stopped', text: `${pr.key}: ${why}`, refId: pr.key, dedupeKey: `queue-stopped-${pr.key}-${request.queue.entryId}` });
+          log(`${pr.key}: ${why}`);
+        }
+        return;
+      }
       const headGate = observed.mergeGate(pr.key);
       if (pr.state === 'OPEN' && !headGate) return;
       if (request.asyncMerge && pr.state === 'OPEN') {
@@ -462,8 +503,9 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
       const step = prMergeStep({ ...pr, checks: headGate ?? pr.checks }, openPrBelow(pr, records));
       if (step.kind === 'done') {
         if (pr.state === 'MERGED') {
-          const complete = request.retargetPending ? retargetChildren(pr, pr.baseRefName, deps, pr.key) : true;
-          writePr({ ...pr, mergeRequest: { ...request, status: 'merged', asyncMerge: undefined, mergedAt: pr.mergedAt ?? request.mergedAt, retargetPending: !complete } });
+          if (request.queue) noticeQueueMerge(pr);
+          const complete = request.retargetPending || request.queue ? retargetChildren(pr, pr.baseRefName, deps, pr.key) : true;
+          writePr({ ...pr, mergeRequest: { ...request, status: 'merged', asyncMerge: undefined, queue: undefined, mergedAt: pr.mergedAt ?? request.mergedAt, retargetPending: !complete } });
         } else {
           const { mergeRequest: _done, ...rest } = pr;
           writePr(rest);
@@ -475,7 +517,7 @@ export function mergeRequestedPrs(log: (message: string) => void, deps: PrMergeD
         const result = (deps.merge ?? ((pr, method) => ghMerge(pr, method, deps.api)))(pr, request.method);
         if (result.ok && result.queued) {
           writePr({ ...pr, mergeRequest: { ...request, status: 'merging', error: undefined,
-            asyncMerge: { id: result.id, expectedHeadSha: pr.headSha } } });
+            ...(result.queueEntryId ? { queue: { entryId: result.queueEntryId, headSha: pr.headSha } } : { asyncMerge: { id: result.id, expectedHeadSha: pr.headSha } }) } });
           log(`queued ${pr.key} (${request.method}), as authorized by ${request.by}; waiting for GitHub to confirm the merge`);
           return;
         }
@@ -640,6 +682,20 @@ export function mergeRequestedStacks(log: (message: string) => void, deps: Stack
           return tell(`GitHub refused the merge: ${details?.message ?? 'no reason given'}.`, true);
         }
         return;
+      }
+      if (step.kind === 'merge' || (step.kind === 'wait' && step.why.includes('GitHub says blocked'))) {
+        const bottom = prs.find((pr) => pr.state === 'OPEN')!;
+        const observation = bottom.mergeQueue ? { ok: true as const, queue: bottom.mergeQueue } : readMergeQueue(bottom, api);
+        if (!observation.ok) return tell(observation.why, false);
+        if (observation.queue.enabled) {
+          const top = prs.filter((pr) => pr.state === 'OPEN').at(-1)!;
+          const mergeRequest: PrMergeRequest = { at: request.at, by: request.by, method: request.method,
+            stack: { defaultBranch: bottom.baseRefName!, numbers: request.numbers } };
+          clear();
+          withMemberLock(top.key, root.key, () => writePr({ ...readPr(top.key)!, mergeRequest }));
+          log(`Merging the stack through #${top.number} (${root.repo}) via the merge queue, bottom first.`);
+          return;
+        }
       }
       if (step.kind === 'stuck') return tell(`${step.why}. It needs you.`, false);
       if (step.kind === 'wait') return;

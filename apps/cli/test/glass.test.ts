@@ -132,7 +132,7 @@ describe('glass snapshot', () => {
     });
   });
 
-  it('a reserved trap shows as starting, once, with its addressed work; past its deadline as failed', () => {
+  it('a reserved trap shows as starting, once, with its addressed work; past its deadline as failed', async () => {
     const { reservation } = reserveTrap({ repo: 'web', name: 'amber-gull', harness: 'codex', startSecs: 60 });
     enqueue({ id: UUID, repo: 'web', brief: 'addressed work', for: `wt:${reservation.trapId}` }, 'work');
     const starting = buildGlassSnapshot().traps.filter((x) => x.trapId === reservation.trapId);
@@ -140,7 +140,7 @@ describe('glass snapshot', () => {
     expect(starting[0]).toMatchObject({ live: false, name: 'amber-gull', repo: 'web', harness: 'codex', starting: { deadline: reservation.deadline } });
     expect(starting[0]!.starting!.failedAt).toBeUndefined();
     expect(starting[0]!.catches).toEqual([UUID]);
-    expireReservations(Date.now() + 61_000);
+    await expireReservations(Date.now() + 61_000);
     const failed = buildGlassSnapshot().traps.find((x) => x.trapId === reservation.trapId);
     expect(failed?.starting?.failedAt).toBeDefined();
     expect(failed?.starting?.reason).toContain('no session signed on');

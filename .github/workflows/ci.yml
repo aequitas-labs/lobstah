@@ -1,9 +1,11 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    types: [opened, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
 
 jobs:
   changes:
@@ -19,16 +21,23 @@ jobs:
       - name: Check the changed paths (scripts/ci-windows.mjs)
         id: decide
         shell: bash
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "Not a pull request: Windows runs."
+          if [ "${{ github.event_name }}" = "merge_group" ]; then
+            git fetch --no-tags --depth=1 origin "$MERGE_GROUP_BASE_SHA"
+            git diff --name-only "$MERGE_GROUP_BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          else
+            echo "Manual run: Windows runs."
             echo "windows=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
           node scripts/ci-windows.mjs "$RUNNER_TEMP/changed.txt" >> "$GITHUB_OUTPUT" || echo "windows=true" >> "$GITHUB_OUTPUT"
 
   test:
+    if: ${{ !cancelled() }}
     needs: changes
     strategy:
       matrix:
@@ -37,6 +46,10 @@ jobs:
     env:
       RUN_TESTS: ${{ matrix.os != 'windows-latest' || needs.changes.outputs.windows == 'true' }}
     steps:
+      - name: Require the changed-path decision to succeed
+        if: needs.changes.result != 'success'
+        shell: bash
+        run: exit 1
       - name: Skip Windows (no change here can affect it)
         if: env.RUN_TESTS != 'true'
         shell: bash
