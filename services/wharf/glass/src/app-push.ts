@@ -28,6 +28,10 @@ const devicePlatform = (): DevicePlatform => (Capacitor.getPlatform() === 'ios' 
 
 export function followNotificationTaps(info: ShellInfo | undefined, open: (route: string) => void = (route) => { location.hash = route; }): void {
   if (!supports(info, 'push')) return;
+  void PushNotifications.addListener('registration', ({ value }) => {
+    const previous = localStorage.getItem(REGISTERED_TOKEN);
+    if (previous && previous !== value) void registerToken(value).catch(() => {});
+  });
   void PushNotifications.addListener('pushNotificationActionPerformed', ({ notification }) => {
     const route = decisionRouteFrom(notification.data);
     if (route) open(route);
@@ -49,9 +53,8 @@ function deviceToken(): Promise<string> {
   });
 }
 
-async function registerThisDevice(): Promise<void> {
-  const token = await deviceToken();
-  await json('/api/glass/push-devices', { platform: devicePlatform(), token });
+async function registerToken(token: string): Promise<void> {
+  await json('/api/glass/push-devices', { provider: 'fcm', platform: devicePlatform(), token });
   localStorage.setItem(REGISTERED_TOKEN, token);
 }
 
@@ -59,13 +62,13 @@ export async function turnOnNotifications(): Promise<NotificationsState> {
   let permission = await PushNotifications.checkPermissions();
   if (permission.receive !== 'granted' && permission.receive !== 'denied') permission = await PushNotifications.requestPermissions();
   if (permission.receive !== 'granted') return stateFromPermission(permission.receive, false);
-  await registerThisDevice();
+  await registerToken(await deviceToken());
   return 'on';
 }
 
 export async function turnOffNotifications(): Promise<NotificationsState> {
   const token = localStorage.getItem(REGISTERED_TOKEN);
-  if (token) await json('/api/glass/push-devices', { platform: devicePlatform(), token }, 'DELETE');
+  if (token) await json('/api/glass/push-devices', { provider: 'fcm', platform: devicePlatform(), token }, 'DELETE');
   localStorage.removeItem(REGISTERED_TOKEN);
   await PushNotifications.unregister().catch(() => {});
   return 'off';
@@ -73,7 +76,7 @@ export async function turnOffNotifications(): Promise<NotificationsState> {
 
 export async function renewNotifications(info: ShellInfo | undefined): Promise<void> {
   if (!supports(info, 'push') || (await notificationsState()) !== 'on') return;
-  await registerThisDevice().catch(() => {});
+  await deviceToken().then(registerToken).catch(() => {});
 }
 
 export function forgetNotifications(info: ShellInfo | undefined): void {

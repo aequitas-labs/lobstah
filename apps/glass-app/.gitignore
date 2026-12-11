@@ -15,3 +15,4 @@ ios/App/App.xcodeproj/project.xcworkspace/xcuserdata/
 *.jks
 *.p12
 *.mobileprovision
+ios/App/Firebase/*.plist
