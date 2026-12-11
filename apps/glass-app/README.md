@@ -80,3 +80,7 @@ Once you sign in, the app gives the widget a read-only key for that sign-in. Sig
 Share a link, text or one image to the helm from any app: pick **Send to the helm** on Android or **spyglass** on iOS, add a note if you like, and send. It arrives as a new message to the helm. If the app isn't signed in, the share sheet asks you to open spyglass and sign in, and sends nothing. Like the widget, sharing uses its own key that can only send new messages, and signing out removes it. On iOS it needs the `group.dev.lobstah.glass` App Group on the share extension too.
 
 On iOS, ask Siri "What's waiting on me in spyglass?" for the count, or say "Open the deck in spyglass" or "Message the helm in spyglass". The same shortcuts appear in Spotlight and the Shortcuts app, and can go on the Action button. On Android, long-press the app icon for **Deck** and **Message the helm**.
+
+## App Review sign-in
+
+The app's sign-in screen has an **App Review sign-in** link under Continue with GitHub. It takes the password Chris gives App Review and opens a fresh demo account with its own demo boat. The browser glass doesn't show the link. [RELEASE.md](RELEASE.md) covers making the password and ending review access.

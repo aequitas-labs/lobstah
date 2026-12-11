@@ -48,3 +48,18 @@ Install from Play internal testing and from TestFlight, then check on each:
 - Install the next upload over this one and stay signed in.
 
 Play production and the App Store are separate decisions.
+
+## App Store submission
+
+1. At your own terminal, from `services/wharf`, run `node scripts/review-credential.mjs`. It prints a password and the command that stores only its verifier on wharf. Run that command. Put the password in App Store Connect, App Review Information, Sign-in information, with `app-review` as the user name. Keep it nowhere else.
+2. From a fresh install, tap App Review sign-in under Continue with GitHub and enter the password. Check that the deck asks "Ship version 1.4 to everyone today?", that the helm button, the widget and Share work, and that none of your boats appear.
+3. Write the listing, screenshots and App Privacy answers, paste the review notes below, and submit.
+4. When review ends, run `npx wrangler secret delete REVIEW_CREDENTIAL_VERIFIER` from `services/wharf`. Every review session ends at once. Run step 1 again before the next submission.
+
+A rejection under guideline 4.8 reopens slice 9 of the plan, with the reviewer's notes.
+
+### Review notes
+
+> spyglass is the phone app for lobstah, a development tool that runs coding agents on the developer's own Mac against their GitHub repositories. The app shows what the agents are working on, the pull requests, checks and reports they produce, and asks the developer when an agent needs a decision. People sign in with GitHub, which only confirms who they are. Repository access stays on the paired Mac, which holds its own credentials.
+>
+> To review without a GitHub account or a Mac, tap "App Review sign-in" under "Continue with GitHub" on the sign-in screen, and enter the password from Sign-in information. It opens a private demo account with one demo boat: a decision waiting on the deck, a finished task with its report, and a task in progress. You can answer the decision, message the helm with the round button, add the widget, share a link or screenshot to spyglass, and ask Siri "What's waiting on me in spyglass". The demo account can't see or reach anyone else's data. Deleting it from the boat list works as it does for any account, and signing in again starts a new demo.

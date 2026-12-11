@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { html } from './common.js';
+import { ReviewSignIn } from './review-sign-in.js';
 import logo from '../../../../docs/assets/favicon.png';
 import buoy from '../../../../apps/site/assets/buoy-flag-160.webp';
 import buoyBody from '../../../../apps/site/assets/buoy-body-160.webp';
@@ -70,7 +71,7 @@ const GitHubMark = () =>
 
 const DEVICE_TITLE: Partial<Record<AuthState, string>> = { signin: 'Sign in to approve a boat', 'signed-out': 'Sign in to approve a boat' };
 
-export function AuthScreen({ state, authenticate, device = false, returnLink }: { state: AuthState; authenticate: () => void; notice?: string; device?: boolean; returnLink?: string }) {
+export function AuthScreen({ state, authenticate, device = false, returnLink, review = false }: { state: AuthState; authenticate: () => void; notice?: string; device?: boolean; returnLink?: string; review?: boolean }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const previous = useRef(state);
   useLayoutEffect(() => {
@@ -86,6 +87,6 @@ export function AuthScreen({ state, authenticate, device = false, returnLink }: 
   }<section class=${'auth-card auth-' + state} aria-labelledby="auth-title" aria-busy=${waiting}><div class="auth-card-body"><h2 id="auth-title" ref=${heading} tabindex="-1" aria-describedby=${copy.detail ? 'auth-detail' : undefined} role=${waiting ? 'status' : undefined}>${copy.title}</h2>${copy.detail && html`<p id="auth-detail" class="auth-detail">${copy.detail}</p>`}${
     returnLink
       ? html`<a class="auth-github" href=${returnLink}><span>Open the app</span></a>`
-      : html`<button class="auth-github" type="button" disabled=${waiting} onClick=${authenticate}><${GitHubMark} /><span>Continue with GitHub</span></button><p class="auth-access">GitHub only confirms who you are. It grants no repository access</p>`
+      : html`<button class="auth-github" type="button" disabled=${waiting} onClick=${authenticate}><${GitHubMark} /><span>Continue with GitHub</span></button><p class="auth-access">GitHub only confirms who you are. It grants no repository access</p>${review && !device && html`<${ReviewSignIn} />`}`
   }</div></section></main><footer class="auth-footer">Nobody stares at the water</footer></div>`;
 }
