@@ -510,6 +510,14 @@ lobstah pr merge-when-green owner/repo#12 --release-hold
 lobstah pr merge-when-green --clear owner/repo#12
 ```
 
+On branches that require a merge queue, lobstah enqueues the PR and shows
+`In merge queue` in tend and the glass. A failed or removed queue entry stops
+the merge request; check the PR and request a merge again. Remove a queued PR
+on GitHub to cancel it. Stack requests enqueue the bottom PR first and wait
+for its merge before moving to the next PR. Repositories without a merge
+queue keep their existing merge behavior. GitHub chooses the queue’s merge
+method, which overrides lobstah’s configured method.
+
 The CLI reads the repository's allowed methods with `gh repo view`. The
 method defaults to the repo's configured `mergeMethod` (merge commits for
 lobstah), then pickup's method, then squash. An explicit CLI authorization
