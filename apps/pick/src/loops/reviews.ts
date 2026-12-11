@@ -53,7 +53,10 @@ import {
   sameGithubLogin,
   reviewOptInFor,
   sameReviewOptIn,
+  publishFailed,
+  publishRetryDue,
 } from '@lobstah/core';
+import { duringPickOperation } from '../pick-health.js';
 import type { ReviewItem, ReviewOptInIdentity, ReviewRound, ReviewThread, ReviewThreadCall, ReviewVerdict } from '@lobstah/core';
 import { githubRepoFromOrigin, loadPickupConfig } from '../config.js';
 import { dispatchLane } from './report.js';
@@ -475,7 +478,8 @@ async function postOrStage(gh: { identity?: string; token: () => string; fetch?:
   for (const item of listReviews()) {
     if (item.mutedAt) continue;
     const r = latestRound(item);
-    if (r?.state !== 'drafted' || r.reason?.startsWith('post failed') || r.reason?.startsWith('stage failed')) continue;
+    if (r?.state !== 'drafted' || (publishFailed(r) && !publishRetryDue(r, gh.now))) continue;
+    const retry = publishFailed(r) && r.publishRetry ? ` (retry ${r.publishRetry.attempts} of ${r.publishRetry.maxAttempts - 1})` : '';
     const draft = readRoundDraft(item.key, r.id);
     if ('error' in draft) continue;
     if (r.verdict !== draft.verdict || JSON.stringify(r.blocking) !== JSON.stringify(draft.blocking) || JSON.stringify(r.decisions) !== JSON.stringify(draft.decisions)) {
@@ -486,11 +490,11 @@ async function postOrStage(gh: { identity?: string; token: () => string; fetch?:
     if (unansweredReviewDecisions(r).length) continue;
     const publish = reviewCanPublish(loadConfig().reviews, item.pr.repoKey, r, draft.verdict);
     if (publish) {
-      const out = await postReview(item.key, { by: 'auto', ...gh });
-      log(out.posted ? `${item.key}: review published (${out.reviewId})` : `${item.key}: not published: ${reviewFailureLogText(out)}`);
+      const out = await duringPickOperation(`reviews: posting ${item.key}`, () => postReview(item.key, { by: 'auto', ...gh }));
+      log(out.posted ? `${item.key}: review published${retry} (${out.reviewId})` : `${item.key}: not published${retry}: ${reviewFailureLogText(out)}`);
     } else if (!r.staged) {
-      const out = await stageReview(item.key, gh);
-      log(out.staged ? `${item.key}: draft staged as your pending review (${out.reviewId})` : `${item.key}: not staged: ${reviewFailureLogText(out)}`);
+      const out = await duringPickOperation(`reviews: staging ${item.key}`, () => stageReview(item.key, gh));
+      log(out.staged ? `${item.key}: draft staged as your pending review${retry} (${out.reviewId})` : `${item.key}: not staged${retry}: ${reviewFailureLogText(out)}`);
     }
   }
 }
