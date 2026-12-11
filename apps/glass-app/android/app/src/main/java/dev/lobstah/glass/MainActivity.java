@@ -25,6 +25,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GlassSignInPlugin.class);
         registerPlugin(GlassPasskeysPlugin.class);
         registerPlugin(GlassShellPlugin.class);
+        registerPlugin(GlassWidgetPlugin.class);
         super.onCreate(savedInstanceState);
         GlassPasskeys.enableForApp(getBridge().getWebView().getSettings());
         GlassNotifications.ensureDecisionChannel(this);

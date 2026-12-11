@@ -4,8 +4,8 @@ import { setDecisionBadge } from '../../../../packages/glass-ui/ui/app-badge.js'
 export const GLASS_WEB_BUILD: string = 'glass-web-build-pending';
 export const WEB_BRIDGE_VERSION = 1;
 
-export type NativeCapability = 'sign-in' | 'passkeys' | 'reading-surface' | 'badge' | 'push';
-const NATIVE_CAPABILITIES: readonly NativeCapability[] = ['sign-in', 'passkeys', 'reading-surface', 'badge', 'push'];
+export type NativeCapability = 'sign-in' | 'passkeys' | 'reading-surface' | 'badge' | 'push' | 'widget';
+const NATIVE_CAPABILITIES: readonly NativeCapability[] = ['sign-in', 'passkeys', 'reading-surface', 'badge', 'push', 'widget'];
 
 export interface ShellInfo {
   shellVersion: string;

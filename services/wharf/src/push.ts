@@ -20,6 +20,7 @@ export const DECISION_ALERT_KEEP_MS = 30 * 24 * 60 * 60_000;
 
 const DEVICE_TOKEN: Record<PushPlatform, RegExp> = { android: /^[A-Za-z0-9_:-]{20,4096}$/, ios: /^[0-9a-f]{64,200}$/ };
 const ANDROID_DECISION_CHANNEL = 'decisions';
+export const WIDGET_REFRESH_DATA = { widget: 'refresh' } as const;
 const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 const APNS_PRODUCTION_HOST = 'api.push.apple.com';
 const APNS_TOKEN_LIFETIME_MS = 40 * 60_000;
@@ -82,16 +83,22 @@ export function forgetIssuedPushTokens(): void {
 async function sendFcm(env: PushEnv, token: string, notice: DecisionNotice, fetcher: Fetcher): Promise<Delivery> {
   if (!env.FCM_SERVICE_ACCOUNT) return 'unconfigured';
   const account = JSON.parse(env.FCM_SERVICE_ACCOUNT) as ServiceAccount;
+  const delivery = await postFcm(account, fetcher, {
+    token,
+    notification: { title: notice.title, body: notice.body },
+    data: { route: notice.route },
+    android: { priority: 'HIGH', collapse_key: notice.collapseId, notification: { tag: notice.collapseId, channel_id: ANDROID_DECISION_CHANNEL } },
+  });
+  if (delivery === 'sent') await postFcm(account, fetcher, { token, data: WIDGET_REFRESH_DATA, android: { priority: 'NORMAL' } }).catch(() => 'failed');
+  return delivery;
+}
+
+async function postFcm(account: ServiceAccount, fetcher: Fetcher, message: Record<string, unknown>): Promise<Delivery> {
   const access = await fcmAccessToken(account, fetcher);
   const response = await fetcher(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(account.project_id)}/messages:send`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: {
-      token,
-      notification: { title: notice.title, body: notice.body },
-      data: { route: notice.route },
-      android: { priority: 'HIGH', collapse_key: notice.collapseId, notification: { tag: notice.collapseId, channel_id: ANDROID_DECISION_CHANNEL } },
-    } }),
+    body: JSON.stringify({ message }),
   });
   if (response.ok) return 'sent';
   return response.status === 404 || fcmErrorCodes(await response.json().catch(() => ({}))).includes('UNREGISTERED') ? 'stale-token' : 'failed';
@@ -130,7 +137,7 @@ async function sendApns(env: PushEnv, token: string, notice: DecisionNotice, fet
       'apns-priority': '10',
       'apns-collapse-id': notice.collapseId,
     },
-    body: JSON.stringify({ aps: { alert: { title: notice.title, body: notice.body }, sound: 'default' }, route: notice.route }),
+    body: JSON.stringify({ aps: { alert: { title: notice.title, body: notice.body }, sound: 'default', 'content-available': 1 }, route: notice.route }),
   });
   if (response.ok) return 'sent';
   if (response.status === 410) return 'stale-token';

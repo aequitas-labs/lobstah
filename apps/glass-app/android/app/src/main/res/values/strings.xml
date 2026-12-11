@@ -7,4 +7,17 @@
     <string name="decision_channel_id" translatable="false">decisions</string>
     <string name="decision_channel_name">Decisions</string>
     <string name="decision_channel_description">When a decision is waiting for you</string>
+    <string name="widget_name">Waiting on you</string>
+    <string name="widget_description">What needs you, from your boats</string>
+    <string name="widget_sign_in">Sign in to spyglass</string>
+    <string name="widget_nothing_waiting">Nothing is waiting on you</string>
+    <string name="widget_kind_decision">Decision</string>
+    <string name="widget_kind_question">Question</string>
+    <string name="widget_kind_permission">Permission</string>
+    <string name="widget_kind_report">Report</string>
+    <string name="widget_item_label">%1$s · %2$s</string>
+    <plurals name="widget_waiting">
+        <item quantity="one">%d waiting</item>
+        <item quantity="other">%d waiting</item>
+    </plurals>
 </resources>
