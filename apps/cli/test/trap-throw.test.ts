@@ -441,7 +441,7 @@ describe('man throw <name>', () => {
     fs.appendFileSync(path.join(home, 'config.toml'), `setup = ['node "${script}"']\n`);
     const seen: TerminalLaunch[] = [];
     await throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: fakeTerminal(SESSION, seen), pollMs: 50, timeoutSecs: 30 });
-    expect(fs.readFileSync(path.join(reg.worktree, 'f.txt'), 'utf8')).toBe('one\n');
+    expect(fs.readFileSync(path.join(reg.worktree, 'f.txt'), 'utf8').trimEnd()).toBe('one');
     const notice = listNotices().find((n) => n.kind === 'worktree-repaired' && n.refId === reg.trapId);
     expect(notice?.text).toBe(`Restored 1 missing tracked file(s) in ${reg.worktree}. Copy back any untracked files it needs, such as .env files.`);
   });

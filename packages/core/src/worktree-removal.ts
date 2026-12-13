@@ -195,6 +195,7 @@ export class WorktreeLostFilesError extends Error {
 }
 
 export function restoreLostTrackedFiles(dir: string): number {
+  if (!fs.existsSync(path.join(dir, '.git'))) return 0;
   let missing: string[];
   try {
     missing = deletedTrackedFiles(dir);

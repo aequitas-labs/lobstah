@@ -171,4 +171,12 @@ describe('restoreLostTrackedFiles', () => {
   it('does nothing in a whole checkout', () => {
     expect(restoreLostTrackedFiles(worktree)).toBe(0);
   });
+
+  it('leaves a folder alone that is not the root of a checkout', () => {
+    const insideTheRepo = path.join(repo, 'apps');
+    fs.rmSync(path.join(insideTheRepo, 'web', '[id].tsx'));
+    expect(restoreLostTrackedFiles(insideTheRepo)).toBe(0);
+    expect(fs.existsSync(path.join(insideTheRepo, 'web', '[id].tsx'))).toBe(false);
+    expect(restoreLostTrackedFiles(path.join(home, 'no-such-folder'))).toBe(0);
+  });
 });
