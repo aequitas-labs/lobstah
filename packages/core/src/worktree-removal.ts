@@ -60,7 +60,18 @@ function moveToTrash(dir: string, label: string, now: number): { trashed: string
 }
 
 function forgetLinkedWorktree(linked: LinkedWorktreeDirs): void {
-  fs.rmSync(linked.adminDir, { recursive: true, force: true });
+  try {
+    fs.rmSync(linked.adminDir, { recursive: true, force: true });
+  } catch {
+    pruneWorktreeRecords(linked.commonGitDir);
+  }
+}
+
+function pruneWorktreeRecords(commonGitDir: string): void {
+  try {
+    execFileSync('git', ['--git-dir', commonGitDir, 'worktree', 'prune'], { stdio: 'ignore' });
+  } catch {
+  }
 }
 
 export function deleteInBackground(target: string): void {
@@ -84,6 +95,21 @@ export function sweepWorktreeTrash(): number {
   }
   for (const entry of entries) deleteInBackground(path.join(worktreeTrashDir(), entry));
   return entries.length;
+}
+
+export function emptyWorktreeTrash(): void {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(worktreeTrashDir());
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    try {
+      fs.rmSync(path.join(worktreeTrashDir(), entry), { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+    }
+  }
 }
 
 function trashFolder(dir: string, label: string, now: number): WorktreeRemoval {

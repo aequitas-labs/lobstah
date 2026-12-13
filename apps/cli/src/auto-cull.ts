@@ -1,7 +1,7 @@
 import type { DaemonCuller } from '@lobstah/supervisor';
 import { applyCull, orderCull, planCull, planPressureCull } from './cull.js';
 import { runMergeRelease } from './release.js';
-import { loadConfig } from '@lobstah/core';
+import { emptyWorktreeTrash, loadConfig } from '@lobstah/core';
 
 export const cliCuller: DaemonCuller = {
   retention(days, now, log) {
@@ -22,6 +22,7 @@ export const cliCuller: DaemonCuller = {
     for (const item of planPressureCull(now)) {
       if (enough()) break;
       if (applyCull([item], log).length === 0) continue;
+      emptyWorktreeTrash();
       removed++;
       log(`free-space cull: removed worktree ${item.id} (${item.ageDays}d old)`);
     }

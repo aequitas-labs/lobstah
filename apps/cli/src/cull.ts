@@ -43,6 +43,7 @@ import {
   cleanupModifiedFiles,
   removeGhostWorktree,
   removeLinkedWorktree,
+  emptyWorktreeTrash,
   removeWorktreeFolder,
   foldCatches,
   recordRosterRevision,
@@ -722,6 +723,7 @@ export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader
   const before = read();
   const applied = applyCull(plan, (line) => lines.push(line));
   const stripped = applyRebuildOutput(rebuildOutput);
+  emptyWorktreeTrash();
   const after = read();
   const freed = before !== undefined && after !== undefined ? Math.max(0, after - before) : undefined;
   lines.push(`applied: ${applied.length} removed` + (stripped > 0 ? `, rebuildable output stripped from ${stripped} idle worktree(s)` : '') +
