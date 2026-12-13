@@ -42,6 +42,8 @@ import {
   classifyCheckoutChanges,
   cleanupModifiedFiles,
   removeGhostWorktree,
+  removeLinkedWorktree,
+  removeWorktreeFolder,
   foldCatches,
   recordRosterRevision,
   planTrapCaches,
@@ -64,7 +66,7 @@ import {
   keepReleasedRevision,
   readReleasedRevisions,
 } from '@lobstah/core';
-import type { CatchRef, FinishedChoreRelease, FreeBytesReader, Lane } from '@lobstah/core';
+import type { CatchRef, FinishedChoreRelease, FreeBytesReader, Lane, WorktreeRemoval } from '@lobstah/core';
 import { ackFile, ackItemExists, listAcks, removeAck } from './acks.js';
 import { mergedCullProofs, mergedWorktreeUnsafe } from './merged-worktree-safety.js';
 import { runServerCull, type ServerCullOptions } from './cull-servers.js';
@@ -483,51 +485,25 @@ export function planPressureCull(now = Date.now()): CullItem[] {
   return items.sort((a, b) => a.ageFrom! - b.ageFrom! || a.id.localeCompare(b.id));
 }
 
-export function removeWorktree(id: string, dir: string, reviewWait = false): void {
+export function removeWorktree(id: string, dir: string, reviewWait = false): WorktreeRemoval {
   if (configuredFolderOverlaps(dir)) throw new Error(`configured working folder is never culled: ${dir}`);
   const anchor = readTrapAnchor(dir);
   if (anchor?.createdBy === 'soak') {
-    recordRosterRevision(anchor.trapId, removeGhostWorktree(dir).revision);
-    return;
+    const trapRemoval = removeGhostWorktree(dir);
+    recordRosterRevision(anchor.trapId, trapRemoval.revision);
+    return trapRemoval.removed ? { removed: true } : { removed: false, reason: trapRemoval.reason ?? 'its trap checkout is not safe to remove' };
   }
-  if (!archiveWorktree(dir, id).saved) return;
+  if (!archiveWorktree(dir, id).saved) return { removed: false, reason: 'cannot save checkout changes' };
   if (reviewWait || reviewWorktreeUsers().has(id) || !worktreeUsage().newest.has(id)) {
-    try {
-      const waiting = reviewWait ? reviewWaitWorktrees().find((item) => item.owner === id) : undefined;
-      if (reviewWait && !waiting) return;
-      if (worktreeSafetyReason(dir, waiting?.heads)) return;
-      if (!keepReleasedRevision(dir, id)) return;
-      const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      execFileSync('git', ['--git-dir', common, 'worktree', 'remove', '--force', dir], { stdio: 'ignore' });
-    } catch { }
-    return;
+    const waiting = reviewWait ? reviewWaitWorktrees().find((item) => item.owner === id) : undefined;
+    if (reviewWait && !waiting) return { removed: false, reason: 'its review wait ended' };
+    const unsafe = worktreeSafetyReason(dir, waiting?.heads);
+    if (unsafe) return { removed: false, reason: unsafe };
+    if (!keepReleasedRevision(dir, id)) return { removed: false, reason: 'cannot keep its commits under a released ref' };
+    return removeLinkedWorktree(dir, id);
   }
-  if (!keepReleasedRevision(dir, id)) return;
-  for (const lane of ['work', 'chore'] as Lane[]) {
-    const descFile = path.join(laneDirs(lane).done, id, 'descriptor.json');
-    try {
-      const desc = JSON.parse(fs.readFileSync(descFile, 'utf8')) as { repo: string };
-      const repo = loadConfig().repos[desc.repo];
-      if (repo) {
-        execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: repo.path, stdio: 'ignore' });
-        return;
-      }
-    } catch {
-    }
-  }
-  try {
-    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      cwd: dir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    if (common) {
-      execFileSync('git', ['--git-dir', common, 'worktree', 'remove', '--force', dir], { stdio: 'ignore' });
-      return;
-    }
-  } catch {
-  }
-  fs.rmSync(dir, { recursive: true, force: true });
+  if (!keepReleasedRevision(dir, id)) return { removed: false, reason: 'cannot keep its commits under a released ref' };
+  return removeWorktreeFolder(dir, id);
 }
 
 function culledState(items: CullItem[]): CatchRef[] {
@@ -564,7 +540,7 @@ function archiveCull(items: CullItem[]): void {
   archiveRecords([...keys], allTargets);
 }
 
-export function applyCull(items: CullItem[]): CullItem[] {
+export function applyCull(items: CullItem[], log: (line: string) => void = () => {}): CullItem[] {
   const blocked = new Set<string>();
   for (const item of items.filter((i) => i.kind === 'worktree')) {
     if (!fs.existsSync(item.target)) continue;
@@ -578,7 +554,8 @@ export function applyCull(items: CullItem[]): CullItem[] {
         blocked.add(item.id);
         continue;
       }
-      removeWorktree(item.id, item.target, reviewWait);
+      const removal = removeWorktree(item.id, item.target, reviewWait);
+      if (!removal.removed) log(`cull: kept worktree ${item.id} (${removal.reason})`);
       if (fs.existsSync(item.target)) blocked.add(item.id);
     } finally {
       if (locked) releaseWorktreeLock(item.target, lockId);
@@ -743,7 +720,7 @@ export function runCull(days: number, apply: boolean, freeBytes: FreeBytesReader
     }
   };
   const before = read();
-  const applied = applyCull(plan);
+  const applied = applyCull(plan, (line) => lines.push(line));
   const stripped = applyRebuildOutput(rebuildOutput);
   const after = read();
   const freed = before !== undefined && after !== undefined ? Math.max(0, after - before) : undefined;

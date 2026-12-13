@@ -432,6 +432,41 @@ describe('man throw <name>', () => {
     expect(notice?.text).toContain('ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY');
   });
 
+  processTest('restores tracked files a kept worktree lost before it runs setup, and says so', async () => {
+    const reg = stowedTrap();
+    stow(reg, true);
+    fs.rmSync(path.join(reg.worktree, 'f.txt'));
+    const script = path.join(tmp, 'setup-needs-files.cjs');
+    fs.writeFileSync(script, "require('node:fs').readFileSync('f.txt');\n");
+    fs.appendFileSync(path.join(home, 'config.toml'), `setup = ['node "${script}"']\n`);
+    const seen: TerminalLaunch[] = [];
+    await throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: fakeTerminal(SESSION, seen), pollMs: 50, timeoutSecs: 30 });
+    expect(fs.readFileSync(path.join(reg.worktree, 'f.txt'), 'utf8')).toBe('one\n');
+    const notice = listNotices().find((n) => n.kind === 'worktree-repaired' && n.refId === reg.trapId);
+    expect(notice?.text).toBe(`Restored 1 missing tracked file(s) in ${reg.worktree}. Copy back any untracked files it needs, such as .env files.`);
+  });
+
+  processTest('refuses a kept worktree that lost tracked files and holds other changes, before setup', async () => {
+    const reg = stowedTrap();
+    stow(reg, true);
+    fs.writeFileSync(path.join(reg.worktree, 'g.txt'), 'two\n');
+    git(reg.worktree, 'add', 'g.txt');
+    git(reg.worktree, 'commit', '-q', '-m', 'second file');
+    fs.rmSync(path.join(reg.worktree, 'f.txt'));
+    fs.writeFileSync(path.join(reg.worktree, 'g.txt'), 'edited\n');
+    const setupRan = path.join(tmp, 'setup-ran');
+    const script = path.join(tmp, 'setup-marks.cjs');
+    fs.writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(setupRan)}, '');\n`);
+    fs.appendFileSync(path.join(home, 'config.toml'), `setup = ['node "${script}"']\n`);
+    const seen: TerminalLaunch[] = [];
+    await expect(throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: idle(seen), pollMs: 50, timeoutSecs: 1 })).rejects.toThrow(/^worktree lost 1 tracked files and has other changes/);
+    expect(seen).toHaveLength(0);
+    expect(fs.existsSync(setupRan)).toBe(false);
+    expect(fs.existsSync(path.join(reg.worktree, 'f.txt'))).toBe(false);
+    const notice = listNotices().find((n) => n.kind === 'trap-start-failed' && n.refId === reg.trapId);
+    expect(notice?.text).toContain('worktree lost 1 tracked files');
+  });
+
   processTest('a timed-out Codex launch keeps its ticket, fences retries, and accepts late first park', async () => {
     const reg = stowedTrap();
     stow(reg, true);

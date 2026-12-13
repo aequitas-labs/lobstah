@@ -33,6 +33,7 @@ import {
   COMPILED_BINARY,
   detectHarnesses,
   ensureLayout,
+  sweepWorktreeTrash,
   executorPath,
   laneDirs,
   lastEventAt,
@@ -754,6 +755,7 @@ export function watchQueues(onChange: () => void): () => void {
 export async function daemon(intervalMs = 5000, log: (m: string) => void = console.log, hooks: DaemonHooks = {}): Promise<never> {
   ensureLayout();
   acquireDaemonLock();
+  sweepWorktreeTrash();
   startTelemetrySchedule();
   await hooks.hostedStart?.();
   log(`lobstah daemon: watching ${laneDirs('work').queue} every ${intervalMs}ms`);
