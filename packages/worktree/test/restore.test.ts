@@ -65,9 +65,10 @@ describe('restore rewritten branches', () => {
     const restored = await restoreWorktree(repo, dir, { branch: 'task', ref });
     expect(restored.rewrittenRevision).toEqual({ recorded, current });
     expect(git('rev-parse', ref)).toBe(current);
-    expect(fs.readFileSync(path.join(dir, 'first.txt'), 'utf8')).toBe('first\n');
-    expect(fs.readFileSync(path.join(dir, 'last.txt'), 'utf8')).toBe('last\n');
-    expect(fs.readFileSync(path.join(dir, 'later.txt'), 'utf8')).toBe('later\n');
+    const readRestoredFile = (name: string): string => fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n');
+    expect(readRestoredFile('first.txt')).toBe('first\n');
+    expect(readRestoredFile('last.txt')).toBe('last\n');
+    expect(readRestoredFile('later.txt')).toBe('later\n');
   });
 
   it('keeps a divergent merge revision whose resolution cannot be proven by cherry', async () => {
