@@ -1702,7 +1702,8 @@ launched twice. Otherwise:
    patch is present after a rewrite. A rewrite posts a notice and moves the
    protected ref to the branch tip; missing patches refuse with both revisions.
    If another checkout holds the branch, a throw releases it only when it is a
-   finished dispatch worktree, clean and at its upstream. Otherwise it refuses
+   finished dispatch worktree, clean, at its upstream, and published on a remote
+   branch. Otherwise it refuses
    with the holder's path and dispatch id. A kept checkout is used as it is,
    dirty or not.
 3. It opens the start command in the terminal (Terminal.app or iTerm2,

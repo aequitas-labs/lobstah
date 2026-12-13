@@ -367,7 +367,7 @@ describe('man throw <name>', () => {
     expect(git(primary, 'rev-parse', `refs/heads/${branch}`)).toBe(recorded);
   });
 
-  it.each(['dirty', 'unpushed', 'behind', 'no-upstream', 'active', 'unknown', 'foreign', 'locked'] as const)('keeps a %s branch holder and names its path and dispatch', async (state) => {
+  it.each(['dirty', 'unpushed', 'behind', 'no-upstream', 'local-upstream', 'active', 'unknown', 'foreign', 'locked'] as const)('keeps a %s branch holder and names its path and dispatch', async (state) => {
     const { reg, branch, recorded } = removedTrap();
     const id = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000011';
     const holder = path.join(state === 'foreign' ? tmp : path.join(home, 'worktrees'), id);
@@ -375,13 +375,17 @@ describe('man throw <name>', () => {
     if (state !== 'no-upstream') git(holder, 'branch', `--set-upstream-to=origin/${branch}`);
     if (state !== 'unknown' && state !== 'foreign') fs.mkdirSync(path.join(home, state === 'active' ? 'active' : 'done', id));
     if (state === 'locked') git(primary, 'worktree', 'lock', holder);
-    if (state === 'dirty' || state === 'unpushed' || state === 'behind') fs.writeFileSync(path.join(holder, 'extra.txt'), 'keep this\n');
-    if (state === 'unpushed' || state === 'behind') {
+    if (state === 'dirty' || state === 'unpushed' || state === 'behind' || state === 'local-upstream') fs.writeFileSync(path.join(holder, 'extra.txt'), 'keep this\n');
+    if (state === 'unpushed' || state === 'behind' || state === 'local-upstream') {
       git(holder, 'add', 'extra.txt');
       git(holder, 'commit', '-qm', 'extra work');
       if (state === 'behind') {
         git(holder, 'push', '-q', 'origin', 'HEAD');
         git(holder, 'reset', '--hard', recorded);
+      }
+      if (state === 'local-upstream') {
+        git(holder, 'branch', 'local-only');
+        git(holder, 'branch', '--set-upstream-to=local-only');
       }
     }
     const before = git(holder, 'rev-parse', 'HEAD');

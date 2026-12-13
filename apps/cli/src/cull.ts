@@ -552,15 +552,18 @@ export function releaseFinishedBranchHolder(dir: string): void {
     let modifiedFiles: number;
     let head: string;
     let upstream: string;
+    let unpublishedCommits: number;
     try {
       modifiedFiles = cleanupModifiedFiles(dir);
       head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 }).trim();
       upstream = execFileSync('git', ['rev-parse', '@{upstream}'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 }).trim();
+      unpublishedCommits = commitsOnNoRemote(dir);
     } catch {
       return refuse('cannot verify a clean checkout at its upstream');
     }
     if (modifiedFiles) refuse('checkout has uncommitted changes');
     if (head !== upstream) refuse('HEAD differs from its upstream');
+    if (unpublishedCommits > 0) refuse('HEAD has commits on no remote branch');
     if (!archiveWorktree(dir, id).saved || !keepReleasedRevision(dir, id)) refuse('cannot preserve the checkout');
     try {
       const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
