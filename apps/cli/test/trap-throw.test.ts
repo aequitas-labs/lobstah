@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'smol-toml';
 import { setImmediate as yieldToWorker } from 'node:timers/promises';
 import {
+  appendStatus,
+  claimBait,
+  enqueue,
   ensureLayout,
   expireReservations,
   listNotices,
@@ -98,6 +101,19 @@ function stowedTrap(): TrapRegistration {
 function stow(reg: TrapRegistration, keep: boolean): void {
   const res = lobstah(reg.worktree, 'stow', '--session', reg.sessionId, ...(keep ? [] : ['--remove']));
   expect(res.status, res.stderr).toBe(0);
+}
+
+function removedTrap(): { reg: TrapRegistration; branch: string; recorded: string } {
+  const reg = stowedTrap();
+  fs.writeFileSync(path.join(reg.worktree, 'work.txt'), 'trap work\n');
+  git(reg.worktree, 'add', 'work.txt');
+  git(reg.worktree, 'commit', '-qm', 'trap work');
+  git(reg.worktree, 'push', '-q', '-u', 'origin', 'HEAD');
+  const branch = git(reg.worktree, 'branch', '--show-current');
+  const recorded = git(reg.worktree, 'rev-parse', 'HEAD');
+  stow(reg, false);
+  git(primary, 'branch', branch, recorded);
+  return { reg, branch, recorded };
 }
 
 function claudeTranscript(cwd: string, session: string): void {
@@ -334,6 +350,97 @@ describe('man throw <name>', () => {
     expect(readTrapAnchor(reg.worktree)).toMatchObject({ trapId: reg.trapId, name: 'amber-gull', createdBy: 'soak' });
     expect(only()).toMatchObject({ trapId: reg.trapId, name: 'amber-gull', sessionId: OTHER, createdWorktree: true });
     expect(readRoster(reg.trapId)).toMatchObject({ state: 'live', sessionId: OTHER, head });
+  });
+
+  processTest('releases a finished dispatch holding a clean, pushed branch before recreating the trap', async () => {
+    const { reg, branch, recorded } = removedTrap();
+    const id = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000010';
+    const holder = path.join(home, 'worktrees', id);
+    git(primary, 'worktree', 'add', holder, branch);
+    git(holder, 'branch', `--set-upstream-to=origin/${branch}`);
+    fs.mkdirSync(path.join(home, 'done', id));
+    const seen: TerminalLaunch[] = [];
+    const result = await throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: fakeTerminal(OTHER, seen), pollMs: 50, timeoutSecs: 30 });
+    expect(result.checkout).toBe('recreated');
+    expect(fs.existsSync(holder)).toBe(false);
+    expect(git(reg.worktree, 'rev-parse', 'HEAD')).toBe(recorded);
+    expect(git(primary, 'rev-parse', `refs/heads/${branch}`)).toBe(recorded);
+  });
+
+  it.each(['dirty', 'unpushed', 'behind', 'no-upstream', 'active', 'unknown', 'foreign', 'locked'] as const)('keeps a %s branch holder and names its path and dispatch', async (state) => {
+    const { reg, branch, recorded } = removedTrap();
+    const id = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000011';
+    const holder = path.join(state === 'foreign' ? tmp : path.join(home, 'worktrees'), id);
+    git(primary, 'worktree', 'add', holder, branch);
+    if (state !== 'no-upstream') git(holder, 'branch', `--set-upstream-to=origin/${branch}`);
+    if (state !== 'unknown' && state !== 'foreign') fs.mkdirSync(path.join(home, state === 'active' ? 'active' : 'done', id));
+    if (state === 'locked') git(primary, 'worktree', 'lock', holder);
+    if (state === 'dirty' || state === 'unpushed' || state === 'behind') fs.writeFileSync(path.join(holder, 'extra.txt'), 'keep this\n');
+    if (state === 'unpushed' || state === 'behind') {
+      git(holder, 'add', 'extra.txt');
+      git(holder, 'commit', '-qm', 'extra work');
+      if (state === 'behind') {
+        git(holder, 'push', '-q', 'origin', 'HEAD');
+        git(holder, 'reset', '--hard', recorded);
+      }
+    }
+    const before = git(holder, 'rev-parse', 'HEAD');
+    const seen: TerminalLaunch[] = [];
+    await expect(throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: idle(seen) })).rejects.toThrow(`branch is held at ${holder.replace(/\\/g, '/')} (dispatch ${id})`);
+    expect(seen).toEqual([]);
+    expect(fs.existsSync(reg.worktree)).toBe(false);
+    expect(git(holder, 'rev-parse', 'HEAD')).toBe(before);
+    expect(git(primary, 'rev-parse', `refs/lobstah/traps/${reg.trapId}`)).toBe(recorded);
+  }, 120_000);
+
+  processTest('follows a rewritten branch only when all recorded patches remain and posts a notice', async () => {
+    const { reg, branch, recorded } = removedTrap();
+    fs.writeFileSync(path.join(primary, 'base.txt'), 'new base\n');
+    git(primary, 'add', 'base.txt');
+    git(primary, 'commit', '-qm', 'advance main');
+    git(primary, 'rebase', 'main', branch);
+    const current = git(primary, 'rev-parse', 'HEAD');
+    expect(current).not.toBe(recorded);
+    git(primary, 'switch', 'main');
+    const seen: TerminalLaunch[] = [];
+    const result = await throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: fakeTerminal(OTHER, seen), pollMs: 50, timeoutSecs: 30 });
+    expect(result.checkout).toBe('recreated');
+    expect(git(reg.worktree, 'rev-parse', 'HEAD')).toBe(current);
+    expect(git(primary, 'rev-parse', `refs/lobstah/traps/${reg.trapId}`)).toBe(current);
+    const notice = listNotices().find((notice) => notice.kind === 'trap-branch-rewritten');
+    expect(notice).toMatchObject({ refId: reg.trapId, repo: 'r' });
+    expect(notice?.text).toContain('now follows rewritten branch');
+    expect(notice?.text).toContain(recorded);
+    expect(notice?.text).toContain(current);
+  });
+
+  processTest('refuses a rewritten branch with a missing recorded patch and names both revisions', async () => {
+    const { reg, branch, recorded } = removedTrap();
+    const current = git(primary, 'rev-parse', 'HEAD');
+    git(primary, 'branch', '-f', branch, current);
+    const seen: TerminalLaunch[] = [];
+    await expect(throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: idle(seen) })).rejects.toThrow(`branch ${branch} at ${current} no longer contains the trap's revision ${recorded} or its patches`);
+    expect(seen).toEqual([]);
+    expect(fs.existsSync(reg.worktree)).toBe(false);
+    expect(git(primary, 'rev-parse', `refs/lobstah/traps/${reg.trapId}`)).toBe(recorded);
+  });
+
+  processTest('refreshes the protected revision and recorded branch when the claimed trap reports done', () => {
+    const reg = stowedTrap();
+    const id = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000012';
+    enqueue({ id, repo: 'r', brief: 'work', for: `wt:${reg.trapId}` });
+    expect(claimBait(readTrap(reg.trapId)!)?.id).toBe(id);
+    const before = git(primary, 'rev-parse', `refs/lobstah/traps/${reg.trapId}`);
+    git(reg.worktree, 'switch', '-c', 'rewritten-task');
+    fs.writeFileSync(path.join(reg.worktree, 'task.txt'), 'finished work\n');
+    git(reg.worktree, 'add', 'task.txt');
+    git(reg.worktree, 'commit', '-qm', 'finish task');
+    const current = git(reg.worktree, 'rev-parse', 'HEAD');
+    appendStatus(id, 'work', 'working');
+    expect(git(primary, 'rev-parse', `refs/lobstah/traps/${reg.trapId}`)).toBe(before);
+    appendStatus(id, 'work', 'done');
+    expect(git(primary, 'rev-parse', `refs/lobstah/traps/${reg.trapId}`)).toBe(current);
+    expect(readRoster(reg.trapId)).toMatchObject({ head: current, branch: 'rewritten-task' });
   });
 
   processTest('refuses a second launch: while one is starting, and while the trap is live', async () => {

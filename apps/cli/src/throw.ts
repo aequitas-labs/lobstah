@@ -50,6 +50,7 @@ import { planPluginReview, pluginReviewWatch, type PluginReviewPlan } from './co
 import { trapTabTitle } from './terminal-title.js';
 import { openTmuxPane, tmuxPaneTail, type TmuxPaneRef, type TmuxRunner } from './tmux-terminal.js';
 import { stopStaleCodexWriters } from './codex-stale.js';
+import { releaseFinishedBranchHolder } from './cull.js';
 
 export interface TerminalLaunch {
   cwd: string;
@@ -442,7 +443,15 @@ export async function throwTrap(opts: ThrowOptions & { address: string }): Promi
   try {
     if (row.checkout === 'recreate') {
       const branch = entry.branch ?? entry.soakBranch ?? `lobstah/soak-${entry.trapId}`;
-      const restored = await restoreWorktree(repo, entry.worktree, { branch, ref: trapRef(entry.trapId) });
+      const restored = await restoreWorktree(repo, entry.worktree, { branch, ref: trapRef(entry.trapId), releaseBranchHolder: releaseFinishedBranchHolder });
+      if (restored.rewrittenRevision) {
+        postNotice({
+          kind: 'trap-branch-rewritten',
+          text: `trap ${label} now follows rewritten branch ${branch} at ${restored.rewrittenRevision.current}; it contains the patches from ${restored.rewrittenRevision.recorded}.`,
+          refId: entry.trapId,
+          repo: entry.repo,
+        });
+      }
       writeTrapAnchor(restored.dir, {
         trapId: entry.trapId,
         name: entry.name,

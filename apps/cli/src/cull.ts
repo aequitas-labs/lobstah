@@ -530,6 +530,49 @@ export function removeWorktree(id: string, dir: string, reviewWait = false): voi
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+export function releaseFinishedBranchHolder(dir: string): void {
+  const id = path.basename(dir);
+  const refuse = (reason: string): never => {
+    throw new Error(`branch is held at ${dir} (dispatch ${id}): ${reason} — release that checkout before retrying`);
+  };
+  const canonical = (target: string): string => {
+    const real = fs.existsSync(target) ? fs.realpathSync.native(target) : path.resolve(target);
+    return process.platform === 'win32' ? real.toLowerCase() : real;
+  };
+  if (canonical(path.dirname(dir)) !== canonical(worktreesDir()) || readTrapAnchor(dir) || configuredFolderOverlaps(dir)) {
+    refuse('not a dispatch worktree');
+  }
+  const lockId = `throw-${process.pid}-${id}`;
+  const holder = acquireWorktreeLock(dir, lockId, 'work', 'warm');
+  if (holder) refuse(`in use by ${holder.id}`);
+  try {
+    const usage = worktreeUsage();
+    if (!usage.newest.has(id) || usage.live.has(id)) refuse('dispatch work is still active or has no finished record');
+    if (listTraps().some((trap) => canonical(trap.worktree) === canonical(dir))) refuse('a live trap uses this checkout');
+    let modifiedFiles: number;
+    let head: string;
+    let upstream: string;
+    try {
+      modifiedFiles = cleanupModifiedFiles(dir);
+      head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 }).trim();
+      upstream = execFileSync('git', ['rev-parse', '@{upstream}'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 }).trim();
+    } catch {
+      return refuse('cannot verify a clean checkout at its upstream');
+    }
+    if (modifiedFiles) refuse('checkout has uncommitted changes');
+    if (head !== upstream) refuse('HEAD differs from its upstream');
+    if (!archiveWorktree(dir, id).saved || !keepReleasedRevision(dir, id)) refuse('cannot preserve the checkout');
+    try {
+      const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      execFileSync('git', ['--git-dir', common, 'worktree', 'remove', '--force', dir], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      refuse('checkout removal failed');
+    }
+  } finally {
+    releaseWorktreeLock(dir, lockId);
+  }
+}
+
 function culledState(items: CullItem[]): CatchRef[] {
   const lanes = new Map((['work', 'chore'] as Lane[]).map((lane) => [path.resolve(laneDirs(lane).state), lane]));
   return items.flatMap((item) => {
