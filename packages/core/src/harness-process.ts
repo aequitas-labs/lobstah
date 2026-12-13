@@ -40,9 +40,16 @@ function processTable(): Map<number, ProcessRow> {
   return rows;
 }
 
+function testRunnerPid(): number | undefined {
+  const pid = Number(process.env.LOBSTAH_TEST_RUNNER_PID);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+
 function walkToHarness(table: Map<number, ProcessRow>, from: number, harness?: string): { pid: number; row: ProcessRow } | undefined {
+  const outermostTestProcess = testRunnerPid();
   let pid = from;
   for (let hop = 0; hop < 20 && pid > 1; hop++) {
+    if (pid === outermostTestProcess) return undefined;
     const row = table.get(pid);
     if (!row) return undefined;
     if (HARNESS_NAME.test(row.name) && (harness === undefined || row.name.replace(/\.exe$/i, '').toLowerCase() === harness)) return { pid, row };
