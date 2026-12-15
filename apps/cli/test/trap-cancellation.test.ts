@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { claimBait, complete, enqueue, ensureLayout, latestRound, observeReviewRequest, readReview, readStatusLog, trapBySession, laneDirs, signOnTrap, writeReview } from '@lobstah/core';
+import { appendStatus, claimBait, complete, dispatchWasCancelled, enqueue, ensureLayout, latestRound, observeReviewRequest, readReview, readStatusLog, trapBySession, laneDirs, signOnTrap, standingQuestion, writeReview } from '@lobstah/core';
 import { draftReviews } from '../../pick/src/loops/reviews.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
@@ -62,4 +62,29 @@ it('cancel finalizes a dead trap catch immediately and reports that its worktree
   expect(fs.existsSync(path.join(laneDirs('chore').done, id))).toBe(true);
   expect(readStatusLog(id, 'chore').at(-1)).toMatchObject({ verb: 'failed', note: expect.stringContaining('cancelled') });
   expect(fs.existsSync(home)).toBe(true);
+});
+
+it.each(['gone', 'new session', 'another dispatch'] as const)('cancel finalizes a question when its claimant has %s', (claimantState) => {
+  const trap = trapBySession(session)!;
+  const askedAt = new Date(Date.now() - 1000).toISOString();
+  appendStatus(id, 'chore', 'needs-decision', 'Choose?', askedAt);
+  const registrationFile = path.join(home, 'soaking', `${trap.trapId}.json`);
+  if (claimantState === 'gone') fs.rmSync(registrationFile);
+  else fs.writeFileSync(registrationFile, JSON.stringify({ ...trap,
+    ...(claimantState === 'new session' ? { sessionId: 'replacement-session' } : { claimed: 'another-dispatch' }),
+  }));
+  expect(standingQuestion(id, 'chore')).toBeDefined();
+  const cancelled = run(['cancel', id]);
+  expect(cancelled.status, cancelled.stdout + cancelled.stderr).toBe(0);
+  expect(cancelled.stdout).toContain('finalized');
+  expect(fs.existsSync(path.join(laneDirs('chore').active, id))).toBe(false);
+  expect(fs.existsSync(path.join(laneDirs('chore').done, id, 'descriptor.json'))).toBe(true);
+  expect(dispatchWasCancelled(id, 'chore')).toBe(true);
+  expect(readStatusLog(id, 'chore').slice(-2)).toMatchObject([
+    { verb: 'needs-decision' },
+    { verb: 'failed', note: 'cancelled by request; claimant gone, work preserved' },
+  ]);
+  expect(standingQuestion(id, 'chore')).toBeUndefined();
+  expect(fs.existsSync(home)).toBe(true);
+  if (claimantState === 'another dispatch') expect(trapBySession(session)?.claimed).toBe('another-dispatch');
 });

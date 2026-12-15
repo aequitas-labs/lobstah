@@ -201,6 +201,8 @@ import {
   queuedAt,
   requestCancel,
   sendMessage,
+  commitQuestionAnswer,
+  questionEntry,
   storedDescriptor,
   dispatchWorktree,
   trapAttachmentsDir,
@@ -1607,6 +1609,8 @@ async function mainCli(): Promise<void> {
       if (recipient) {
         if (opt('--pr') !== undefined) throw new UsageError(prOnlyForFollowUp);
         const member = recipient;
+        const addressedDispatch = chain.find((candidate) => candidate.id === target)!;
+        const addressedQuestion = questionEntry(readStatusLog(addressedDispatch.id, addressedDispatch.lane));
         if (has('--compact')) console.log(toonKV({ compact: await compactDispatchSession(member.id, member.lane) }));
         const attachments = copyFiles(values('--attach'), dispatchAttachmentsDir(member.id, member.lane)) ?? [];
         const block = attachmentBlock(attachments);
@@ -1617,6 +1621,14 @@ async function mainCli(): Promise<void> {
           from,
           attachments,
         );
+        if (member.id !== addressedDispatch.id && addressedQuestion) {
+          commitQuestionAnswer(addressedDispatch.id, addressedDispatch.lane, addressedQuestion.at, () => ({
+            value: undefined,
+            text: `[from ${from}]\nAnswer delivered to dispatch ${member.id}:\n${text}`,
+            from,
+            attachments,
+          }));
+        }
         console.log(`delivered: inbox of ${member.id}${member.bucket === 'queue' ? ' (queued)' : ''}`);
         if (member.id !== target) console.log(`joined: follow-up ${member.id} of ${target}`);
         if (member.bucket === 'queue') console.log(toonKV({ delivery: member.descriptor.for ?? member.descriptor.pool ?? 'unaddressed', queueReason: dispatchQueueReason(member.descriptor, member.lane) }));

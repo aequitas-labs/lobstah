@@ -6,8 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   answeredAt, appendStatus, claimNext, complete, ensureLayout, laneDirs, queuedDescriptor,
-  storedDescriptor, readExpectation, takeHelm, unhandled, unhandledTrapMessages, mergeEvidence,
+  storedDescriptor, readExpectation, takeHelm, standingQuestion, readMessageMeta, unhandled, unhandledTrapMessages, mergeEvidence,
 } from '@lobstah/core';
+import { pendingNotifications } from '@lobstah/supervisor';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
@@ -180,6 +181,36 @@ describe('send wakes a finished dispatch', () => {
     expect(queuedDescriptor(B, 'work')?.for).toBe('wt:seat');
     expect(queuedDescriptor(B, 'work')?.harness).toBe('codex');
     expect(queuedDescriptor(B, 'work')?.model).toBe('m');
+  });
+
+  it.each(['active', 'queue'] as const)('settles the original question after delivering its answer to a %s follow-up', (recipientBucket) => {
+    dispatch(A);
+    expect(claimNext('work')).toBe(A);
+    fs.writeFileSync(path.join(laneDirs('work').active, A, 'claim.json'), JSON.stringify({ by: 'wt:stowed-seat', sessionId: 'old-session' }));
+    const askedAt = new Date(Date.now() - 1000).toISOString();
+    appendStatus(A, 'work', 'needs-decision', 'Choose?', askedAt);
+    dispatch(B, A);
+    if (recipientBucket === 'active') {
+      expect(claimNext('work')).toBe(B);
+      fs.writeFileSync(path.join(laneDirs('work').active, B, 'runner.json'), JSON.stringify({ pid: process.pid }));
+    }
+    expect(standingQuestion(A, 'work')).toBeDefined();
+    expect(pendingNotifications(A, 'work').map((event) => event.entry.verb)).toContain('needs-decision');
+    const answer = lobstah('send', A, 'choose blue');
+    expect(answer.status, answer.stdout + answer.stderr).toBe(0);
+    expect(answer.stdout).toContain(`delivered: inbox of ${B}`);
+    expect(unhandled(B, 'work')[0]?.text).toContain('choose blue');
+    expect(readExpectation(B)?.line).toBe('choose blue');
+    expect(readExpectation(A)).toBeUndefined();
+    const audit = unhandled(A, 'work');
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.text).toContain(`Answer delivered to dispatch ${B}`);
+    expect(readMessageMeta(A, 'work', audit[0]!.file)?.questionAt).toBe(askedAt);
+    expect(answeredAt(A, 'work', askedAt)).toBeDefined();
+    expect(standingQuestion(A, 'work')).toBeUndefined();
+    expect(pendingNotifications(A, 'work')).toEqual([]);
+    appendStatus(A, 'work', 'needs-decision', 'Another choice?');
+    expect(standingQuestion(A, 'work')).toBeDefined();
   });
 
   it('turns an answer to a stranded question into a follow-up and clears the question', () => {

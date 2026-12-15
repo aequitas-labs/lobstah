@@ -142,7 +142,12 @@ is unaddressed for a headless worker.
 A send to a dispatch expects a reply. The worker's next note after the send
 wakes `man wait`: a `working` or `paused` note arrives once as a `reply` event
 with the note and the sent instruction's first line, and any other verb wakes
-as itself. `--no-reply` sends without expecting a reply.
+as itself. `--no-reply` sends without expecting a reply. An answer routed to
+another member of the chain also settles the addressed dispatch’s question.
+
+Cancel finalizes a trap-owned dispatch immediately when its claimant is no
+longer signed on or has moved to another dispatch. The failed status records
+the cancellation and the worktree is kept.
 
 Attach refuses while a dispatch is `working` (two writers, one session);
 follow the logs or `send` instead, or cancel and then attach.
