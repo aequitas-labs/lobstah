@@ -12,6 +12,8 @@ import {
   laneDirs,
   readStatusLog,
   requestCancel,
+  signOnTrap,
+  heartbeatTrap,
   touchEvents,
 } from '@lobstah/core';
 import { reconcileOne, tick } from '../src/daemon.js';
@@ -88,7 +90,7 @@ describe('reconcileOne — session-claimed catches are not the daemon\'s childre
     const st = claimed(id);
     fs.writeFileSync(
       path.join(st.dir, 'claim.json'),
-      JSON.stringify({ by: 'wt:trap-1', harness: 'codex', worktree: '/wt', at: new Date().toISOString() }),
+      JSON.stringify({ by: 'wt:trap-1', sessionId: 'trap-session', harness: 'codex', worktree: '/wt', at: new Date().toISOString() }),
     );
     return st;
   }
@@ -107,13 +109,28 @@ describe('reconcileOne — session-claimed catches are not the daemon\'s childre
     expect(fs.existsSync(path.join(laneDirs('work').done, 'sc2'))).toBe(true);
   });
 
-  it('leaves a cancelled, non-terminal session claim for the park notice', () => {
+  it('leaves a cancelled dispatch with a signed-on claimant for the park notice', () => {
     const st = sessionClaimed('sc3');
+    const trap = signOnTrap({ trapId: 'trap-1', sessionId: 'trap-session', harness: 'codex', repo: 'r', worktree: home, cwd: home, ttlMs: 60000 });
+    if (!('ok' in trap)) throw new Error('trap not available');
+    heartbeatTrap(trap.ok.trapId, { claimed: st.id });
     appendStatus('sc3', 'work', 'working', 'mid-flight');
     requestCancel('sc3', 'work');
     reconcileOne(st, cfg, () => {});
     expect(fs.existsSync(st.dir)).toBe(true);
     expect(readStatusLog('sc3', 'work').at(-1)?.verb).toBe('working');
+  });
+
+  it('ignores an active snapshot already finalized by cancellation after its claimant disappeared', () => {
+    const st = sessionClaimed('orphaned-question');
+    appendStatus(st.id, 'work', 'needs-decision', 'Which option?');
+    expect(requestCancel(st.id, 'work')).toBe(true);
+    const spawned: string[] = [];
+    expect(() => reconcileOne(st, cfg, () => {}, (next) => { spawned.push(next.id); })).not.toThrow();
+    expect(spawned).toEqual([]);
+    expect(fs.existsSync(st.dir)).toBe(false);
+    expect(fs.existsSync(path.join(laneDirs('work').done, st.id))).toBe(true);
+    expect(readStatusLog(st.id, 'work').at(-1)?.verb).toBe('failed');
   });
 });
 

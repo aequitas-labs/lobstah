@@ -202,6 +202,7 @@ import {
   queuedAt,
   requestCancel,
   sendMessage,
+  commitQuestionAnswer,
   storedDescriptor,
   dispatchWorktree,
   trapAttachmentsDir,
@@ -1609,10 +1610,11 @@ async function mainCli(): Promise<void> {
         break;
       }
       const chain = dispatchChain(target);
-      const addressedQuestion = chain.find((member) => member.id === target && questionEntry(readStatusLog(member.id, member.lane)));
+      const addressedDispatch = chain.find((member) => member.id === target)!;
+      const addressedQuestion = questionEntry(readStatusLog(addressedDispatch.id, addressedDispatch.lane));
       const active = chain.filter(liveChainMember).at(-1);
       const queued = chain.filter((member) => member.bucket === 'queue').at(-1);
-      const recipient = addressedQuestion && hasLiveTrapClaim(addressedQuestion) ? addressedQuestion : active ?? queued;
+      const recipient = addressedQuestion && hasLiveTrapClaim(addressedDispatch) ? addressedDispatch : active ?? queued;
       if (recipient) {
         if (opt('--pr') !== undefined) throw new UsageError(prOnlyForFollowUp);
         const member = recipient;
@@ -1626,8 +1628,13 @@ async function mainCli(): Promise<void> {
           from,
           attachments,
         );
-        if (addressedQuestion && addressedQuestion.id !== member.id) {
-          sendMessage(addressedQuestion.id, addressedQuestion.lane, `[from ${from}]\n${text}`, from);
+        if (member.id !== addressedDispatch.id && addressedQuestion) {
+          commitQuestionAnswer(addressedDispatch.id, addressedDispatch.lane, addressedQuestion.at, () => ({
+            value: undefined,
+            text: `[from ${from}]\nAnswer delivered to dispatch ${member.id}:\n${text}`,
+            from,
+            attachments,
+          }));
         }
         console.log(`delivered: inbox of ${member.id}${member.bucket === 'queue' ? ' (queued)' : ''}`);
         if (member.id !== target) console.log(`joined: follow-up ${member.id} of ${target}`);

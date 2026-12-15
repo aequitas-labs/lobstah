@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { activeIds, appendStatus, claimNext, enqueue, ensureLayout, GB, laneDirs, loadConfig, readHold,
-  readStatusLog, requestCancel, slotUsage, parkQuestion, sendMessage, mergeEvidence } from '@lobstah/core';
+  readStatusLog, requestCancel, slotUsage, parkQuestion, sendMessage, mergeEvidence, signOnTrap, heartbeatTrap } from '@lobstah/core';
 import type { Lane } from '@lobstah/core';
 import { reconcileOne, tick, wakeParked } from '../src/daemon.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
@@ -109,6 +109,9 @@ describe('only daemon-spawned work spends headless slots', () => {
 
   it('never wedges, restarts, or runs a wall-clock runner for a trap catch', () => {
     activeTrap('protected');
+    const trap = signOnTrap({ trapId: 'protected', sessionId: 'protected', harness: 'codex', repo: 'demo', worktree: home, cwd: home, ttlMs: 60000 });
+    if (!('ok' in trap)) throw new Error('trap not available');
+    heartbeatTrap(trap.ok.trapId, { claimed: 'protected' });
     appendStatus('protected', 'work', 'working', 'still in the interactive session');
     requestCancel('protected', 'work');
     const dir = path.join(laneDirs('work').active, 'protected');

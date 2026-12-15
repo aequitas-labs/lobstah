@@ -176,7 +176,14 @@ export function reconcileOne(
 ): void {
   const hasDescriptor = fs.existsSync(path.join(st.dir, 'descriptor.json'));
   if (!hasDescriptor) {
-    const crashedClaimAgeMs = Date.now() - fs.statSync(st.dir).mtimeMs;
+    let claimDirectoryModifiedAt: number;
+    try {
+      claimDirectoryModifiedAt = fs.statSync(st.dir).mtimeMs;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    const crashedClaimAgeMs = Date.now() - claimDirectoryModifiedAt;
     if (crashedClaimAgeMs > CRASHED_CLAIM_STALE_MS) fs.rmSync(st.dir, { recursive: true, force: true });
     return;
   }
