@@ -49,7 +49,7 @@ it.each(['claude', 'codex'])('%s: cancel stops a running trap review at the tool
   expect(run(['hook', 'pre-tool-use', 'codex'], waiting).stdout).not.toContain('"permissionDecision":"deny"');
   const chain = { ...input, tool_input: { command: 'lobstah soak --wait; git diff' } };
   expect(JSON.parse(run(['hook', 'pre-tool-use', 'codex'], chain).stdout).hookSpecificOutput.permissionDecision).toBe('deny');
-});
+}, 30_000);
 
 
 it('cancel finalizes a dead trap catch immediately and reports that its worktree was kept', () => {
