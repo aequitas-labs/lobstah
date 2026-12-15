@@ -389,8 +389,9 @@ describe('man throw <name>', () => {
       }
     }
     const before = git(holder, 'rev-parse', 'HEAD');
+    const holderAsGitListsIt: string = fs.realpathSync.native(holder).replace(/\\/g, '/');
     const seen: TerminalLaunch[] = [];
-    await expect(throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: idle(seen) })).rejects.toThrow(`branch is held at ${holder.replace(/\\/g, '/')} (dispatch ${id})`);
+    await expect(throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: idle(seen) })).rejects.toThrow(`branch is held at ${holderAsGitListsIt} (dispatch ${id})`);
     expect(seen).toEqual([]);
     expect(fs.existsSync(reg.worktree)).toBe(false);
     expect(git(holder, 'rev-parse', 'HEAD')).toBe(before);
