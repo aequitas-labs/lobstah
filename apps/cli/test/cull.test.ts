@@ -132,6 +132,16 @@ describe('planCull', () => {
     expect(git(path.join(home, 'repo'), 'branch', '--list', 'published-orphan')).toContain('published-orphan');
   });
 
+  it('logs a worktree it could not remove, with the reason', () => {
+    const wt = orphan('stuck-orphan', 30);
+    fs.writeFileSync(path.join(home, 'worktrees', '.trash'), 'not a folder');
+    const log: string[] = [];
+    expect(applyCull(planCull(3, Date.now(), { measure: false }), (line) => log.push(line))).toEqual([]);
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatch(/^cull: kept worktree stuck-orphan \(cannot move it to .+\)$/);
+    expect(git(wt, 'ls-files', '--deleted')).toBe('');
+  });
+
   it('flags stale state for ids nothing knows, keeps state of known dispatches', () => {
     enqueue({ id: 'queued1', repo: 'r', brief: 'b' });
     appendStatus('queued1', 'work', 'working');

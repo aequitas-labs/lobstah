@@ -194,12 +194,12 @@ export function planMergeRelease(now = Date.now()): ReleasePlan {
   return plan;
 }
 
-export function runMergeRelease(now = Date.now()): { released: string[]; kept: KeptWorktree[] } {
+export function runMergeRelease(now = Date.now(), log: (line: string) => void = () => {}): { released: string[]; kept: KeptWorktree[] } {
   const plan = planMergeRelease(now);
   const at = new Date(now).toISOString();
   const released: string[] = [];
   for (const item of plan.items) {
-    applyCull([item]);
+    applyCull([item], log);
     if (fs.existsSync(item.target)) continue;
     released.push(item.id);
     for (const k of plan.users.get(item.id) ?? []) mergeEvidence(k.id, k.lane, { worktreeReleased: at });

@@ -12,6 +12,8 @@ import {
   planThrow,
   sweepGhostTraps,
   postNotice,
+  postTrackedFilesRestored,
+  restoreLostTrackedFiles,
   readReservation,
   readTrap,
   rememberTrapPane,
@@ -461,8 +463,10 @@ export async function throwTrap(opts: ThrowOptions & { address: string }): Promi
         ...(entry.soakBranch ? { branch: entry.soakBranch } : {}),
       });
       checkout = 'recreated';
-    } else if (readTrapAnchor(entry.worktree)?.trapId === entry.trapId && repo.setup?.length) {
-      await prepareReuse(repo, entry.worktree);
+    } else if (readTrapAnchor(entry.worktree)?.trapId === entry.trapId) {
+      const restoredFiles = restoreLostTrackedFiles(entry.worktree);
+      if (restoredFiles > 0) postTrackedFilesRestored(entry.worktree, restoredFiles, entry.trapId);
+      if (repo.setup?.length) await prepareReuse(repo, entry.worktree);
     }
     command = startCommand(row, entry, ticket, opts.bypass, opts.remoteControl || codexServer);
   } catch (err) {

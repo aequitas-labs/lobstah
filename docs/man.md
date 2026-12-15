@@ -1683,7 +1683,11 @@ row says what a throw would do and why:
   a session soaks in its worktree once.
 
 `checkout` is `kept` (the checkout is adopted as it is) or `recreate` (it is
-added back at the protected revision). The harness, model, config, and
+added back at the protected revision). Before a kept checkout runs the repo's
+setup, the throw checks it for missing tracked files. When nothing else
+changed, it restores them and posts a `worktree-repaired` notice. When the
+checkout has other changes too, the throw stops with
+`worktree lost <n> tracked files and has other changes`. The harness, model, config, and
 terminal come from the saved profile, else from the trap's last sign-on. The
 terminal is the profile's, else `[soak].terminal`, else the app the trap last
 signed on from, else Terminal.app. `--all` and `--repo` stay inside the
@@ -1957,6 +1961,14 @@ listed as `kept: unpushed work`. A PR closed without merge releases nothing,
 and a trap's worktree is never released. Branches and the dispatch record
 stay; `lobstah catch` says `worktree: released on merge (<time>)`. One
 `worktree-released` notice per pass lists what went.
+
+Every cull removes a worktree in one step: it moves the folder to
+`~/.lobstah/worktrees/.trash`, clears git's record of it, and deletes the
+trash in the background. The daemon clears leftover trash when it starts. A
+worktree the cull could not remove stays whole, and `logs/cull.log` gets
+`cull: kept worktree <id> (<reason>)`. If the failed removal left tracked
+files missing, the cull restores them and posts a `worktree-repaired` notice
+naming the worktree.
 
 A rebase or repair chore that ends `done` can leave a local merge commit that
 is on no remote. Cleanup frees that chore's worktree anyway when it pushed
