@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { enqueue, ensureLayout, postNotice, readBeat, readTrap, readHelm, sendTrapMessage, signOnTrap, takeHelm,
+import { enqueue, ensureLayout, listNotices, postNotice, readBeat, readTrap, readHelm, sendTrapMessage, signOnTrap, takeHelm,
   noticeDispatchProgress, recordCodexIdleWake, unseenNotices, expectReply, claimNext, appendStatus, laneDirs, statusPath, trapWorkingStop, baitBrief, askDecision } from '@lobstah/core';
 import { DEFAULT_HELM, recordHelmPass } from '@lobstah/core';
 import { buildTendReport, renderTend } from '../src/tend.js';
@@ -70,6 +70,20 @@ afterEach(() => {
 });
 
 describe('lobstah hook session-start (alias: man brief)', () => {
+  it('shows the Claude response model at sign-on and in tend when hook metadata omits it', () => {
+    const session = '19a4f6e4-1341-492c-86a2-0d9261f5c632';
+    const transcript = path.join(home, 'claude.jsonl');
+    fs.writeFileSync(transcript, JSON.stringify({ type: 'assistant', sessionId: session, message: { model: 'claude-opus-5-5' } }) + '\n');
+    const result = hook(['hook', 'pre-tool-use'], { session_id: session, transcript_path: transcript, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'lobstah soak' } });
+    expect(result.status, result.stderr).toBe(0);
+    const id = trap(session, 'claude');
+    expect(readTrap(id)?.model).toBe('claude-opus-5-5');
+    expect(listNotices().find(notice => notice.kind === 'trap-signed-on')?.text).toContain('claude · claude-opus-5-5');
+    expect(buildTendReport().traps.find(row => row.trap === `wt:${id}`)?.worker).toBe('claude · claude-opus-5-5');
+    fs.appendFileSync(transcript, JSON.stringify({ type: 'assistant', sessionId: session, message: { model: 'claude-fable-5-2' } }) + '\n');
+    expect(hook(['hook', 'post-tool-use'], { session_id: session, transcript_path: transcript, hook_event_name: 'PostToolUse' }).status).toBe(0);
+    expect(buildTendReport().traps.find(row => row.trap === `wt:${id}`)?.worker).toBe('claude · claude-fable-5-2');
+  });
   for (const [label, args] of [['hook session-start', PAIRS['session-start'][0]], ['man brief', PAIRS['session-start'][1]]] as const) {
     it(`${label}: the helm, a trap, and a session with neither role each get their brief`, () => {
       takeHelm({ sessionId: HELM, grounds: { name: 'fleet', repos: ['web'] }, ttlMs: 60_000, identity: { harness: 'claude' } });

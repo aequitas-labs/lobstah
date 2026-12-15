@@ -196,13 +196,13 @@ import {
   laneOf,
   lastEventAt,
   readStatusLog,
+  questionEntry,
   reconcile,
   displayState,
   queuedAt,
   requestCancel,
   sendMessage,
   commitQuestionAnswer,
-  questionEntry,
   storedDescriptor,
   dispatchWorktree,
   trapAttachmentsDir,
@@ -904,6 +904,14 @@ function dispatchChain(target: string): ChainMember[] {
     .sort((a, b) => (a.descriptor.queuedAt ?? '').localeCompare(b.descriptor.queuedAt ?? '') || a.id.localeCompare(b.id));
 }
 
+function hasLiveTrapClaim(member: ChainMember): boolean {
+  if (member.bucket !== 'active') return false;
+  const claim = readSessionClaim(member.id, member.lane);
+  if (!claim?.by.startsWith('wt:')) return false;
+  const trap = readTrap(claim.by.slice('wt:'.length));
+  return trap?.claimed === member.id && Date.now() - (Date.parse(trap.heartbeatAt) || 0) < loadConfig().soak.ttlSecs * 1000;
+}
+
 function liveChainMember(member: ChainMember): boolean {
   if (member.bucket !== 'active') return false;
   const lastVerb = readStatusLog(member.id, member.lane).at(-1)?.verb;
@@ -912,8 +920,7 @@ function liveChainMember(member: ChainMember): boolean {
   const dir = path.join(laneDirs(member.lane).active, member.id);
   const claim = readSessionClaim(member.id, member.lane);
   if (claim?.by.startsWith('wt:')) {
-    const reg = readTrap(claim.by.slice('wt:'.length));
-    return reg?.claimed === member.id && Date.now() - (Date.parse(reg.heartbeatAt) || 0) < loadConfig().soak.ttlSecs * 1000;
+    return hasLiveTrapClaim(member);
   }
   if (isParked(member.id, member.lane)) return true;
   try {
@@ -1603,14 +1610,14 @@ async function mainCli(): Promise<void> {
         break;
       }
       const chain = dispatchChain(target);
+      const addressedDispatch = chain.find((member) => member.id === target)!;
+      const addressedQuestion = questionEntry(readStatusLog(addressedDispatch.id, addressedDispatch.lane));
       const active = chain.filter(liveChainMember).at(-1);
       const queued = chain.filter((member) => member.bucket === 'queue').at(-1);
-      const recipient = active ?? queued;
+      const recipient = addressedQuestion && hasLiveTrapClaim(addressedDispatch) ? addressedDispatch : active ?? queued;
       if (recipient) {
         if (opt('--pr') !== undefined) throw new UsageError(prOnlyForFollowUp);
         const member = recipient;
-        const addressedDispatch = chain.find((candidate) => candidate.id === target)!;
-        const addressedQuestion = questionEntry(readStatusLog(addressedDispatch.id, addressedDispatch.lane));
         if (has('--compact')) console.log(toonKV({ compact: await compactDispatchSession(member.id, member.lane) }));
         const attachments = copyFiles(values('--attach'), dispatchAttachmentsDir(member.id, member.lane)) ?? [];
         const block = attachmentBlock(attachments);

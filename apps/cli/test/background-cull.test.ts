@@ -47,7 +47,7 @@ describe('background culling', () => {
     }
     const result = spawnSync(process.execPath, [cli, '__cull'], { env: { ...process.env, LOBSTAH_HOME: home }, encoding: 'utf8', timeout: 30_000 });
     expect(result.status, result.stderr).toBe(0);
-    expect(fs.readdirSync(path.join(home, 'worktrees'))).toEqual([]);
+    expect(fs.readdirSync(path.join(home, 'worktrees'))).toEqual(['.trash']);
     expect(fs.readdirSync(path.join(home, 'done'))).toHaveLength(15);
     expect(fs.existsSync(path.join(home, 'archive'))).toBe(false);
     expect(result.stdout).toContain('15 finished dispatch(es)');

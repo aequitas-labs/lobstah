@@ -14,6 +14,8 @@ import { clearFinishedTrapCaches, repoCachesConfigured } from './cache-cleanup.j
 import { wakeHeavyWait } from './heavy-waits.js';
 import { withdrawFinishedWorkerCards } from './decisions.js';
 import { answeredAt } from './inbox.js';
+import { protectTrapRevision } from './worktree-safety.js';
+import { recordRosterRevision } from './roster.js';
 
 export function isVerb(v: string): v is Verb {
   return (VERBS as readonly string[]).includes(v);
@@ -122,6 +124,9 @@ export function appendStatus(
   if (trap?.configured?.surface === 'claude-desktop' && ['done', 'failed', 'paused', 'needs-decision', 'blocked'].includes(verb)) releaseDesktopLease(trap.trapId);
   if (trap && trap.claimed === id && (verb === 'done' || verb === 'failed')) clearFinishedTrapCaches(trap, verb);
   if (verb === 'done') {
+    if (trap && trap.claimed === id && !trap.configured) {
+      recordRosterRevision(trap.trapId, protectTrapRevision(trap.worktree, trap.trapId));
+    }
     try {
       recordCatch(id, lane);
     } catch {
