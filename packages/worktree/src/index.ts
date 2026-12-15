@@ -251,20 +251,47 @@ export interface RestoredWorktree {
   branch: string;
   createdBranch: boolean;
   upstream?: string;
+  rewrittenRevision?: { recorded: string; current: string };
 }
 
-export async function restoreWorktree(repo: RepoConfig, dir: string, opts: { branch: string; ref: string }): Promise<RestoredWorktree> {
+export interface RestoreWorktreeOptions {
+  branch: string;
+  ref: string;
+  releaseBranchHolder?: (dir: string) => void;
+}
+
+async function branchContainsPatches(cwd: string, branch: string, recorded: string): Promise<boolean> {
+  const merges = await git(cwd, 'rev-list', '--merges', `${branch}..${recorded}`);
+  if (merges) return false;
+  const patches = (await git(cwd, 'cherry', branch, recorded)).split('\n').filter(Boolean);
+  return patches.length > 0 && patches.every((patch) => patch.startsWith('- '));
+}
+
+export async function restoreWorktree(repo: RepoConfig, dir: string, opts: RestoreWorktreeOptions): Promise<RestoredWorktree> {
   if (fs.existsSync(dir)) throw new Error(`${dir} already exists — a restore never writes over a checkout`);
-  const commit = await git(repo.path, 'rev-parse', '--verify', '-q', `${opts.ref}^{commit}`);
-  const local = await tryGit(repo.path, 'rev-parse', '--verify', '-q', `refs/heads/${opts.branch}^{commit}`);
   let createdBranch = false;
+  let rewrittenRevision: RestoredWorktree['rewrittenRevision'];
   await oneAtATime(repo.path, async () => {
+    const commit = await git(repo.path, 'rev-parse', '--verify', '-q', `${opts.ref}^{commit}`);
+    const branchRef = `refs/heads/${opts.branch}`;
+    const local = await tryGit(repo.path, 'rev-parse', '--verify', '-q', `${branchRef}^{commit}`);
     if (local.ok) {
-      const contains = await tryGit(repo.path, 'merge-base', '--is-ancestor', commit, `refs/heads/${opts.branch}`);
+      const contains = await tryGit(repo.path, 'merge-base', '--is-ancestor', commit, local.out);
       if (!contains.ok) {
-        throw new Error(`branch ${opts.branch} no longer contains the trap's revision ${commit.slice(0, 12)} — inspect it; a throw never resets a branch`);
+        if (!(await branchContainsPatches(repo.path, local.out, commit))) {
+          throw new Error(`branch ${opts.branch} at ${local.out} no longer contains the trap's revision ${commit} or its patches — inspect both revisions before retrying`);
+        }
+        rewrittenRevision = { recorded: commit, current: local.out };
+      }
+      const worktrees = await git(repo.path, 'worktree', 'list', '--porcelain', '-z');
+      const holder = worktrees.split('\0\0').find((record) => record.split('\0').includes(`branch ${branchRef}`));
+      const holderDir = holder?.split('\0').find((field) => field.startsWith('worktree '))?.slice('worktree '.length);
+      if (holderDir) {
+        if (!opts.releaseBranchHolder) throw new Error(`branch ${opts.branch} is held at ${holderDir} (dispatch ${path.basename(holderDir)}) — release that checkout before retrying`);
+        opts.releaseBranchHolder(holderDir);
       }
       await gitShared(repo.path, 'worktree', 'add', dir, opts.branch);
+      if (rewrittenRevision) await git(repo.path, 'update-ref', opts.ref, local.out, commit);
     } else {
       await gitShared(repo.path, 'worktree', 'add', '--no-track', '-b', opts.branch, dir, commit);
       createdBranch = true;
@@ -276,7 +303,7 @@ export async function restoreWorktree(repo: RepoConfig, dir: string, opts: { bra
     if (remote.ok && (await tryGit(dir, 'branch', '--set-upstream-to', `origin/${opts.branch}`)).ok) upstream = `origin/${opts.branch}`;
   }
   await runSetup(repo, dir);
-  return { dir, branch: opts.branch, createdBranch, ...(upstream ? { upstream } : {}) };
+  return { dir, branch: opts.branch, createdBranch, ...(upstream ? { upstream } : {}), ...(rewrittenRevision ? { rewrittenRevision } : {}) };
 }
 
 export async function recoverWorktree(repo: RepoConfig, id: string): Promise<string> {

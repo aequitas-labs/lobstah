@@ -42,6 +42,7 @@ export type NoticeKind =
   | 'trap-ghosted'
   | 'trap-starting'
   | 'trap-start-failed'
+  | 'trap-branch-rewritten'
   | 'trap-request'
   | 'decision-answer'
   | 'thread'

@@ -1597,6 +1597,9 @@ writes the checkout's HEAD to the **protected ref**
 removing the worktree or deleting its branch leaves the ref and its commit in
 place.
 
+When a trap reports `done` on its catch, lobstah also refreshes the protected
+ref and records its current branch and HEAD.
+
 Before a sweep or cull removes a checkout with changes, it saves an archive in
 `<git-common-dir>/lobstah/archives/<trap-or-dispatch-id>/<timestamp>-<uuid>/`.
 This also saves changes ignored by cleanup policy. If saving fails, the checkout
@@ -1695,8 +1698,14 @@ launched twice. Otherwise:
    the first returns or times out. `--for <name>` keeps working throughout.
 2. A `recreate` checkout is added back at `refs/lobstah/traps/<id>` on the
    trap's recorded branch, with the repo's `setup`. An existing branch is
-   used only when it still contains that revision; a throw never resets a
-   branch. A kept checkout is used as it is, dirty or not.
+   used when it contains that revision or Git confirms that every recorded
+   patch is present after a rewrite. A rewrite posts a notice and moves the
+   protected ref to the branch tip; missing patches refuse with both revisions.
+   If another checkout holds the branch, a throw releases it only when it is a
+   finished dispatch worktree, clean, at its upstream, and published on a remote
+   branch. Otherwise it refuses
+   with the holder's path and dispatch id. A kept checkout is used as it is,
+   dirty or not.
 3. It opens the start command in the terminal (Terminal.app or iTerm2,
    through AppleScript, macOS only). `resume` reopens the saved session from
    the directory its history is keyed by (Claude keys transcripts by the
