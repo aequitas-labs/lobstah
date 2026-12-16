@@ -4,6 +4,7 @@ import { authOrigins, authRequest, deletionReceipt, personSession } from './auth
 import { accountResponse, mirrorRawBody } from './account-response.js';
 import { glassBrowser } from './glass-browser.js';
 import { slackIngress } from './slack-ingress.js';
+import { widgetCredential, widgetResponse } from './widget.js';
 import type { Command } from './account.js';
 export { Account };
 
@@ -23,6 +24,8 @@ export default {
       const api = url.origin === origins.api;
       if (api && request.headers.has('Cookie')) throw new ApiError(401, 'the API accepts bearer tokens, not cookies');
       if (!api && url.origin !== origins.glass) throw new ApiError(404, 'unknown wharf host');
+      const widget = widgetCredential(request);
+      if (widget) return respond(await widgetResponse(request, env, widget));
       if (api && url.pathname.startsWith('/slack/')) return await slackIngress(request, env, ctx);
       if (api && origin) cors = origins.glass;
       if (api && request.method === 'OPTIONS') return respond(new Response(null, { status: 204, headers: {

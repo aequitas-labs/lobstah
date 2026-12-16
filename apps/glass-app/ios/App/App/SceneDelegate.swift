@@ -8,7 +8,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
-        glass.launchLink = connectionOptions.userActivities.compactMap(Self.browsingLink).first
+        glass.launchLink = connectionOptions.userActivities.compactMap(Self.browsingLink).first ?? connectionOptions.urlContexts.first?.url
         window = UIWindow(windowScene: windowScene)
         window?.rootViewController = glass
         window?.makeKeyAndVisible()
@@ -17,6 +17,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        if let link = URLContexts.first?.url { glass.open(link) }
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
 
@@ -38,6 +39,7 @@ final class GlassViewController: CAPBridgeViewController, UIGestureRecognizerDel
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(GlassSignInPlugin())
         bridge?.registerPluginInstance(GlassShellPlugin())
+        bridge?.registerPluginInstance(GlassWidgetPlugin())
         webView?.allowsBackForwardNavigationGestures = false
         webView?.scrollView.contentInsetAdjustmentBehavior = .never
         webView?.isOpaque = false

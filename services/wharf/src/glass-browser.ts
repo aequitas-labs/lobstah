@@ -8,6 +8,7 @@ import { glassInstall } from './glass-install.js';
 import { appAssociation } from './app-links.js';
 import { APP_SIGN_IN_BEGIN, APP_SIGN_IN_COMPLETE, APP_SIGN_IN_RETURN, beginAppSignIn, completeAppSignIn } from './app-sign-in.js';
 import { pushDeviceInput, registerPushDevice, removePushDevice } from './push.js';
+import { WIDGET_FEED_PATH, issueWidgetToken } from './widget.js';
 import { completeConnect, connectError, connectUrl, disconnect, personLink, slackConfigured } from './slack-install.js';
 import type { SlackEnv } from './slack-install.js';
 import { SLACK_KINDS } from './slack-outbox.js';
@@ -40,6 +41,10 @@ export async function glassBrowser(request: Request, env: Env): Promise<Response
   const route = url.pathname === '/api/glass' ? 'glass' : url.pathname.slice('/api/glass/'.length);
   if (route === 'slack' || route.startsWith('slack/')) return slackRoute(request, env, route, person);
   if (route === 'push-devices') return pushDeviceRoute(request, env, person);
+  if (route === 'widget-token' && request.method === 'POST') {
+    requireThat(request.headers.get('Origin') === authOrigins(env).glass, 403, 'same-origin browser action required');
+    return Response.json({ token: await issueWidgetToken(env, person), feed: new URL(WIDGET_FEED_PATH, authOrigins(env).glass).href }, { headers: { 'Cache-Control': 'no-store' } });
+  }
   if (request.method === 'GET' && /^mirror\/calls\/[A-Za-z0-9_-]+$/.test(route)) return Response.json({ error: 'a relayed call answers on the socket or with its relay; it is not polled' }, { status: 410 });
   const read = request.method === 'GET' && (['glass', 'dispatches', 'events', 'wake', 'mirror', 'mirror/read', 'cards', 'threads'].includes(route)
     || /^(threads|documents)\/[A-Za-z0-9_-]+$/.test(route)

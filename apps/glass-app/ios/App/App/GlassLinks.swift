@@ -3,6 +3,7 @@ import Foundation
 enum GlassLinks {
     static let signInBeginPath = "/app-auth/begin"
     static let signInReturnPath = "/app-auth/return"
+    static let widgetFeedPath = "/api/widget/attention"
     private static let appPaths: Set<String> = ["/", "/device", "/passkey", signInReturnPath]
     private static let reportPath = try! NSRegularExpression(pattern: "^/report/[A-Za-z0-9._%-]{1,300}$")
 
@@ -16,6 +17,10 @@ enum GlassLinks {
 
     static func isSignInStart(_ link: URL, server: URL) -> Bool {
         sameOrigin(link, server) && link.path(percentEncoded: true) == signInBeginPath
+    }
+
+    static func isWidgetFeed(_ link: URL, server: URL) -> Bool {
+        sameOrigin(link, server) && link.path(percentEncoded: true) == widgetFeedPath && link.query == nil && link.fragment == nil
     }
 
     private static func sameOrigin(_ link: URL, _ server: URL) -> Bool {

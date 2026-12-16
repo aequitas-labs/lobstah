@@ -47,4 +47,13 @@ public class GlassLinksTest {
         assertFalse(GlassLinks.isPairingPage(SERVER + "/passkey/../api/glass", SERVER));
         assertFalse(GlassLinks.isPairingPage(SERVER + "/report/weekly", SERVER));
     }
+
+    @Test
+    public void givesTheWidgetOnlyThisGlassAttentionFeed() {
+        assertTrue(GlassLinks.isWidgetFeed(SERVER + "/api/widget/attention", SERVER));
+        assertFalse(GlassLinks.isWidgetFeed("https://evil.test/api/widget/attention", SERVER));
+        assertFalse(GlassLinks.isWidgetFeed(SERVER + "/api/glass", SERVER));
+        assertFalse(GlassLinks.isWidgetFeed(SERVER + "/api/widget/attention?next=https://evil.test", SERVER));
+        assertFalse(GlassLinks.isWidgetFeed("http://glass.lobstah.dev/api/widget/attention", SERVER));
+    }
 }
