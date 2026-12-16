@@ -3,6 +3,7 @@ import { bearer } from 'better-auth/plugins';
 import { glassPage } from './glass-page.js';
 import { boatDevice } from './device.js';
 import { appSignIn } from './app-sign-in.js';
+import { REVIEW_SIGN_IN_ROUTE, isReviewPerson, reviewSessionAdmitted, reviewSignIn } from './review-access.js';
 import { ApiError, digest, identifier, requireThat } from './protocol.js';
 
 export function authOrigins(env: Env): { glass: string; api: string } {
@@ -31,6 +32,7 @@ const PACED_BY_THE_DEVICE_GRANTS_OWN_INTERVAL = false;
 const DEVICE_RATE_LIMITS: Record<string, RateLimitRule | false> = {
   '/wharf/token': PACED_BY_THE_DEVICE_GRANTS_OWN_INTERVAL,
   '/device': { window: 60, max: 30 },
+  [`/${REVIEW_SIGN_IN_ROUTE}`]: { window: 600, max: 5 },
 };
 export function wharfAuth(env: Env) {
   const { glass } = authOrigins(env);
@@ -49,13 +51,17 @@ export function wharfAuth(env: Env) {
     session: { cookieCache: { enabled: false } },
     advanced: { crossSubDomainCookies: { enabled: false }, ipAddress: { ipAddressHeaders: CLIENT_IP_HEADERS } },
     rateLimit: { enabled: true, storage: 'database', window: 60, max: 30, customRules: DEVICE_RATE_LIMITS },
-    plugins: [bearer(), ...boatDevice(env, glass), appSignIn(env, glass)],
+    plugins: [bearer(), ...boatDevice(env, glass), appSignIn(env, glass), reviewSignIn(env)],
     logger: { disabled: true },
   });
 }
 export async function personSession(env: Env, headers: Headers): Promise<{ id: string; sessionId: string }> {
   const session = await wharfAuth(env).api.getSession({ headers });
   if (!session) throw new ApiError(401, 'sign in to the glass with GitHub');
+  if (isReviewPerson(session.user.id)) {
+    requireThat(await reviewSessionAdmitted(env, session.session.id), 401, 'sign in to spyglass again');
+    return { id: identifier(session.user.id), sessionId: session.session.id };
+  }
   const provider = await env.AUTH_DB.prepare('SELECT accountId FROM account WHERE userId=? AND providerId=?').bind(session.user.id, 'github').first<{ accountId: string }>();
   requireThat(invited(env, provider?.accountId), 403, 'This wharf is invite-only. Ask its operator for an invitation.');
   return { id: identifier(session.user.id), sessionId: session.session.id };
@@ -69,8 +75,10 @@ export async function invitedPerson(env: Env, id: string): Promise<boolean> {
 export async function personSessionLive(env: Env, id: string, sessionId: string): Promise<boolean> {
   const context = await wharfAuth(env).$context;
   const session = await context.adapter.findOne<{ expiresAt: Date }>({ model: 'session', where: [{ field: 'id', value: sessionId }, { field: 'userId', value: id }] });
+  if (!session || new Date(session.expiresAt).getTime() <= Date.now()) return false;
+  if (isReviewPerson(id)) return reviewSessionAdmitted(env, sessionId);
   const provider = await env.AUTH_DB.prepare('SELECT accountId FROM account WHERE userId=? AND providerId=?').bind(id, 'github').first<{ accountId: string }>();
-  return !!session && new Date(session.expiresAt).getTime() > Date.now() && invited(env, provider?.accountId);
+  return invited(env, provider?.accountId);
 }
 
 export async function deletionReceipt(env: Env, account: string, token: string, key: string | null): Promise<boolean> {
@@ -91,7 +99,7 @@ export async function deletePersonData(env: Env, account: string, token: string,
   ]);
 }
 
-const browserRoutes = new Set(['sign-in/social', 'callback/github', 'get-session', 'sign-out', 'device', 'wharf/approve', 'device/deny', 'error', 'app/start', 'app/redeem']);
+const browserRoutes = new Set(['sign-in/social', 'callback/github', 'get-session', 'sign-out', 'device', 'wharf/approve', 'device/deny', 'error', 'app/start', 'app/redeem', REVIEW_SIGN_IN_ROUTE]);
 const tokenRoutes = new Set(['device/code', 'device/token']);
 export async function authRequest(request: Request, env: Env, api: boolean): Promise<Response> {
   const { glass } = authOrigins(env); const url = new URL(request.url);

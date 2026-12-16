@@ -140,6 +140,44 @@ body:has(.auth-shell) {
   line-height: 1.8;
   color: var(--dim);
 }
+.auth-review-link {
+  margin: 14px 0 0;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.auth-review {
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
+}
+.auth-review label {
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.auth-review input {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 16px;
+}
+.auth-review-error {
+  margin: 0;
+  color: #e26d5c;
+  font-size: 12px;
+  line-height: 1.6;
+}
 .auth-footer {
   color: var(--dim);
   font-size: 11px;

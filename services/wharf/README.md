@@ -59,6 +59,7 @@ Workers Logs, or live with `pnpm --filter @lobstah/wharf run wrangler tail`.
 | `APNS_AUTH_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | secrets, optional | the APNs auth key (`.p8` contents), its key ID and the Apple Team ID. Unset, iPhones get no decision notifications |
 | `APNS_TOPIC` | secret, optional | the iOS bundle ID the notifications go to |
 | `APNS_HOST` | secret, optional | `api.sandbox.push.apple.com` for development builds; unset sends to `api.push.apple.com` |
+| `REVIEW_CREDENTIAL_VERIFIER` | secret, optional | the PBKDF2 verifier `scripts/review-credential.mjs` prints for the App Review password. Unset, App Review sign-in is refused and every review session ends |
 | `ACCOUNTS` | Durable Object | SQLite class `Account`, migration `v1`, made by the first deploy |
 | `AUTH_DB` | D1 | `lobstah-wharf-auth`, schema in `migrations/`; its id is in the git-ignored `wrangler.local.jsonc` |
 | `FILES` | R2 | `lobstah-wharf-files`, evidence files |
@@ -276,6 +277,14 @@ or OAuth Proxy. The September 30 advisories for 1.7.6 require those absent
 plugins; their routes are also refused by the HTTP allowlist. The device client/
 scope approval fix predates this pin. Recheck upstream advisories before deployment;
 this narrow configuration is not a claim that every 1.7.6 plugin is safe.
+
+App Review signs in without GitHub at `POST /api/auth/review/sign-in`, with the
+password whose verifier is in `REVIEW_CREDENTIAL_VERIFIER`. Five tries per client
+per 10 minutes. Each success makes a new `review-<uuid>` person whose own account
+holds a demo boat, a waiting decision, a finished dispatch with its report and a
+running dispatch, all written through the boat's ordinary commands. That person
+can reach only its own account. A review session lasts only while the verifier it
+was made under is current, so rotating or deleting the secret ends every one.
 
 A mirror boat enrols by wharf, not by grounds: `lobstah wharf login --wharf <name> --mirror`
 asks for mirror and read only, and `[glass] mirror = "<name>"` starts the daemon's
