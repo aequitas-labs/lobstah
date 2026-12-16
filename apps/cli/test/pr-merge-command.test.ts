@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ensureLayout, readPr, readWatch, upsertPr } from '@lobstah/core';
+import { ensureLayout, readPr, readWatch, upsertPr, writePr } from '@lobstah/core';
 import { mergeWhenGreenCommand } from '../src/pr-merge-command.js';
 import { parseArgs } from '../src/usage.js';
 import { buildTendReport, renderTend } from '../src/tend.js';
@@ -43,6 +43,17 @@ describe('pr merge-when-green', () => {
     expect(readPr(key)!.mergeRequest!.hold).toBeUndefined();
     command(['--clear', 'acme/lobstah#7']);
     expect(readPr(key)!.mergeRequest).toBeUndefined();
+  });
+
+  it('leaves a request it already has unchanged and re-reads the PR\'s checks at once', () => {
+    command(['acme/lobstah#7', '--by', 'decision:deploy', '--method', 'squash']);
+    const request = readPr(key)!.mergeRequest!;
+    writePr({ ...readPr(key)!, checks: { total: 1, passed: 0, failed: 1, pending: 0 }, failingChecks: [{ name: 'Approval Gate' }],
+      repair: { headSha: 'head', kind: 'checks', attempts: 2, maxAttempts: 2, status: 'gave-up', reason: 'repair limit reached (2 of 2); address the PR by hand' } });
+    const output = command(['acme/lobstah#7', '--by', 'decision:deploy', '--method', 'squash']);
+    expect(output).toBe(`${key}: merge when green (squash) was already set, authorized by decision:deploy at ${request.at}. Now: green, so it merges on the next pass.`);
+    expect(readPr(key)!.mergeRequest).toEqual(request);
+    expect(readPr(key)!.checks).toEqual({ total: 1, passed: 1, failed: 0, pending: 0 });
   });
 
   it('defaults to chat and accepts an explicit allowed method', () => {

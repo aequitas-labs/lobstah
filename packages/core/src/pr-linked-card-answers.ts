@@ -1,7 +1,7 @@
 import { DecisionError, answerDecision, standingDecisions, type AnswerSource, type DecisionAnswer, type DecisionMeta } from './decisions.js';
 import { cardLinksPr, mergeWhenGreenAnswerText, mergeWhenGreenOption, type MergeWhenGreenOrigin, type MergeWhenGreenSet } from './pr-linked-cards.js';
 
-const ORIGIN_SOURCE: Record<MergeWhenGreenOrigin, AnswerSource> = { glass: 'glass', wharf: 'wharf', cli: 'cli', github: 'github' };
+const ORIGIN_SOURCE: Record<MergeWhenGreenOrigin, AnswerSource> = { glass: 'glass', wharf: 'wharf', github: 'github' };
 
 export function openPrLinkedCards(prKey: string, cards: readonly DecisionMeta[] = standingDecisions()): DecisionMeta[] {
   return cards.filter((card) => cardLinksPr(card, prKey));

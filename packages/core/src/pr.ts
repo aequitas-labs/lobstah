@@ -149,6 +149,13 @@ export function latestCheckOutcomes(rollup: GhRollupItem[] | null | undefined): 
   return normalizeChecks(rollup).map((c) => ({ name: c.name, outcome: c.outcome, ...(c.required !== undefined ? { required: c.required } : {}) }));
 }
 
+const GITHUB_UNSET_TIME = /^0001-01-01T/;
+const QUEUED_RUN_IS_NEWEST = '9999-12-31T23:59:59Z';
+
+function recordedTime(at: string | undefined): string | undefined {
+  return at && !GITHUB_UNSET_TIME.test(at) ? at : undefined;
+}
+
 function normalizeChecks(rollup: GhRollupItem[] | null | undefined): Check[] {
   const latest = new Map<string, { check: Check; at: string; startedAt: string; index: number }>();
   for (const [index, c] of (rollup ?? []).entries()) {
@@ -170,8 +177,8 @@ function normalizeChecks(rollup: GhRollupItem[] | null | undefined): Check[] {
         : FAILED.has(conclusion)
           ? 'failed'
           : 'unknown';
-    const startedAt = c.startedAt ?? c.createdAt ?? '';
-    const at = c.completedAt ?? startedAt;
+    const startedAt = recordedTime(c.startedAt) ?? recordedTime(c.createdAt) ?? (outcome === 'pending' ? QUEUED_RUN_IS_NEWEST : '');
+    const at = recordedTime(c.completedAt) ?? startedAt;
     const old = latest.get(key);
     if (!old || at > old.at || (at === old.at && (startedAt > old.startedAt || (startedAt === old.startedAt && index > old.index)))) {
       latest.set(key, {

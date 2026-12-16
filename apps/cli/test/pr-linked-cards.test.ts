@@ -60,7 +60,6 @@ describe('the cards linked to a PR', () => {
     const at = '2026-11-20T18:30:00.000Z';
     expect(mergeWhenGreenAnswerText({ from: 'glass', at })).toBe(`Merge when green, set from the PR card in the glass at ${at}.`);
     expect(mergeWhenGreenAnswerText({ from: 'wharf', at })).toBe(`Merge when green, set from the PR card in the hosted glass at ${at}.`);
-    expect(mergeWhenGreenAnswerText({ from: 'cli', who: 'chat', at })).toBe(`Merge when green, set from \`lobstah pr merge-when-green\` by the helm (authorized by chat) at ${at}.`);
     expect(mergeWhenGreenAnswerText({ from: 'github', who: 'dana', at })).toBe(`Merge when green, set from GitHub auto-merge by @dana at ${at}.`);
     expect(mergeWhenGreenAnswerText({ from: 'github', at })).toBe(`Merge when green, set from GitHub auto-merge by someone on GitHub at ${at}.`);
   });
@@ -80,19 +79,24 @@ describe('merge when green set without the card', () => {
     expect(answerEvents()).toEqual([expect.objectContaining({ id: answer.request, from: 'glass', payload: expect.objectContaining({ key: card.key, text: answer.text }) })]);
   });
 
-  it('from `lobstah pr merge-when-green` answers it as the CLI, naming the authorization', () => {
+  it('from `lobstah pr merge-when-green` leaves every card about the PR open, on the first run and on a re-run', () => {
     upsertPr(observation());
-    const card = ask();
-    const parsed = parseArgs('pr', ['merge-when-green', 'acme/web#7', '--by', 'chat'])!;
-    mergeWhenGreenCommand(parsed.positionals, {
-      opt: (name) => { const v = parsed.flags.get(name); return typeof v === 'string' ? v : undefined; },
-      has: (name) => parsed.flags.has(name),
-    }, { methods: () => ({ mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false }) });
-    const answer = readDecisionAnswer(card.key)!;
-    expect(answer.by).toBe('cli');
-    expect(answer.text).toMatch(/^Merge when green, set from `lobstah pr merge-when-green` by the helm \(authorized by chat\) at \d{4}-.+Z\.$/);
-    expect(standingDecisions()).toEqual([]);
-    expect(answerEvents()).toEqual([expect.objectContaining({ from: 'cli', payload: expect.objectContaining({ key: card.key }) })]);
+    const authorization = askDecision({ title: 'Merge #7?', options: ['Merge when green', 'Hold'], askedBy: 'helm', maxBytes: 1024 }).meta;
+    const inspectionInbox = ask([KEY], '#7: set up the inspection inbox before it deploys');
+    const run = (args: string[]) => {
+      const parsed = parseArgs('pr', ['merge-when-green', 'acme/web#7', ...args])!;
+      return mergeWhenGreenCommand(parsed.positionals, {
+        opt: (name) => { const v = parsed.flags.get(name); return typeof v === 'string' ? v : undefined; },
+        has: (name) => parsed.flags.has(name),
+      }, { methods: () => ({ mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false }), observe: () => {} });
+    };
+    run(['--by', `decision:${authorization.key}`, '--method', 'squash']);
+    run(['--by', `decision:${authorization.key}`, '--method', 'squash']);
+    run(['--by', 'chat']);
+    expect(readDecisionAnswer(inspectionInbox.key)).toBeUndefined();
+    expect(readDecisionAnswer(authorization.key)).toBeUndefined();
+    expect(standingDecisions().map((d) => d.key).sort()).toEqual([authorization.key, inspectionInbox.key].sort());
+    expect(answerEvents()).toEqual([]);
   });
 
   it('on GitHub, picked up by the PR watch, answers it with the GitHub login and time', () => {

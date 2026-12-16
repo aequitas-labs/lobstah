@@ -520,6 +520,10 @@ lobstah pr merge-when-green owner/repo#12 --release-hold
 lobstah pr merge-when-green --clear owner/repo#12
 ```
 
+Running it again on a PR that already has merge when green changes only what
+its flags change. It re-reads the PR's checks from GitHub at once and prints
+what the merge waits on now.
+
 On branches that require a merge queue, lobstah enqueues the PR and shows
 `In merge queue` in tend and the glass. A failed or removed queue entry stops
 the merge request; check the PR and request a merge again. Remove a queued PR
@@ -534,10 +538,11 @@ lobstah), then pickup's method, then squash. An explicit CLI authorization
 can name any open PR. The glass's Merge when green button accepts your own
 PRs and PRs opened by a dispatch.
 
-Each pass reads the PR's current head from GitHub, with its checks and which
-of them GitHub marks required, and acts only on that read. Results stored for
-an older head don't count, and a check that passed on a re-run counts as
-passed. A merge pins the head that passed. When GitHub only takes the merge
+Each pass reads the PR's current head from GitHub, with its checks, which of
+them GitHub marks required, its reviews and its unresolved threads, and acts
+only on that read. Results stored for an older head don't count, and a check
+that passed on a re-run counts as passed. A repair that stopped holds the
+merge only while what it was repairing is still there. A merge pins the head that passed. When GitHub only takes the merge
 asynchronously, the PR shows Merging until GitHub confirms it.
 
 When each PR's base is the branch of the PR below it, Merge when green on a PR
@@ -556,8 +561,9 @@ not release it.
 
 A decision card asked with `--pr <pr-key>` closes when merge when green is set
 on that PR while the card is open. This happens from the PR card (including
-the one shown inside the decision card), `lobstah pr merge-when-green`, or
-GitHub auto-merge seen by the PR watch. lobstah answers the card with its
+the one shown inside the decision card) or GitHub auto-merge seen by the PR
+watch. `lobstah pr merge-when-green` never answers a card: its authorization
+is the `--by` you give it. lobstah answers the card with its
 "Merge when green" option when it has one, and says where, by whom and when
 it was set, for example "Merge when green, set from GitHub auto-merge by
 @dana at 2026-11-20T18:31:00Z." The answer wakes the helm like any other

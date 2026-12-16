@@ -77,12 +77,11 @@ export interface PrMergeOptions {
   hold?: string;
   releaseHold?: boolean;
   authorized?: boolean;
-  from?: MergeWhenGreenOrigin;
   onAnswered?: (answers: DecisionAnswer[]) => void;
 }
 
-function mergeOrigin(by: string): MergeWhenGreenOrigin {
-  return by === 'glass' || by === 'wharf' ? by : 'cli';
+function clickedOnPrCard(by: string): by is Extract<MergeWhenGreenOrigin, 'glass' | 'wharf'> {
+  return by === 'glass' || by === 'wharf';
 }
 
 export function requestPrMerge(
@@ -123,8 +122,8 @@ export function requestPrMerge(
     if (ref && !readWatch(ref.key)) addPrWatch(ref);
     return request;
   });
-  const from = opts.from ?? mergeOrigin(by);
-  const answers = answerPrLinkedCards(key, { from, ...(from === 'cli' ? { who: by } : {}), at: request.at });
+  if (!clickedOnPrCard(by)) return request;
+  const answers = answerPrLinkedCards(key, { from: by, at: request.at });
   if (answers.length) opts.onAnswered?.(answers);
   return request;
 }
