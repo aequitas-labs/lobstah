@@ -1,6 +1,7 @@
-package dev.lobstah.glass.fixture;
+package dev.lobstah.glass;
 
 import com.getcapacitor.BridgeActivity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Build;
@@ -14,6 +15,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
         registerPlugin(GeometryChromePlugin.class);
+        registerPlugin(GlassSignInPlugin.class);
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
@@ -34,5 +36,18 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+        if (savedInstanceState == null) openGlassLink(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openGlassLink(intent);
+    }
+
+    private void openGlassLink(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
+        String route = GlassLinks.appRoute(intent.getData().toString(), getBridge().getServerUrl());
+        if (route != null) getBridge().getWebView().loadUrl(route);
     }
 }

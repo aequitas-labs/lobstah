@@ -6,7 +6,7 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "noEmit": true,
     "declaration": false,
-    "types": []
+    "types": ["node"]
   },
-  "include": ["src", "capacitor.config.ts", "../../packages/glass-ui/ui/assets.d.ts"]
+  "include": ["src", "capacitor.config.ts", "glass-app-config.ts", "../../packages/glass-ui/ui/assets.d.ts"]
 }

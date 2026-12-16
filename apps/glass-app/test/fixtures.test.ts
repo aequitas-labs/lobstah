@@ -3,7 +3,7 @@ import { buildSync } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { fixtureBackend, fixtureReport } from '../src/fixtures.js';
-import config from '../capacitor.config.js';
+import { glassAppConfig } from '../glass-app-config.js';
 
 function fixtureWindow(screen: string): Window {
   const bundle = buildSync({
@@ -86,7 +86,6 @@ describe('the bundled geometry fixture', () => {
       await expect(fixtureBackend.request(kind, {}, 'not-a-live-token')).rejects.toThrow('Fixture builds cannot change a boat.');
     }
     await expect(fixtureBackend.focus('a-trap', 'not-a-live-token')).rejects.toThrow();
-    expect(config.server?.url).toBeUndefined();
-    expect(config.appId).toBe('dev.lobstah.glass.fixture');
+    expect(glassAppConfig({ GLASS_APP_ENTRY: 'fixture' }).server).toBeUndefined();
   });
 });

@@ -9,6 +9,7 @@ import { startGlassPage } from '../../../../packages/glass-ui/ui/start.js';
 import type { GlassPage } from '../../../../packages/glass-ui/ui/start.js';
 import { HttpError, json } from './api.js';
 import { AuthScreen, authDestination, authEntry } from './auth-screen.js';
+import { APP_SIGN_IN_RETURN, finishAppSignIn, forgetAppSignIn, inGlassApp, pendingAppSignInMatches, startAppSignIn } from './app-sign-in.js';
 import type { AuthState } from './auth-screen.js';
 import { Boats } from './boats.js';
 import { CardDetail } from '../../../../packages/glass-ui/ui/components/canonical-card.js';
@@ -40,9 +41,44 @@ function translateLink(): { kind: 'dispatch' | 'trap'; id: string } | undefined 
   return item ? { kind: item[1] === 'job' ? 'dispatch' : 'trap', id: item[2]! } : undefined;
 }
 
-function showAuth(state: AuthState): void {
+function showAuth(state: AuthState, returnLink?: string): void {
   const device = authDestination(location).pathname === '/device';
-  render(html`<${AuthScreen} state=${state} authenticate=${authenticate} device=${device} />`, document.body);
+  render(html`<${AuthScreen} state=${state} authenticate=${authenticate} device=${device} returnLink=${returnLink} />`, document.body);
+}
+
+const BROWSER_RETURN_GRACE_MS = 1500;
+
+function resetWhenBrowserCloses(): void {
+  const returned = () => {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', returned);
+    setTimeout(() => {
+      if (!authBusy) return;
+      authBusy = false;
+      showAuth('signin');
+    }, BROWSER_RETURN_GRACE_MS);
+  };
+  document.addEventListener('visibilitychange', returned);
+}
+
+async function authenticateInApp(destination: URL): Promise<void> {
+  try {
+    if ((await startAppSignIn(destination)) === 'cancelled') {
+      authBusy = false;
+      showAuth('cancelled');
+    } else resetWhenBrowserCloses();
+  } catch (e) {
+    forgetAppSignIn();
+    authBusy = false;
+    showAuth(e instanceof HttpError && e.status === 403 ? 'denied' : 'error');
+  }
+}
+
+async function finishInApp(): Promise<void> {
+  const result = await finishAppSignIn(location.search);
+  if ('destination' in result) location.replace(result.destination);
+  else if (sessionHint() === 'in') location.replace('/');
+  else showAuth(result.failure);
 }
 
 let authBusy = false;
@@ -50,6 +86,7 @@ async function authenticate(): Promise<void> {
   if (authBusy) return;
   authBusy = true;
   showAuth('connecting');
+  if (inGlassApp()) return authenticateInApp(authDestination(location));
   try {
     const destination = authDestination(location);
     const failure = new URL('/api/auth/error', location.origin);
@@ -91,6 +128,7 @@ async function action(path: string, body: unknown): Promise<boolean> {
 }
 
 async function signOut(): Promise<void> {
+  forgetAppSignIn();
   const live = session;
   live?.stop();
   session = undefined;
@@ -208,6 +246,10 @@ function showDevice(): void {
 }
 
 async function boot(): Promise<void> {
+  if (location.pathname === APP_SIGN_IN_RETURN) {
+    if (inGlassApp() || pendingAppSignInMatches(location.search)) return finishInApp();
+    return showAuth('return-to-app', location.href);
+  }
   const entry = authEntry(location);
   if (entry) return showAuth(entry);
   const hint = sessionHint();

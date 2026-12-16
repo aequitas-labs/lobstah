@@ -23,6 +23,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${glassHost}" />
+                <data android:path="/" />
+                <data android:path="/app-auth/return" />
+                <data android:path="/passkey" />
+                <data android:path="/device" />
+                <data android:pathPrefix="/report/" />
+            </intent-filter>
+
         </activity>
 
         <provider

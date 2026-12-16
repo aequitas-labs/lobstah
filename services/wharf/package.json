@@ -19,6 +19,7 @@
     "wrangler": "4.149.0"
   },
   "dependencies": {
+    "@capacitor/core": "8.6.3",
     "better-auth": "1.7.6",
     "zod": "4.5.4",
     "preact": "^10.29.8",

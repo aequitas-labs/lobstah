@@ -6,7 +6,7 @@ import buoyBody from '../../../../apps/site/assets/buoy-body-160.webp';
 import trap from '../../../../apps/site/assets/trap-180.webp';
 import crawl from '../../../../docs/assets/lob-crawl.svg';
 
-export type AuthState = 'signin' | 'signed-out' | 'denied' | 'error' | 'expired' | 'cancelled' | 'connecting';
+export type AuthState = 'signin' | 'signed-out' | 'denied' | 'error' | 'expired' | 'cancelled' | 'connecting' | 'return-to-app';
 
 export function authEntry(location: Pick<Location, 'pathname' | 'search'>): AuthState | null {
   if (location.pathname === '/api/auth/sign-in/social') return 'signin';
@@ -39,6 +39,7 @@ const COPY: Record<AuthState, { title: string; detail?: string }> = {
   expired: { title: 'Your session timed out', detail: 'Sign in again to pick up where you left off' },
   cancelled: { title: 'Sign-in cancelled', detail: "Continue with GitHub when you're ready" },
   connecting: { title: 'Opening GitHub…' },
+  'return-to-app': { title: 'Finish in the spyglass app', detail: 'Open the app to continue' },
 };
 
 const crawlIcon = crawl
@@ -69,7 +70,7 @@ const GitHubMark = () =>
 
 const DEVICE_TITLE: Partial<Record<AuthState, string>> = { signin: 'Sign in to approve a boat', 'signed-out': 'Sign in to approve a boat' };
 
-export function AuthScreen({ state, authenticate, device = false }: { state: AuthState; authenticate: () => void; notice?: string; device?: boolean }) {
+export function AuthScreen({ state, authenticate, device = false, returnLink }: { state: AuthState; authenticate: () => void; notice?: string; device?: boolean; returnLink?: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const previous = useRef(state);
   useLayoutEffect(() => {
@@ -82,5 +83,9 @@ export function AuthScreen({ state, authenticate, device = false }: { state: Aut
   return html`<div class="auth-shell"><header class="auth-brand"><img src=${logo} width="64" height="64" alt="Lobstah lobster and star" /><b>lobstah spyglass</b></header><main class=${'auth-main' + (device ? ' auth-device' : '')}>${
     !device &&
     html`<section class="auth-intro" aria-labelledby="auth-intro-title"><h1 id="auth-intro-title">Your fleet<br /><span>in sight</span></h1><ul class="auth-features"><li><span class="auth-buoy" aria-hidden="true"><img src=${buoy} width="64" height="64" alt="" /><img src=${buoyBody} width="64" height="64" alt="" /></span><span>Answer when a buoy flags you</span></li><li><img src=${trap} width="64" height="64" alt="" /><span>Know what's working and what's stuck</span></li><li><${CrawlingLobster} /><span>Haul up the catch: PRs, evidence and reports</span></li></ul></section>`
-  }<section class=${'auth-card auth-' + state} aria-labelledby="auth-title" aria-busy=${waiting}><div class="auth-card-body"><h2 id="auth-title" ref=${heading} tabindex="-1" aria-describedby=${copy.detail ? 'auth-detail' : undefined} role=${waiting ? 'status' : undefined}>${copy.title}</h2>${copy.detail && html`<p id="auth-detail" class="auth-detail">${copy.detail}</p>`}<button class="auth-github" type="button" disabled=${waiting} onClick=${authenticate}><${GitHubMark} /><span>Continue with GitHub</span></button><p class="auth-access">GitHub only confirms who you are. It grants no repository access</p></div></section></main><footer class="auth-footer">Nobody stares at the water</footer></div>`;
+  }<section class=${'auth-card auth-' + state} aria-labelledby="auth-title" aria-busy=${waiting}><div class="auth-card-body"><h2 id="auth-title" ref=${heading} tabindex="-1" aria-describedby=${copy.detail ? 'auth-detail' : undefined} role=${waiting ? 'status' : undefined}>${copy.title}</h2>${copy.detail && html`<p id="auth-detail" class="auth-detail">${copy.detail}</p>`}${
+    returnLink
+      ? html`<a class="auth-github" href=${returnLink}><span>Open the app</span></a>`
+      : html`<button class="auth-github" type="button" disabled=${waiting} onClick=${authenticate}><${GitHubMark} /><span>Continue with GitHub</span></button><p class="auth-access">GitHub only confirms who you are. It grants no repository access</p>`
+  }</div></section></main><footer class="auth-footer">Nobody stares at the water</footer></div>`;
 }
