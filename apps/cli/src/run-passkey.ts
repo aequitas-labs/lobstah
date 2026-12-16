@@ -8,6 +8,12 @@ export const RUN_RP_ID = 'localhost';
 export const ES256 = -7;
 export const RUN_CHALLENGE_MS = 120_000;
 
+export const APPROVED_ANDROID_APP_ORIGINS: readonly string[] = [];
+
+const ANDROID_APP_ORIGIN = /^android:apk-key-hash:[A-Za-z0-9_-]{43}$/;
+
+export type PasskeyKind = 'browser' | 'android-app';
+
 export interface RunPasskey {
   credentialId: string;
   publicKey: string;
@@ -16,6 +22,26 @@ export interface RunPasskey {
   signCount: number;
   origin?: string;
   rpId?: string;
+  kind?: PasskeyKind;
+}
+
+export interface TrustedOrigins {
+  browser: string;
+  androidApps: readonly string[];
+}
+
+const browserOnly = (origin: string): TrustedOrigins => ({ browser: origin, androidApps: [] });
+
+function originKind(origin: unknown, trusted: TrustedOrigins): PasskeyKind | undefined {
+  if (origin === trusted.browser) return 'browser';
+  if (typeof origin === 'string' && ANDROID_APP_ORIGIN.test(origin) && trusted.androidApps.includes(origin)) return 'android-app';
+  return undefined;
+}
+
+function storedTrust(passkey: RunPasskey, androidAppOrigins: readonly string[]): TrustedOrigins | undefined {
+  if (!passkey.origin) return undefined;
+  if (passkey.kind !== 'android-app') return browserOnly(passkey.origin);
+  return { browser: '', androidApps: androidAppOrigins.includes(passkey.origin) ? [passkey.origin] : [] };
 }
 
 export class PasskeyError extends Error {
@@ -104,7 +130,7 @@ interface ClientData {
   crossOrigin?: boolean;
 }
 
-function readClientData(raw: Buffer, type: 'webauthn.create' | 'webauthn.get', origin: string): ClientData {
+function readClientData(raw: Buffer, type: 'webauthn.create' | 'webauthn.get', trusted: TrustedOrigins): ClientData & { kind: PasskeyKind } {
   let data: ClientData;
   try {
     data = JSON.parse(raw.toString('utf8')) as ClientData;
@@ -112,10 +138,11 @@ function readClientData(raw: Buffer, type: 'webauthn.create' | 'webauthn.get', o
     throw new PasskeyError('client data is not JSON', 400);
   }
   if (data.type !== type) throw new PasskeyError(`client data is not a ${type}`);
-  if (data.origin !== origin) throw new PasskeyError(`passkey origin ${String(data.origin)} is not ${origin}`);
+  const kind = originKind(data.origin, trusted);
+  if (!kind) throw new PasskeyError(`passkey origin ${String(data.origin)} is not ${trusted.browser || 'an approved app'}`);
   if (data.crossOrigin === true) throw new PasskeyError('a cross-origin ceremony is refused');
   if (typeof data.challenge !== 'string') throw new PasskeyError('client data has no challenge', 400);
-  return data;
+  return { ...data, kind };
 }
 
 const FLAG_UP = 0x01;
@@ -155,10 +182,11 @@ export function verifyRegistration(
   challenges: RunChallenges,
   origin: string,
   now = new Date(),
-  hosted?: { rpId: string; scope: (scope: ChallengeScope) => boolean },
+  hosted?: { rpId: string; scope: (scope: ChallengeScope) => boolean; androidAppOrigins?: readonly string[] },
 ): RunPasskey {
   if (!res || typeof res !== 'object') throw new PasskeyError('a passkey registration is required', 400);
-  const clientData = readClientData(b64u(res.clientDataJSON, 'clientDataJSON'), 'webauthn.create', origin);
+  const trusted = { browser: origin, androidApps: hosted?.androidAppOrigins ?? [] };
+  const clientData = readClientData(b64u(res.clientDataJSON, 'clientDataJSON'), 'webauthn.create', trusted);
   const scope = challenges.spend(clientData.challenge);
   if (!scope || !(hosted ? hosted.scope(scope) : scope.kind === 'register')) throw new PasskeyError('the registration challenge is unknown, spent or older than two minutes');
   if (res.alg !== ES256) throw new PasskeyError('a run passkey must use ES256 (P-256)', 400);
@@ -173,7 +201,8 @@ export function verifyRegistration(
     throw new PasskeyError('the public key is not SPKI DER', 400);
   }
   if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new PasskeyError('a run passkey must be a P-256 key', 400);
-  return { credentialId: res.credentialId, publicKey: res.publicKey, alg: ES256, createdAt: now.toISOString(), signCount: auth.signCount };
+  const registered: RunPasskey = { credentialId: res.credentialId, publicKey: res.publicKey, alg: ES256, createdAt: now.toISOString(), signCount: auth.signCount };
+  return hosted ? { ...registered, origin: clientData.origin, rpId: hosted.rpId, kind: clientData.kind } : registered;
 }
 
 export function addRunPasskey(passkey: RunPasskey, file = runPasskeysFile()): void {
@@ -193,21 +222,22 @@ function verifyAssertion<K extends 'run' | 'existing'>(
   origin: string | undefined,
   kind: K,
   file: string,
+  androidAppOrigins: readonly string[] = APPROVED_ANDROID_APP_ORIGINS,
 ): { scope: Extract<ChallengeScope, { kind: K }>; credentialId: string } {
   if (!res || typeof res !== 'object' || (['credentialId', 'clientDataJSON', 'authenticatorData', 'signature'] as const).some((f) => typeof res[f] !== 'string'))
     throw new PasskeyError('a passkey assertion is required');
   const passkeys = readRunPasskeys(file);
   const passkey = passkeys.find((k) => k.credentialId === res.credentialId);
-  const expectedOrigin = origin ?? passkey?.origin;
+  const trusted = origin !== undefined ? browserOnly(origin) : passkey && storedTrust(passkey, androidAppOrigins);
   const clientRaw = b64u(res.clientDataJSON, 'clientDataJSON');
-  if (!expectedOrigin) {
+  if (!trusted) {
     try {
       challenges.spend(JSON.parse(clientRaw.toString('utf8')).challenge);
     } catch {
     }
     throw new PasskeyError('that passkey is not registered for runs');
   }
-  const clientData = readClientData(clientRaw, 'webauthn.get', expectedOrigin);
+  const clientData = readClientData(clientRaw, 'webauthn.get', trusted);
   const scope = challenges.spend(clientData.challenge);
   if (scope?.kind !== kind) throw new PasskeyError(`the ${kind === 'run' ? 'run' : 'passkey'} challenge is unknown, spent or older than two minutes`);
   if (!passkey) throw new PasskeyError('that passkey is not registered for runs');
@@ -241,8 +271,9 @@ export function verifyHostedRunAssertion(
   res: AssertionResponse,
   challenges: RunChallenges,
   file = hostedPasskeysFile(),
+  androidAppOrigins: readonly string[] = APPROVED_ANDROID_APP_ORIGINS,
 ): { key: string; sha256: string; credentialId: string; inputs?: string } {
-  const { scope, credentialId } = verifyAssertion(res, challenges, undefined, 'run', file);
+  const { scope, credentialId } = verifyAssertion(res, challenges, undefined, 'run', file, androidAppOrigins);
   if (scope.window) throw new PasskeyError('the run challenge was issued for a window key, not a passkey');
   return { key: scope.key, sha256: scope.sha256, credentialId, ...(scope.inputs ? { inputs: scope.inputs } : {}) };
 }

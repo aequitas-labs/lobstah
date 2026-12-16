@@ -15,6 +15,7 @@ import { SoftPasskey } from './fixtures/soft-passkey.js';
 import { removeTempDir } from '../../../test/temp-dir.js';
 
 const GLASS = 'https://glass.test';
+const ANDROID_APP = `android:apk-key-hash:${'A'.repeat(43)}`;
 
 let home: string;
 let server: Server | undefined;
@@ -38,7 +39,7 @@ beforeEach(async () => {
   challenges = new RunChallenges();
   confirmations = 0;
   confirmPhone = async () => undefined;
-  server = serveGlass(0, { runChallenges: challenges, confirmPasskeyRegistration: async () => undefined, passkeysFile, hostedPasskeysFile: hostedFile, pairingFile: pairFile, runs,
+  server = serveGlass(0, { runChallenges: challenges, confirmPasskeyRegistration: async () => undefined, passkeysFile, hostedPasskeysFile: hostedFile, androidAppOrigins: [ANDROID_APP], pairingFile: pairFile, runs,
     phonePairing: { target: async () => ({ glass: GLASS, boat: 'studio' }), confirm: async () => { confirmations++; return confirmPhone(); } } });
   await new Promise<void>((resolve) => server!.once('listening', resolve));
   port = (server.address() as AddressInfo).port;
@@ -234,6 +235,14 @@ describe('pairing through the relay', () => {
     expect(readRunPasskeys(passkeysFile)).toEqual([]);
     expect((await call('/data')).json.runPasskeys).toMatchObject({ count: 0, hosted: 1 });
     expect((await pair(code)).status).toBe(403);
+  });
+
+  it('stores a passkey made in the approved Android app with its signing origin', async () => {
+    const passkey = new SoftPasskey('glass.test');
+    expect((await pair(issuePairing(GLASS, Date.now(), pairFile), passkey, ANDROID_APP)).status).toBe(201);
+    expect(readRunPasskeys(hostedFile)).toEqual([expect.objectContaining({ kind: 'android-app', origin: ANDROID_APP, rpId: 'glass.test' })]);
+    expect((await pair(issuePairing(GLASS, Date.now(), pairFile), new SoftPasskey('glass.test'), `android:apk-key-hash:${'B'.repeat(43)}`)).status).toBe(403);
+    expect(readRunPasskeys(hostedFile)).toHaveLength(1);
   });
 
   it('refuses an unknown or expired code before issuing a challenge', async () => {

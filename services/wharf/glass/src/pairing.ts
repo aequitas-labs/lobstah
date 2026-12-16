@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { HttpError, json } from './api.js';
+import { appCanMakePasskeys, pairInBrowser } from './app-passkeys.js';
 import { html } from './common.js';
 import logo from '../../../../docs/assets/favicon.png';
 import { Button } from '../../../../packages/glass-ui/ui/components/button.js';
 import { PHONE_PAIRING_REQUEST_MS, phonePairingSignedText } from '../../../../packages/core/src/backend-model.js';
 
-type Step = 'ready' | 'approving' | 'working' | 'paired' | 'failed' | 'unusable' | 'unsupported' | 'refused';
+type Step = 'ready' | 'approving' | 'working' | 'paired' | 'failed' | 'unusable' | 'unsupported' | 'app-unavailable' | 'refused';
 interface PairingBoat { boat: string; name: string }
 interface PairingReply { ok?: boolean; reason?: string; challenge?: string; rpId?: string; pair?: string }
 
@@ -52,6 +53,9 @@ export function PasskeyPairing({ signedOut }: { signedOut: (status: 401 | 403) =
     }).catch((error) => {
       if (error instanceof HttpError && (error.status === 401 || error.status === 403)) signedOut(error.status);
     });
+    void appCanMakePasskeys().then((available) => {
+      if (!available) setStep((current) => (current === 'ready' || current === 'unsupported' ? 'app-unavailable' : current));
+    });
   }, []);
 
   const COPY: Record<Step, { title: string; detail?: string }> = {
@@ -62,6 +66,7 @@ export function PasskeyPairing({ signedOut }: { signedOut: (status: 401 | 403) =
     failed: { title: "Pairing didn't finish", detail: reason || 'Try again, or run lobstah run passkey add --hosted on the Mac for a new link' },
     unusable: { title: "This pairing link doesn't work", detail: 'Run lobstah run passkey add --hosted on the Mac for a new link' },
     unsupported: { title: "This browser can't make passkeys", detail: 'Open the link in Safari or Chrome' },
+    'app-unavailable': { title: 'Pair in your browser', detail: "Passkeys don't work in this app on this phone. Pair and run cards in your browser instead" },
     refused: { title: 'Not approved' },
   };
   useLayoutEffect(() => {
@@ -139,8 +144,10 @@ export function PasskeyPairing({ signedOut }: { signedOut: (status: 401 | 403) =
       ? html`${!pairLink && html`<label class="auth-consent-access">Mac <select aria-label="Mac" value=${boatName} onChange=${(event: Event) => setBoatName((event.currentTarget as HTMLSelectElement).value)}>${boats.map((boat) => html`<option value=${boat.name}>${boat.name}</option>`)}</select></label>`}<div class="auth-consent-actions"><${Button} disabled=${!boatName} variant="primary" size="lg" class="auth-consent-primary" onClick=${() => void start()}>${pairLink ? 'Make a passkey' : 'Request pairing'}<//></div>`
       : step === 'failed' || step === 'refused'
         ? html`<div class="auth-consent-actions"><${Button} variant="primary" size="lg" class="auth-consent-primary" onClick=${() => void start()}>Try again<//></div>`
-        : step === 'paired'
-          ? html`<a class="auth-consent-link" href="/">Open the glass</a>`
-          : null;
+        : step === 'app-unavailable'
+          ? html`<div class="auth-consent-actions"><${Button} variant="primary" size="lg" class="auth-consent-primary" onClick=${() => void pairInBrowser()}>Open in your browser<//></div>`
+          : step === 'paired'
+            ? html`<a class="auth-consent-link" href="/">Open the glass</a>`
+            : null;
   return html`<div class="auth-shell"><header class="auth-brand"><img src=${logo} width="64" height="64" alt="Lobstah lobster and star" /><b>lobstah spyglass</b></header><main class="auth-main auth-consent-main"><section class="auth-card auth-consent-card auth-pairing" aria-labelledby="auth-title" aria-busy=${waiting}><div class="auth-card-body"><h2 id="auth-title" ref=${heading} tabindex="-1" role=${waiting ? 'status' : undefined}>${copy.title}</h2>${copy.detail && html`<p id="auth-detail" class="auth-detail">${copy.detail}</p>`}${body}</div></section></main><footer class="auth-footer">Nobody stares at the water</footer></div>`;
 }

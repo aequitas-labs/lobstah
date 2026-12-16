@@ -9,7 +9,8 @@ import java.util.regex.Pattern;
 public final class GlassLinks {
     static final String SIGN_IN_BEGIN_PATH = "/app-auth/begin";
     static final String SIGN_IN_RETURN_PATH = "/app-auth/return";
-    private static final Set<String> APP_PATHS = Set.of("/", "/device", "/passkey", SIGN_IN_RETURN_PATH);
+    static final String PAIRING_PATH = "/passkey";
+    private static final Set<String> APP_PATHS = Set.of("/", "/device", PAIRING_PATH, SIGN_IN_RETURN_PATH);
     private static final Pattern REPORT_PATH = Pattern.compile("^/report/[A-Za-z0-9._%-]{1,300}$");
 
     private GlassLinks() {}
@@ -25,6 +26,11 @@ public final class GlassLinks {
     public static boolean isSignInStart(String link, String serverUrl) {
         URI uri = sameOrigin(link, serverUrl);
         return uri != null && SIGN_IN_BEGIN_PATH.equals(uri.getRawPath());
+    }
+
+    public static boolean isPairingPage(String link, String serverUrl) {
+        URI uri = sameOrigin(link, serverUrl);
+        return uri != null && PAIRING_PATH.equals(uri.getRawPath());
     }
 
     private static URI sameOrigin(String link, String serverUrl) {

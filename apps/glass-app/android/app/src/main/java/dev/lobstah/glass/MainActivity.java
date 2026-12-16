@@ -16,7 +16,9 @@ public class MainActivity extends BridgeActivity {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
         registerPlugin(GeometryChromePlugin.class);
         registerPlugin(GlassSignInPlugin.class);
+        registerPlugin(GlassPasskeysPlugin.class);
         super.onCreate(savedInstanceState);
+        GlassPasskeys.enableForApp(getBridge().getWebView().getSettings());
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
