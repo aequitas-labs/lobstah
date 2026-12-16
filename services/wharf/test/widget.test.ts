@@ -33,30 +33,40 @@ beforeEach(async () => {
   });
 });
 
-it('lists only open cards that wait on you, newest first, with their boat and card route', () => {
+it('lists only open cards that wait on you, oldest first, with their boat and card route', () => {
   const feed = widgetFeed([
-    card('c1', { observedAt: '2026-12-01T00:00:01.000Z' }),
-    card('c2', { family: 'permission', source: 'boat:mac', observedAt: '2026-12-01T00:00:03.000Z' }),
-    card('c3', { family: 'report', observedAt: '2026-12-01T00:00:02.000Z' }),
+    card('c1', { sourceAt: '2026-12-01T00:00:01.000Z' }),
+    card('c2', { family: 'permission', source: 'boat:mac', sourceAt: '2026-12-01T00:00:03.000Z', summary: 'Approve the\n  build' }),
+    card('c3', { family: 'report', sourceAt: '2026-12-01T00:00:02.000Z' }),
     card('c4', { family: 'report', seen: { by: 'person:a', at: '2026-12-01T00:00:00.000Z' } }),
     card('c5', { terminal: { state: 'answered', at: '2026-12-01T00:00:00.000Z' } }),
     card('c6', { family: 'dispatch' }),
     card('c7', { quiet: true }),
   ], (boat) => (boat === 'mac' ? 'chriss-mac' : undefined));
-  expect(feed).toEqual({ count: 3, items: [
-    { kind: 'permission', title: 'Card c2', boat: 'chriss-mac', route: '#card/c2' },
-    { kind: 'report', title: 'Card c3', route: '#card/c3' },
-    { kind: 'decision', title: 'Card c1', route: '#card/c1' },
-  ] });
+  const decisions = [
+    { kind: 'decision', title: 'Card c1', detail: '', route: '#card/c1' },
+    { kind: 'report', title: 'Card c3', detail: '', route: '#card/c3' },
+    { kind: 'permission', title: 'Card c2', detail: 'Approve the build', boat: 'chriss-mac', route: '#card/c2' },
+  ];
+  expect(feed).toEqual({ total: 3, decisions, count: 3, items: decisions });
   const many = widgetFeed(Array.from({ length: WIDGET_FEED_ITEMS_MAX + 3 }, (_, i) => card(`c${i + 10}`, {})), () => undefined);
-  expect(many.count).toBe(WIDGET_FEED_ITEMS_MAX + 3);
-  expect(many.items).toHaveLength(WIDGET_FEED_ITEMS_MAX);
+  expect(many.total).toBe(WIDGET_FEED_ITEMS_MAX + 3);
+  expect(many.decisions).toHaveLength(WIDGET_FEED_ITEMS_MAX);
+});
+
+it('bounds details and keeps the oldest remaining card first after an answer', () => {
+  const cards = [card('c1', { summary: 'a'.repeat(300) }), card('c2', { sourceAt: '2026-12-02T00:00:00Z' })];
+  expect(widgetFeed(cards, () => undefined).decisions[0]!.detail).toHaveLength(180);
+  cards[0]!.terminal = { state: 'answered', at: '2026-12-03T00:00:00Z' };
+  const feed = widgetFeed(cards, () => undefined);
+  expect(feed.total).toBe(1);
+  expect(feed.decisions.map((decision) => decision.route)).toEqual(['#card/c2']);
 });
 
 it('reads the attention feed with the widget token, including a decision a run just published', async () => {
   const token = await issueWidgetToken(env, { id: 'a', sessionId: await fixtureSession() });
   expect(token).toMatch(/^w\.[A-Za-z0-9_-]{43}$/);
-  expect(await (await read(token)).json()).toEqual({ count: 0, items: [] });
+  expect(await (await read(token)).json()).toEqual({ total: 0, decisions: [], count: 0, items: [] });
   const helm = JSON.parse(await env.ACCOUNTS.getByName('a').handle(JSON.stringify({ account: 'a', helm: true, personId: 'a', token: person, method: 'POST', path: 'boats', key: 'widget-boat',
     body: { name: 'fisher', permissions: ['work', 'helm', 'read'] } }))).value as { token: string };
   expect((await call('helm/take', { session: 'seat', grounds: 'harbor' }, helm.token)).status).toBe(200);
@@ -64,7 +74,7 @@ it('reads the attention feed with the widget token, including a decision a run j
   expect((await call('documents/ship-it/publish', {}, helm.token)).status).toBe(200);
   const feed = await (await read(token)).json<{ count: number; items: Array<{ title: string; route: string }> }>();
   expect(feed.count).toBe(1);
-  expect(feed.items[0]).toMatchObject({ kind: 'decision', title: 'Ship the release?' });
+  expect(feed.items[0]).toMatchObject({ kind: 'decision', title: 'Ship the release?', detail: 'Ship it' });
   expect(feed.items[0]!.route).toMatch(/^#card\/c\d+$/);
 });
 
