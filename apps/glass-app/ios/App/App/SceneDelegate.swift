@@ -1,10 +1,6 @@
 import UIKit
 import Capacitor
 
-#if !DEBUG
-#error("The glass app supports Debug builds only until its internal release.")
-#endif
-
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private let glass = GlassViewController()

@@ -2,7 +2,7 @@
 
 The app loads hosted glass at `https://glass.lobstah.dev` in automatic mode. GitHub sign-in runs in a Custom Tab on Android and in `ASWebAuthenticationSession` on iOS, then returns to the app through a verified link on `/app-auth/return`. The app redeems that one-use code for its own WebView session. The existing browser glass is unchanged.
 
-Use Node 22 or newer, pnpm, JDK 21 and Android SDK 36. iOS requires Xcode 26 or newer. Capacitor core, CLI, Android and iOS are pinned to 8.6.3. The app starts at version 0.1.0, build 1. The application ID is `dev.lobstah.glass`; Debug builds use `dev.lobstah.glass.debug`. Release builds stay disabled until the internal release.
+Use Node 22 or newer, pnpm, JDK 21 and Android SDK 36. iOS requires Xcode 26 or newer. Capacitor core, CLI, Android and iOS are pinned to 8.6.3. The app starts at version 0.1.0, build 1. The application ID is `dev.lobstah.glass`; Debug builds use `dev.lobstah.glass.debug`. Release builds are unsigned; [RELEASE.md](RELEASE.md) lists the steps Chris takes to sign and upload them.
 
 From the repository root:
 
