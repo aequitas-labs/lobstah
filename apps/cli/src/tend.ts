@@ -51,6 +51,7 @@ import {
   prNote,
   prNewestFirst,
   prStandingKinds,
+  prStackSnapshotCurrent,
   queuedDescriptor,
   storedDescriptor,
   storageGrounds,
@@ -384,7 +385,7 @@ function prAttention(now: number, observed = observedPrs(), cfg = loadConfig()):
   const out: TendAttention[] = [];
   const stacks = identifyPrStacks(derivePrStacks(observed.map((x) => x.pr), {
     readySettleSecs: cfg.readySettleSecs, now,
-  }));
+  }).filter((stack) => prStackSnapshotCurrent(stack.members)));
   const epochs = readStackEpochs();
   const waited = currentlyWaitedPrKeys();
   for (const { id, lane, pr, dispatch, record } of observed) {

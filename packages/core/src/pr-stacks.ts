@@ -9,6 +9,7 @@ import { uniqueTempPath, atomicRenameSync, lobstahHome } from './paths.js';
 import { listNotices, postNotice, removeNotice, rewriteNotice } from './notices.js';
 import { readPrs, withPrLock } from './prs.js';
 import { storedDescriptor } from './queue.js';
+import { prStackSnapshotCurrent } from './pr-poll.js';
 
 export interface PrStack {
   id: string;
@@ -184,7 +185,8 @@ export function syncStackReadiness(cfg = loadConfig(), now = Date.now()): void {
   const records = readPrs();
   withPrLock('pr:lobstah/stack-state#0', () => {
     const state = readStackEpochs();
-    const derived = derivePrStacks(records, { readySettleSecs: cfg.readySettleSecs, now });
+    const derived = derivePrStacks(records, { readySettleSecs: cfg.readySettleSecs, now })
+      .filter((stack) => prStackSnapshotCurrent(stack.members));
     const stacks = identifyPrStacks(derived, state).map((s, i) => ({ ...s, text: derived[i]!.text }));
     const notices = listNotices(Number.MAX_SAFE_INTEGER).filter((n) => n.kind === 'stack-ready');
     const kept = new Set<string>();

@@ -6,6 +6,7 @@ import {
   COMPILED_BINARY,
   configPath,
   derivePrEvents,
+  derivePrStacks,
   evidencePath,
   ghPrTitle,
   ghPrView,
@@ -29,6 +30,7 @@ import {
   readEvidence,
   readPr,
   readPrs,
+  readPrWatchSnapshot,
   readStatusLog,
   readWatch,
   removeWatch,
@@ -38,6 +40,7 @@ import {
   storedDescriptor,
   upsertPr,
   watchDue,
+  withPrLock,
   syncStackReadiness,
   preparePrWatchBatch,
 } from '@lobstah/core';
@@ -236,20 +239,31 @@ export function backfillPrWatches(
 }
 
 export function syncPrWatches(at = Date.now(), opts: { run?: PrBatchRun } = {}): { refreshed: number } {
-  let refreshed = 0;
+  const observedBefore = new Map(readPrs().map((record) => [record.key, record.observedAt]));
   const every = pollSecs();
   const now = new Date(at);
   preparePrWatchBatch(every, at, opts);
+  observeWatchedPrSnapshot(now);
   for (const w of listWatches()) {
     if (!w.key.startsWith('pr:') || !watchDue(w, every, now.getTime())) continue;
-    const before = readPr(w.key)?.observedAt;
     const { watch } = runWatchCheck(w, now, inProcessPrCheck);
-    const after = readPr(w.key)?.observedAt;
-    if (!watch.lastError && after && after !== before) refreshed++;
     if (watch.done) removeWatch(w.key);
   }
   syncStackReadiness(loadConfig(), at);
-  return { refreshed };
+  return { refreshed: readPrs().filter((record) => record.observedAt !== observedBefore.get(record.key)).length };
+}
+
+function observeWatchedPrSnapshot(now: Date): void {
+  const observations: PrObservation[] = [];
+  for (const watch of listWatches()) {
+    if (!isPrPresetWatch(watch) || watch.done) continue;
+    const ref = parsePrRef(watch.key)!;
+    try {
+      const view = readPrWatchSnapshot(ref);
+      if (view) observations.push({ ref, view, dispatchId: checkForId(watch.check) });
+    } catch { }
+  }
+  observePrSnapshot(observations, now);
 }
 
 function checkForId(check: string): string | undefined {
@@ -290,7 +304,37 @@ function laneOf(id: string): Lane | undefined {
 
 export const FIRST_SIGHT_NOTICE_MS = 24 * 60 * 60 * 1000;
 
-export function observePr(ref: PrRef, view: GhPrView, opts: { dispatchId?: string; now?: Date; discovered?: boolean } = {}): PrRecord {
+interface PrObservation {
+  ref: PrRef;
+  view: GhPrView;
+  dispatchId?: string;
+}
+
+function observePrSnapshot(observations: readonly PrObservation[], now: Date): void {
+  withPrLock('pr:lobstah/watch-snapshot#0', () => applyPrSnapshot(observations, now));
+}
+
+function applyPrSnapshot(observations: readonly PrObservation[], now: Date): void {
+  const previous = readPrs();
+  const stacks = derivePrStacks(previous);
+  const observed = new Map(observations.map((observation) => [observation.ref.key, observation]));
+  const mergedStacks = stacks.filter((stack) => stack.members.every((member) =>
+    observed.get(parsePrRef(member.url)!.key)?.view.state === 'MERGED'));
+  const mergedKeys = new Set(mergedStacks.flatMap((stack) => stack.members.map((member) => parsePrRef(member.url)!.key)));
+  for (const { ref, view, dispatchId } of observations) {
+    observePr(ref, view, { dispatchId, now, terminalNotice: !mergedKeys.has(ref.key) });
+  }
+  for (const stack of mergedStacks) {
+    const members = stack.members.map((member) => readPr(member.url)!);
+    if (!members.every((member) => member.state === 'MERGED')) continue;
+    postNotice({ kind: 'stack-merged',
+      text: `stack merged: ${stack.title ?? stack.repo} (${members.map((member) => `#${member.number}`).join(' → ')}, ${members.length} PRs)`,
+      refId: stack.id, repo: stack.repo, url: members.at(-1)!.url,
+      dedupeKey: `stack-merged-${members.map((member) => `${member.key}-${member.mergedAt ?? ''}`).join(':')}` });
+  }
+}
+
+export function observePr(ref: PrRef, view: GhPrView, opts: { dispatchId?: string; now?: Date; discovered?: boolean; terminalNotice?: boolean } = {}): PrRecord {
   const now = opts.now ?? new Date();
   const pr = prEvidence(ref, view, now.toISOString());
   pr.discoveryPending = opts.discovered ? true : undefined;
@@ -318,7 +362,7 @@ export function observePr(ref: PrRef, view: GhPrView, opts: { dispatchId?: strin
   if (terminal) cancelQueuedRepairs(ref.key);
   const endedAt = Date.parse(view.mergedAt ?? view.closedAt ?? '');
   const recentEnd = Number.isFinite(endedAt) && now.getTime() - endedAt <= FIRST_SIGHT_NOTICE_MS;
-  if (terminal && (was === 'OPEN' || (was === undefined && recentEnd))) {
+  if (opts.terminalNotice !== false && terminal && (was === 'OPEN' || (was === undefined && recentEnd))) {
     const merged = pr.state === 'MERGED';
     const owner = after.dispatches.at(-1);
     const ownerLane = owner ? laneOf(owner) : undefined;
@@ -386,6 +430,10 @@ export function runPrCheck(refArg: string, cursor: string | undefined, forId: st
   if (!ref) throw new Error(`not a PR reference: ${refArg} (want pr:<owner>/<repo>#<n> or a github.com PR URL)`);
   const view = ghPrView(ref);
   const out = derivePrEvents(ref, view, cursor);
+  const recordedAt = readPr(ref.key)?.observedAt;
+  if (view.fetchedAt && (!recordedAt || Date.parse(recordedAt) < Date.parse(view.fetchedAt))) {
+    observeWatchedPrSnapshot(new Date());
+  }
   observePr(ref, view, { dispatchId: forId });
   discoverPrStack(ref, { everySecs: readWatch(ref.key)?.everySecs });
   if (opts.stacks !== false) syncStackReadiness();
@@ -418,6 +466,7 @@ export function observeDispatchPrWatches(
   view: (ref: PrRef) => GhPrView = ghPrView,
   stackLink: FetchStackLink = ghStackLink,
 ): void {
+  const observations: PrObservation[] = [];
   for (const w of listWatches()) {
     if (!w.key.startsWith('pr:') || !w.owner.startsWith('dispatch:') || w.done) continue;
     const id = w.owner.slice('dispatch:'.length);
@@ -430,9 +479,17 @@ export function observeDispatchPrWatches(
     if (seen && now - Date.parse(seen.observedAt) < (w.everySecs ?? defaultEverySecs) * 1000) continue;
     if (w.failures && !watchDue(w, defaultEverySecs, now)) continue;
     try {
-      const record = observePr(ref, view(ref), { dispatchId: id, now: new Date(now) });
-      if (record.state === 'OPEN') discoverPrStack(ref, { now, everySecs: w.everySecs ?? defaultEverySecs, fetch: stackLink });
-      if (record.state === 'MERGED' || record.state === 'CLOSED') removeWatch(w.key);
+      observations.push({ ref, view: view(ref), dispatchId: id });
+    } catch {
+    }
+  }
+  observePrSnapshot(observations, new Date(now));
+  for (const { ref } of observations) {
+    try {
+      const record = readPr(ref.key)!;
+      const w = readWatch(ref.key);
+      if (record.state === 'OPEN') discoverPrStack(ref, { now, everySecs: w?.everySecs ?? defaultEverySecs, fetch: stackLink });
+      if (record.state === 'MERGED' || record.state === 'CLOSED') removeWatch(ref.key);
     } catch {
     }
   }

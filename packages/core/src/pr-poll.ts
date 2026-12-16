@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { uniqueTempPath, atomicRenameSync, lobstahHome } from './paths.js';
 import { tryDirLock } from './dir-lock.js';
 import { parsePrRef, ghPrViewDirect } from './pr.js';
-import type { GhPrView, PrRef } from './pr.js';
+import type { GhPrView, PrEvidence, PrRef } from './pr.js';
 import { readPr } from './prs.js';
 import { clearWatchRateLimitFailures, listWatches, removeWatch, watchDue } from './watch.js';
 import type { Watch } from './watch.js';
@@ -61,6 +61,10 @@ export const prBatchInFlight = (key: string): boolean => {
 
 export function cachedPrView(ref: PrRef): GhPrView | undefined {
   if (process.env.LOBSTAH_PR_BATCH !== '1') return undefined;
+  return readPrWatchSnapshot(ref);
+}
+
+export function readPrWatchSnapshot(ref: PrRef): GhPrView | undefined {
   const blocked = githubBlockedUntil();
   if (blocked) throw new Error(`GitHub rate limit reached; retry after ${new Date(blocked).toISOString()}`);
   const cycle = readCycle(repoOf(ref));
@@ -69,6 +73,21 @@ export function cachedPrView(ref: PrRef): GhPrView | undefined {
   const cached = cycle.snapshots[ref.key];
   if (cached?.error) throw new Error(cached.error);
   return cached ? { ...cached.view, fetchedAt: new Date(cached.at).toISOString() } : undefined;
+}
+
+export function prStackSnapshotCurrent(members: readonly PrEvidence[]): boolean {
+  const ref = members[0] && parsePrRef(members[0].url);
+  if (!ref) return false;
+  if (githubBlockedUntil() || prBatchInFlight(ref.key)) return false;
+  const cycle = readCycle(repoOf(ref));
+  if (!cycle) return true;
+  if (cycle.error) return false;
+  return members.every((member) => {
+    const key = parsePrRef(member.url)?.key;
+    const snapshot = key ? cycle.snapshots[key] : undefined;
+    return member.state === 'OPEN' && !!snapshot && !snapshot.error && snapshot.at === cycle.at && snapshot.view.state === 'OPEN' &&
+      Date.parse(member.observedAt) >= snapshot.at;
+  });
 }
 
 const fields = `id isMergeQueueEnabled mergeQueueEntry{id state} number url title author{login} state isDraft isCrossRepository headRefOid baseRefName baseRefOid headRefName mergeStateStatus reviewDecision createdAt mergedAt closedAt updatedAt autoMergeRequest{enabledAt mergeMethod enabledBy{login}}

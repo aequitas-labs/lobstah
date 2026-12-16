@@ -1,7 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import type { PrEvidence, PrRecord } from '@lobstah/core';
 import { deriveGlassPrs } from '../src/glass-prs.js';
 import { prBadgeClass } from '../../../packages/glass-ui/src/glass-diff.js';
+import { removeTempDir } from '../../../test/temp-dir.js';
+
+let home: string;
+let savedHome: string | undefined;
+
+beforeEach(() => {
+  savedHome = process.env.LOBSTAH_HOME;
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'lobstah-glass-prs-'));
+  process.env.LOBSTAH_HOME = home;
+});
+
+afterEach(() => {
+  if (savedHome === undefined) delete process.env.LOBSTAH_HOME;
+  else process.env.LOBSTAH_HOME = savedHome;
+  removeTempDir(home);
+});
 
 const branches = ['main', 'glass', 'evidence', 'kinds', 'acks', 'tabs'];
 const numbers = [26, 27, 29, 32, 33];
