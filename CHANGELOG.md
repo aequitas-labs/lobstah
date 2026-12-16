@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.28 — 2026-12-16
+
+### Worktrees and traps
+
+- Remove a culled worktree with one rename into `~/.lobstah/worktrees/.trash`, so a cull can no longer leave a half-deleted checkout (#766)
+- Start traps past branches held by finished dispatches, and remove every checkout in one step (#768)
+- Restore a trap's missing checkout after branch holds and rewrites when the holder is clean and published (#765)
+- Show the observed Claude model at trap sign-on (#763)
+- Alert the helm when a live trap's listener stalls or a Codex wake is blocked, configurable with `[watch].stallSecs` (#745)
+- Pin the Codex plugin to `plugin-v<CLI version>` and end abandoned trap processes on helm stow (#744)
+
+### Questions and answers
+
+- Route a parked dispatch's answer to its live trap before a newer follow-up (#762)
+- Settle the original question when its answer is routed to a follow-up or the dispatch is cancelled (#767)
+
+### PRs and stacks
+
+- Enter GitHub merge queues for PR and stack merges, and show “In merge queue” in tend and the glass (#755)
+- Run CI when a PR opens or becomes ready for review, and on merge groups (#756, #759)
+- Name the ineligible PR when a linked stack stops at `stack-ineligible` (#760)
+- Apply every watched PR before publishing stack notices, so a catch-up poll never reports stale readiness (#753)
+
 ## 0.8.27 — 2026-12-11
 
 ### Reviews
