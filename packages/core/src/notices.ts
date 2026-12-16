@@ -43,6 +43,7 @@ export type NoticeKind =
   | 'trap-starting'
   | 'trap-start-failed'
   | 'trap-branch-rewritten'
+  | 'trap-branch-held'
   | 'trap-request'
   | 'decision-answer'
   | 'thread'

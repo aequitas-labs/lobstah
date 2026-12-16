@@ -17,6 +17,7 @@ import {
   writeSlotClaim,
   inspectTrapWorktree,
   releaseWorktreeLock,
+  removeLinkedWorktree,
   storedDescriptor,
   worktreeGitDir,
   worktreeHolder,
@@ -252,12 +253,45 @@ export interface RestoredWorktree {
   createdBranch: boolean;
   upstream?: string;
   rewrittenRevision?: { recorded: string; current: string };
+  heldBranch?: { branch: string; holder: string; reason: string };
 }
 
 export interface RestoreWorktreeOptions {
   branch: string;
   ref: string;
   releaseBranchHolder?: (dir: string) => void;
+  fallbackBranch?: string;
+}
+
+async function branchHolderDir(repoPath: string, branchRef: string): Promise<string | undefined> {
+  const worktrees = await git(repoPath, 'worktree', 'list', '--porcelain', '-z');
+  const holder = worktrees.split('\0\0').find((record) => record.split('\0').includes(`branch ${branchRef}`));
+  return holder?.split('\0').find((field) => field.startsWith('worktree '))?.slice('worktree '.length);
+}
+
+async function liveBranchHolderDir(repoPath: string, branchRef: string): Promise<string | undefined> {
+  const holderDir = await branchHolderDir(repoPath, branchRef);
+  if (!holderDir || fs.existsSync(holderDir)) return holderDir;
+  await git(repoPath, 'worktree', 'prune');
+  return branchHolderDir(repoPath, branchRef);
+}
+
+async function addOnFallbackBranch(repoPath: string, dir: string, fallback: string, commit: string, held: Error): Promise<{ createdBranch: boolean }> {
+  const fallbackRef = `refs/heads/${fallback}`;
+  const tip = await tryGit(repoPath, 'rev-parse', '--verify', '-q', `${fallbackRef}^{commit}`);
+  if (!tip.ok) {
+    await gitShared(repoPath, 'worktree', 'add', '--no-track', '-b', fallback, dir, commit);
+    return { createdBranch: true };
+  }
+  if (await liveBranchHolderDir(repoPath, fallbackRef)) throw held;
+  if ((await tryGit(repoPath, 'merge-base', '--is-ancestor', commit, tip.out)).ok) {
+    await gitShared(repoPath, 'worktree', 'add', dir, fallback);
+  } else if ((await tryGit(repoPath, 'merge-base', '--is-ancestor', tip.out, commit)).ok) {
+    await gitShared(repoPath, 'worktree', 'add', '-B', fallback, dir, commit);
+  } else {
+    throw held;
+  }
+  return { createdBranch: false };
 }
 
 async function branchContainsPatches(cwd: string, branch: string, recorded: string): Promise<boolean> {
@@ -270,7 +304,9 @@ async function branchContainsPatches(cwd: string, branch: string, recorded: stri
 export async function restoreWorktree(repo: RepoConfig, dir: string, opts: RestoreWorktreeOptions): Promise<RestoredWorktree> {
   if (fs.existsSync(dir)) throw new Error(`${dir} already exists — a restore never writes over a checkout`);
   let createdBranch = false;
+  let branch = opts.branch;
   let rewrittenRevision: RestoredWorktree['rewrittenRevision'];
+  let heldBranch: RestoredWorktree['heldBranch'];
   await oneAtATime(repo.path, async () => {
     const commit = await git(repo.path, 'rev-parse', '--verify', '-q', `${opts.ref}^{commit}`);
     const branchRef = `refs/heads/${opts.branch}`;
@@ -283,12 +319,20 @@ export async function restoreWorktree(repo: RepoConfig, dir: string, opts: Resto
         }
         rewrittenRevision = { recorded: commit, current: local.out };
       }
-      const worktrees = await git(repo.path, 'worktree', 'list', '--porcelain', '-z');
-      const holder = worktrees.split('\0\0').find((record) => record.split('\0').includes(`branch ${branchRef}`));
-      const holderDir = holder?.split('\0').find((field) => field.startsWith('worktree '))?.slice('worktree '.length);
+      const holderDir = await liveBranchHolderDir(repo.path, branchRef);
       if (holderDir) {
-        if (!opts.releaseBranchHolder) throw new Error(`branch ${opts.branch} is held at ${holderDir} (dispatch ${path.basename(holderDir)}) — release that checkout before retrying`);
-        opts.releaseBranchHolder(holderDir);
+        try {
+          if (!opts.releaseBranchHolder) throw new Error(`branch ${opts.branch} is held at ${holderDir} (dispatch ${path.basename(holderDir)}) — release that checkout before retrying`);
+          opts.releaseBranchHolder(holderDir);
+        } catch (err) {
+          const held = err instanceof Error ? err : new Error(String(err));
+          if (!opts.fallbackBranch || opts.fallbackBranch === opts.branch) throw held;
+          ({ createdBranch } = await addOnFallbackBranch(repo.path, dir, opts.fallbackBranch, commit, held));
+          branch = opts.fallbackBranch;
+          rewrittenRevision = undefined;
+          heldBranch = { branch: opts.branch, holder: holderDir, reason: held.message };
+          return;
+        }
       }
       await gitShared(repo.path, 'worktree', 'add', dir, opts.branch);
       if (rewrittenRevision) await git(repo.path, 'update-ref', opts.ref, local.out, commit);
@@ -299,11 +343,16 @@ export async function restoreWorktree(repo: RepoConfig, dir: string, opts: Resto
   });
   let upstream: string | undefined;
   if ((await tryGit(dir, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}')).ok === false) {
-    const remote = await tryGit(repo.path, 'rev-parse', '--verify', '-q', `refs/remotes/origin/${opts.branch}`);
-    if (remote.ok && (await tryGit(dir, 'branch', '--set-upstream-to', `origin/${opts.branch}`)).ok) upstream = `origin/${opts.branch}`;
+    const remote = await tryGit(repo.path, 'rev-parse', '--verify', '-q', `refs/remotes/origin/${branch}`);
+    if (remote.ok && (await tryGit(dir, 'branch', '--set-upstream-to', `origin/${branch}`)).ok) upstream = `origin/${branch}`;
   }
   await runSetup(repo, dir);
-  return { dir, branch: opts.branch, createdBranch, ...(upstream ? { upstream } : {}), ...(rewrittenRevision ? { rewrittenRevision } : {}) };
+  return {
+    dir, branch, createdBranch,
+    ...(upstream ? { upstream } : {}),
+    ...(rewrittenRevision ? { rewrittenRevision } : {}),
+    ...(heldBranch ? { heldBranch } : {}),
+  };
 }
 
 export async function recoverWorktree(repo: RepoConfig, id: string): Promise<string> {
@@ -631,10 +680,10 @@ export async function removeIfSafe(dir: string, opts: { ignore?: string[]; branc
   const processStandsInsideWorktree = cwdRelativeToWorktree === ''
     || (!cwdRelativeToWorktree.startsWith('..') && !path.isAbsolute(cwdRelativeToWorktree));
   if (processStandsInsideWorktree) process.chdir(primary);
-  const removed = await tryGit(primary, '--git-dir', commonDir, 'worktree', 'remove', ...(opts.force ? ['--force'] : []), dir);
-  if (!removed.ok) {
+  const removal = removeLinkedWorktree(dir, path.basename(dir));
+  if (!removal.removed) {
     if (fs.existsSync(dir)) for (const [file, content] of ownFilesSetAsideUntilRemoved) fs.writeFileSync(file, content);
-    return { removed: false, reason: `git worktree remove refused: ${removed.err}`, primary };
+    return { removed: false, reason: removal.reason, primary };
   }
 
   const deletedBranches: string[] = [];

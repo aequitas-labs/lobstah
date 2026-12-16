@@ -87,3 +87,76 @@ describe('restore rewritten branches', () => {
     expect(git('rev-parse', ref)).toBe(recorded);
   });
 });
+
+describe('restore a branch another checkout holds', () => {
+  const refusal = (holder: string) => new Error(`branch is held at ${holder}: checkout has uncommitted changes`);
+  let recorded: string;
+  let holder: string;
+  let dir: string;
+
+  function branchOf(checkout: string): string {
+    return execFileSync('git', ['branch', '--show-current'], { cwd: checkout, encoding: 'utf8' }).trim();
+  }
+
+  beforeEach(() => {
+    git('switch', '-qc', 'feat/held');
+    recorded = commitFile('work.txt', 'work\n');
+    git('update-ref', ref, recorded);
+    git('switch', '-q', 'main');
+    holder = path.join(root, 'holder');
+    git('worktree', 'add', '-q', holder, 'feat/held');
+    fs.writeFileSync(path.join(holder, 'unsaved.txt'), 'keep this\n');
+    dir = path.join(root, 'trap');
+  });
+
+  it('prunes a holder whose folder is gone and restores the branch', async () => {
+    fs.rmSync(holder, { recursive: true, force: true });
+    const released: string[] = [];
+    const restored = await restoreWorktree(repo, dir, { branch: 'feat/held', ref, releaseBranchHolder: (held) => released.push(held) });
+    expect(released).toEqual([]);
+    expect(restored).toMatchObject({ branch: 'feat/held', createdBranch: false });
+    expect(restored.heldBranch).toBeUndefined();
+    expect(branchOf(dir)).toBe('feat/held');
+  });
+
+  it('starts on a new fallback branch at the recorded revision and leaves the holder alone', async () => {
+    const restored = await restoreWorktree(repo, dir, {
+      branch: 'feat/held', ref, fallbackBranch: 'lobstah/soak-abc', releaseBranchHolder: (held) => { throw refusal(held); },
+    });
+    expect(restored).toMatchObject({ branch: 'lobstah/soak-abc', createdBranch: true });
+    expect(restored.heldBranch).toMatchObject({ branch: 'feat/held', reason: expect.stringContaining('uncommitted changes') });
+    expect(fs.realpathSync.native(restored.heldBranch!.holder)).toBe(fs.realpathSync.native(holder));
+    expect(branchOf(dir)).toBe('lobstah/soak-abc');
+    expect(git('-C', dir, 'rev-parse', 'HEAD')).toBe(recorded);
+    expect(branchOf(holder)).toBe('feat/held');
+    expect(fs.readFileSync(path.join(holder, 'unsaved.txt'), 'utf8')).toBe('keep this\n');
+  });
+
+  it('fast-forwards a fallback branch that is behind the recorded revision', async () => {
+    git('branch', 'lobstah/soak-abc', 'main');
+    const restored = await restoreWorktree(repo, dir, {
+      branch: 'feat/held', ref, fallbackBranch: 'lobstah/soak-abc', releaseBranchHolder: (held) => { throw refusal(held); },
+    });
+    expect(restored).toMatchObject({ branch: 'lobstah/soak-abc', createdBranch: false });
+    expect(git('rev-parse', 'refs/heads/lobstah/soak-abc')).toBe(recorded);
+  });
+
+  it('refuses when the fallback branch has commits the recorded revision lacks', async () => {
+    git('switch', '-qc', 'lobstah/soak-abc');
+    const own = commitFile('own.txt', 'own\n');
+    git('switch', '-q', 'main');
+    await expect(restoreWorktree(repo, dir, {
+      branch: 'feat/held', ref, fallbackBranch: 'lobstah/soak-abc', releaseBranchHolder: (held) => { throw refusal(held); },
+    })).rejects.toThrow('branch is held at');
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(git('rev-parse', 'refs/heads/lobstah/soak-abc')).toBe(own);
+  });
+
+  it('refuses when another checkout holds the fallback branch too', async () => {
+    git('worktree', 'add', '-q', '-b', 'lobstah/soak-abc', path.join(root, 'other'), 'main');
+    await expect(restoreWorktree(repo, dir, {
+      branch: 'feat/held', ref, fallbackBranch: 'lobstah/soak-abc', releaseBranchHolder: (held) => { throw refusal(held); },
+    })).rejects.toThrow('branch is held at');
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+});

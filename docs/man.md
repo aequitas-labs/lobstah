@@ -1712,9 +1712,12 @@ launched twice. Otherwise:
    protected ref to the branch tip; missing patches refuse with both revisions.
    If another checkout holds the branch, a throw releases it only when it is a
    finished dispatch worktree, clean, at its upstream, and published on a remote
-   branch. Otherwise it refuses
-   with the holder's path and dispatch id. A kept checkout is used as it is,
-   dirty or not.
+   branch. A holder whose folder is gone is pruned. Otherwise the trap starts
+   on its soak branch, `lobstah/soak-<id>`, at the protected ref, and a
+   `trap-branch-held` notice names the holder; the holder is left as it is.
+   It refuses with the holder's path and dispatch id only when the soak branch
+   is held too or has commits that the protected ref lacks. A kept checkout is
+   used as it is, dirty or not.
 3. It opens the start command in the terminal (Terminal.app or iTerm2,
    through AppleScript, macOS only). `resume` reopens the saved session from
    the directory its history is keyed by (Claude keys transcripts by the

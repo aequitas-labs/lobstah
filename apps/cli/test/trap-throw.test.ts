@@ -103,8 +103,9 @@ function stow(reg: TrapRegistration, keep: boolean): void {
   expect(res.status, res.stderr).toBe(0);
 }
 
-function removedTrap(): { reg: TrapRegistration; branch: string; recorded: string } {
+function removedTrap(workBranch?: string): { reg: TrapRegistration; branch: string; recorded: string } {
   const reg = stowedTrap();
+  if (workBranch) git(reg.worktree, 'switch', '-qc', workBranch);
   fs.writeFileSync(path.join(reg.worktree, 'work.txt'), 'trap work\n');
   git(reg.worktree, 'add', 'work.txt');
   git(reg.worktree, 'commit', '-qm', 'trap work');
@@ -365,6 +366,26 @@ describe('man throw <name>', () => {
     expect(fs.existsSync(holder)).toBe(false);
     expect(git(reg.worktree, 'rev-parse', 'HEAD')).toBe(recorded);
     expect(git(primary, 'rev-parse', `refs/heads/${branch}`)).toBe(recorded);
+  });
+
+  processTest('starts on its soak branch when a dispatch checkout that cannot be released holds its branch', async () => {
+    const { reg, branch, recorded } = removedTrap('feat/pause-catch-up');
+    const id = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000012';
+    const holder = path.join(home, 'worktrees', id);
+    git(primary, 'worktree', 'add', holder, branch);
+    git(holder, 'branch', `--set-upstream-to=origin/${branch}`);
+    fs.mkdirSync(path.join(home, 'done', id));
+    fs.writeFileSync(path.join(holder, 'unsaved.txt'), 'keep this\n');
+    const seen: TerminalLaunch[] = [];
+    const result = await throwTrap({ address: 'amber-gull', cfg: loadConfig(), adapter: fakeTerminal(OTHER, seen), pollMs: 50, timeoutSecs: 30 });
+    expect(result.checkout).toBe('recreated');
+    expect(git(reg.worktree, 'branch', '--show-current')).toBe(`lobstah/soak-${reg.trapId}`);
+    expect(git(reg.worktree, 'rev-parse', 'HEAD')).toBe(recorded);
+    expect(git(holder, 'branch', '--show-current')).toBe(branch);
+    expect(fs.readFileSync(path.join(holder, 'unsaved.txt'), 'utf8')).toBe('keep this\n');
+    const notice = listNotices().find((n) => n.kind === 'trap-branch-held');
+    expect(notice?.refId).toBe(reg.trapId);
+    expect(notice?.text).toMatch(new RegExp(`^trap .*amber-gull.* started on lobstah/soak-${reg.trapId} because ${branch} is checked out at .*${id}\\. Release that checkout to put the trap back on ${branch}\\.$`));
   });
 
   it.each(['dirty', 'unpushed', 'behind', 'no-upstream', 'local-upstream', 'active', 'unknown', 'foreign', 'locked'] as const)('keeps a %s branch holder and names its path and dispatch', async (state) => {
