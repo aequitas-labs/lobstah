@@ -9,6 +9,7 @@ export interface GlassHost {
   fleet?: () => Children;
   signOut?: () => void;
   asleep?: () => boolean;
+  badge?: (count: number) => Promise<void>;
 }
 
 let current: GlassHost = {};

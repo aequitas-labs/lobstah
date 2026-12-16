@@ -41,6 +41,7 @@ final class GlassViewController: CAPBridgeViewController, UIGestureRecognizerDel
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(GlassSignInPlugin())
+        bridge?.registerPluginInstance(GlassShellPlugin())
         webView?.allowsBackForwardNavigationGestures = false
         webView?.scrollView.contentInsetAdjustmentBehavior = .never
         webView?.isOpaque = false

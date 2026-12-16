@@ -10,6 +10,7 @@ export interface GlassAppEnvironment {
 export const HOSTED_GLASS_ORIGIN = 'https://glass.lobstah.dev';
 export const GLASS_APP_ID = 'dev.lobstah.glass';
 export const GLASS_APP_NAME = 'spyglass';
+export const GLASS_OFFLINE_PAGE = 'offline.html';
 const SURFACE_COLOR = '#0e1116';
 const LOCAL_TEST_HOSTS: readonly string[] = ['10.0.2.2', 'localhost', '127.0.0.1'];
 
@@ -35,7 +36,7 @@ export function glassAppConfig(environment: GlassAppEnvironment): CapacitorConfi
     appId: GLASS_APP_ID,
     appName: GLASS_APP_NAME,
     webDir: 'dist',
-    ...(entry === 'hosted' && { server: { url: origin.origin, cleartext: origin.protocol === 'http:', allowNavigation: [] } }),
+    ...(entry === 'hosted' && { server: { url: origin.origin, cleartext: origin.protocol === 'http:', allowNavigation: [], errorPath: GLASS_OFFLINE_PAGE } }),
     ios: {
       contentInset: 'never',
       backgroundColor: SURFACE_COLOR,

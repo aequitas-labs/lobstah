@@ -1,5 +1,4 @@
 import { render } from 'preact';
-import { setDecisionBadge } from '../../../../packages/glass-ui/ui/app-badge.js';
 import { createWharfBackend } from '../../../../packages/glass-ui/ui/backends/wharf.js';
 import type { WharfBackend } from '../../../../packages/glass-ui/ui/backends/wharf.js';
 import { createMirrorBackend } from '../../../../packages/glass-ui/ui/backends/mirror.js';
@@ -9,6 +8,8 @@ import { startGlassPage } from '../../../../packages/glass-ui/ui/start.js';
 import type { GlassPage } from '../../../../packages/glass-ui/ui/start.js';
 import { HttpError, json } from './api.js';
 import { AuthScreen, authDestination, authEntry } from './auth-screen.js';
+import { coverAppViewport, decisionBadge, followReadingSurface, nativeShell, versionLine } from './app-shell.js';
+import type { ShellInfo } from './app-shell.js';
 import { APP_SIGN_IN_RETURN, finishAppSignIn, forgetAppSignIn, inGlassApp, pendingAppSignInMatches, startAppSignIn } from './app-sign-in.js';
 import type { AuthState } from './auth-screen.js';
 import { Boats } from './boats.js';
@@ -29,7 +30,9 @@ interface Session {
 }
 
 let session: Session | undefined;
+let shell: ShellInfo | undefined;
 let hadSession = false;
+const WHARF_FOOTER = 'wharf · PR watches and repair run on your boats';
 let notice: { text: string; bad: boolean } | undefined;
 
 function translateLink(): { kind: 'dispatch' | 'trap'; id: string } | undefined {
@@ -106,7 +109,7 @@ async function authenticate(): Promise<void> {
 function end(state: AuthState): void {
   session?.stop();
   session = undefined;
-  void setDecisionBadge(0);
+  void decisionBadge(shell)(0);
   showAuth(state);
 }
 
@@ -134,7 +137,7 @@ async function signOut(): Promise<void> {
   session = undefined;
   try {
     await json('/api/auth/sign-out', {});
-    void setDecisionBadge(0);
+    void decisionBadge(shell)(0);
     showAuth('signed-out');
   } catch (e) {
     notify((e as Error).message, true);
@@ -207,7 +210,8 @@ function start(mirror = false): void {
     ],
     boats: () =>
       html`<${Boats} boats=${backend.account()?.boats ?? []} mirrors=${mirror ? (backend as MirrorBackend).boats() : []} action=${action} deleteAccount=${deleteAccount} />`,
-    footer: 'wharf · PR watches and repair run on your boats',
+    footer: shell ? `${WHARF_FOOTER} · ${versionLine(shell)}` : WHARF_FOOTER,
+    badge: decisionBadge(shell),
     fleet: () =>
       'boats' in backend
         ? html`<${MirrorChips} backend=${backend} />`
@@ -217,6 +221,7 @@ function start(mirror = false): void {
   });
   if (pending) page.open(pending);
   const live = page;
+  const stopReadingSurface = followReadingSurface(shell);
   socket.connect();
   hadSession = true;
   document.title = 'lobstah spyglass';
@@ -225,6 +230,7 @@ function start(mirror = false): void {
     backend,
     stop() {
       live.stop();
+      stopReadingSurface();
       socket.close();
       window.removeEventListener('hashchange', follow);
     },
@@ -246,6 +252,7 @@ function showDevice(): void {
 }
 
 async function boot(): Promise<void> {
+  if (inGlassApp()) coverAppViewport(document);
   if (location.pathname === APP_SIGN_IN_RETURN) {
     if (inGlassApp() || pendingAppSignInMatches(location.search)) return finishInApp();
     return showAuth('return-to-app', location.href);
@@ -260,6 +267,7 @@ async function boot(): Promise<void> {
     if (location.pathname === '/device') return showDevice();
     if (location.pathname === '/passkey') return showPairing();
     const mirrored = await json<{ boats?: unknown }>('/api/glass/mirror').catch(() => undefined);
+    shell = await nativeShell();
     start(Array.isArray(mirrored?.boats) && mirrored.boats.length > 0);
   } catch (e) {
     showAuth(e instanceof HttpError ? (e.status === 403 ? 'denied' : e.status === 401 ? 'signin' : 'error') : 'error');
