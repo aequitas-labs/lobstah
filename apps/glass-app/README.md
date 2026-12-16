@@ -62,3 +62,9 @@ Wharf serves `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-ass
 - `APPLE_APP_IDS`: `["<Team ID>.dev.lobstah.glass.debug"]`.
 
 The app opens `/app-auth/return`, `/passkey`, `/device`, `/report/…` and `/` (including `/#card/…`) on its configured glass host. Every other link, and every other host, opens in Chrome or Safari.
+
+## Notifications
+
+The app asks for notification permission only when you turn on notifications on the Boats page. Wharf then sends one notification when a decision is waiting for you, naming the boat but not the question. Tapping it opens that decision.
+
+Android needs the Firebase project's `google-services.json` in `android/app/` (git-ignored). Without it, the Android app offers no notifications. iOS needs Push Notifications enabled on the bundle ID and a team-signed build. Wharf needs the push secrets listed in its README.

@@ -4,4 +4,7 @@
     <string name="title_activity_main">spyglass</string>
     <string name="package_name">dev.lobstah.glass</string>
     <string name="custom_url_scheme">dev.lobstah.glass</string>
+    <string name="decision_channel_id" translatable="false">decisions</string>
+    <string name="decision_channel_name">Decisions</string>
+    <string name="decision_channel_description">When a decision is waiting for you</string>
 </resources>

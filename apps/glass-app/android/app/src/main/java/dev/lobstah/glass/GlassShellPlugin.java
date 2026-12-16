@@ -8,6 +8,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.ArrayList;
 import java.util.List;
 
 @CapacitorPlugin(name = "GlassShell")
@@ -23,10 +24,16 @@ public class GlassShellPlugin extends Plugin {
             info.put("shellVersion", installed.versionName);
             info.put("shellBuild", String.valueOf(installed.getLongVersionCode()));
             info.put("bridgeVersion", BRIDGE_VERSION);
-            info.put("capabilities", new JSArray(CAPABILITIES));
+            List<String> capabilities = new ArrayList<>(CAPABILITIES);
+            if (firebaseConfigured()) capabilities.add("push");
+            info.put("capabilities", new JSArray(capabilities));
             call.resolve(info);
         } catch (PackageManager.NameNotFoundException e) {
             call.reject("The app's version is unavailable.");
         }
+    }
+
+    private boolean firebaseConfigured() {
+        return getContext().getResources().getIdentifier("google_app_id", "string", getContext().getPackageName()) != 0;
     }
 }

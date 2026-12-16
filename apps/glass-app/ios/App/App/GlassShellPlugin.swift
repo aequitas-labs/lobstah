@@ -4,7 +4,7 @@ import Foundation
 @objc(GlassShellPlugin)
 public class GlassShellPlugin: CAPPlugin, CAPBridgedPlugin {
     static let bridgeVersion = 1
-    static let capabilities = ["sign-in", "passkeys"]
+    static let capabilities = ["sign-in", "passkeys", "push"]
 
     public let identifier = "GlassShellPlugin"
     public let jsName = "GlassShell"
