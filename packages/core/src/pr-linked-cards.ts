@@ -1,6 +1,6 @@
 import type { DecisionReference } from './backend-model.js';
 
-export type MergeWhenGreenOrigin = 'glass' | 'wharf' | 'cli' | 'github';
+export type MergeWhenGreenOrigin = 'glass' | 'wharf' | 'github';
 
 export interface MergeWhenGreenSet {
   from: MergeWhenGreenOrigin;
@@ -27,13 +27,11 @@ export function cardLinksPr(card: PrLinkableCard, prKey: string): boolean {
 const ORIGIN_PLACE: Record<MergeWhenGreenOrigin, string> = {
   glass: 'the PR card in the glass',
   wharf: 'the PR card in the hosted glass',
-  cli: '`lobstah pr merge-when-green`',
   github: 'GitHub auto-merge',
 };
 
 function setter(set: MergeWhenGreenSet): string | undefined {
   if (set.from === 'glass' || set.from === 'wharf') return undefined;
-  if (set.from === 'cli') return set.who ? `the helm (authorized by ${set.who})` : 'the helm';
   return set.who ? `@${set.who}` : 'someone on GitHub';
 }
 

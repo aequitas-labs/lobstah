@@ -378,6 +378,12 @@ export function deliverPrRepairs(log: (message: string) => void, cap = DEFAULT_R
           reason: `waiting on ${reviewWait.reviewers.join(', ')}` } });
         return;
       }
+      if (!kind && previous?.status === 'gave-up') {
+        const { repair: _passedSinceItStopped, ...rest } = pr;
+        writePr(rest);
+        log(`repair ${watch.key}: nothing left to repair at ${pr.headSha.slice(0, 7)}; its stopped repair is cleared`);
+        return;
+      }
       if (!kind || (kind === 'conflict' && !cfg.conflicts) || (kind === 'checks' && !cfg.checks) || (kind === 'review' && !cfg.reviews && !mergeWhenGreenRepair)) {
         if (previous?.status === 'waiting') writePr({ ...pr, repair: endWait(previous) });
         return;

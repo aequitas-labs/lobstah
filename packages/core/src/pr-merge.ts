@@ -97,14 +97,16 @@ export function prMergeStep(pr: PrRecord, belowOpen: boolean): PrMergeStep {
   if (pr.state !== 'OPEN') return { kind: 'done' };
   if (pr.mergeRequest?.hold) return { kind: 'wait', why: `held: ${pr.mergeRequest.hold}` };
   if (pr.checks?.unknown) return { kind: 'wait', why: 'checks unknown' };
-  if (pr.repair && (pr.repair.status === 'gave-up' || pr.repair.status === 'blocked') && pr.repair.headSha === pr.headSha) {
-    return { kind: 'stuck', why: pr.repair.reason ?? `repair ${pr.repair.status}` };
-  }
-  if (pr.mergeStateStatus === 'DIRTY') return { kind: 'repair', why: 'conflict' };
-  if ((pr.checks?.failed ?? 0) > 0) return { kind: 'repair', why: 'checks' };
+  const stoppedRepair = pr.repair && (pr.repair.status === 'gave-up' || pr.repair.status === 'blocked') && pr.repair.headSha === pr.headSha
+    ? { kind: 'stuck' as const, why: pr.repair.reason ?? `repair ${pr.repair.status}` }
+    : undefined;
+  if (pr.mergeStateStatus === 'DIRTY') return stoppedRepair ?? { kind: 'repair', why: 'conflict' };
+  if ((pr.checks?.failed ?? 0) > 0) return stoppedRepair ?? { kind: 'repair', why: 'checks' };
+  const reviewFeedback = !!pr.review?.changesRequested || (pr.review?.unresolvedThreads ?? 0) > 0;
+  if (reviewFeedback && stoppedRepair) return stoppedRepair;
   if (pr.draft) return { kind: 'wait', why: 'a draft' };
   if ((pr.checks?.pending ?? 0) > 0) return { kind: 'wait', why: 'checks running' };
-  if (pr.review?.changesRequested || (pr.review?.unresolvedThreads ?? 0) > 0) return { kind: 'wait', why: 'review feedback' };
+  if (reviewFeedback) return { kind: 'wait', why: 'review feedback' };
   if (belowOpen) return { kind: 'wait', why: STACK_BELOW_MERGES_FIRST };
   if (!isMergeable(pr.mergeStateStatus) && !(pr.mergeQueue?.enabled && pr.mergeStateStatus === 'BLOCKED')) return { kind: 'wait', why: `GitHub says ${pr.mergeStateStatus.toLowerCase().replace(/_/g, ' ')}` };
   return { kind: 'merge' };

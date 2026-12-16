@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "564939693236",
+    "project_id": "lobstah-glass-cd6de",
+    "storage_bucket": "lobstah-glass-cd6de.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:564939693236:android:3a0e93b91e0db9fe5a4be1",
+        "android_client_info": {
+          "package_name": "dev.lobstah.glass"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDh-6NUW6jmB0DV4jZ3gMosnAgUyHtBERY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:564939693236:android:9e2997d2aa861d2e5a4be1",
+        "android_client_info": {
+          "package_name": "dev.lobstah.glass.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDh-6NUW6jmB0DV4jZ3gMosnAgUyHtBERY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

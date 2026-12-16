@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { addWatch, appendStatus, appendWatchEvents, claimBait, daemonSkip, enqueue, ensureLayout, laneDirs, listTraps, mergeEvidence, readEvidence, readPr, readTrap, slotUsage, upsertPr } from '@lobstah/core';
+import { addWatch, appendStatus, appendWatchEvents, claimBait, daemonSkip, enqueue, ensureLayout, laneDirs, listTraps, mergeEvidence, readEvidence, readPr, readTrap, slotUsage, upsertPr, writePr } from '@lobstah/core';
 import type { Descriptor, PrEvidence, PrRecord } from '@lobstah/core';
 import { branchOwnership, repairBrief, prEvidence, parsePrRef, prBadge } from '@lobstah/core';
 import { tick } from '@lobstah/supervisor';
@@ -305,6 +305,19 @@ describe('PR watch repairs', () => {
     upsertPr(pr(), OWNER);
     expect(deliverPrRepairs(() => {}, 3, { alertStopped: () => true })).toBe(0);
     expect(readPr(KEY)?.repair).toMatchObject({ status: 'gave-up', attempts: 2, reason: 'repair limit reached (2 of 2); address the PR by hand' });
+  });
+
+  it('clears a repair that gave up on a failed check once a re-run of that head passes, so its budget is not spent', () => {
+    const failing = pr({ mergeStateStatus: 'BLOCKED', checks: { total: 1, passed: 0, failed: 1, pending: 0 }, failingChecks: [{ name: 'Approval Gate' }] });
+    upsertPr(failing, OWNER);
+    upsertPr(failing, OWNER);
+    writePr({ ...readPr(KEY)!, repair: { headSha: SHA, kind: 'checks', attempts: 2, maxAttempts: 2, status: 'gave-up', reason: 'repair limit reached (2 of 2); address the PR by hand', alerted: true } });
+    upsertPr(pr({ mergeStateStatus: 'CLEAN' }), OWNER);
+    expect(deliverPrRepairs(() => {}, 3)).toBe(0);
+    expect(readPr(KEY)?.repair).toBeUndefined();
+    upsertPr(failing, OWNER);
+    expect(deliverPrRepairs(() => {}, 3, stillFailing)).toBe(1);
+    expect(readPr(KEY)?.repair).toMatchObject({ kind: 'checks', status: 'repairing', attempts: 1 });
   });
 
   it('autoRepair off leaves the old watch behavior', () => {

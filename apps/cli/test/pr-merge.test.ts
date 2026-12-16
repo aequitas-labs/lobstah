@@ -67,6 +67,14 @@ describe('prMergeStep', () => {
     expect(prMergeStep(record({ mergeStateStatus: 'DIRTY', repair: { ...gaveUp, headSha: 'older' } }), false)).toMatchObject({ kind: 'repair' });
   });
 
+  it('merges once a failure its repair gave up on passes on a re-run of the same head', () => {
+    const gaveUp = { kind: 'checks' as const, attempts: 2, status: 'gave-up' as const, reason: 'repair limit reached (2 of 2)', headSha: 'sha1' };
+    expect(prMergeStep(record({ checks: { total: 2, passed: 1, failed: 1, pending: 0 }, repair: gaveUp }), false)).toMatchObject({ kind: 'stuck' });
+    expect(prMergeStep(record({ repair: gaveUp }), false)).toEqual({ kind: 'merge' });
+    expect(prMergeStep(record({ repair: { ...gaveUp, status: 'blocked' } }), false)).toEqual({ kind: 'merge' });
+    expect(prMergeStep(record({ review: { changesRequested: true }, repair: { ...gaveUp, kind: 'review' } }), false)).toMatchObject({ kind: 'stuck' });
+  });
+
   it('is done once the PR merges or closes', () => {
     expect(prMergeStep(record({ state: 'MERGED' }), false)).toEqual({ kind: 'done' });
     expect(prMergeStep(record({ state: 'CLOSED' }), false)).toEqual({ kind: 'done' });

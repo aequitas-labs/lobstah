@@ -191,6 +191,19 @@ describe('latest check run', () => {
       .toMatchObject([{ conclusion: 'SUCCESS' }]);
   });
 
+  it('counts a re-run of a failed check as running, not failed, while it is queued or in progress', () => {
+    const failed = timed('Approval Gate', 'FAILURE', 1);
+    const inProgress = { ...run('Approval Gate', '', 'IN_PROGRESS'), startedAt: '2026-09-28T00:05:00Z', completedAt: '0001-01-01T00:00:00Z' };
+    const queued = { ...run('Approval Gate', '', 'QUEUED'), startedAt: '0001-01-01T00:00:00Z', completedAt: '0001-01-01T00:00:00Z' };
+    for (const rerun of [inProgress, queued]) {
+      expect(prEvidence(ref, { ...open, statusCheckRollup: [rerun, failed] }, '2026-09-28T01:00:00Z').checks)
+        .toEqual({ total: 1, passed: 0, failed: 0, pending: 1 });
+    }
+    const passed = { ...inProgress, status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-09-28T00:09:00Z' };
+    expect(prEvidence(ref, { ...open, statusCheckRollup: [passed, failed] }, '2026-09-28T01:00:00Z').checks)
+      .toEqual({ total: 1, passed: 1, failed: 0, pending: 0 });
+  });
+
   it('uses completedAt then startedAt and keeps same names from different apps separate', () => {
     const checks = [
       { ...timed('ci', 'FAILURE', 1), app: { slug: 'actions' }, startedAt: '2026-09-28T00:59:00Z' },

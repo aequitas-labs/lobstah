@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { ghPrViewDirect, loadConfig, parsePrRef, prEvidence, readPr, upsertPr, type PrMergeMethod, type PrRef } from '@lobstah/core';
-import { cancelPrMerge, prMergeMethod, requestPrMerge } from './pr-merge.js';
+import {
+  ghPrViewDirect, loadConfig, parsePrRef, prEvidence, prMergeStep, readPr, readPrs, upsertPr, type PrMergeMethod, type PrRecord, type PrRef,
+} from '@lobstah/core';
+import { cancelPrMerge, openPrBelow, prMergeMethod, requestPrMerge } from './pr-merge.js';
 import { UsageError } from './usage.js';
 
 export interface RepositoryMergeMethods {
@@ -42,11 +44,26 @@ export function mergeWhenGreenCommand(
   const method: PrMergeMethod = (explicit as 'merge' | 'squash' | undefined) ?? readPr(ref.key)?.mergeRequest?.method ?? configured;
   const permitted = { merge: allowed.mergeCommitAllowed, squash: allowed.squashMergeAllowed, rebase: allowed.rebaseMergeAllowed };
   if (!permitted[method]) throw new UsageError(`${repo} does not allow ${method} merges. Choose an allowed --method.`);
-  if (!readPr(ref.key)) {
+  const alreadySet = !!readPr(ref.key)?.mergeRequest;
+  if (alreadySet || !readPr(ref.key)) {
     (deps.observe ?? ((pr) => upsertPr(prEvidence(pr, ghPrViewDirect(pr), new Date().toISOString()))))(ref);
   }
   const request = requestPrMerge(ref.key, by, {
-    authorized: true, from: 'cli', method, note: opt('--note'), hold: opt('--hold'), releaseHold: has('--release-hold'),
+    authorized: true, method, note: opt('--note'), hold: opt('--hold'), releaseHold: has('--release-hold'),
   });
-  return `${ref.key}: merge when green (${request.method}), authorized by ${request.by} at ${request.at}${request.hold ? `; held: ${request.hold}` : ''}.`;
+  const held = request.hold ? `; held: ${request.hold}` : '';
+  if (!alreadySet) return `${ref.key}: merge when green (${request.method}), authorized by ${request.by} at ${request.at}${held}.`;
+  return `${ref.key}: merge when green (${request.method}) was already set, authorized by ${request.by} at ${request.at}${held}. Now: ${mergeStepSummary(readPr(ref.key)!)}.`;
+}
+
+function mergeStepSummary(pr: PrRecord): string {
+  const step = prMergeStep(pr, openPrBelow(pr, readPrs()));
+  if (step.kind === 'merge') return 'green, so it merges on the next pass';
+  if (step.kind === 'wait') return `waiting: ${step.why}`;
+  if (step.kind === 'stuck') return `its repair stopped: ${step.why}`;
+  if (step.kind === 'repair') {
+    const failing = pr.failingChecks?.map((check) => check.name).join(', ');
+    return step.why === 'conflict' ? 'it conflicts with its base' : `checks failed${failing ? `: ${failing}` : ''}`;
+  }
+  return `it is ${pr.state.toLowerCase()}`;
 }
