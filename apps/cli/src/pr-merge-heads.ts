@@ -6,9 +6,11 @@ import {
   prEvidence,
   readPr,
   upsertPr,
+  type GhReview,
   type GhRollupItem,
   type PrEvidence,
   type PrRecord,
+  type PrReview,
 } from '@lobstah/core';
 import type { GithubApi } from './pr-merge.js';
 
@@ -24,6 +26,13 @@ export interface LiveHead {
   mergedAt?: string;
   rollup: GhRollupItem[];
   rollupReadInFull: boolean;
+  review?: LiveReview;
+}
+
+export interface LiveReview {
+  decision: string;
+  reviews: GhReview[];
+  unresolvedThreads: number;
 }
 
 export interface LiveRepoHeads {
@@ -55,6 +64,9 @@ interface GraphqlPull {
   headRefName: string;
   mergeStateStatus: string;
   mergedAt?: string | null;
+  reviewDecision?: string | null;
+  reviews?: { nodes?: GhReview[]; pageInfo?: { hasPreviousPage?: boolean } };
+  reviewThreads?: { nodes?: Array<{ isResolved: boolean }>; pageInfo?: { hasNextPage?: boolean } };
   commits?: {
     nodes?: Array<{
       commit: { oid: string; statusCheckRollup?: { contexts?: { nodes?: GraphqlCheckContext[]; pageInfo?: { hasNextPage?: boolean } } } | null };
@@ -69,7 +81,9 @@ const contextFields = (n: number) =>
 
 export function liveHeadsQuery(numbers: readonly number[]): string {
   const pulls = numbers.map(
-    (n) => `pr${n}:pullRequest(number:${n}){id isMergeQueueEnabled mergeQueueEntry{id state} number state isDraft headRefOid baseRefName headRefName mergeStateStatus mergedAt
+    (n) => `pr${n}:pullRequest(number:${n}){id isMergeQueueEnabled mergeQueueEntry{id state} number state isDraft headRefOid baseRefName headRefName mergeStateStatus mergedAt reviewDecision
+    reviews(last:100){nodes{author{login} state submittedAt} pageInfo{hasPreviousPage}}
+    reviewThreads(first:100){nodes{isResolved} pageInfo{hasNextPage}}
     commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{${contextFields(n)}} pageInfo{hasNextPage}}}}}}}`,
   );
   return `query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){defaultBranchRef{name}\n${pulls.join('\n')}}}`;
@@ -95,7 +109,16 @@ function liveHead(pull: GraphqlPull): LiveHead {
     ...(pull.mergedAt ? { mergedAt: pull.mergedAt } : {}),
     rollup,
     rollupReadInFull: commit?.oid === pull.headRefOid && !contexts?.pageInfo?.hasNextPage,
+    ...(reviewReadInFull(pull) ? { review: {
+      decision: pull.reviewDecision ?? '',
+      reviews: pull.reviews?.nodes ?? [],
+      unresolvedThreads: (pull.reviewThreads?.nodes ?? []).filter((thread) => !thread.isResolved).length,
+    } } : {}),
   };
+}
+
+function reviewReadInFull(pull: GraphqlPull): boolean {
+  return !!pull.reviews?.nodes && !pull.reviews.pageInfo?.hasPreviousPage && !!pull.reviewThreads?.nodes && !pull.reviewThreads.pageInfo?.hasNextPage;
 }
 
 export function githubLiveHeads(api: GithubApi): ReadLiveHeads {
@@ -141,6 +164,7 @@ function liveEvidence(record: PrRecord, head: LiveHead, observedAt: string): PrE
     mergeStateStatus: head.mergeStateStatus,
     statusCheckRollup: head.rollup,
     ...(head.mergedAt ? { mergedAt: head.mergedAt } : {}),
+    ...(head.review ? { reviewDecision: head.review.decision, reviews: head.review.reviews, unresolvedThreads: head.review.unresolvedThreads } : {}),
   };
   const observed = prEvidence(ref, view, observedAt);
   return {
@@ -148,7 +172,8 @@ function liveEvidence(record: PrRecord, head: LiveHead, observedAt: string): PrE
     number: record.number,
     state: observed.state,
     draft: observed.draft,
-    reviewDecision: record.reviewDecision,
+    reviewDecision: head.review ? observed.reviewDecision : record.reviewDecision,
+    ...(head.review && observed.review ? { review: liveReview(record.review, observed.review) } : {}),
     mergeStateStatus: observed.mergeStateStatus,
     headSha: observed.headSha,
     ...(head.mergeQueue ? { mergeQueue: head.mergeQueue } : {}),
@@ -159,6 +184,11 @@ function liveEvidence(record: PrRecord, head: LiveHead, observedAt: string): PrE
     observedAt,
     ...(observed.mergedAt ? { mergedAt: observed.mergedAt } : {}),
   };
+}
+
+function liveReview(stored: PrReview | undefined, live: PrReview): PrReview {
+  const { lastUnresolvedCommentAt, ...rest } = { ...stored, ...live };
+  return live.unresolvedThreads ? { ...rest, ...(lastUnresolvedCommentAt ? { lastUnresolvedCommentAt } : {}) } : rest;
 }
 
 export function observeMergeHeads(

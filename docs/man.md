@@ -538,10 +538,11 @@ lobstah), then pickup's method, then squash. An explicit CLI authorization
 can name any open PR. The glass's Merge when green button accepts your own
 PRs and PRs opened by a dispatch.
 
-Each pass reads the PR's current head from GitHub, with its checks and which
-of them GitHub marks required, and acts only on that read. Results stored for
-an older head don't count, and a check that passed on a re-run counts as
-passed. A merge pins the head that passed. When GitHub only takes the merge
+Each pass reads the PR's current head from GitHub, with its checks, which of
+them GitHub marks required, its reviews and its unresolved threads, and acts
+only on that read. Results stored for an older head don't count, and a check
+that passed on a re-run counts as passed. A repair that stopped holds the
+merge only while what it was repairing is still there. A merge pins the head that passed. When GitHub only takes the merge
 asynchronously, the PR shows Merging until GitHub confirms it.
 
 When each PR's base is the branch of the PR below it, Merge when green on a PR

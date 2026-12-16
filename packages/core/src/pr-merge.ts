@@ -122,6 +122,9 @@ export function prMergeStatus(pr: PrRecord): string {
   if (pr.mergeStateStatus === 'DIRTY') return 'Conflict';
   if ((pr.checks?.failed ?? 0) > 0) return 'CI failed';
   if (request.status === 'merging') return 'Merging';
+  const step = prMergeStep(pr, false);
+  if (step.kind === 'stuck') return `Repair stopped: ${step.why}`;
+  if (step.kind === 'wait' && step.why === 'review feedback') return 'Waiting on review feedback';
   if (request.stack) return 'Merging the stack';
   if (request.error) return `Merge failed: ${request.error}`;
   return 'Waiting on CI';

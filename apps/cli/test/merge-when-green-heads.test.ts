@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { appendWatchEvents, ensureLayout, headCheckGate, latestCheckOutcomes, listNotices, parsePrRef, prMergeStatus, prStandingKinds, readPr, upsertPr } from '@lobstah/core';
+import { appendWatchEvents, ensureLayout, headCheckGate, latestCheckOutcomes, listNotices, parsePrRef, prMergeStatus, prStandingKinds, readPr, upsertPr, writePr } from '@lobstah/core';
 import type { GhPrView, GhRollupItem, PrEvidence, PrMergeMethod, PrRecord } from '@lobstah/core';
 import { mergeRequestedPrs, requestPrMerge, type GithubApi, type PullRequestMergeResult } from '../src/pr-merge.js';
 import { githubLiveHeads, pacedLiveHeads, type ReadLiveHeads } from '../src/pr-merge-heads.js';
@@ -305,5 +305,74 @@ describe('reading heads from GitHub', () => {
     now += 15_000;
     paced('acme/web', [1]);
     expect(reads).toBe(3);
+  });
+});
+
+describe('homebase #3408, as lobstah recorded it on 16 Dec 2026', () => {
+  const ref = parsePrRef('pr:base-research-ai/homebase#3408')!;
+  const head = '9ebeb34c13ecbb0b135136c37cca351e5a51262c';
+  const gaveUp = 'repair limit reached (2 of 2); address the PR by hand';
+  const record = () => writePr({
+    ...upsertPr({
+      url: ref.url, number: 3408, title: 'Retire legacy email address routing', state: 'OPEN', draft: false,
+      reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'CLEAN', headSha: head, baseRefName: 'main', headRefName: 'retire-legacy-email',
+      headCommittedAt: '2026-12-16T02:18:40Z', author: 'chrishsu', observedAt: '2026-12-16T01:56:11.000Z',
+      checks: { total: 12, passed: 12, failed: 0, pending: 0 },
+      review: {
+        unresolvedThreads: 1, changesRequested: true, lastUnresolvedCommentAt: '2026-12-16T01:52:29Z', lastInlineCommentAt: '2026-12-16T01:52:29Z',
+        lastChangesRequestedAt: '2026-12-15T23:06:35Z', lastReviewAt: '2026-12-16T01:52:29Z',
+        latestReviews: [{ login: 'base-research-codeclaw', state: 'CHANGES_REQUESTED', submittedAt: '2026-12-15T23:06:35Z', lastReviewAt: '2026-12-16T01:52:29Z' }],
+      },
+    }).after,
+    repair: { headSha: head, kind: 'review', attempts: 2, maxAttempts: 2, status: 'gave-up', reason: gaveUp, stoppedAt: '2026-12-16T02:28:08.538Z', alerted: true },
+    mergeRequest: { at: '2026-12-15T04:39:10.629Z', by: 'decision:90ea9c34', method: 'squash' },
+  });
+  const gate = (completedAt: string, conclusion: string): GhRollupItem => ({ ...checkRun('Approval Gate', conclusion, completedAt), app: { slug: 'github-actions' } });
+  const rollup: GhRollupItem[] = [
+    gate('2026-12-16T02:19:47Z', 'FAILURE'),
+    gate('2026-12-16T02:22:10Z', 'SUCCESS'),
+    { ...checkRun('Vercel Preview Comments', 'SKIPPED', '2026-12-16T02:19:05Z'), app: { slug: 'vercel' } },
+    ...Array.from({ length: 11 }, (_, i) => ({ ...checkRun(`check ${i + 1}`, 'SUCCESS', '2026-12-16T02:20:00Z'), app: { slug: 'github-actions' } })),
+  ];
+  const github = (reviewThreads: { nodes: Array<{ isResolved: boolean }>; pageInfo: { hasNextPage: boolean } }) => {
+    const pull = {
+      id: 'PR_3408', isMergeQueueEnabled: false, mergeQueueEntry: null, number: 3408, state: 'OPEN', isDraft: false, headRefOid: head,
+      baseRefName: 'main', headRefName: 'retire-legacy-email', mergeStateStatus: 'CLEAN', mergedAt: null, reviewDecision: 'APPROVED',
+      reviews: { nodes: [
+        { author: { login: 'base-research-codeclaw' }, state: 'CHANGES_REQUESTED', submittedAt: '2026-12-15T23:06:35Z' },
+        { author: { login: 'chrishsu' }, state: 'COMMENTED', submittedAt: '2026-12-16T02:19:20Z' },
+        { author: { login: 'base-research-codeclaw' }, state: 'APPROVED', submittedAt: '2026-12-16T02:21:39Z' },
+      ], pageInfo: { hasPreviousPage: false } },
+      reviewThreads,
+      commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { contexts: {
+        nodes: rollup.map(({ app, workflowName, ...context }) => ({ ...context, checkSuite: { app, workflowRun: { workflow: { name: workflowName } } } })),
+        pageInfo: { hasNextPage: false },
+      } } } }] },
+    };
+    const api: GithubApi = () => ({ ok: true, json: { data: { repository: { defaultBranchRef: { name: 'main' }, pr3408: pull } } } });
+    const merged: Array<{ sha: string; method: PrMergeMethod }> = [];
+    const merge = (pr: PrRecord, method: PrMergeMethod): PullRequestMergeResult => {
+      merged.push({ sha: pr.headSha, method });
+      return { ok: true, sha: '152d66fd41e62ee13ed577991188bf15a24fb7f4' };
+    };
+    return { heads: githubLiveHeads(api), merge, merged };
+  };
+
+  it('stops on the stale review only while GitHub\'s reviews are unread, and merges once they are read', () => {
+    record();
+    const partial = github({ nodes: Array.from({ length: 100 }, () => ({ isResolved: true })), pageInfo: { hasNextPage: true } });
+    mergeRequestedPrs(() => {}, partial);
+    expect(partial.merged).toEqual([]);
+    expect(readPr(ref.key)!.checks).toEqual({ total: 13, passed: 13, failed: 0, pending: 0 });
+    expect(prMergeStatus(readPr(ref.key)!)).toBe(`Repair stopped: ${gaveUp}`);
+    expect(listNotices(50).filter((n) => n.kind === 'repair-stopped' && n.refId === ref.key).map((n) => n.text))
+      .toEqual([`#3408 Retire legacy email address routing: asked to merge when green, but its repair stopped (${gaveUp}). It needs you. (${ref.url})`]);
+
+    const read = github({ nodes: [{ isResolved: true }, { isResolved: true }], pageInfo: { hasNextPage: false } });
+    mergeRequestedPrs(() => {}, read);
+    expect(readPr(ref.key)!.review).toMatchObject({ changesRequested: false, unresolvedThreads: 0, lastApprovalAt: '2026-12-16T02:21:39Z' });
+    expect(readPr(ref.key)!.review!.lastUnresolvedCommentAt).toBeUndefined();
+    expect(read.merged).toEqual([{ sha: head, method: 'squash' }]);
+    expect(readPr(ref.key)).toMatchObject({ state: 'MERGED', mergeRequest: { status: 'merged', by: 'decision:90ea9c34', mergeSha: '152d66fd41e62ee13ed577991188bf15a24fb7f4' } });
   });
 });
