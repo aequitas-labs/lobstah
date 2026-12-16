@@ -1,29 +1,6 @@
 import SwiftUI
 import WidgetKit
 
-struct WaitingItem: Decodable, Hashable {
-    let kind: String
-    let title: String
-    let boat: String?
-    let route: String
-
-    var label: String {
-        let name: String
-        switch kind {
-        case "question": name = "Question"
-        case "permission": name = "Permission"
-        case "report": name = "Report"
-        default: name = "Decision"
-        }
-        return boat.map { "\(name) · \($0)" } ?? name
-    }
-}
-
-struct AttentionFeed: Decodable {
-    let count: Int
-    let items: [WaitingItem]
-}
-
 enum Attention: Hashable {
     case signedOut
     case clear
@@ -78,27 +55,14 @@ struct AttentionProvider: TimelineProvider {
     }
 
     private func current() async -> [AttentionEntry] {
-        guard let connection = GlassWidgetStore.connection() else {
-            return AttentionTimeline.entries(nil, glassOrigin: nil, from: .now)
+        switch await GlassAttentionFeed.read() {
+        case .signedOut(let origin):
+            return AttentionTimeline.entries(nil, glassOrigin: origin, from: .now)
+        case .current(let feed, let origin):
+            return AttentionTimeline.entries(feed, glassOrigin: origin, from: .now)
+        case .unreachable(let lastKnown, let origin):
+            return AttentionTimeline.entries(lastKnown ?? AttentionFeed(count: 0, items: []), glassOrigin: origin, from: .now)
         }
-        let origin = URL(string: "/", relativeTo: connection.feed)?.absoluteURL
-        var request = URLRequest(url: connection.feed, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 401 || status == 403 {
-                GlassWidgetStore.disconnect()
-                return AttentionTimeline.entries(nil, glassOrigin: origin, from: .now)
-            }
-            if status == 200, let feed = try? JSONDecoder().decode(AttentionFeed.self, from: data) {
-                GlassWidgetStore.remember(data)
-                return AttentionTimeline.entries(feed, glassOrigin: origin, from: .now)
-            }
-        } catch {}
-        let cached = GlassWidgetStore.lastFeed().flatMap { try? JSONDecoder().decode(AttentionFeed.self, from: $0) }
-        return AttentionTimeline.entries(cached ?? AttentionFeed(count: 0, items: []), glassOrigin: origin, from: .now)
     }
 }
 

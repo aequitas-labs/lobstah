@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_deck"
+        android:shortcutId="deck"
+        android:shortcutShortLabel="@string/shortcut_deck">
+        <intent
+            android:action="dev.lobstah.glass.OPEN_DECK"
+            android:targetClass="dev.lobstah.glass.MainActivity"
+            android:targetPackage="dev.lobstah.glass.debug" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_message_helm"
+        android:shortcutId="message-helm"
+        android:shortcutShortLabel="@string/shortcut_message_helm">
+        <intent
+            android:action="dev.lobstah.glass.MESSAGE_HELM"
+            android:targetClass="dev.lobstah.glass.MainActivity"
+            android:targetPackage="dev.lobstah.glass.debug" />
+    </shortcut>
+</shortcuts>

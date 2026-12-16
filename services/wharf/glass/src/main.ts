@@ -12,6 +12,8 @@ import { coverAppViewport, decisionBadge, followReadingSurface, nativeShell, sup
 import type { ShellInfo } from './app-shell.js';
 import { NotificationsSettings, followNotificationTaps, forgetNotifications, renewNotifications } from './app-push.js';
 import { connectWidget, disconnectWidget, refreshWidget } from './app-widget.js';
+import { connectShare, disconnectShare } from './app-share.js';
+import { followMessageShortcut } from './app-shortcuts.js';
 import { APP_SIGN_IN_RETURN, finishAppSignIn, forgetAppSignIn, inGlassApp, pendingAppSignInMatches, startAppSignIn } from './app-sign-in.js';
 import type { AuthState } from './auth-screen.js';
 import { Boats } from './boats.js';
@@ -136,6 +138,7 @@ async function signOut(): Promise<void> {
   forgetAppSignIn();
   forgetNotifications(shell);
   disconnectWidget(shell);
+  disconnectShare(shell);
   const live = session;
   live?.stop();
   session = undefined;
@@ -229,6 +232,7 @@ function start(mirror = false): void {
   if (pending) page.open(pending);
   const live = page;
   const stopReadingSurface = followReadingSurface(shell);
+  const stopMessageShortcut = followMessageShortcut(shell);
   socket.connect();
   hadSession = true;
   document.title = 'lobstah spyglass';
@@ -238,6 +242,7 @@ function start(mirror = false): void {
     stop() {
       live.stop();
       stopReadingSurface();
+      stopMessageShortcut();
       socket.close();
       window.removeEventListener('hashchange', follow);
     },
@@ -278,6 +283,7 @@ async function boot(): Promise<void> {
     followNotificationTaps(shell);
     void renewNotifications(shell);
     void connectWidget(shell);
+    void connectShare(shell);
     start(Array.isArray(mirrored?.boats) && mirrored.boats.length > 0);
   } catch (e) {
     showAuth(e instanceof HttpError ? (e.status === 403 ? 'denied' : e.status === 401 ? 'signin' : 'error') : 'error');

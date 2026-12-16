@@ -40,6 +40,7 @@ final class GlassViewController: CAPBridgeViewController, UIGestureRecognizerDel
         bridge?.registerPluginInstance(GlassSignInPlugin())
         bridge?.registerPluginInstance(GlassShellPlugin())
         bridge?.registerPluginInstance(GlassWidgetPlugin())
+        bridge?.registerPluginInstance(GlassSharePlugin())
         webView?.allowsBackForwardNavigationGestures = false
         webView?.scrollView.contentInsetAdjustmentBehavior = .never
         webView?.isOpaque = false
@@ -58,11 +59,17 @@ final class GlassViewController: CAPBridgeViewController, UIGestureRecognizerDel
             launchLink = nil
             open(link)
         }
+        GlassShortcutRoutes.attach(self)
     }
 
     func open(_ link: URL) {
         guard let server = bridge?.config.serverURL, let route = GlassLinks.appRoute(link, server: server) else { return }
         webView?.load(URLRequest(url: route))
+    }
+
+    func open(_ shortcut: GlassShortcutRoute) {
+        guard let server = bridge?.config.serverURL, let link = GlassLinks.shortcutRoute(shortcut, server: server) else { return }
+        open(link)
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

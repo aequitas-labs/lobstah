@@ -14,7 +14,7 @@ import java.util.List;
 @CapacitorPlugin(name = "GlassShell")
 public class GlassShellPlugin extends Plugin {
     static final int BRIDGE_VERSION = 1;
-    static final List<String> CAPABILITIES = List.of("sign-in", "passkeys", "reading-surface", "widget");
+    static final List<String> CAPABILITIES = List.of("sign-in", "passkeys", "reading-surface", "widget", "share", "shortcuts");
 
     @PluginMethod
     public void info(PluginCall call) {

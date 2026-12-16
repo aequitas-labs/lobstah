@@ -7,6 +7,7 @@ import slackWharfSchema from '../migrations/0004_slack_link_wharf.sql?raw';
 import appSignInSchema from '../migrations/0005_app_sign_in.sql?raw';
 import pushDeviceSchema from '../migrations/0006_push_devices.sql?raw';
 import widgetTokenSchema from '../migrations/0007_widget_tokens.sql?raw';
+import helmMessageTokenSchema from '../migrations/0008_helm_message_tokens.sql?raw';
 
 export const slackMigrations = (...files: string[]) => files.join('\n').replace(/^--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean)
   .map((s) => s.replace(/^CREATE (TABLE|INDEX) /, 'CREATE $1 IF NOT EXISTS '));
@@ -17,10 +18,11 @@ export async function authFixtures() {
   await (await getMigrations(auth.options)).runMigrations();
   await env.AUTH_DB.exec('CREATE TABLE IF NOT EXISTS deletionReceipt (account text primary key, credentialHash text not null, keyHash text not null)');
   await env.AUTH_DB.exec('DELETE FROM deletionReceipt');
-  await env.AUTH_DB.batch(slackMigrations(slackSchema, slackGroundsSchema, slackWharfSchema, appSignInSchema, pushDeviceSchema, widgetTokenSchema).map((s) => env.AUTH_DB.prepare(s)));
+  await env.AUTH_DB.batch(slackMigrations(slackSchema, slackGroundsSchema, slackWharfSchema, appSignInSchema, pushDeviceSchema, widgetTokenSchema, helmMessageTokenSchema).map((s) => env.AUTH_DB.prepare(s)));
   await env.AUTH_DB.exec('DELETE FROM appSignIn');
   await env.AUTH_DB.exec('DELETE FROM pushDevice');
   await env.AUTH_DB.exec('DELETE FROM widgetToken');
+  await env.AUTH_DB.exec('DELETE FROM helmMessageToken');
   for (const table of ['slackInstallation', 'slackLink', 'slackConnect']) await env.AUTH_DB.exec(`DELETE FROM ${table}`);
   await env.AUTH_DB.exec('DELETE FROM rateLimit');
   const context = await auth.$context;

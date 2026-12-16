@@ -4,6 +4,7 @@ enum GlassLinks {
     static let signInBeginPath = "/app-auth/begin"
     static let signInReturnPath = "/app-auth/return"
     static let widgetFeedPath = "/api/widget/attention"
+    static let helmMessagesPath = "/api/helm/messages"
     private static let appPaths: Set<String> = ["/", "/device", "/passkey", signInReturnPath]
     private static let reportPath = try! NSRegularExpression(pattern: "^/report/[A-Za-z0-9._%-]{1,300}$")
 
@@ -21,6 +22,15 @@ enum GlassLinks {
 
     static func isWidgetFeed(_ link: URL, server: URL) -> Bool {
         sameOrigin(link, server) && link.path(percentEncoded: true) == widgetFeedPath && link.query == nil && link.fragment == nil
+    }
+
+    static func isHelmMessages(_ link: URL, server: URL) -> Bool {
+        sameOrigin(link, server) && link.path(percentEncoded: true) == helmMessagesPath && link.query == nil && link.fragment == nil
+    }
+
+    static func shortcutRoute(_ route: GlassShortcutRoute, server: URL) -> URL? {
+        guard let origin = URL(string: "/", relativeTo: server)?.absoluteURL else { return nil }
+        return URL(string: route.rawValue, relativeTo: origin)?.absoluteURL
     }
 
     private static func sameOrigin(_ link: URL, _ server: URL) -> Bool {
