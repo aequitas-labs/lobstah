@@ -11,6 +11,7 @@ const neverTouchTheRealHomes = {
   LOBSTAH_TEST_NO_REAL_HOME: '1',
   AGENT_TURN_HOME: path.join(os.tmpdir(), `lobstah-test-agent-turn-${process.pid}`),
 };
+const neverAdoptTheHostHarness = { LOBSTAH_TEST_RUNNER_PID: String(process.pid) };
 const leaveTheTerminalTitleAlone = { LOBSTAH_TERMINAL_TITLE: '0' };
 const failWhenTheBuildIsOlderThanTheSource = 'test/stale-build.ts';
 
@@ -20,7 +21,7 @@ export default defineConfig({
     environment: 'node',
     setupFiles: [failWhenTheBuildIsOlderThanTheSource],
     exclude: ['services/wharf/**', '**/node_modules/**'],
-    env: { ...neverTouchTheRealHomes, ...leaveTheTerminalTitleAlone },
+    env: { ...neverTouchTheRealHomes, ...neverAdoptTheHostHarness, ...leaveTheTerminalTitleAlone },
     ...(windows && {
       maxWorkers: windowsWorkersSoGitCannotStarveWorkerRpc,
       minWorkers: 1,

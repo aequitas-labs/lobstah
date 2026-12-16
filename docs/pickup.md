@@ -456,6 +456,9 @@ The loop's doctrine, in full:
   the gate, pickup calls `PUT pulls/<top>/merge-async` and saves the request
   id. Later ticks poll the result; queued or pending does not mean merged.
   Missing, branching or out-of-scope members hold the stack.
+  For an observed member pick cannot merge, the notice names the PR and asks
+  you to merge it by hand or bring it into scope. A missing member prompts you
+  to refresh the stack.
   `method` remains per repo for both paths.
 - **Transient stack failures retry.** Network errors, server errors, and
   409/422 merge conflicts get up to five attempts over about ten minutes.

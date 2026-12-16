@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { cleanupModifiedFiles } from './cleanup-worktree.js';
 import { commitsOnNoRemote, finishedPrHeadsForBranch, keepReleasedRevision } from './released-worktrees.js';
+import { removeLinkedWorktree } from './worktree-removal.js';
 
 function git(dir: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 });
@@ -101,18 +102,8 @@ export function removeGhostWorktree(dir: string): WorktreeSafety & { removed: bo
   const revision = trapId !== undefined ? protectTrapRevision(dir, trapId) : undefined;
   if (trapId !== undefined && !revision) return { ...safety, removed: false, reason: 'cannot keep the trap revision under a protected ref' };
   if (!keepReleasedRevision(dir, path.basename(dir))) return { ...safety, removed: false, reason: 'cannot keep its commits under a released ref' };
-  let saved: Buffer | undefined;
-  try {
-    const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();
-    const own = git(dir, 'rev-parse', '--path-format=absolute', '--git-dir').trim();
-    if (common === own) return { ...safety, removed: false, reason: 'not a linked worktree' };
-    if (fs.existsSync(anchor)) { saved = fs.readFileSync(anchor); fs.unlinkSync(anchor); }
-    git(path.dirname(common), '--git-dir', common, 'worktree', 'remove', '--force', dir);
-    return { ...safety, removed: true, ...(revision ? { revision } : {}) };
-  } catch {
-    if (saved && fs.existsSync(dir)) fs.writeFileSync(anchor, saved);
-    return { ...safety, removed: false, reason: 'git worktree remove refused', ...(revision ? { revision } : {}) };
-  }
+  const removal = removeLinkedWorktree(dir, trapId ?? path.basename(dir));
+  return { ...safety, ...removal, ...(revision ? { revision } : {}) };
 }
 
 function anchoredTrapId(file: string): string | undefined {

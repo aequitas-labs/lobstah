@@ -169,9 +169,11 @@ export function requestCancel(id: string, lane: Lane): boolean {
   } catch {
   }
   const claim = readSessionClaim(id, lane);
-  const trap = claim?.by.startsWith('wt:') ? readTrap(claim.by.slice(3)) : undefined;
-  if (trap?.sessionId === claim?.sessionId && trap?.claimed === id && trapSessionLiveness(trap) === 'dead') {
-    return releaseCatch(trap).finalized === id;
+  if (claim?.by.startsWith('wt:')) {
+    const trap = readTrap(claim.by.slice(3));
+    if (!trap || trap.sessionId !== claim.sessionId || trap.claimed !== id || trapSessionLiveness(trap) === 'dead') {
+      return releaseCatch({ claimed: id }).finalized === id;
+    }
   }
   return false;
 }

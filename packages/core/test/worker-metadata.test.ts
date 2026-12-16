@@ -9,6 +9,24 @@ let home: string;
 beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'lob-worker-')); process.env.LOBSTAH_HOME = home; ensureLayout(); });
 afterEach(() => { vi.useRealTimers(); removeTempDir(home); delete process.env.LOBSTAH_HOME; });
 describe('local worker observations', () => {
+  it('uses Claude responses only after an assistant turn, keeps hook models authoritative and leaves Codex unchanged', () => {
+    const transcript = path.join(home, 'session.jsonl');
+    fs.writeFileSync(transcript, JSON.stringify({ type: 'assistant', sessionId: 's', message: { model: 'claude-opus-5-5' } }) + '\n');
+    const input = { session_id: 's', transcript_path: transcript };
+    observeSessionWorker({ ...input, hook_event_name: 'SessionStart' }, 'claude');
+    expect(sessionWorker('s').model).toBeNull();
+    observeSessionWorker({ ...input, hook_event_name: 'UserPromptSubmit' }, 'claude');
+    expect(sessionWorker('s').model).toBeNull();
+    observeSessionWorker({ ...input, hook_event_name: 'PreToolUse' }, 'claude');
+    expect(sessionWorker('s').model).toBe('claude-opus-5-5');
+    observeSessionWorker({ ...input, hook_event_name: 'PostToolUse', model: 'claude-fable-5-2' }, 'claude');
+    expect(sessionWorker('s').model).toBe('claude-fable-5-2');
+    observeSessionWorker({ ...input, hook_event_name: 'SubagentStop', model: 'child-model' }, 'claude');
+    expect(sessionWorker('s').model).toBe('claude-fable-5-2');
+    observeSessionWorker({ ...input, hook_event_name: 'SessionStart' }, 'codex');
+    observeSessionWorker({ ...input, hook_event_name: 'PreToolUse' }, 'codex');
+    expect(sessionWorker('s').model).toBeNull();
+  });
   for (const harness of ['claude', 'codex']) {
     it(`${harness}: seeds registrations at sign-on and refreshes both roles mid-session`, () => {
       observeSessionWorker({ session_id: 's', hook_event_name: 'SessionStart', model: 'my-provider/custom-model', permission_mode: 'plan' }, harness);

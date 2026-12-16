@@ -142,6 +142,12 @@ export async function prepareStackMerges(
         continue;
       }
       const numbers = await source.linkedMembers(number);
+      const ineligibleMember: PrCandidate | undefined = candidates.find((pr) => pr.eligible === false && numbers.includes(pr.number));
+      if (ineligibleMember) {
+        const reason: string = ineligibleMember.ineligibleReason ? ` (${ineligibleMember.ineligibleReason})` : '';
+        blocked('stack-ineligible', `Stack #${number} includes #${ineligibleMember.number}, which pick may not merge${reason}. Merge it by hand or bring it into scope.`, true);
+        continue;
+      }
       if (!numbers.length || numbers.length !== group.length || numbers.some((member) => !group.some((pr) => pr.number === member))) {
         blocked('stack-incomplete', `Stack #${number} has an unobserved member. Refresh the stack before merging.`, true);
         continue;

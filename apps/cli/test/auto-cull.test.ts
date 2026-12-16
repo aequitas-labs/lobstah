@@ -234,6 +234,16 @@ describe('pressure cull (the free-space guard)', () => {
     expect(git(repo, 'branch', '--list', 'lobstah/p-old')).toContain('lobstah/p-old');
   });
 
+  it('frees a removed worktree’s space before it checks for enough again', () => {
+    const oldest = finished('p-old', 3);
+    const newer = finished('p-new', 1);
+    const trash = path.join(home, 'worktrees', '.trash');
+    const trashEmptied = (): boolean => fs.existsSync(trash) && fs.readdirSync(trash).length === 0;
+    expect(cliCuller.pressure(trashEmptied, Date.now(), () => {})).toBe(1);
+    expect(fs.existsSync(oldest)).toBe(false);
+    expect(fs.existsSync(newer)).toBe(true);
+  });
+
   it('ignores the retention window but never takes live or open-PR worktrees', () => {
     finished('fresh-done', 0);
     finished('open', 5);

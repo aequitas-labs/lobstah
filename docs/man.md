@@ -142,7 +142,12 @@ is unaddressed for a headless worker.
 A send to a dispatch expects a reply. The worker's next note after the send
 wakes `man wait`: a `working` or `paused` note arrives once as a `reply` event
 with the note and the sent instruction's first line, and any other verb wakes
-as itself. `--no-reply` sends without expecting a reply.
+as itself. `--no-reply` sends without expecting a reply. An answer routed to
+another member of the chain also settles the addressed dispatch’s question.
+
+Cancel finalizes a trap-owned dispatch immediately when its claimant is no
+longer signed on or has moved to another dispatch. The failed status records
+the cancellation and the worktree is kept.
 
 Attach refuses while a dispatch is `working` (two writers, one session);
 follow the logs or `send` instead, or cancel and then attach.
@@ -1602,6 +1607,9 @@ writes the checkout's HEAD to the **protected ref**
 removing the worktree or deleting its branch leaves the ref and its commit in
 place.
 
+When a trap reports `done` on its catch, lobstah also refreshes the protected
+ref and records its current branch and HEAD.
+
 Before a sweep or cull removes a checkout with changes, it saves an archive in
 `<git-common-dir>/lobstah/archives/<trap-or-dispatch-id>/<timestamp>-<uuid>/`.
 This also saves changes ignored by cleanup policy. If saving fails, the checkout
@@ -1685,7 +1693,11 @@ row says what a throw would do and why:
   a session soaks in its worktree once.
 
 `checkout` is `kept` (the checkout is adopted as it is) or `recreate` (it is
-added back at the protected revision). The harness, model, config, and
+added back at the protected revision). Before a kept checkout runs the repo's
+setup, the throw checks it for missing tracked files. When nothing else
+changed, it restores them and posts a `worktree-repaired` notice. When the
+checkout has other changes too, the throw stops with
+`worktree lost <n> tracked files and has other changes`. The harness, model, config, and
 terminal come from the saved profile, else from the trap's last sign-on. The
 terminal is the profile's, else `[soak].terminal`, else the app the trap last
 signed on from, else Terminal.app. `--all` and `--repo` stay inside the
@@ -1700,8 +1712,14 @@ launched twice. Otherwise:
    the first returns or times out. `--for <name>` keeps working throughout.
 2. A `recreate` checkout is added back at `refs/lobstah/traps/<id>` on the
    trap's recorded branch, with the repo's `setup`. An existing branch is
-   used only when it still contains that revision; a throw never resets a
-   branch. A kept checkout is used as it is, dirty or not.
+   used when it contains that revision or Git confirms that every recorded
+   patch is present after a rewrite. A rewrite posts a notice and moves the
+   protected ref to the branch tip; missing patches refuse with both revisions.
+   If another checkout holds the branch, a throw releases it only when it is a
+   finished dispatch worktree, clean, at its upstream, and published on a remote
+   branch. Otherwise it refuses
+   with the holder's path and dispatch id. A kept checkout is used as it is,
+   dirty or not.
 3. It opens the start command in the terminal (Terminal.app or iTerm2,
    through AppleScript, macOS only). `resume` reopens the saved session from
    the directory its history is keyed by (Claude keys transcripts by the
@@ -1953,6 +1971,14 @@ listed as `kept: unpushed work`. A PR closed without merge releases nothing,
 and a trap's worktree is never released. Branches and the dispatch record
 stay; `lobstah catch` says `worktree: released on merge (<time>)`. One
 `worktree-released` notice per pass lists what went.
+
+Every cull removes a worktree in one step: it moves the folder to
+`~/.lobstah/worktrees/.trash`, clears git's record of it, and deletes the
+trash in the background. The daemon clears leftover trash when it starts. A
+worktree the cull could not remove stays whole, and `logs/cull.log` gets
+`cull: kept worktree <id> (<reason>)`. If the failed removal left tracked
+files missing, the cull restores them and posts a `worktree-repaired` notice
+naming the worktree.
 
 A rebase or repair chore that ends `done` can leave a local merge commit that
 is on no remote. Cleanup frees that chore's worktree anyway when it pushed
