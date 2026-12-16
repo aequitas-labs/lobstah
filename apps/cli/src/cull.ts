@@ -542,12 +542,8 @@ export function releaseFinishedBranchHolder(dir: string): void {
     if (head !== upstream) refuse('HEAD differs from its upstream');
     if (unpublishedCommits > 0) refuse('HEAD has commits on no remote branch');
     if (!archiveWorktree(dir, id).saved || !keepReleasedRevision(dir, id)) refuse('cannot preserve the checkout');
-    try {
-      const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-      execFileSync('git', ['--git-dir', common, 'worktree', 'remove', '--force', dir], { stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch {
-      refuse('checkout removal failed');
-    }
+    const removal = removeLinkedWorktree(dir, id);
+    if (!removal.removed) refuse(`checkout removal failed: ${removal.reason}`);
   } finally {
     releaseWorktreeLock(dir, lockId);
   }

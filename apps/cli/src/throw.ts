@@ -444,8 +444,19 @@ export async function throwTrap(opts: ThrowOptions & { address: string }): Promi
   let command: StartCommand;
   try {
     if (row.checkout === 'recreate') {
-      const branch = entry.branch ?? entry.soakBranch ?? `lobstah/soak-${entry.trapId}`;
-      const restored = await restoreWorktree(repo, entry.worktree, { branch, ref: trapRef(entry.trapId), releaseBranchHolder: releaseFinishedBranchHolder });
+      const soakBranch = entry.soakBranch ?? `lobstah/soak-${entry.trapId}`;
+      const branch = entry.branch ?? soakBranch;
+      const restored = await restoreWorktree(repo, entry.worktree, {
+        branch, ref: trapRef(entry.trapId), releaseBranchHolder: releaseFinishedBranchHolder, fallbackBranch: soakBranch,
+      });
+      if (restored.heldBranch) {
+        postNotice({
+          kind: 'trap-branch-held',
+          text: `trap ${label} started on ${restored.branch} because ${restored.heldBranch.branch} is checked out at ${restored.heldBranch.holder}. Release that checkout to put the trap back on ${restored.heldBranch.branch}.`,
+          refId: entry.trapId,
+          repo: entry.repo,
+        });
+      }
       if (restored.rewrittenRevision) {
         postNotice({
           kind: 'trap-branch-rewritten',
