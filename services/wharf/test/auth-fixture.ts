@@ -6,6 +6,7 @@ import slackGroundsSchema from '../migrations/0003_slack_grounds.sql?raw';
 import slackWharfSchema from '../migrations/0004_slack_link_wharf.sql?raw';
 import appSignInSchema from '../migrations/0005_app_sign_in.sql?raw';
 import pushDeviceSchema from '../migrations/0006_push_devices.sql?raw';
+import fcmPushDeviceSchema from '../migrations/0010_fcm_push_devices.sql?raw';
 import widgetTokenSchema from '../migrations/0007_widget_tokens.sql?raw';
 import helmMessageTokenSchema from '../migrations/0008_helm_message_tokens.sql?raw';
 import reviewSessionSchema from '../migrations/0009_review_sessions.sql?raw';
@@ -19,7 +20,7 @@ export async function authFixtures() {
   await (await getMigrations(auth.options)).runMigrations();
   await env.AUTH_DB.exec('CREATE TABLE IF NOT EXISTS deletionReceipt (account text primary key, credentialHash text not null, keyHash text not null)');
   await env.AUTH_DB.exec('DELETE FROM deletionReceipt');
-  await env.AUTH_DB.batch(slackMigrations(slackSchema, slackGroundsSchema, slackWharfSchema, appSignInSchema, pushDeviceSchema, widgetTokenSchema, helmMessageTokenSchema, reviewSessionSchema).map((s) => env.AUTH_DB.prepare(s)));
+  await env.AUTH_DB.batch(slackMigrations(slackSchema, slackGroundsSchema, slackWharfSchema, appSignInSchema, pushDeviceSchema, fcmPushDeviceSchema, widgetTokenSchema, helmMessageTokenSchema, reviewSessionSchema).map((s) => env.AUTH_DB.prepare(s)));
   await env.AUTH_DB.exec('DELETE FROM appSignIn');
   await env.AUTH_DB.exec('DELETE FROM pushDevice');
   await env.AUTH_DB.exec('DELETE FROM widgetToken');

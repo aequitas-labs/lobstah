@@ -2,9 +2,10 @@ import { personSessionLive } from './auth.js';
 import { digest, object, requireThat } from './protocol.js';
 
 export type PushPlatform = 'android' | 'ios';
-export type PushEnv = Env & { FCM_SERVICE_ACCOUNT?: string; APNS_AUTH_KEY?: string; APNS_KEY_ID?: string; APNS_TEAM_ID?: string; APNS_TOPIC?: string; APNS_HOST?: string };
+export type PushEnv = Env & { FCM_SERVICE_ACCOUNT?: string };
 export type Delivery = 'sent' | 'stale-token' | 'failed' | 'unconfigured';
-export interface PushDevice { token: string; platform: PushPlatform }
+export interface PushToken { provider: 'fcm'; token: string; platform: PushPlatform }
+export type PushDevice = PushToken;
 export interface DecisionAlert { decisionKey: string; boat?: string }
 export interface DecisionNotice { title: string; body: string; route: string; collapseId: string }
 export type PushSender = (device: PushDevice, notice: DecisionNotice) => Promise<Delivery>;
@@ -18,26 +19,25 @@ export const decisionAlertSchema = 'CREATE TABLE IF NOT EXISTS decision_alerts (
 export const decisionAlertTables = ['decision_alerts'];
 export const DECISION_ALERT_KEEP_MS = 30 * 24 * 60 * 60_000;
 
-const DEVICE_TOKEN: Record<PushPlatform, RegExp> = { android: /^[A-Za-z0-9_:-]{20,4096}$/, ios: /^[0-9a-f]{64,200}$/i };
+const FCM_TOKEN = /^[A-Za-z0-9_:-]{20,4096}$/;
+const LEGACY_APNS_TOKEN = /^[0-9a-f]{64,200}$/i;
 const ANDROID_DECISION_CHANNEL = 'decisions';
 export const WIDGET_REFRESH_DATA = { widget: 'refresh' } as const;
 const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
-const APNS_PRODUCTION_HOST = 'api.push.apple.com';
-const APNS_TOKEN_LIFETIME_MS = 40 * 60_000;
 const RSA_SIGNING = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
-const EC_SIGNING = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const;
 
 export function pushDeviceInput(body: unknown): PushDevice {
   const b = object(body);
   const platform = b.platform;
   requireThat(platform === 'android' || platform === 'ios', 400, 'platform must be android or ios');
-  requireThat(typeof b.token === 'string' && DEVICE_TOKEN[platform].test(b.token), 400, 'invalid device token');
-  return { token: platform === 'ios' ? b.token.toLowerCase() : b.token, platform };
+  requireThat(b.provider === 'fcm', 400, 'provider must be fcm');
+  requireThat(typeof b.token === 'string' && FCM_TOKEN.test(b.token) && !(platform === 'ios' && LEGACY_APNS_TOKEN.test(b.token)), 400, 'invalid device token');
+  return { provider: 'fcm', token: b.token, platform };
 }
 
 export async function registerPushDevice(env: Env, person: Person, device: PushDevice, now = Date.now()): Promise<void> {
-  await env.AUTH_DB.prepare('INSERT INTO pushDevice (token, platform, personId, sessionId, createdAt) VALUES (?,?,?,?,?) ON CONFLICT(token) DO UPDATE SET platform=excluded.platform, personId=excluded.personId, sessionId=excluded.sessionId, createdAt=excluded.createdAt')
-    .bind(device.token, device.platform, person.id, person.sessionId, now).run();
+  await env.AUTH_DB.prepare('INSERT INTO pushDevice (token, provider, platform, personId, sessionId, createdAt) VALUES (?,?,?,?,?,?) ON CONFLICT(token) DO UPDATE SET provider=excluded.provider, platform=excluded.platform, personId=excluded.personId, sessionId=excluded.sessionId, createdAt=excluded.createdAt')
+    .bind(device.token, device.provider, device.platform, person.id, person.sessionId, now).run();
 }
 
 export async function removePushDevice(env: Env, person: Person, token: string): Promise<void> {
@@ -56,40 +56,43 @@ export async function decisionNotice(alert: DecisionAlert): Promise<DecisionNoti
 }
 
 export async function notifyDecision(env: PushEnv, personId: string, alert: DecisionAlert, send: PushSender = pushSender(env)): Promise<Delivery[]> {
-  const { results } = await env.AUTH_DB.prepare('SELECT token, platform, sessionId FROM pushDevice WHERE personId=?').bind(personId).all<StoredDevice>();
+  const { results } = await env.AUTH_DB.prepare("SELECT token, provider, platform, sessionId FROM pushDevice WHERE personId=? AND provider='fcm'").bind(personId).all<StoredDevice>();
   const live = [];
   for (const device of results) if (await personSessionLive(env, personId, device.sessionId)) live.push(device);
   if (!live.length) return [];
   const notice = await decisionNotice(alert);
   return Promise.all(live.map(async (device) => {
-    const delivery = await send({ token: device.token, platform: device.platform }, notice).catch((): Delivery => 'failed');
+    const delivery = await send({ provider: device.provider, token: device.token, platform: device.platform }, notice).catch((): Delivery => 'failed');
     if (delivery === 'stale-token') await env.AUTH_DB.prepare('DELETE FROM pushDevice WHERE token=?').bind(device.token).run();
     return delivery;
   }));
 }
 
 export function pushSender(env: PushEnv, fetcher: Fetcher = fetch): PushSender {
-  return (device, notice) => device.platform === 'android' ? sendFcm(env, device.token, notice, fetcher) : sendApns(env, device.token, notice, fetcher);
+  return (device, notice) => sendFcm(env, device, notice, fetcher);
 }
 
 let fcmAccess: IssuedToken | undefined;
-let apnsAuthorization: IssuedToken | undefined;
 
 export function forgetIssuedPushTokens(): void {
   fcmAccess = undefined;
-  apnsAuthorization = undefined;
 }
 
-async function sendFcm(env: PushEnv, token: string, notice: DecisionNotice, fetcher: Fetcher): Promise<Delivery> {
+async function sendFcm(env: PushEnv, device: PushDevice, notice: DecisionNotice, fetcher: Fetcher): Promise<Delivery> {
   if (!env.FCM_SERVICE_ACCOUNT) return 'unconfigured';
   const account = JSON.parse(env.FCM_SERVICE_ACCOUNT) as ServiceAccount;
   const delivery = await postFcm(account, fetcher, {
-    token,
+    token: device.token,
     notification: { title: notice.title, body: notice.body },
     data: { route: notice.route },
-    android: { priority: 'HIGH', collapse_key: notice.collapseId, notification: { tag: notice.collapseId, channel_id: ANDROID_DECISION_CHANNEL } },
+    ...(device.platform === 'android'
+      ? { android: { priority: 'HIGH', collapse_key: notice.collapseId, notification: { tag: notice.collapseId, channel_id: ANDROID_DECISION_CHANNEL } } }
+      : { apns: {
+        headers: { 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-collapse-id': notice.collapseId },
+        payload: { aps: { alert: { title: notice.title, body: notice.body }, badge: 1, sound: 'default', 'content-available': 1, 'mutable-content': 1, 'thread-id': notice.collapseId, category: 'decisions' } },
+      } }),
   });
-  if (delivery === 'sent') await postFcm(account, fetcher, { token, data: WIDGET_REFRESH_DATA, android: { priority: 'NORMAL' } }).catch(() => 'failed');
+  if (delivery === 'sent' && device.platform === 'android') await postFcm(account, fetcher, { token: device.token, data: WIDGET_REFRESH_DATA, android: { priority: 'NORMAL' } }).catch(() => 'failed');
   return delivery;
 }
 
@@ -125,41 +128,14 @@ async function fcmAccessToken(account: ServiceAccount, fetcher: Fetcher, now = D
   return granted.access_token;
 }
 
-async function sendApns(env: PushEnv, token: string, notice: DecisionNotice, fetcher: Fetcher): Promise<Delivery> {
-  if (!env.APNS_AUTH_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID || !env.APNS_TOPIC) return 'unconfigured';
-  const authorization = await apnsToken(env.APNS_AUTH_KEY, env.APNS_KEY_ID, env.APNS_TEAM_ID);
-  const response = await fetcher(`https://${env.APNS_HOST || APNS_PRODUCTION_HOST}/3/device/${token}`, {
-    method: 'POST',
-    headers: {
-      authorization: `bearer ${authorization}`,
-      'apns-topic': env.APNS_TOPIC,
-      'apns-push-type': 'alert',
-      'apns-priority': '10',
-      'apns-collapse-id': notice.collapseId,
-    },
-    body: JSON.stringify({ aps: { alert: { title: notice.title, body: notice.body }, sound: 'default', 'content-available': 1 }, route: notice.route }),
-  });
-  if (response.ok) return 'sent';
-  if (response.status === 410) return 'stale-token';
-  const reason = (await response.json().catch(() => ({})) as { reason?: string }).reason;
-  return reason === 'BadDeviceToken' || reason === 'Unregistered' ? 'stale-token' : 'failed';
-}
-
-async function apnsToken(key: string, keyId: string, teamId: string, now = Date.now()): Promise<string> {
-  if (apnsAuthorization && apnsAuthorization.issuer === `${teamId}.${keyId}` && apnsAuthorization.until > now) return apnsAuthorization.token;
-  const token = await signedJwt({ alg: 'ES256', kid: keyId }, { iss: teamId, iat: Math.floor(now / 1000) }, await signingKey(key, EC_SIGNING), EC_SIGNING);
-  apnsAuthorization = { token, until: now + APNS_TOKEN_LIFETIME_MS, issuer: `${teamId}.${keyId}` };
-  return token;
-}
-
-async function signingKey(pem: string, algorithm: typeof RSA_SIGNING | typeof EC_SIGNING): Promise<CryptoKey> {
+async function signingKey(pem: string, algorithm: typeof RSA_SIGNING): Promise<CryptoKey> {
   const der = Uint8Array.from(atob(pem.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0));
   return crypto.subtle.importKey('pkcs8', der, algorithm, false, ['sign']);
 }
 
-async function signedJwt(header: object, claims: object, key: CryptoKey, algorithm: typeof RSA_SIGNING | typeof EC_SIGNING): Promise<string> {
+async function signedJwt(header: object, claims: object, key: CryptoKey, algorithm: typeof RSA_SIGNING): Promise<string> {
   const unsigned = `${base64Url(JSON.stringify(header))}.${base64Url(JSON.stringify(claims))}`;
-  const signature = await crypto.subtle.sign(algorithm.name === 'ECDSA' ? { name: 'ECDSA', hash: 'SHA-256' } : algorithm, key, new TextEncoder().encode(unsigned));
+  const signature = await crypto.subtle.sign(algorithm, key, new TextEncoder().encode(unsigned));
   return `${unsigned}.${base64Url(new Uint8Array(signature))}`;
 }
 
